@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
 import { autopilotLearningQueryKey, fetchAutopilotLearning } from "../lib/autopilot-learning";
 
 /**
@@ -24,7 +25,7 @@ export function useAutopilotLearningActions() {
 	const importHistory = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await apiClient.POST("/api/v1/autopilot/learning/import");
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: refresh,
@@ -32,7 +33,7 @@ export function useAutopilotLearningActions() {
 	const relearn = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await apiClient.POST("/api/v1/autopilot/learning/relearn");
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: refresh,
@@ -40,7 +41,7 @@ export function useAutopilotLearningActions() {
 	const addRule = useMutation({
 		mutationFn: async (input: { scope: string; text: string }) => {
 			const { data, error } = await apiClient.POST("/api/v1/autopilot/learning/rules", { body: input });
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: refresh,
@@ -51,7 +52,7 @@ export function useAutopilotLearningActions() {
 				params: { path: { ruleId: input.id } },
 				body: { text: input.text },
 			});
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: refresh,
@@ -59,14 +60,14 @@ export function useAutopilotLearningActions() {
 	const deleteRule = useMutation({
 		mutationFn: async (id: string) => {
 			const { error } = await apiClient.DELETE("/api/v1/autopilot/learning/rules/{ruleId}", { params: { path: { ruleId: id } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 		},
 		onSuccess: refresh,
 	});
 	const deletePair = useMutation({
 		mutationFn: async (id: string) => {
 			const { error } = await apiClient.DELETE("/api/v1/autopilot/learning/pairs/{pairId}", { params: { path: { pairId: id } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 		},
 		onSuccess: refresh,
 	});

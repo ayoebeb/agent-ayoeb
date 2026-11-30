@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
 import { clientForHost } from "../lib/host-clients";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
@@ -138,7 +139,7 @@ export function useAutopilotActions(hostId: HostId, sessionId: string) {
 				...sessionPath,
 				body: { task: input.task, ...(input.maxIterations ? { maxIterations: input.maxIterations } : {}) },
 			});
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: done,
@@ -146,7 +147,7 @@ export function useAutopilotActions(hostId: HostId, sessionId: string) {
 	const stop = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await clientFor(hostId).POST("/api/v1/sessions/{sessionId}/autopilot/stop", sessionPath);
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: done,
@@ -154,7 +155,7 @@ export function useAutopilotActions(hostId: HostId, sessionId: string) {
 	const resume = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await clientFor(hostId).POST("/api/v1/sessions/{sessionId}/autopilot/resume", sessionPath);
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: done,
@@ -164,7 +165,7 @@ export function useAutopilotActions(hostId: HostId, sessionId: string) {
 			const { data, error } = await clientFor(hostId).POST("/api/v1/autopilot/items/{eventId}/resolve", {
 				params: { path: { eventId } },
 			});
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: done,
@@ -174,7 +175,7 @@ export function useAutopilotActions(hostId: HostId, sessionId: string) {
 			const { data, error } = await clientFor(hostId).POST("/api/v1/autopilot/items/{eventId}/undo", {
 				params: { path: { eventId } },
 			});
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: done,
