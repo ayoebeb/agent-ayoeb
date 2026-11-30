@@ -30,7 +30,8 @@ All of them take `-p / --project` and `--json`.
   branch and resolve it, then sync again.
 - Only committed work is merged. Ignored files in the staging worktree are never
   overwritten; a sync that would overwrite one is refused.
-- `start` needs a synced staging branch. The server shows in Live, labelled
+- `start`, and Restart in Live, need every repository of the staging worktree on
+  the staging branch; a server that is not is not labelled Staging. The server shows in Live, labelled
   Staging, with a terminal and Stop/Restart; an app target also opens in the
   orchestrator's Browser. One staging server runs per project.
 - Dependencies are installed in the staging worktree like in any fresh checkout.

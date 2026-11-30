@@ -52,8 +52,8 @@ type Server struct {
 	URL         string
 	SessionID   domain.SessionID
 	SessionName string
-	// Staging marks a server of the project's orchestrator, whose worktree is
-	// the staging place.
+	// Staging marks a server of the project's orchestrator while its worktree
+	// is a valid staging checkout.
 	Staging   bool
 	StartedAt time.Time
 	// State is the managed run's lifecycle state; detected servers are "ready".
@@ -125,6 +125,9 @@ type Deps struct {
 	Managed Managed
 	// Sessions lists a project's sessions with their process roots.
 	Sessions func(ctx context.Context, project domain.ProjectID) ([]Session, error)
+	// StagingCheck says why the orchestrator session's checkout does not count
+	// as staging (nil error when it does); the rule `ao staging start` applies.
+	StagingCheck func(ctx context.Context, project domain.ProjectID, id domain.SessionID) error
 	// ProjectEnv is the project's configured environment for a restart.
 	ProjectEnv func(ctx context.Context, project domain.ProjectID) map[string]string
 	// Listeners lists every listening TCP socket on this computer.
@@ -218,7 +221,7 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 		out = append(out, Server{
 			Key: "managed:" + string(st.SessionID), Source: SourceManaged,
 			Name: st.Configuration, Command: st.Command, Port: st.Port, URL: st.URL,
-			SessionID: st.SessionID, SessionName: sess.Name, Staging: sess.Orchestrator, StartedAt: st.StartedAt,
+			SessionID: st.SessionID, SessionName: sess.Name, StartedAt: st.StartedAt,
 			State: string(st.State), TerminalID: st.TerminalID, WorkingDir: sess.WorkspacePath,
 			Logs: st.Logs, OutputAvailable: true, CanRestart: true, Error: st.Error,
 		})
@@ -227,6 +230,7 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 	if err == nil {
 		out = append(out, detected...)
 	}
+	s.markStaging(ctx, project, byID, out)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Staging != out[j].Staging {
 			return out[i].Staging
@@ -237,6 +241,24 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 		return out[i].Port < out[j].Port
 	})
 	return out, nil
+}
+
+// markStaging labels the orchestrator's servers, but only while its checkout
+// passes the staging check.
+func (s *Service) markStaging(ctx context.Context, project domain.ProjectID, sessions map[domain.SessionID]Session, servers []Server) {
+	checked := map[domain.SessionID]bool{}
+	for i := range servers {
+		sess := sessions[servers[i].SessionID]
+		if !sess.Orchestrator || sess.Terminated {
+			continue
+		}
+		valid, done := checked[sess.ID]
+		if !done {
+			valid = s.deps.StagingCheck == nil || s.deps.StagingCheck(ctx, project, sess.ID) == nil
+			checked[sess.ID] = valid
+		}
+		servers[i].Staging = valid
+	}
 }
 
 // ignoredProcesses are agent harness and AO executables that open local
@@ -296,7 +318,7 @@ func (s *Service) detect(ctx context.Context, sessions []Session, managedPorts m
 		byPort[l.Port] = Server{
 			Key: "detected:" + strconv.Itoa(l.Port), Source: SourceDetected,
 			Name: name, Command: proc.Command, Port: l.Port, URL: probeURL(l),
-			SessionID: sess.ID, SessionName: sess.Name, Staging: sess.Orchestrator, State: string(previewserver.StateReady),
+			SessionID: sess.ID, SessionName: sess.Name, State: string(previewserver.StateReady),
 			WorkingDir: sess.WorkspacePath, PID: l.PID, PIDStart: pidStart, Tree: tree, Logs: []string{},
 		}
 	}
@@ -467,8 +489,15 @@ func (s *Service) Restart(ctx context.Context, project domain.ProjectID, key str
 	}
 	workspace := ""
 	for _, sess := range sessions {
-		if sess.ID == sv.SessionID {
-			workspace = sess.WorkspacePath
+		if sess.ID != sv.SessionID {
+			continue
+		}
+		workspace = sess.WorkspacePath
+		// Checked before Start, which stops the running server first.
+		if sess.Orchestrator && s.deps.StagingCheck != nil {
+			if err := s.deps.StagingCheck(ctx, project, sess.ID); err != nil {
+				return Server{}, err
+			}
 		}
 	}
 	var env map[string]string

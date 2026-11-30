@@ -147,6 +147,15 @@ describe("LiveRail", () => {
 });
 
 describe("LiveRail staging", () => {
+	it("says why a restart was refused", () => {
+		live.servers = [staged];
+		Object.assign(restart, { isError: true, error: { code: "STAGING_NOT_SYNCED", message: "Not on ao/staging yet: api" } });
+		renderRail();
+
+		expect(screen.getByRole("alert")).toHaveTextContent("Not on ao/staging yet: api");
+		Object.assign(restart, { isError: false, error: undefined });
+	});
+
 	it("sets the orchestrator's staging server apart and labels it", () => {
 		live.servers = [staged, detected];
 		renderRail();

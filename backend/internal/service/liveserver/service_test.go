@@ -447,3 +447,27 @@ func TestOrchestratorServersAreStaging(t *testing.T) {
 		t.Fatalf("staging = %v", staging)
 	}
 }
+
+func TestOrchestratorServerOffStagingIsNeitherLabelledNorRestarted(t *testing.T) {
+	h := newHarness(t, nil, psRows, []Session{{ID: "o1", Name: "orchestrator", WorkspacePath: "/w/o1", Orchestrator: true}})
+	h.managed.statuses = []previewserver.Status{{SessionID: "o1", State: previewserver.StateReady, Configuration: "web", Port: 4100, URL: "http://127.0.0.1:4100/"}}
+	offStaging := errors.New("not on ao/staging")
+	h.svc.deps.StagingCheck = func(context.Context, domain.ProjectID, domain.SessionID) error { return offStaging }
+
+	got, err := h.svc.List(context.Background(), "p1")
+	if err != nil || len(got) != 1 || got[0].Staging {
+		t.Fatalf("list = %+v, %v; want one server not labelled staging", got, err)
+	}
+	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); !errors.Is(err, offStaging) || len(h.managed.started) != 0 {
+		t.Fatalf("restart = %v, started = %v", err, h.managed.started)
+	}
+
+	offStaging = nil
+	got, err = h.svc.List(context.Background(), "p1")
+	if err != nil || !got[0].Staging {
+		t.Fatalf("list = %+v, %v; want staging", got, err)
+	}
+	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); err != nil || len(h.managed.started) != 1 {
+		t.Fatalf("restart = %v, started = %v", err, h.managed.started)
+	}
+}

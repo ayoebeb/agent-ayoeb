@@ -553,10 +553,8 @@ func (s *Service) Start(ctx context.Context, id domain.ProjectID, configuration 
 	if err != nil {
 		return previewserver.Status{}, err
 	}
-	if off := s.offStaging(ctx, project); len(off) > 0 {
-		return previewserver.Status{}, apierr.Conflict("STAGING_NOT_SYNCED",
-			"Not on "+s.deps.Branch+" yet in the orchestrator worktree: "+strings.Join(off, ", ")+"; run `ao staging sync` first.",
-			map[string]any{"repos": off})
+	if err := s.requireStaging(ctx, project); err != nil {
+		return previewserver.Status{}, err
 	}
 	orchestrator := project.Orchestrator
 	previous := s.deps.Managed.Status(orchestrator)
@@ -575,6 +573,30 @@ func (s *Service) Start(ctx context.Context, id domain.ProjectID, configuration 
 		}
 	}
 	return status, nil
+}
+
+// Eligible reports whether session's server runs from the project's staging
+// checkout as Start requires it, so nothing is presented or restarted as
+// Staging that Start would refuse.
+func (s *Service) Eligible(ctx context.Context, id domain.ProjectID, session domain.SessionID) error {
+	project, err := s.deps.Project(ctx, id)
+	if err != nil {
+		return err
+	}
+	if project.Orchestrator != session {
+		return apierr.Conflict("STAGING_NOT_SYNCED", "This server does not run from the project's current staging checkout.", nil)
+	}
+	return s.requireStaging(ctx, project)
+}
+
+func (s *Service) requireStaging(ctx context.Context, project Project) error {
+	off := s.offStaging(ctx, project)
+	if len(off) == 0 {
+		return nil
+	}
+	return apierr.Conflict("STAGING_NOT_SYNCED",
+		"Not on "+s.deps.Branch+" yet in the orchestrator worktree: "+strings.Join(off, ", ")+"; the orchestrator has to run `ao staging sync` first.",
+		map[string]any{"repos": off})
 }
 
 // offStaging names the checkouts of the staging worktree that are not on the

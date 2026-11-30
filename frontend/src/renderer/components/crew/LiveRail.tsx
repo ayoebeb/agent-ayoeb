@@ -6,6 +6,7 @@ import { useHostConnection } from "../../hooks/useHostConnection";
 import { liveServerLabel, useLiveServerActions, useLiveServers, type LiveServer } from "../../hooks/useLiveServers";
 import { useOpenShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
+import { apiErrorMessage } from "../../lib/api-client";
 import { compactAge } from "../../lib/crew";
 import { sessionUiKey } from "../../lib/hosts";
 import { useShell } from "../../lib/shell-context";
@@ -186,7 +187,9 @@ function LiveServerDetail({ orchestrator, server }: { orchestrator: WorkspaceSes
 					</Button>
 				</div>
 			</div>
-			{failed ? <p className="shrink-0 text-xs text-destructive" role="alert">{t("live.actionFailed")}</p> : null}
+			{failed ? (
+				<p className="shrink-0 text-xs text-destructive" role="alert">{apiErrorMessage(restart.error ?? stop.error, t("live.actionFailed"))}</p>
+			) : null}
 			{server.error ? <p className="shrink-0 text-xs text-destructive">{server.error}</p> : null}
 
 			<dl className="grid shrink-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs select-text" data-testid="live-server-facts">

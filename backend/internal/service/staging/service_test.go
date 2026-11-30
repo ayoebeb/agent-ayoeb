@@ -429,8 +429,18 @@ func TestStartRefusesAChildRepositoryOffStaging(t *testing.T) {
 	}
 	staged := run(t, child, "rev-parse", "HEAD")
 
+	if err := svc.Eligible(context.Background(), "p", orchestrator); err != nil {
+		t.Fatal(err)
+	}
+	if code(svc.Eligible(context.Background(), "p", "p-old")) != "STAGING_NOT_SYNCED" {
+		t.Fatal("another session's checkout is not staging")
+	}
+
 	// A restart recreated the child on a new session branch; the root stayed.
 	run(t, child, "switch", "-c", "ao/p-orchestrator-2")
+	if err := svc.Eligible(context.Background(), "p", orchestrator); code(err) != "STAGING_NOT_SYNCED" {
+		t.Fatalf("eligible = %v", err)
+	}
 	_, err := svc.Start(context.Background(), "p", "web")
 	if code(err) != "STAGING_NOT_SYNCED" || !strings.Contains(err.Error(), "api") || len(f.managed.started) != 0 {
 		t.Fatalf("err = %v, started = %v", err, f.managed.started)

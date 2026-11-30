@@ -88,11 +88,14 @@ type liveServerDeps struct {
 	sessions *sessionsvc.Service
 	projects projectsvc.Manager
 	runtime  ports.RuntimeProcessRootInspector
+	// stagingCheck is the rule `ao staging start` applies to a checkout.
+	stagingCheck func(ctx context.Context, project domain.ProjectID, id domain.SessionID) error
 }
 
 func newLiveServerService(d liveServerDeps) *liveserversvc.Service {
 	return liveserversvc.New(liveserversvc.Deps{
-		Managed: d.managed,
+		Managed:      d.managed,
+		StagingCheck: d.stagingCheck,
 		Sessions: func(ctx context.Context, project domain.ProjectID) ([]liveserversvc.Session, error) {
 			list, err := d.sessions.List(ctx, sessionsvc.ListFilter{ProjectID: project})
 			if err != nil {
