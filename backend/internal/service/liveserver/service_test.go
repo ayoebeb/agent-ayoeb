@@ -430,3 +430,20 @@ func TestListenerWithoutAChainToTheSessionRootIsNotStoppable(t *testing.T) {
 		t.Fatalf("servers = %+v, want a listener outside the session tree not to be detected", servers)
 	}
 }
+
+func TestOrchestratorServersAreStaging(t *testing.T) {
+	listeners := []Listener{{PID: 11, Port: 3000, Addr: "127.0.0.1"}}
+	h := newHarness(t, listeners, psRows, []Session{{ID: "s1", Name: "worker", RootPIDs: []int{10}}, {ID: "o1", Name: "orchestrator", Orchestrator: true}})
+	h.managed.statuses = []previewserver.Status{{SessionID: "o1", State: previewserver.StateReady, Port: 4100, URL: "http://127.0.0.1:4100/"}}
+	got, err := h.svc.List(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := map[string]bool{}
+	for _, s := range got {
+		staging[s.Key] = s.Staging
+	}
+	if !reflect.DeepEqual(staging, map[string]bool{"managed:o1": true, "detected:3000": false}) {
+		t.Fatalf("staging = %v", staging)
+	}
+}

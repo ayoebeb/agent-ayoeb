@@ -130,8 +130,10 @@ type projectConfig struct {
 	AutoReview            bool                 `json:"autoReview,omitempty"`
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
-	WorkersRequestReview bool             `json:"workersRequestReview,omitempty"`
-	Reviewers            []reviewerConfig `json:"reviewers,omitempty"`
+	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
+	// WorkersMayStartServers round-trips for the same reason.
+	WorkersMayStartServers bool             `json:"workersMayStartServers,omitempty"`
+	Reviewers              []reviewerConfig `json:"reviewers,omitempty"`
 	// OrchestratorStyleDisabled must round-trip through set-config so a CLI edit
 	// of another field never silently turns the orchestrator style back on.
 	OrchestratorStyleDisabled bool `json:"orchestratorStyleDisabled,omitempty"`

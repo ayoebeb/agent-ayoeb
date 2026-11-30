@@ -48,6 +48,11 @@ const detected = {
 	workingDir: "C:/w2", logs: [], outputAvailable: false, canRestart: false,
 };
 
+const staged = {
+	...managed, key: "managed:p-orchestrator", name: "web", port: 4100, url: "http://127.0.0.1:4100/",
+	sessionId: "p-orchestrator", sessionName: "Orchestrator", staging: true,
+};
+
 function renderRail() {
 	const wrapper = ({ children }: { children: ReactNode }) => <TooltipProvider>{children}</TooltipProvider>;
 	return render(<LiveRail active orchestrator={orchestrator} />, { wrapper });
@@ -138,5 +143,26 @@ describe("LiveRail", () => {
 		stop.isError = true;
 		renderRail();
 		expect(screen.getByRole("alert")).toHaveTextContent("That did not work");
+	});
+});
+
+describe("LiveRail staging", () => {
+	it("sets the orchestrator's staging server apart and labels it", () => {
+		live.servers = [staged, detected];
+		renderRail();
+
+		const staging = screen.getByRole("list", { name: "Staging" });
+		expect(within(staging).getByText("Orchestrator")).toBeInTheDocument();
+		expect(within(screen.getByRole("list", { name: "Other servers" })).getByText("Docs")).toBeInTheDocument();
+		// The selected staging server is labelled in its details too.
+		expect(within(screen.getByTestId("live-server-detail")).getByText("Staging")).toBeInTheDocument();
+	});
+
+	it("keeps one plain list when nothing runs from staging", () => {
+		live.servers = [managed, detected];
+		renderRail();
+
+		expect(screen.getByRole("list", { name: "Running servers" })).toBeInTheDocument();
+		expect(screen.queryByText("Staging")).not.toBeInTheDocument();
 	});
 });

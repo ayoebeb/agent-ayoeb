@@ -107,6 +107,7 @@ func newLiveServerService(d liveServerDeps) *liveserversvc.Service {
 				out = append(out, liveserversvc.Session{
 					ID: sess.ID, Name: name, WorkspacePath: sess.Metadata.WorkspacePath,
 					RootPIDs: d.rootPIDs(ctx, sess), Terminated: sess.IsTerminated,
+					Orchestrator: sess.Kind == domain.KindOrchestrator,
 				})
 			}
 			return out, nil

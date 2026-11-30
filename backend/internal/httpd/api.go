@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -75,6 +76,7 @@ type APIDeps struct {
 	CommandRunKey string
 	Cues          controllers.CueService
 	LiveServers   controllers.LiveServerService
+	Staging       controllers.StagingService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -184,6 +186,7 @@ type API struct {
 	commandRuns            *controllers.CommandRunsController
 	cues                   *controllers.CuesController
 	liveServers            *controllers.LiveServersController
+	staging                *controllers.StagingController
 	conversations          *controllers.ConversationsController
 	settings               *controllers.SettingsController
 	dev                    *controllers.DevController
@@ -261,6 +264,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		cues:          &controllers.CuesController{Svc: deps.Cues},
 		liveServers:   &controllers.LiveServersController{Svc: deps.LiveServers, UserClientGate: liveServerGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		staging:       &controllers.StagingController{Svc: deps.Staging, Sessions: deps.Sessions},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, Autopilot: autopilotSettings(deps.Autopilot)},
 		dev:           &controllers.DevController{Import: deps.DevImport},
@@ -345,6 +349,12 @@ func (a *API) Register(root chi.Router) {
 						clone.ServeHTTP(w, req)
 						return
 					}
+					// A staging sync fetches from the remote, and a staging start
+					// waits for the project's server to answer.
+					if strings.HasPrefix(chi.RouteContext(req.Context()).RoutePattern(), "/api/v1/projects/{projectId}/staging/") {
+						upload.ServeHTTP(w, req)
+						return
+					}
 					// A run_steps batch may run for the driver's full 60 s before
 					// its step report and closing window read, and an action is
 					// followed by its own read: either outlasts the REST budget.
@@ -416,6 +426,7 @@ func (a *API) Register(root chi.Router) {
 			a.commandRuns.Register(r)
 			a.cues.Register(r)
 			a.liveServers.Register(r)
+			a.staging.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)

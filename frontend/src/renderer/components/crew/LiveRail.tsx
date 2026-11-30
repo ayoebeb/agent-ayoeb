@@ -16,6 +16,7 @@ import { cn } from "../../lib/utils";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { TerminalPane } from "../TerminalPane";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -72,54 +73,72 @@ function LiveServerList({
 	const { t } = useTranslation();
 	const openInBrowser = useSessionBrowserLink(orchestrator);
 	const { stop } = useLiveServerActions(orchestrator);
+	const staging = servers.filter((server) => server.staging);
+	const others = servers.filter((server) => !server.staging);
+	const row = (server: LiveServer) => {
+		const isSelected = server.key === selectedKey;
+		const label = liveServerLabel(server);
+		return (
+			<li className={cn("flex items-center gap-2 px-3 py-1.5", isSelected && "bg-accent")} key={server.key}>
+				<div className="flex min-w-0 flex-1 flex-col items-start">
+					<Pressable
+						aria-current={isSelected ? "true" : undefined}
+						className="flex max-w-full items-center gap-1.5 rounded-sm text-left outline-none focus-visible:outline-2 focus-visible:outline-ring"
+						onClick={() => onSelect(server.key)}
+					>
+						<LiveHealthDot health={server.health} />
+						<span className="sr-only">{t(server.health === "up" ? "live.health.up" : "live.health.down")}</span>
+						<span className="shrink-0 font-mono text-caption text-foreground">{label}</span>
+						<span className="truncate text-caption text-muted-foreground">{server.sessionName || server.sessionId}</span>
+					</Pressable>
+					<a
+						className="max-w-full truncate rounded-sm pl-3 font-mono text-caption text-markdown-link underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+						href={server.url}
+						onClick={(event) => {
+							event.preventDefault();
+							openInBrowser(server.url);
+						}}
+					>
+						{server.url}
+					</a>
+				</div>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							aria-label={t("live.stopServer", { label })}
+							disabled={stop.isPending}
+							onClick={() => stop.mutate(server.key)}
+							size="icon-sm"
+							variant="destructive-ghost"
+						>
+							<CircleStop aria-hidden="true" className="size-icon-md" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side="left">{t("live.stop")}</TooltipContent>
+				</Tooltip>
+			</li>
+		);
+	};
+	// Staging, the orchestrator's own servers, is where the user tests; it is
+	// set apart from servers other sessions run.
+	const groups = staging.length
+		? [
+				{ id: "staging", title: t("live.staging"), items: staging },
+				{ id: "other", title: t("live.group.other"), items: others },
+			].filter((group) => group.items.length > 0)
+		: [{ id: "all", title: undefined, items: others }];
 	return (
 		<div className="shrink-0 border-b border-border">
-			<ul aria-label={t("live.list.aria")} className="board-scrollbar max-h-48 divide-y divide-border overflow-y-auto">
-				{servers.map((server) => {
-					const isSelected = server.key === selectedKey;
-					const label = liveServerLabel(server);
-					return (
-						<li className={cn("flex items-center gap-2 px-3 py-1.5", isSelected && "bg-accent")} key={server.key}>
-							<div className="flex min-w-0 flex-1 flex-col items-start">
-								<Pressable
-									aria-current={isSelected ? "true" : undefined}
-									className="flex max-w-full items-center gap-1.5 rounded-sm text-left outline-none focus-visible:outline-2 focus-visible:outline-ring"
-									onClick={() => onSelect(server.key)}
-								>
-									<LiveHealthDot health={server.health} />
-									<span className="sr-only">{t(server.health === "up" ? "live.health.up" : "live.health.down")}</span>
-									<span className="shrink-0 font-mono text-caption text-foreground">{label}</span>
-									<span className="truncate text-caption text-muted-foreground">{server.sessionName || server.sessionId}</span>
-								</Pressable>
-								<a
-									className="max-w-full truncate rounded-sm pl-3 font-mono text-caption text-markdown-link underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-									href={server.url}
-									onClick={(event) => {
-										event.preventDefault();
-										openInBrowser(server.url);
-									}}
-								>
-									{server.url}
-								</a>
-							</div>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										aria-label={t("live.stopServer", { label })}
-										disabled={stop.isPending}
-										onClick={() => stop.mutate(server.key)}
-										size="icon-sm"
-										variant="destructive-ghost"
-									>
-										<CircleStop aria-hidden="true" className="size-icon-md" />
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent side="left">{t("live.stop")}</TooltipContent>
-							</Tooltip>
-						</li>
-					);
-				})}
-			</ul>
+			<div className="board-scrollbar max-h-48 overflow-y-auto">
+				{groups.map((group) => (
+					<div key={group.id}>
+						{group.title ? <h3 className="px-3 pb-0.5 pt-1.5 text-caption font-medium text-muted-foreground">{group.title}</h3> : null}
+						<ul aria-label={group.title ?? t("live.list.aria")} className="divide-y divide-border">
+							{group.items.map(row)}
+						</ul>
+					</div>
+				))}
+			</div>
 			{stop.isError ? <p className="px-3 py-1.5 text-xs text-destructive" role="alert">{t("live.actionFailed")}</p> : null}
 		</div>
 	);
@@ -145,6 +164,7 @@ function LiveServerDetail({ orchestrator, server }: { orchestrator: WorkspaceSes
 			<div className="flex shrink-0 flex-wrap items-center gap-2">
 				<LiveHealthDot health={server.health} className="size-2" />
 				<span className="font-mono text-sm text-foreground">{liveServerLabel(server)}</span>
+				{server.staging ? <Badge variant="outline">{t("live.staging")}</Badge> : null}
 				<span className="text-caption text-muted-foreground" data-testid="live-health-text">
 					{t(server.health === "up" ? "live.health.up" : "live.health.down")}
 					{server.healthNote ? ` · ${server.healthNote}` : ""}

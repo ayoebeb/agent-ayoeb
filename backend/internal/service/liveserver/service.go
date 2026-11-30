@@ -52,7 +52,10 @@ type Server struct {
 	URL         string
 	SessionID   domain.SessionID
 	SessionName string
-	StartedAt   time.Time
+	// Staging marks a server of the project's orchestrator, whose worktree is
+	// the staging place.
+	Staging   bool
+	StartedAt time.Time
 	// State is the managed run's lifecycle state; detected servers are "ready".
 	State      string
 	Health     Health
@@ -84,6 +87,8 @@ type Session struct {
 	// RootPIDs are the process ids the session's tree starts from.
 	RootPIDs   []int
 	Terminated bool
+	// Orchestrator marks the project's staging session.
+	Orchestrator bool
 }
 
 // ProcessRef names one process by pid and the start time it had when AO
@@ -213,7 +218,7 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 		out = append(out, Server{
 			Key: "managed:" + string(st.SessionID), Source: SourceManaged,
 			Name: st.Configuration, Command: st.Command, Port: st.Port, URL: st.URL,
-			SessionID: st.SessionID, SessionName: sess.Name, StartedAt: st.StartedAt,
+			SessionID: st.SessionID, SessionName: sess.Name, Staging: sess.Orchestrator, StartedAt: st.StartedAt,
 			State: string(st.State), TerminalID: st.TerminalID, WorkingDir: sess.WorkspacePath,
 			Logs: st.Logs, OutputAvailable: true, CanRestart: true, Error: st.Error,
 		})
@@ -223,6 +228,9 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 		out = append(out, detected...)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Staging != out[j].Staging {
+			return out[i].Staging
+		}
 		if out[i].Source != out[j].Source {
 			return out[i].Source == SourceManaged
 		}
@@ -288,7 +296,7 @@ func (s *Service) detect(ctx context.Context, sessions []Session, managedPorts m
 		byPort[l.Port] = Server{
 			Key: "detected:" + strconv.Itoa(l.Port), Source: SourceDetected,
 			Name: name, Command: proc.Command, Port: l.Port, URL: probeURL(l),
-			SessionID: sess.ID, SessionName: sess.Name, State: string(previewserver.StateReady),
+			SessionID: sess.ID, SessionName: sess.Name, Staging: sess.Orchestrator, State: string(previewserver.StateReady),
 			WorkingDir: sess.WorkspacePath, PID: l.PID, PIDStart: pidStart, Tree: tree, Logs: []string{},
 		}
 	}
