@@ -60,6 +60,7 @@ type setActivityAPIRequest struct {
 	Event                        string                              `json:"event,omitempty"`
 	ToolName                     string                              `json:"toolName,omitempty"`
 	ToolUseID                    string                              `json:"toolUseId,omitempty"`
+	ToolTarget                   string                              `json:"toolTarget,omitempty"`
 	SubagentID                   string                              `json:"subagentId,omitempty"`
 	RunningSubagentIDs           *[]string                           `json:"runningSubagentIds,omitempty"`
 	AgentSessionID               string                              `json:"agentSessionId,omitempty"`
@@ -110,6 +111,7 @@ const maxActivityMetaLen = 256
 const (
 	maxHookInteractionLen = 16 << 10
 	maxHookTranscriptPath = 4096
+	maxToolTargetLen      = 1024
 )
 
 // activityMeta extracts the tool-use correlation facts from a native hook
@@ -131,6 +133,21 @@ func activityMeta(payload []byte) (toolName, toolUseID string) {
 		p.ToolUseID = ""
 	}
 	return p.ToolName, p.ToolUseID
+}
+
+// permissionTarget is the file, command or URL a permission prompt is about, so
+// the daemon can name it when the prompt stays unanswered.
+func permissionTarget(event string, payload []byte) string {
+	if event != "permission-request" {
+		return ""
+	}
+	var p struct {
+		ToolInput any `json:"tool_input"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return ""
+	}
+	return capHookText(domain.PromptTarget(p.ToolInput), maxToolTargetLen)
 }
 
 // hookCommandMayChangePR reports whether a post-tool-use payload's shell
@@ -690,6 +707,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if isCursorPermissionHook(agent, event) {
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
+	c.refuseWorkerMemoryWrite(ctx, agent, event, sessionID, payload)
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
@@ -754,6 +772,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		Event:                        event,
 		ToolName:                     toolName,
 		ToolUseID:                    toolUseID,
+		ToolTarget:                   permissionTarget(event, payload),
 		SubagentID:                   subagentID,
 		RunningSubagentIDs:           runningSubagentIDs,
 		AgentSessionID:               agentSessionID,

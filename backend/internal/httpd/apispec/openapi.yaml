@@ -25072,6 +25072,10 @@ components:
         toolName:
           description: Native tool name, for tool-use hook events.
           type: string
+        toolTarget:
+          description: File, command or URL a permission-request hook asks about.
+          maxLength: 1024
+          type: string
         toolUseId:
           description: Native tool-use id, for tool-use hook events.
           type: string

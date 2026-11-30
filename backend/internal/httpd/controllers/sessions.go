@@ -2443,6 +2443,7 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 		Event:                        capActivityMeta(domain.SanitizeControlChars(in.Event)),
 		ToolName:                     capActivityMeta(domain.SanitizeControlChars(in.ToolName)),
 		ToolUseID:                    capActivityMeta(domain.SanitizeControlChars(in.ToolUseID)),
+		ToolTarget:                   capToolTarget(domain.SanitizeControlChars(in.ToolTarget)),
 		SubagentID:                   capActivityMeta(domain.SanitizeControlChars(in.SubagentID)),
 		AgentSessionID:               agentSessionID,
 		LatestUserPrompt:             capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.LatestUserPrompt)), 16<<10),
@@ -2618,6 +2619,16 @@ func (c *SessionsController) codewhaleActivity(w http.ResponseWriter, r *http.Re
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SetActivityResponse{OK: true, SessionID: sessionID(r), State: string(signal.State)})
+}
+
+// capToolTarget bounds the file or command of a permission prompt. It is only
+// shown to people, so an overlong one is cut.
+func capToolTarget(v string) string {
+	const maxLen = 1024
+	if len(v) > maxLen {
+		return strings.ToValidUTF8(v[:maxLen], "")
+	}
+	return v
 }
 
 // capActivityMeta bounds an optional activity correlation string; overlong
