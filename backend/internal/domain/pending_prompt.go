@@ -1,8 +1,8 @@
 package domain
 
 import (
-	"bytes"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -31,7 +31,8 @@ func ChatPendingPrompt(requestID string, kind ActivityKind, summary string, deta
 	_ = json.Unmarshal(detail, &d)
 	p := PendingPrompt{RequestID: requestID, Question: kind == ActivityKindUserInput, Summary: summary, Since: since}
 	if p.Question {
-		p.Target, _ = d["url"].(string)
+		link, _ := d["url"].(string)
+		p.Target = promptURL(link)
 		return p
 	}
 	p.Tool = ApprovalToolName(d)
@@ -61,27 +62,26 @@ func ApprovalToolName(detail map[string]any) string {
 	return ""
 }
 
-// PromptTarget is what a tool input is about: its command, file or URL, else the
-// whole input on one line.
+// PromptTarget is the command, file or URL a tool input names. Anything else is
+// the provider's raw arguments, which can hold credentials or private payloads,
+// and is never copied: it yields nothing.
 func PromptTarget(input any) string {
-	if text, ok := input.(string); ok {
-		return text
-	}
-	if fields, ok := input.(map[string]any); ok {
-		for _, key := range []string{"command", "file_path", "path", "notebook_path", "url"} {
-			if value, _ := fields[key].(string); value != "" {
-				return value
-			}
-		}
-		if len(fields) == 0 {
-			return ""
+	fields, _ := input.(map[string]any)
+	for _, key := range []string{"command", "file_path", "path", "notebook_path"} {
+		if value, _ := fields[key].(string); value != "" {
+			return value
 		}
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if input == nil || enc.Encode(input) != nil {
+	link, _ := fields["url"].(string)
+	return promptURL(link)
+}
+
+// promptURL drops a URL's credentials, query and fragment, where tokens travel.
+func promptURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
 		return ""
 	}
-	return strings.TrimSpace(buf.String())
+	u.User, u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = nil, "", "", "", false
+	return u.String()
 }

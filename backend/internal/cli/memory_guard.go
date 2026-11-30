@@ -106,45 +106,102 @@ func isClaudeMemoryPath(dir, target string) bool {
 // files it is given, aimed at a memory path. It follows a plain `cd`.
 func commandWritesClaudeMemory(dir, command string, powershell bool) bool {
 	words := shellTokens(command, powershell)
-	// writer is set while the words are arguments of a command that writes them.
-	writer, start := false, true
+	start := true
 	for i := 0; i < len(words); i++ {
 		word := words[i]
-		next := ""
-		if i+1 < len(words) && !words[i+1].operator {
-			next = words[i+1].text
-		}
 		switch {
 		case word.operator && word.text == ">":
-			if isClaudeMemoryPath(dir, next) {
-				return true
-			}
-			if next != "" {
+			if i+1 < len(words) && !words[i+1].operator {
 				i++
+				if isClaudeMemoryPath(dir, words[i].text) {
+					return true
+				}
 			}
 		case word.operator:
-			writer, start = false, true
+			start = true
 		case start:
 			start = false
-			switch strings.ToLower(word.text) {
+			name, args := strings.ToLower(word.text), commandArgs(words[i+1:])
+			switch name {
 			case "tee", "tee-object", "set-content", "add-content", "out-file":
-				writer = true
+				for _, target := range writeTargets(args, name == "tee" && !powershell) {
+					if isClaudeMemoryPath(dir, target) {
+						return true
+					}
+				}
 			case "cd", "set-location", "pushd":
-				if next != "" {
+				for _, next := range args {
+					if strings.HasPrefix(next, "-") {
+						continue
+					}
 					if isClaudeMemoryPath(dir, next) || strings.HasPrefix(next, "/") || strings.HasPrefix(next, "~") {
 						dir = next
 					} else {
 						dir = path.Join(slashed(dir), slashed(next))
 					}
+					break
 				}
-			}
-		case writer && !strings.HasPrefix(word.text, "-"):
-			if isClaudeMemoryPath(dir, word.text) {
-				return true
 			}
 		}
 	}
 	return false
+}
+
+// commandArgs is the arguments of the command whose name precedes words,
+// without its redirects.
+func commandArgs(words []shellToken) []string {
+	var args []string
+	for i := 0; i < len(words); i++ {
+		switch {
+		case !words[i].operator:
+			args = append(args, words[i].text)
+		case words[i].text == ">":
+			i++
+		default:
+			return args
+		}
+	}
+	return args
+}
+
+// writeTargets is the files a writing command names. Unix tee writes every
+// operand. A PowerShell writer takes its destination from the path parameter or
+// else the first positional argument; everything else is a value, which may well
+// mention a path.
+func writeTargets(args []string, unixTee bool) []string {
+	var named, positional []string
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "-") {
+			positional = append(positional, args[i])
+			continue
+		}
+		if unixTee {
+			continue
+		}
+		flag, value, bound := strings.Cut(args[i][1:], ":")
+		switch strings.ToLower(flag) {
+		case "path", "literalpath", "filepath", "pspath", "lp":
+			if !bound && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			named = append(named, value)
+		case "force", "nonewline", "append", "passthru", "noclobber", "whatif", "confirm", "asbytestream":
+		default:
+			if !bound {
+				i++ // the parameter's value
+			}
+		}
+	}
+	switch {
+	case unixTee:
+		return positional
+	case len(named) > 0:
+		return named
+	case len(positional) > 0:
+		return positional[:1]
+	}
+	return nil
 }
 
 type shellToken struct {

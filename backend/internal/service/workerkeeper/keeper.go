@@ -327,6 +327,10 @@ func (k *Keeper) reportStopped(ctx context.Context, rec domain.SessionRecord, s 
 // had open for PromptAfter. A Chat session lists its requests; any other prompt
 // is the one stretch the session has been waiting.
 func (k *Keeper) waiting(ctx context.Context, rec domain.SessionRecord) {
+	// A standalone worker has no project, so no orchestrator to report to.
+	if rec.ProjectID == "" {
+		return
+	}
 	var prompts []domain.PendingPrompt
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		var err error

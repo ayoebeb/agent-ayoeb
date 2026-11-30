@@ -320,6 +320,13 @@ func TestPromptsOpenForTwoMinutesAreReported(t *testing.T) {
 	h := newHarness(t)
 	h.add("chat", domain.ActivityWaitingInput, t0)
 	h.add("tui", domain.ActivityBlocked, t0)
+	// A standalone worker has no project, so there is nobody to report to.
+	h.add("alone", domain.ActivityBlocked, t0)
+	for _, id := range []domain.SessionID{"chat", "tui"} {
+		rec := h.store.recs[id]
+		rec.ProjectID = "web"
+		h.store.recs[id] = rec
+	}
 	chat := h.store.recs["chat"]
 	chat.Mode = domain.SessionModeChat
 	h.store.recs["chat"] = chat

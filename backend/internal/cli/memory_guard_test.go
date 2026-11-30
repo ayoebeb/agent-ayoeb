@@ -44,6 +44,15 @@ func TestWritesClaudeMemory(t *testing.T) {
 		{"text that mentions a redirect", shell("Bash", "ao report --done --note 'do not run echo > ~/.claude/projects/p/memory/a.md'"), false},
 		{"heredoc body", shell("Bash", "cat > notes.txt <<EOF\necho > ~/.claude/projects/p/memory/a.md\nEOF"), false},
 		{"ordinary redirect", shell("Bash", "go test ./... > out.log 2>&1"), false},
+		{"powershell value is not a target", shell("PowerShell", "Set-Content -Path notes.txt -Value '~/.claude/projects/p/memory/a.md'"), false},
+		{"powershell positional value", shell("PowerShell", "Set-Content notes.txt '~/.claude/projects/p/memory/a.md'"), false},
+		{"powershell value before path", shell("PowerShell", "Add-Content -Value '~/.claude/projects/p/memory/a.md' -Path notes.txt"), false},
+		{"piped path text to a worktree file", shell("PowerShell", "'~/.claude/projects/p/memory/a.md' | Out-File -FilePath notes.txt -Encoding utf8"), false},
+		{"powershell positional target", shell("PowerShell", "Set-Content -Value hi ~/.claude/projects/p/memory/a.md"), true},
+		{"powershell target after a switch", shell("PowerShell", "'hi' | Out-File -Append ~/.claude/projects/p/memory/a.md"), true},
+		{"powershell bound path", shell("PowerShell", "Set-Content -LiteralPath:"+account+"\\a.md hi"), true},
+		{"powershell tee", shell("PowerShell", "'hi' | tee -FilePath ~/.claude/projects/p/memory/a.md"), true},
+		{"tee with a redirect", shell("Bash", "echo hi | tee notes.txt > ~/.claude/projects/p/memory/a.md"), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
