@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/orchestratorwait"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -21,15 +20,17 @@ import (
 )
 
 type sentMessage struct {
-	id      domain.SessionID
-	message string
-	options ports.MessageDeliveryOptions
+	id         domain.SessionID
+	message    string
+	deliveryID string
 }
 
 type fakeSessions struct {
 	views   []domain.Session
 	sent    []sentMessage
 	sendErr error
+	// unacknowledged delivers without the agent acknowledging.
+	unacknowledged bool
 	// onSend runs inside a delivery, to change the Stand while it is under way.
 	onSend   func() error
 	attempts int
@@ -45,18 +46,18 @@ func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]
 	return out, nil
 }
 
-func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+func (f *fakeSessions) SendAcknowledged(_ context.Context, id domain.SessionID, message, deliveryID string) (bool, error) {
 	f.attempts++
 	if f.onSend != nil {
 		if err := f.onSend(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if f.sendErr != nil {
-		return f.sendErr
+		return false, f.sendErr
 	}
-	f.sent = append(f.sent, sentMessage{id: id, message: message, options: options})
-	return nil
+	f.sent = append(f.sent, sentMessage{id: id, message: message, deliveryID: deliveryID})
+	return !f.unacknowledged, nil
 }
 
 type fakeReplies struct {
@@ -91,6 +92,22 @@ type racingStore struct {
 	*sqlite.Store
 	beforeClaim   func()
 	beforeReclaim func()
+	beforeLink    func()
+	beforeUnlink  func()
+}
+
+func (s *racingStore) ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error {
+	if s.beforeUnlink != nil {
+		s.beforeUnlink()
+	}
+	return s.Store.ClearStandItemsAskedBy(ctx, session)
+}
+
+func (s *racingStore) LinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, expected string, session domain.SessionID, askedID, question, revision string) (bool, error) {
+	if s.beforeLink != nil {
+		s.beforeLink()
+	}
+	return s.Store.LinkStandItemQuestion(ctx, project, id, expected, session, askedID, question, revision)
 }
 
 func (s *racingStore) DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
@@ -320,8 +337,8 @@ func TestAnswerSendsTheOwnersWordsOnce(t *testing.T) {
 			if len(f.sessions.sent) != 1 || f.sessions.sent[0].id != f.orch.ID || f.sessions.sent[0].message != want {
 				t.Fatalf("sent = %+v, want %q", f.sessions.sent, want)
 			}
-			if f.sessions.sent[0].options.AuthoredByUser {
-				t.Fatal("the answer goes out like ao send")
+			if !strings.HasPrefix(f.sessions.sent[0].deliveryID, "stand-answer:") {
+				t.Fatalf("delivery id = %q, want one per answer", f.sessions.sent[0].deliveryID)
 			}
 			if item.Answer != tc.want || !item.Answered() {
 				t.Fatalf("item = %+v", item)
@@ -381,24 +398,28 @@ func TestAnswerThatWasNotDeliveredStaysOpen(t *testing.T) {
 	}
 }
 
-// A write the agent never confirmed may still have arrived: the claim is kept,
+// A delivery the agent never acknowledged may still have arrived: the claim is kept,
 // the card says so, and nothing is sent a second time.
 func TestUnconfirmedDeliveryIsNeverSentTwice(t *testing.T) {
-	for name, sendErr := range map[string]error{
-		"unconfirmed terminal write": apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil),
-		"an error AO does not name":  errors.New("pane write: broken pipe"),
-		"a cancelled request":        context.Canceled,
+	for name, outcome := range map[string]struct {
+		err            error
+		unacknowledged bool
+	}{
+		"unconfirmed terminal write": {err: apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)},
+		"an error AO does not name":  {err: errors.New("pane write: broken pipe")},
+		"a cancelled request":        {err: context.Canceled},
+		"sent, never acknowledged":   {unacknowledged: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.set(merge())
-			f.sessions.sendErr = sendErr
+			f.sessions.sendErr, f.sessions.unacknowledged = outcome.err, outcome.unacknowledged
 
 			item, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone})
 			if err != nil || !item.Unconfirmed || item.Answer != stand.DoneAnswer {
 				t.Fatalf("item = %+v err = %v, want an unconfirmed answer", item, err)
 			}
-			f.sessions.sendErr = nil
+			f.sessions.sendErr, f.sessions.unacknowledged = nil, false
 			_, err = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone})
 			wantCode(t, err, "STAND_ITEM_ANSWERED")
 			if f.sessions.attempts != 1 || len(f.replies.replied) != 0 {
@@ -489,10 +510,17 @@ func TestAnswerNeedsARevision(t *testing.T) {
 func waitFixture(t *testing.T) (*fixture, *orchestratorwait.Service) {
 	t.Helper()
 	f := newFixture(t)
+	_, waits := bindWaits(f)
+	return f, waits
+}
+
+// bindWaits connects the fixture's Stand to the real notification and wait
+// services.
+func bindWaits(f *fixture) (*notify.Manager, *orchestratorwait.Service) {
 	notifier := notify.New(notify.Deps{Store: f.store, Publisher: notify.NewHub(), WaitClosed: f.svc.WaitClosed})
 	waits := orchestratorwait.New(orchestratorwait.Deps{Store: f.store, Notifier: notifier, Settings: waitOn{}, Cards: f.svc})
 	f.svc.Bind(f.sessions, waits)
-	return f, waits
+	return notifier, waits
 }
 
 type waitOn struct{}
@@ -525,9 +553,6 @@ func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
 	// The last ordinary card: the notify-user question still needs its answer.
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 		t.Fatalf("answer: %v", err)
-	}
-	if f.sessions.sent[0].options.AuthoredByUser {
-		t.Fatal("the answer must not be taken for a typed reply by a terminal hook")
 	}
 	if got := openQuestions(t, f); !slices.Equal(got, []string{"Ship today?"}) {
 		t.Fatalf("open = %v, want the question still open", got)
@@ -993,5 +1018,78 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 	}
 	if slices.ContainsFunc(view.Auto, func(i stand.AutoItem) bool { return i.Kind == domain.StandAutoOrchestratorInput }) {
 		t.Fatalf("auto = %+v, want no duplicate of the question card", view.Auto)
+	}
+}
+
+// An answer that claims the card between the check and the link keeps its claim,
+// and the question gets a card of its own.
+func TestQuestionNeverJoinsACardClaimedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	racing := &racingStore{Store: f.store}
+	f.svc = stand.New(stand.Deps{Store: racing, Sessions: f.sessions, Replies: f.replies, Clock: func() time.Time { return f.now }})
+	_, waits := bindWaits(f)
+	card, _ := f.set(merge())
+	racing.beforeLink = func() {
+		racing.beforeLink = nil
+		if _, claimed, err := f.store.ClaimStandItem(ctx, "mer", "merge-42", card.Revision, "token", stand.DoneAnswer, f.now); err != nil || !claimed {
+			t.Fatalf("claim: %v %v", claimed, err)
+		}
+	}
+
+	if _, err := waits.DeclareAbout(ctx, f.orch.ID, "And delete the branch too?", "merge-42"); err != nil {
+		t.Fatalf("declare: %v", err)
+	}
+
+	claimed, _, err := f.store.GetStandItem(ctx, "mer", "merge-42")
+	if err != nil || claimed.Revision != card.Revision || claimed.AskedBy != "" {
+		t.Fatalf("claimed card = %+v %v, want it untouched", claimed, err)
+	}
+	if settled, err := f.store.AcceptStandClaim(ctx, "mer", "merge-42", card.Revision, "token"); err != nil || !settled {
+		t.Fatalf("settle the claim: %v %v", settled, err)
+	}
+	own, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
+	if err != nil || !found || own.Answered() || own.AskedBy != f.orch.ID || own.Title != "And delete the branch too?" {
+		t.Fatalf("question card = %+v %v %v, want it open and linked", own, found, err)
+	}
+}
+
+// Declared again in the same words while an answer to the earlier asking is
+// under way: the new question has its own id, which that answer cannot close.
+func TestQuestionAskedAgainDuringAnAnswerIsANewQuestion(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	racing := &racingStore{Store: f.store}
+	f.svc = stand.New(stand.Deps{Store: racing, Sessions: f.sessions, Replies: f.replies, Clock: func() time.Time { return f.now }})
+	_, waits := bindWaits(f)
+	f.set(merge())
+	if _, err := waits.DeclareAbout(ctx, f.orch.ID, "Ship today?", "merge-42"); err != nil {
+		t.Fatalf("declare: %v", err)
+	}
+	var claimed domain.StandItem
+	racing.beforeUnlink = func() {
+		racing.beforeUnlink = nil
+		seen, _, err := f.store.GetStandItem(ctx, "mer", "merge-42")
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		var ok bool
+		claimed, ok, err = f.store.ClaimStandItem(ctx, "mer", "merge-42", seen.Revision, "token", stand.DoneAnswer, f.now)
+		if err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+	}
+
+	if _, err := waits.DeclareAbout(ctx, f.orch.ID, "Ship today?", "merge-42"); err != nil {
+		t.Fatalf("declare again: %v", err)
+	}
+	waits.AnswerQuestion(ctx, f.orch.ID, claimed.AskedID, stand.DoneAnswer)
+
+	if got := openQuestions(t, f); !slices.Equal(got, []string{"Ship today?"}) {
+		t.Fatalf("open = %q, want the new asking still open", got)
+	}
+	own, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
+	if err != nil || !found || own.AskedID == claimed.AskedID || own.AskedBy != f.orch.ID {
+		t.Fatalf("question card = %+v %v %v, want its own question id", own, found, err)
 	}
 }

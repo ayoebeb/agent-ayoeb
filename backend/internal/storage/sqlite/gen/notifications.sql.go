@@ -700,6 +700,60 @@ func (q *Queries) MarkNotificationReminded(ctx context.Context, arg MarkNotifica
 	return i, err
 }
 
+const resolveActivityOrchestratorWaitingNotifications = `-- name: ResolveActivityOrchestratorWaitingNotifications :many
+UPDATE notifications
+SET resolved_at = ?1
+WHERE session_id = ?2
+  AND type = 'orchestrator_waiting'
+  AND resolved_at IS NULL
+  AND source_key NOT LIKE 'orchestrator_waiting:declared:%'
+RETURNING id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key, reminded_at
+`
+
+type ResolveActivityOrchestratorWaitingNotificationsParams struct {
+	ResolvedAt sql.NullTime
+	SessionID  domain.SessionID
+}
+
+// A pause ending closes the waits derived from it, not the questions the
+// orchestrator declared (domain.DeclaredWaitingSourceKeyPrefix).
+func (q *Queries) ResolveActivityOrchestratorWaitingNotifications(ctx context.Context, arg ResolveActivityOrchestratorWaitingNotificationsParams) ([]Notification, error) {
+	rows, err := q.db.QueryContext(ctx, resolveActivityOrchestratorWaitingNotifications, arg.ResolvedAt, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Notification{}
+	for rows.Next() {
+		var i Notification
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.PRURL,
+			&i.Type,
+			&i.Title,
+			&i.Body,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.DismissedAt,
+			&i.SourceKey,
+			&i.RemindedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const resolveOpenSessionNotificationsByTypeIncludingDismissed = `-- name: ResolveOpenSessionNotificationsByTypeIncludingDismissed :many
 UPDATE notifications
 SET resolved_at = ?1

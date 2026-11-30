@@ -157,15 +157,31 @@ func (s *Store) DeleteExpiredStandItem(ctx context.Context, project domain.Proje
 	return n > 0, nil
 }
 
-// SetStandItemAskedBy makes an item the card of the session's open question,
-// named by askedID, at the given revision.
-func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error {
+// LinkStandItemQuestion makes the version of an item the card of the session's
+// open question, named by askedID, at the given new revision. It reports false
+// when that version is gone, answered or no longer waits on the user.
+func (s *Store) LinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, expected string, session domain.SessionID, askedID, question, revision string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetStandItemAskedBy(ctx, gen.SetStandItemAskedByParams{
-		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, Revision: revision, ProjectID: string(project), ItemID: id,
+	n, err := s.qw.LinkStandItemQuestion(ctx, gen.LinkStandItemQuestionParams{
+		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, Revision: revision,
+		ProjectID: string(project), ItemID: id, ExpectedRevision: expected,
+	})
+	if err != nil {
+		return false, fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
+	}
+	return n > 0, nil
+}
+
+// UnlinkStandItemQuestion records that this version of an item carries no
+// question.
+func (s *Store) UnlinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, revision string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.UnlinkStandItemQuestion(ctx, gen.UnlinkStandItemQuestionParams{
+		ProjectID: string(project), ItemID: id, Revision: revision,
 	}); err != nil {
-		return fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
+		return fmt.Errorf("unlink stand item %s/%s: %w", project, id, err)
 	}
 	return nil
 }

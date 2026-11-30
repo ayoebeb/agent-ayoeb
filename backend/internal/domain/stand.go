@@ -64,7 +64,7 @@ type StandItem struct {
 	AskedBy       SessionID
 	AskedID       string
 	AskedQuestion string
-	// Unconfirmed marks a claimed answer the send path has not accepted: it is
+	// Unconfirmed marks a claimed answer the agent has not acknowledged: it is
 	// being sent, or may or may not have arrived. Such a card is not closed.
 	Unconfirmed bool
 }

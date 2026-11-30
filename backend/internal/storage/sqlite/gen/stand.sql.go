@@ -193,6 +193,45 @@ func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (Sta
 	return i, err
 }
 
+const linkStandItemQuestion = `-- name: LinkStandItemQuestion :execrows
+UPDATE stand_items
+SET asked_by = ?1, asked_id = ?2, asked_question = ?3,
+    revision = ?4
+WHERE project_id = ?5
+  AND item_id = ?6
+  AND revision = ?7
+  AND grp = 'you'
+  AND answered_at IS NULL
+`
+
+type LinkStandItemQuestionParams struct {
+	AskedBy          string
+	AskedID          string
+	AskedQuestion    string
+	Revision         string
+	ProjectID        string
+	ItemID           string
+	ExpectedRevision string
+}
+
+// A question is linked only to the version that was checked, and only while the
+// owner can still answer it: never onto a claimed or replaced card.
+func (q *Queries) LinkStandItemQuestion(ctx context.Context, arg LinkStandItemQuestionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, linkStandItemQuestion,
+		arg.AskedBy,
+		arg.AskedID,
+		arg.AskedQuestion,
+		arg.Revision,
+		arg.ProjectID,
+		arg.ItemID,
+		arg.ExpectedRevision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listStandItems = `-- name: ListStandItems :many
 SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token FROM stand_items ORDER BY created_at, project_id, item_id
 `
@@ -268,34 +307,6 @@ func (q *Queries) ReleaseStandClaim(ctx context.Context, arg ReleaseStandClaimPa
 	return err
 }
 
-const setStandItemAskedBy = `-- name: SetStandItemAskedBy :exec
-UPDATE stand_items
-SET asked_by = ?1, asked_id = ?2, asked_question = ?3,
-    revision = ?4
-WHERE project_id = ?5 AND item_id = ?6
-`
-
-type SetStandItemAskedByParams struct {
-	AskedBy       string
-	AskedID       string
-	AskedQuestion string
-	Revision      string
-	ProjectID     string
-	ItemID        string
-}
-
-func (q *Queries) SetStandItemAskedBy(ctx context.Context, arg SetStandItemAskedByParams) error {
-	_, err := q.db.ExecContext(ctx, setStandItemAskedBy,
-		arg.AskedBy,
-		arg.AskedID,
-		arg.AskedQuestion,
-		arg.Revision,
-		arg.ProjectID,
-		arg.ItemID,
-	)
-	return err
-}
-
 const setStandItemOwner = `-- name: SetStandItemOwner :exec
 UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND revision = ?
 `
@@ -314,6 +325,23 @@ func (q *Queries) SetStandItemOwner(ctx context.Context, arg SetStandItemOwnerPa
 		arg.ItemID,
 		arg.Revision,
 	)
+	return err
+}
+
+const unlinkStandItemQuestion = `-- name: UnlinkStandItemQuestion :exec
+UPDATE stand_items
+SET asked_by = '', asked_id = '', asked_question = ''
+WHERE project_id = ?1 AND item_id = ?2 AND revision = ?3
+`
+
+type UnlinkStandItemQuestionParams struct {
+	ProjectID string
+	ItemID    string
+	Revision  string
+}
+
+func (q *Queries) UnlinkStandItemQuestion(ctx context.Context, arg UnlinkStandItemQuestionParams) error {
+	_, err := q.db.ExecContext(ctx, unlinkStandItemQuestion, arg.ProjectID, arg.ItemID, arg.Revision)
 	return err
 }
 

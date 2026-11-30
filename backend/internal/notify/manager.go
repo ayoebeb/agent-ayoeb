@@ -24,6 +24,7 @@ type Store interface {
 		typ domain.NotificationType,
 		at time.Time,
 	) ([]domain.NotificationRecord, error)
+	ResolveActivityWaits(ctx context.Context, id domain.SessionID, at time.Time) ([]domain.NotificationRecord, error)
 	ResolvePRNotifications(
 		ctx context.Context,
 		prURL string,
@@ -179,7 +180,8 @@ func (m *Manager) Resolve(ctx context.Context, res Resolution) error {
 	if at.IsZero() {
 		at = m.clock().UTC()
 	}
-	if m.waitClosed != nil && res.Type == domain.NotificationOrchestratorWaiting && res.SessionID != "" {
+	keepDeclared := res.KeepDeclared && res.Type == domain.NotificationOrchestratorWaiting
+	if m.waitClosed != nil && !keepDeclared && res.Type == domain.NotificationOrchestratorWaiting && res.SessionID != "" {
 		m.waitClosed(ctx, res.SessionID)
 	}
 	m.barrier.Lock()
@@ -194,7 +196,11 @@ func (m *Manager) Resolve(ctx context.Context, res Resolution) error {
 		if res.SessionID == "" {
 			return errors.New("notify resolve: session id or pr url is required")
 		}
-		resolved, err = m.store.ResolveSessionNotifications(ctx, res.SessionID, res.Type, at)
+		if keepDeclared {
+			resolved, err = m.store.ResolveActivityWaits(ctx, res.SessionID, at)
+		} else {
+			resolved, err = m.store.ResolveSessionNotifications(ctx, res.SessionID, res.Type, at)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("notify resolve: %w", err)

@@ -79,11 +79,22 @@ WHERE project_id = sqlc.arg(project_id)
   AND answered_at IS NOT NULL
   AND unconfirmed = 0;
 
--- name: SetStandItemAskedBy :exec
+-- A question is linked only to the version that was checked, and only while the
+-- owner can still answer it: never onto a claimed or replaced card.
+-- name: LinkStandItemQuestion :execrows
 UPDATE stand_items
 SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question),
     revision = sqlc.arg(revision)
-WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id);
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(expected_revision)
+  AND grp = 'you'
+  AND answered_at IS NULL;
+
+-- name: UnlinkStandItemQuestion :exec
+UPDATE stand_items
+SET asked_by = '', asked_id = '', asked_question = ''
+WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id) AND revision = sqlc.arg(revision);
 
 -- The session's question closed: its card stays, no longer carrying it.
 -- name: ClearStandItemsAskedBy :exec

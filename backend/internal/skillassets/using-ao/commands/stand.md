@@ -80,4 +80,6 @@ question open. Only an unanswered `you` item can be that card; otherwise the
 question gets its own.
 
 While AO cannot confirm that an answer reached you, the card stays open, says so
-and is not sent again. Update the item to ask anew.
+and is not sent again. This also happens when the answer did arrive but your
+terminal agent cannot acknowledge a message, or was busy: act on it and remove or
+update the item. Update the item to ask anew.

@@ -18,10 +18,10 @@ import (
 // The rules a Stand card follows, whatever happens in whatever order:
 //
 //  1. It closes only when the owner's answer was claimed for that exact revision
-//     and the send path accepted it, or its orchestrator updates or removes it.
+//     and the agent acknowledged it, or its orchestrator updates or removes it.
 //  2. Anything else, including a reply in the chat and time passing, changes no
 //     card.
-//  3. A send that fails or cannot be confirmed leaves the card open.
+//  3. A send that fails or is not acknowledged leaves the card open.
 //  4. Only an accepted answer closes the question its card carried.
 
 type cardState struct {
@@ -161,6 +161,7 @@ func (w *walk) answerStep() {
 		{"refused", apierr.Conflict("SESSION_COMPOSER_BUSY", "draft", nil)},
 		{"unconfirmed", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "no turn", nil)},
 		{"unknown", errors.New("pane write failed")},
+		{"unacknowledged", nil},
 	}
 	outcome := outcomes[w.r.IntN(len(outcomes))]
 	meanwhile := w.r.IntN(3) == 0
@@ -183,7 +184,8 @@ func (w *walk) answerStep() {
 		carried = found && item.Revision == revision && item.AskedBy == w.f.orch.ID
 		return outcome.err
 	}
-	defer func() { w.f.sessions.onSend = nil }()
+	w.f.sessions.unacknowledged = outcome.name == "unacknowledged"
+	defer func() { w.f.sessions.onSend, w.f.sessions.unacknowledged = nil, false }()
 
 	_, err := w.f.answer("mer", id, stand.AnswerInput{Kind: stand.AnswerDone, Revision: revision})
 	after := snapshot(t, w.f)

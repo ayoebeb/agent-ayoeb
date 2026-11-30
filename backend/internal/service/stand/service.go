@@ -34,7 +34,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
@@ -77,7 +76,8 @@ type Store interface {
 	ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error)
 	AcceptStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) (bool, error)
 	ReleaseStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) error
-	SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error
+	LinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, expected string, session domain.SessionID, askedID, question, revision string) (bool, error)
+	UnlinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, revision string) error
 	ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error
 
 	ListRunningReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
@@ -91,7 +91,9 @@ type Store interface {
 // *sessionsvc.Service satisfies it.
 type Sessions interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
-	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+	// SendAcknowledged delivers like `ao send` and reports whether the agent
+	// acknowledged that exact delivery.
+	SendAcknowledged(ctx context.Context, id domain.SessionID, message, deliveryID string) (bool, error)
 }
 
 // Replies hears that the owner answered one declared question, which closes it
@@ -227,7 +229,7 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	}
 	// Moved to "others", the item can no longer answer the question it carried.
 	if found && stored.Group != domain.StandGroupYou && existing.AskedBy != "" {
-		if err := s.store.SetStandItemAskedBy(ctx, item.ProjectID, item.ID, "", "", "", stored.Revision); err != nil {
+		if err := s.store.UnlinkStandItemQuestion(ctx, item.ProjectID, item.ID, stored.Revision); err != nil {
 			return domain.StandItem{}, "", err
 		}
 		stored.AskedBy, stored.AskedID, stored.AskedQuestion = "", "", ""
@@ -325,37 +327,43 @@ func (s *Service) keepAnswerable(ctx context.Context, before domain.StandItem) e
 // asking again, even in the same words, is a new question to answer. carried is
 // the question the card held before.
 func (s *Service) questionCard(ctx context.Context, project domain.ProjectID, session domain.SessionID, question, askedID, carried string) error {
-	existing, found, err := s.store.GetStandItem(ctx, project, domain.StandWaitingItemID)
-	if err != nil {
-		return err
-	}
-	if found && existing.Answered() {
-		if _, err := s.store.DeleteStandItem(ctx, project, domain.StandWaitingItemID, existing.Revision); err != nil {
+	// A second round replaces a card an answer claimed before it was linked.
+	for range 2 {
+		existing, found, err := s.store.GetStandItem(ctx, project, domain.StandWaitingItemID)
+		if err != nil {
 			return err
 		}
+		if found && existing.Answered() {
+			if _, err := s.store.DeleteStandItem(ctx, project, domain.StandWaitingItemID, existing.Revision); err != nil {
+				return err
+			}
+		}
+		stored, _, err := s.upsert(ctx, domain.StandItem{
+			ProjectID: project, ID: domain.StandWaitingItemID, SessionID: session,
+			Group: domain.StandGroupYou, Title: question,
+		})
+		if err != nil {
+			return err
+		}
+		linked, err := s.link(ctx, stored, session, question, askedID, carried)
+		if err != nil || linked {
+			return err
+		}
+		askedID = uuid.NewString()
 	}
-	if _, _, err := s.upsert(ctx, domain.StandItem{
-		ProjectID: project, ID: domain.StandWaitingItemID, SessionID: session,
-		Group: domain.StandGroupYou, Title: question,
-	}); err != nil {
-		return err
-	}
-	return s.link(ctx, project, domain.StandWaitingItemID, session, question, askedID, carried)
+	return fmt.Errorf("stand: the question card of %s changed while it was written", session)
 }
 
-// link makes an item the card of a question. A card that takes over a different
-// question than the one it carried becomes a new version, so an answer chosen
-// for the earlier question is refused instead of answering this one.
-func (s *Service) link(ctx context.Context, project domain.ProjectID, card string, session domain.SessionID, question, askedID, carried string) error {
-	item, found, err := s.store.GetStandItem(ctx, project, card)
-	if err != nil || !found {
-		return err
-	}
-	revision := item.Revision
+// link makes the checked version of an item the card of a question, unless it
+// was claimed or changed meanwhile. A card that takes over a different question
+// than the one it carried becomes a new version, so an answer chosen for the
+// earlier question is refused instead of answering this one.
+func (s *Service) link(ctx context.Context, card domain.StandItem, session domain.SessionID, question, askedID, carried string) (bool, error) {
+	revision := card.Revision
 	if carried != askedID {
 		revision = uuid.NewString()
 	}
-	return s.store.SetStandItemAskedBy(ctx, project, card, session, askedID, question, revision)
+	return s.store.LinkStandItemQuestion(ctx, card.ProjectID, card.ID, card.Revision, session, askedID, question, revision)
 }
 
 // WaitDeclared puts the question of `ao notify-user --waiting` on the Stand and
@@ -386,17 +394,34 @@ func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, qu
 	if err := s.store.ClearStandItemsAskedBy(ctx, rec.ID); err != nil {
 		return err
 	}
-	card, err := s.coveredBy(ctx, rec.ProjectID, question, itemID)
+	// An answer claimed before the link was cleared belongs to the earlier
+	// asking, so it must not close this one.
+	for id, was := range carried {
+		if was != askedID {
+			continue
+		}
+		item, found, err := s.store.GetStandItem(ctx, rec.ProjectID, id)
+		if err != nil {
+			return err
+		}
+		if found && item.Answered() {
+			askedID = uuid.NewString()
+		}
+	}
+	card, found, err := s.coveredBy(ctx, rec.ProjectID, question, itemID)
 	if err != nil {
 		return err
 	}
-	if card == "" {
-		return s.questionCard(ctx, rec.ProjectID, rec.ID, question, askedID, carried[domain.StandWaitingItemID])
+	if found {
+		if err := s.deleteCard(ctx, rec.ProjectID, domain.StandWaitingItemID); err != nil {
+			return err
+		}
+		linked, err := s.link(ctx, card, rec.ID, question, askedID, carried[card.ID])
+		if err != nil || linked {
+			return err
+		}
 	}
-	if err := s.deleteCard(ctx, rec.ProjectID, domain.StandWaitingItemID); err != nil {
-		return err
-	}
-	return s.link(ctx, rec.ProjectID, card, rec.ID, question, askedID, carried[card])
+	return s.questionCard(ctx, rec.ProjectID, rec.ID, question, askedID, carried[domain.StandWaitingItemID])
 }
 
 // QuestionOpen reports whether the named question is still the one the session
@@ -411,30 +436,30 @@ func (s *Service) QuestionOpen(ctx context.Context, session domain.SessionID, qu
 	}), nil
 }
 
-// coveredBy is the item that already is the question's card, or empty.
-func (s *Service) coveredBy(ctx context.Context, project domain.ProjectID, question, itemID string) (string, error) {
+// coveredBy is the item that already is the question's card, if any.
+func (s *Service) coveredBy(ctx context.Context, project domain.ProjectID, question, itemID string) (domain.StandItem, bool, error) {
 	answerable := func(i domain.StandItem) bool {
 		return i.ID != domain.StandWaitingItemID && i.Group == domain.StandGroupYou && !i.Answered()
 	}
 	if itemID != "" {
 		item, found, err := s.store.GetStandItem(ctx, project, itemID)
 		if err != nil {
-			return "", err
+			return domain.StandItem{}, false, err
 		}
 		if found && answerable(item) {
-			return itemID, nil
+			return item, true, nil
 		}
 	}
 	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
-		return "", err
+		return domain.StandItem{}, false, err
 	}
 	for _, i := range items {
 		if i.ProjectID == project && answerable(i) && strings.EqualFold(i.Title, question) {
-			return i.ID, nil
+			return i, true, nil
 		}
 	}
-	return "", nil
+	return domain.StandItem{}, false, nil
 }
 
 // WaitWithdrawn removes the question card because the orchestrator took the
@@ -501,10 +526,11 @@ func answeredItem() error {
 // words; it never performs what they describe.
 //
 // The send claims exactly the version of the item the owner saw, under its own
-// token. The card closes only when the send path accepts the message. A named
-// refusal releases the claim; any other failure leaves the card open, claimed and
-// unconfirmed, so it is not sent twice. Only an accepted answer closes the
-// notify-user question the card carried when it was claimed.
+// token. The card closes only when the agent acknowledges that exact delivery. A
+// named refusal releases the claim; anything else, including a harness that
+// cannot acknowledge, leaves the card open, claimed and unconfirmed, so it is not
+// sent twice. Only an acknowledged answer closes the notify-user question the
+// card carried when it was claimed.
 func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id string, in AnswerInput) (domain.StandItem, error) {
 	sessions, replies := s.bound()
 	if sessions == nil {
@@ -554,8 +580,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
-	// then; the send path confirms exactly this delivery.
-	if err := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{}); err != nil {
+	// then.
+	acknowledged, err := sessions.SendAcknowledged(ctx, owner, Message(item.Title, answer), "stand-answer:"+token)
+	if err != nil {
 		if notDelivered(err) {
 			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
 				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
@@ -563,6 +590,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 			return domain.StandItem{}, err
 		}
 		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", err)
+		return item, nil
+	}
+	if !acknowledged {
 		return item, nil
 	}
 	if _, err := s.store.AcceptStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); err != nil {

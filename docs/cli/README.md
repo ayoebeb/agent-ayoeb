@@ -209,15 +209,17 @@ usage-limit pauses and Autopilot parked items are derived by the daemon on every
 read and never stored.
 
 A card closes in two ways only: the human's answer, claimed for the exact
-`revision` they saw and accepted by the send path, or its orchestrator updating or
+`revision` they saw and acknowledged by the agent, or its orchestrator updating or
 removing it. A reply typed in the chat or a terminal closes no card. The human
 answers in the app or on a paired device; both listeners require the user-client
 gate, so the CLI, agents and other local processes cannot. The answer goes to the
 orchestrator as `Antwoord op '<title>': <label>`, delivered like `ao send` so no
 terminal hook reads it as a reply to its current question. A named refusal reopens
-the card; any other failure leaves it open, marked `unconfirmed`, and not sendable
-again. Only an accepted answer closes the question the card carried when it was
-claimed. A card that takes over a new question gets a new revision. The question
+the card. Anything short of an acknowledgement of that exact delivery (a terminal
+harness that cannot give one, one still busy after ten seconds, a failed write)
+leaves it open, marked `unconfirmed`, and not sendable again. Only an acknowledged
+answer closes the question the card carried when it was claimed. A pause in the
+orchestrator ending without a reply from the human leaves its declared question open. A card that takes over a new question gets a new revision. The question
 card does not count towards the 50-item limit. On the LAN listener, only reading
 and answering are reachable, with email addresses masked.
 

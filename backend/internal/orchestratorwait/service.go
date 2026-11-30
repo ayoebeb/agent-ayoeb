@@ -124,7 +124,7 @@ func New(d Deps) *Service {
 	if s.clock == nil {
 		s.clock = func() time.Time { return time.Now().UTC() }
 	}
-	s.newKey = func() string { return domain.OrchestratorWaitingSourceKeyPrefix + uuid.NewString() }
+	s.newKey = func() string { return domain.DeclaredWaitingSourceKeyPrefix + uuid.NewString() }
 	return s
 }
 

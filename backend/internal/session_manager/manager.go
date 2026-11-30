@@ -5233,27 +5233,73 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 	if !ok {
 		return ErrNotFound
 	}
+	_, err = m.sendSemantic(ctx, id, rec, message, clientMessageID, domain.WrapReportDelivery, ports.MessageDeliveryOptions{})
+	return err
+}
+
+// SendAcknowledged delivers a message like Send and reports whether the agent
+// acknowledged that exact delivery. A harness that cannot acknowledge still gets
+// the message, and so does a delivery whose acknowledgement is never seen. An
+// error means the message was refused or its delivery failed.
+func (m *Manager) SendAcknowledged(ctx context.Context, id domain.SessionID, message, deliveryID string) (bool, error) {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, ErrNotFound
+	}
+	options := ports.MessageDeliveryOptions{InteractionAt: m.clock()}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
-		if !handled {
-			return ErrSemanticAcceptanceUnsupported
+		// Queued for after an interface switch is not yet accepted.
+		queued, err := m.queueDuringInterfaceTransition(ctx, id, message, deliveryID, options)
+		if err != nil {
+			return false, fmt.Errorf("send %s: interface transition: %w", id, err)
 		}
-		return sendErr
+		if queued {
+			return false, nil
+		}
+	} else if !m.harnessSemanticAcceptance(rec.Harness) {
+		return false, m.send(ctx, id, message, "", options)
+	}
+	written, err := m.sendSemantic(ctx, id, rec, message, deliveryID, domain.WrapSessionDelivery, options)
+	if err != nil && written {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// sendSemantic is the acknowledged delivery behind SendSemantic and
+// SendAcknowledged. written reports that a terminal message may have arrived
+// even though err is set.
+func (m *Manager) sendSemantic(
+	ctx context.Context,
+	id domain.SessionID,
+	rec domain.SessionRecord,
+	message, clientMessageID string,
+	wrap func(id, message string) string,
+	options ports.MessageDeliveryOptions,
+) (written bool, _ error) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, options)
+		if !handled {
+			return false, ErrSemanticAcceptanceUnsupported
+		}
+		return false, sendErr
 	}
 	if !m.harnessSemanticAcceptance(rec.Harness) {
-		return ErrSemanticAcceptanceUnsupported
+		return false, ErrSemanticAcceptanceUnsupported
 	}
 	if semanticMessageAccepted(rec, clientMessageID) {
-		return nil
+		return true, nil
 	}
-	wrapped := domain.WrapReportDelivery(clientMessageID, message)
-	if err := m.send(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}); err != nil {
+	if err := m.send(ctx, id, wrap(clientMessageID, message), clientMessageID, options); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
 		// marker. Any other send error is a real failure.
 		if !errors.Is(err, ErrDeliveryUnconfirmed) {
-			return err
+			return false, err
 		}
 	}
 	deadline := time.NewTimer(10 * time.Second)
@@ -5263,19 +5309,19 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 	for {
 		current, found, readErr := m.store.GetSession(ctx, id)
 		if readErr != nil {
-			return readErr
+			return true, readErr
 		}
 		if !found || current.IsTerminated || current.Activity.State == domain.ActivityExited {
-			return ErrTerminated
+			return true, ErrTerminated
 		}
 		if semanticMessageAccepted(current, clientMessageID) {
-			return nil
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return true, ctx.Err()
 		case <-deadline.C:
-			return fmt.Errorf("%w: prompt submission was not observed", ErrSemanticAcceptanceUnsupported)
+			return true, fmt.Errorf("%w: prompt submission was not observed", ErrSemanticAcceptanceUnsupported)
 		case <-ticker.C:
 		}
 	}
