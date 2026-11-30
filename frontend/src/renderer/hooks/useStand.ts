@@ -1,7 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { fetchStand, sortStandItems, standQueryKey, type StandData } from "../lib/stand";
+import { fetchStand, sortStandItems, standQueryKey, standWaitingCount, type StandData } from "../lib/stand";
 import { useConnectedHosts } from "./useHostConnection";
 
 /** One project of one computer, or every project of this and the linked computers. */
@@ -51,14 +51,7 @@ export function useStand(scope: StandScope, enabled = true): Stand {
 	};
 }
 
-/**
- * How many items wait on the user beyond the workers, which the crew counts
- * itself: the unanswered items and the other derived ones.
- */
-export function useStandWaiting(scope: StandScope, enabled = true): number {
-	const { items, auto } = useStand(scope, enabled);
-	return (
-		items.filter((item) => item.group === "you" && !item.answeredAt).length +
-		auto.filter((item) => item.group === "you" && item.kind !== "worker").length
-	);
+/** How many things wait on the user, with `liveWorkers` of them being workers. */
+export function useStandWaiting(scope: StandScope, liveWorkers: number, enabled = true): number {
+	return standWaitingCount(useStand(scope, enabled), liveWorkers);
 }

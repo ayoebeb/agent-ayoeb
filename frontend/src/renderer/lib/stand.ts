@@ -59,6 +59,21 @@ export function refreshStand(queryClient: QueryClient): Promise<void> {
 export const standItemKey = (item: StandItem) => `${item.hostId}:${item.projectId}:${item.id}`;
 export const standAutoKey = (item: StandAutoItem) => `${item.hostId}:${item.kind}:${item.projectId}:${item.key}`;
 
+/**
+ * How many things wait on the user: the one count of Home, the Stand rail and
+ * its tab. Waiting on the user are the unanswered items an orchestrator set (its
+ * notify-user question among them) and the derived ones: an approval or question
+ * of a worker or orchestrator, a usage-limit prompt, an Autopilot parked item.
+ *
+ * A rail that lists its project's workers itself passes `liveWorkers`, the
+ * number of them that wait, in place of the Stand's slightly older entries.
+ */
+export function standWaitingCount({ items, auto }: Pick<StandData, "items" | "auto">, liveWorkers?: number): number {
+	const open = items.filter((item) => item.group === "you" && !item.answeredAt).length;
+	const derived = auto.filter((item) => item.group === "you" && (liveWorkers === undefined || item.kind !== "worker")).length;
+	return open + derived + (liveWorkers ?? 0);
+}
+
 /** The newest first: what was just asked is what the user is looking for. */
 export function sortStandItems(items: StandItem[]): StandItem[] {
 	const open = (item: StandItem) => (item.answeredAt ? 1 : 0);

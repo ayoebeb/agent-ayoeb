@@ -19,6 +19,7 @@ import { clientForSessionHost, labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import {
 	compactAge,
+	crewRowWaitsOnYou,
 	lastSignalAt,
 	planProgress,
 	quietNudgeMessage,
@@ -28,7 +29,7 @@ import {
 	type CrewModel,
 } from "../../lib/crew";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { standAutoKey, standItemKey } from "../../lib/stand";
+import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
@@ -70,8 +71,11 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 	const nowMs = now.getTime();
 
 	const rowsOf = (id: CrewGroupId) => (allProjects ? [] : (model.groups.find((group) => group.id === id)?.rows ?? []));
-	const needsYou = rowsOf("needsYou");
-	const running = [...rowsOf("working"), ...rowsOf("inReview")];
+	// Only a worker with an approval or question waits on the person. One with a
+	// failing check or requested changes still runs, or waits on others.
+	const flagged = rowsOf("needsYou");
+	const needsYou = flagged.filter(crewRowWaitsOnYou);
+	const running = [...flagged.filter((row) => !crewRowWaitsOnYou(row)), ...rowsOf("working"), ...rowsOf("inReview")];
 	const done = rowsOf("done");
 	// This project's workers are the crew rows below, so their derived item would
 	// list them twice.
@@ -81,7 +85,7 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 	const others = stand.items.filter((item) => item.group === "others");
 	const autoYou = auto.filter((item) => item.group === "you");
 	const autoOthers = auto.filter((item) => item.group === "others");
-	const waiting = you.filter((item) => !item.answeredAt).length + autoYou.length + needsYou.length;
+	const waiting = standWaitingCount(stand, allProjects ? undefined : needsYou.length);
 	const working = others.length + autoOthers.length + running.length;
 	const hostLabel = (id: string) => (allProjects && id !== LOCAL_HOST ? (labelForHost(id) ?? id) : undefined);
 	const crewRow = (row: CrewRow) => (

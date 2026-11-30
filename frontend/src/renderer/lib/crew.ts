@@ -52,7 +52,7 @@ export type CrewModel = {
 	groups: { id: CrewGroupId; rows: CrewRow[] }[];
 	overlaps: FileOverlap[];
 	totals: { additions: number; deletions: number; worktrees: number };
-	/** Workers that ask something of the person right now. */
+	/** Workers that wait on the person right now: see {@link crewRowWaitsOnYou}. */
 	needsYouCount: number;
 };
 
@@ -72,6 +72,16 @@ export function lastSignalAt(session: Pick<WorkspaceSession, "lastEventAt" | "ac
 
 export function isMerged(session: Pick<WorkspaceSession, "displayStatus" | "status" | "scmStatus">): boolean {
 	return session.displayStatus ? session.displayStatus === "Merged" : (session.scmStatus ?? session.status) === "merged";
+}
+
+/**
+ * Whether a worker waits on the person: its derived status is needs_input, an
+ * approval or a question. This is the daemon's own rule for the Stand, so the
+ * rail and Home cannot disagree. A failing check, requested changes or a pending
+ * review need attention but are not a wait.
+ */
+export function crewRowWaitsOnYou(row: Pick<CrewRow, "group" | "session">): boolean {
+	return row.group !== "done" && row.session.status === "needs_input";
 }
 
 export function crewGroupOf(session: WorkspaceSession): CrewGroupId {
@@ -187,7 +197,7 @@ export function buildCrew({
 			deletions: live.reduce((sum, row) => sum + (row.diff?.deletions ?? 0), 0),
 			worktrees: live.length,
 		},
-		needsYouCount: rows.filter((row) => row.group === "needsYou").length,
+		needsYouCount: rows.filter(crewRowWaitsOnYou).length,
 	};
 }
 

@@ -5,7 +5,7 @@ import { useStand } from "../../hooks/useStand";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import type { OrchestratorWaiting } from "../../lib/orchestrator-waiting";
-import { standAutoKey, standItemKey } from "../../lib/stand";
+import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
 import { HomeWaitingLine } from "../HomeWaitingLine";
 import { Button } from "../ui/button";
 import { StandItemCard } from "./StandItemCard";
@@ -39,7 +39,7 @@ export function HomeStand({ headingClassName, showEmpty }: { headingClassName?: 
 	const shownItems = expanded ? items : items.slice(0, SHOWN);
 	const shownAuto = expanded ? auto : auto.slice(0, Math.max(0, SHOWN - shownItems.length));
 	const hostLabel = (id: string) => (id === LOCAL_HOST ? undefined : (labelForHost(id) ?? id));
-	const waiting = items.filter((item) => !item.answeredAt).length + auto.length;
+	const waiting = standWaitingCount(stand);
 
 	return (
 		<section aria-label={t("stand.groupYou")} className="space-y-2 pb-3" data-testid="home-stand">

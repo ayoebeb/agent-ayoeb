@@ -272,11 +272,14 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	// Workers that wait on the person, on the crew tab, so a closed-in-the-corner
 	// view still says when someone needs an answer.
+	const waitingWorkers = useCrew(hasCrew ? session : undefined, Boolean(hasCrew)).model.needsYouCount;
 	const standWaiting = useStandWaiting(
 		{ kind: "project", hostId: session?.hostId ?? LOCAL_HOST, projectId: session?.workspaceId ?? "" },
+		waitingWorkers,
 		Boolean(hasCrew),
 	);
-	const crewNeedsYou = useCrew(hasCrew ? session : undefined, Boolean(hasCrew)).model.needsYouCount + (hasCrew ? standWaiting : 0);
+	// The tab counts what the Stand's "Waiting on you" counts.
+	const crewNeedsYou = hasCrew ? standWaiting : 0;
 	const tabs = availableViewDefs.map((entry) => {
 		const label = t(entry.labelKey);
 		return {

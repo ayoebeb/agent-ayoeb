@@ -45,6 +45,7 @@ vi.mock("../../lib/host-clients", () => ({
 	labelForHost: (hostId: string) => hostId,
 	clientForHost: (hostId: string) => hostClient(hostId),
 }));
+vi.mock("../../hooks/useOrchestratorWaiting", () => ({ useOrchestratorWaiting: () => ({ waiting: [] }) }));
 vi.mock("../../hooks/useStand", () => ({
 	useStand: (scope: unknown) => {
 		stand.scopes.push(scope);
@@ -52,6 +53,8 @@ vi.mock("../../hooks/useStand", () => ({
 	},
 }));
 
+import { standWaitingCount } from "../../lib/stand";
+import { HomeStand } from "../stand/HomeStand";
 import { CrewRail } from "./CrewRail";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -191,6 +194,67 @@ describe("CrewRail", () => {
 		unmount();
 		renderRail();
 		expect(screen.getByRole("button", { name: "All projects" })).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("counts only real waits on the person, the same on the rail, its tab and Home", () => {
+		const sessions = [
+			worker({ id: "approval", title: "Asks approval", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } }),
+			worker({ id: "blocked", title: "Blocked in terminal", mode: "tui", status: "needs_input", activity: { state: "blocked", lastActivityAt: ago(MIN) } }),
+			worker({ id: "ci", title: "Fix the build", status: "ci_failed", kanbanColumn: "validating", displayStatus: "CI failing" }),
+			// An idle prompt in a terminal does not make a wait while the daemon's status says otherwise.
+			worker({ id: "comments", title: "Addressing comments", status: "changes_requested", kanbanColumn: "validating", displayStatus: "Addressing comments", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } }),
+			worker({ id: "changes", title: "Reviewer feedback", status: "changes_requested", kanbanColumn: "validating", displayStatus: "Changes requested" }),
+			worker({ id: "human", title: "Stacked review", status: "review_pending", kanbanColumn: "needs_review", displayStatus: "Needs human review" }),
+		];
+		setCrew(sessions);
+		const base = { hostId: "local", projectId: "p", projectName: "Mercury", sessionId: "p-orchestrator", who: "", link: "", command: "", confirm: false, answer: "", detail: "", options: [], createdAt: ago(MIN), updatedAt: ago(MIN) };
+		const fact = { hostId: "local", projectId: "p", projectName: "Mercury", detail: "", who: "claude-code", review: "" };
+		// As the daemon answers: a worker is in "you" only while it needs input.
+		const workerFact = (id: string, group: "you" | "others", status: string) => ({ ...fact, kind: "worker", group, key: id, sessionId: id, title: id, status });
+		const data = {
+			items: [
+				{ ...base, id: "merge", group: "you", title: "Merge the export?" },
+				{ ...base, id: "waiting", group: "you", title: "Ship today?" },
+				{ ...base, id: "done", group: "you", title: "Answered already", answer: "Yes", answeredAt: ago(MIN) },
+				{ ...base, id: "store", group: "others", title: "Store review" },
+			],
+			auto: [
+				workerFact("approval", "you", "needs_input"),
+				workerFact("blocked", "you", "needs_input"),
+				workerFact("ci", "others", "ci_failed"),
+				workerFact("changes", "others", "changes_requested"),
+				workerFact("human", "others", "review_pending"),
+				{ ...fact, kind: "autopilot_parked", group: "you", key: "ev-1", sessionId: "p-orchestrator", title: "Buy it", status: "" },
+				{ ...fact, kind: "usage_prompt", group: "you", key: "p1", sessionId: "", title: "Claude 5-hour", status: "" },
+			],
+			isPending: false,
+			isError: false,
+		};
+		stand.current = data;
+
+		const rail = renderRail();
+		const you = screen.getByTestId("stand-group-you");
+		const others = screen.getByTestId("stand-group-others");
+		// Two open items, the parked item, the limit prompt and two waiting workers.
+		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you6");
+		expect(within(you).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["approval", "blocked"]);
+		expect(others.querySelector("h3")?.textContent).toBe("Running, or waiting on others5");
+		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["changes", "ci", "comments", "human"]);
+		rail.unmount();
+
+		const client = new QueryClient();
+		render(
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<HomeStand showEmpty />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Waiting on you6");
+
+		const liveWorkers = buildCrew({ sessions, diffs: new Map(), now: NOW }).needsYouCount;
+		expect(liveWorkers).toBe(2);
+		expect(standWaitingCount(data as unknown as Parameters<typeof standWaitingCount>[0], liveWorkers)).toBe(6);
 	});
 
 	it("shows the step a chat worker is on and falls back to its derived status", () => {
