@@ -999,6 +999,7 @@ type StandItem struct {
 	AskedID       string
 	AskedQuestion string
 	Unconfirmed   int64
+	ClaimToken    string
 }
 
 type TelemetryEvent struct {

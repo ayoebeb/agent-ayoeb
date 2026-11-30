@@ -1,3 +1,8 @@
+-- A card closes in two ways only: the user's answer, claimed for one exact
+-- revision and accepted by the send path, or its orchestrator updating or
+-- removing it. Every statement below that changes or removes a card names the
+-- revision it acts on.
+
 -- name: GetStandItem :one
 SELECT * FROM stand_items WHERE project_id = ? AND item_id = ?;
 
@@ -26,6 +31,7 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     answer = '',
     answered_at = NULL,
     unconfirmed = 0,
+    claim_token = '',
     updated_at = excluded.updated_at,
     revision = excluded.revision
 RETURNING *;
@@ -34,50 +40,37 @@ RETURNING *;
 UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND revision = ?;
 
 -- name: DeleteStandItem :execrows
-DELETE FROM stand_items WHERE project_id = ? AND item_id = ?;
+DELETE FROM stand_items WHERE project_id = ? AND item_id = ? AND revision = ?;
 
--- Claims one unanswered version of an item for one answer, so a double click or
--- a second window cannot send two, and an answer to an item that was replaced in
--- the meantime claims nothing.
--- name: AnswerStandItem :one
+-- Claims one unanswered version for one send. The claim is unconfirmed until the
+-- send path accepts it, and only its token can accept or release it.
+-- name: ClaimStandItem :one
 UPDATE stand_items
-SET answer = sqlc.arg(answer), answered_at = sqlc.arg(answered_at)
+SET answer = sqlc.arg(answer), answered_at = sqlc.arg(answered_at),
+    claim_token = sqlc.arg(claim_token), unconfirmed = 1
 WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision)
   AND answered_at IS NULL
 RETURNING *;
 
--- Takes back a claim whose message could not be delivered: only that claim of
--- that version, never one made on a replacement.
--- name: ReopenStandItem :exec
-UPDATE stand_items SET answer = '', answered_at = NULL, unconfirmed = 0
-WHERE project_id = sqlc.arg(project_id)
-  AND item_id = sqlc.arg(item_id)
-  AND revision = sqlc.arg(revision)
-  AND answer = sqlc.arg(answer)
-  AND answered_at IS NOT NULL;
-
--- Keeps that claim and says its delivery is not known.
--- name: MarkStandItemUnconfirmed :exec
-UPDATE stand_items SET unconfirmed = 1
-WHERE project_id = sqlc.arg(project_id)
-  AND item_id = sqlc.arg(item_id)
-  AND revision = sqlc.arg(revision)
-  AND answer = sqlc.arg(answer)
-  AND answered_at IS NOT NULL;
-
--- The agent reported the typed answer as its prompt: it arrived.
--- name: ConfirmStandItem :exec
+-- The send path accepted the answer: the card is closed.
+-- name: AcceptStandClaim :execrows
 UPDATE stand_items SET unconfirmed = 0
 WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision)
-  AND answer = sqlc.arg(answer)
-  AND answered_at IS NOT NULL;
+  AND claim_token = sqlc.arg(claim_token);
 
--- Removes one expired version; an item set again meanwhile has another
--- revision and is left alone.
+-- Nothing was sent: the card is open again.
+-- name: ReleaseStandClaim :exec
+UPDATE stand_items SET answer = '', answered_at = NULL, claim_token = '', unconfirmed = 0
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision)
+  AND claim_token = sqlc.arg(claim_token);
+
+-- Removes one version that was answered and accepted long ago.
 -- name: DeleteExpiredStandItem :execrows
 DELETE FROM stand_items
 WHERE project_id = sqlc.arg(project_id)
@@ -92,14 +85,9 @@ SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question
     revision = sqlc.arg(revision)
 WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id);
 
+-- The session's question closed: its card stays, no longer carrying it.
 -- name: ClearStandItemsAskedBy :exec
 UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?;
-
--- Removes the card of a question that is no longer open. A card the owner
--- answered from the screen stays until it expires, so they see their answer.
--- name: DeleteUnansweredStandItemOfSession :execrows
-DELETE FROM stand_items
-WHERE session_id = ? AND item_id = ? AND answered_at IS NULL;
 
 -- name: ListStandItems :many
 SELECT * FROM stand_items ORDER BY created_at, project_id, item_id;

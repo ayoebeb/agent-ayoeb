@@ -39,7 +39,10 @@ twice.
 
 ## What happens next
 
-- It stays open until the human replies in your chat, answers your approval, or
+- Its card on the Stand stays until you remove it (or the user answers it there):
+  a chat reply does not close it, so run `ao notify-user --clear` once you have
+  your answer.
+- The notification stays open until the human replies in your chat, answers your approval, or
   you run `ao notify-user --clear`. A message from a worker does not close it.
 - If it is still open after the delay the human chose (10 minutes by default),
   AO announces it once more, and never again.

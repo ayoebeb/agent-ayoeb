@@ -11,31 +11,62 @@ import (
 	"time"
 )
 
-const answerStandItem = `-- name: AnswerStandItem :one
-UPDATE stand_items
-SET answer = ?1, answered_at = ?2
-WHERE project_id = ?3
-  AND item_id = ?4
-  AND revision = ?5
-  AND answered_at IS NULL
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed
+const acceptStandClaim = `-- name: AcceptStandClaim :execrows
+UPDATE stand_items SET unconfirmed = 0
+WHERE project_id = ?1
+  AND item_id = ?2
+  AND revision = ?3
+  AND claim_token = ?4
 `
 
-type AnswerStandItemParams struct {
+type AcceptStandClaimParams struct {
+	ProjectID  string
+	ItemID     string
+	Revision   string
+	ClaimToken string
+}
+
+// The send path accepted the answer: the card is closed.
+func (q *Queries) AcceptStandClaim(ctx context.Context, arg AcceptStandClaimParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, acceptStandClaim,
+		arg.ProjectID,
+		arg.ItemID,
+		arg.Revision,
+		arg.ClaimToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const claimStandItem = `-- name: ClaimStandItem :one
+UPDATE stand_items
+SET answer = ?1, answered_at = ?2,
+    claim_token = ?3, unconfirmed = 1
+WHERE project_id = ?4
+  AND item_id = ?5
+  AND revision = ?6
+  AND answered_at IS NULL
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token
+`
+
+type ClaimStandItemParams struct {
 	Answer     string
 	AnsweredAt sql.NullTime
+	ClaimToken string
 	ProjectID  string
 	ItemID     string
 	Revision   string
 }
 
-// Claims one unanswered version of an item for one answer, so a double click or
-// a second window cannot send two, and an answer to an item that was replaced in
-// the meantime claims nothing.
-func (q *Queries) AnswerStandItem(ctx context.Context, arg AnswerStandItemParams) (StandItem, error) {
-	row := q.db.QueryRowContext(ctx, answerStandItem,
+// Claims one unanswered version for one send. The claim is unconfirmed until the
+// send path accepts it, and only its token can accept or release it.
+func (q *Queries) ClaimStandItem(ctx context.Context, arg ClaimStandItemParams) (StandItem, error) {
+	row := q.db.QueryRowContext(ctx, claimStandItem,
 		arg.Answer,
 		arg.AnsweredAt,
+		arg.ClaimToken,
 		arg.ProjectID,
 		arg.ItemID,
 		arg.Revision,
@@ -62,6 +93,7 @@ func (q *Queries) AnswerStandItem(ctx context.Context, arg AnswerStandItemParams
 		&i.AskedID,
 		&i.AskedQuestion,
 		&i.Unconfirmed,
+		&i.ClaimToken,
 	)
 	return i, err
 }
@@ -70,35 +102,9 @@ const clearStandItemsAskedBy = `-- name: ClearStandItemsAskedBy :exec
 UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?
 `
 
+// The session's question closed: its card stays, no longer carrying it.
 func (q *Queries) ClearStandItemsAskedBy(ctx context.Context, askedBy string) error {
 	_, err := q.db.ExecContext(ctx, clearStandItemsAskedBy, askedBy)
-	return err
-}
-
-const confirmStandItem = `-- name: ConfirmStandItem :exec
-UPDATE stand_items SET unconfirmed = 0
-WHERE project_id = ?1
-  AND item_id = ?2
-  AND revision = ?3
-  AND answer = ?4
-  AND answered_at IS NOT NULL
-`
-
-type ConfirmStandItemParams struct {
-	ProjectID string
-	ItemID    string
-	Revision  string
-	Answer    string
-}
-
-// The agent reported the typed answer as its prompt: it arrived.
-func (q *Queries) ConfirmStandItem(ctx context.Context, arg ConfirmStandItemParams) error {
-	_, err := q.db.ExecContext(ctx, confirmStandItem,
-		arg.ProjectID,
-		arg.ItemID,
-		arg.Revision,
-		arg.Answer,
-	)
 	return err
 }
 
@@ -117,8 +123,7 @@ type DeleteExpiredStandItemParams struct {
 	Revision  string
 }
 
-// Removes one expired version; an item set again meanwhile has another
-// revision and is left alone.
+// Removes one version that was answered and accepted long ago.
 func (q *Queries) DeleteExpiredStandItem(ctx context.Context, arg DeleteExpiredStandItemParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteExpiredStandItem, arg.ProjectID, arg.ItemID, arg.Revision)
 	if err != nil {
@@ -128,36 +133,17 @@ func (q *Queries) DeleteExpiredStandItem(ctx context.Context, arg DeleteExpiredS
 }
 
 const deleteStandItem = `-- name: DeleteStandItem :execrows
-DELETE FROM stand_items WHERE project_id = ? AND item_id = ?
+DELETE FROM stand_items WHERE project_id = ? AND item_id = ? AND revision = ?
 `
 
 type DeleteStandItemParams struct {
 	ProjectID string
 	ItemID    string
+	Revision  string
 }
 
 func (q *Queries) DeleteStandItem(ctx context.Context, arg DeleteStandItemParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteStandItem, arg.ProjectID, arg.ItemID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const deleteUnansweredStandItemOfSession = `-- name: DeleteUnansweredStandItemOfSession :execrows
-DELETE FROM stand_items
-WHERE session_id = ? AND item_id = ? AND answered_at IS NULL
-`
-
-type DeleteUnansweredStandItemOfSessionParams struct {
-	SessionID string
-	ItemID    string
-}
-
-// Removes the card of a question that is no longer open. A card the owner
-// answered from the screen stays until it expires, so they see their answer.
-func (q *Queries) DeleteUnansweredStandItemOfSession(ctx context.Context, arg DeleteUnansweredStandItemOfSessionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteUnansweredStandItemOfSession, arg.SessionID, arg.ItemID)
+	result, err := q.db.ExecContext(ctx, deleteStandItem, arg.ProjectID, arg.ItemID, arg.Revision)
 	if err != nil {
 		return 0, err
 	}
@@ -165,7 +151,8 @@ func (q *Queries) DeleteUnansweredStandItemOfSession(ctx context.Context, arg De
 }
 
 const getStandItem = `-- name: GetStandItem :one
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed FROM stand_items WHERE project_id = ? AND item_id = ?
+
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token FROM stand_items WHERE project_id = ? AND item_id = ?
 `
 
 type GetStandItemParams struct {
@@ -173,6 +160,10 @@ type GetStandItemParams struct {
 	ItemID    string
 }
 
+// A card closes in two ways only: the user's answer, claimed for one exact
+// revision and accepted by the send path, or its orchestrator updating or
+// removing it. Every statement below that changes or removes a card names the
+// revision it acts on.
 func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (StandItem, error) {
 	row := q.db.QueryRowContext(ctx, getStandItem, arg.ProjectID, arg.ItemID)
 	var i StandItem
@@ -197,12 +188,13 @@ func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (Sta
 		&i.AskedID,
 		&i.AskedQuestion,
 		&i.Unconfirmed,
+		&i.ClaimToken,
 	)
 	return i, err
 }
 
 const listStandItems = `-- name: ListStandItems :many
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed FROM stand_items ORDER BY created_at, project_id, item_id
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token FROM stand_items ORDER BY created_at, project_id, item_id
 `
 
 func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
@@ -235,6 +227,7 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 			&i.AskedID,
 			&i.AskedQuestion,
 			&i.Unconfirmed,
+			&i.ClaimToken,
 		); err != nil {
 			return nil, err
 		}
@@ -249,57 +242,28 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 	return items, nil
 }
 
-const markStandItemUnconfirmed = `-- name: MarkStandItemUnconfirmed :exec
-UPDATE stand_items SET unconfirmed = 1
+const releaseStandClaim = `-- name: ReleaseStandClaim :exec
+UPDATE stand_items SET answer = '', answered_at = NULL, claim_token = '', unconfirmed = 0
 WHERE project_id = ?1
   AND item_id = ?2
   AND revision = ?3
-  AND answer = ?4
-  AND answered_at IS NOT NULL
+  AND claim_token = ?4
 `
 
-type MarkStandItemUnconfirmedParams struct {
-	ProjectID string
-	ItemID    string
-	Revision  string
-	Answer    string
+type ReleaseStandClaimParams struct {
+	ProjectID  string
+	ItemID     string
+	Revision   string
+	ClaimToken string
 }
 
-// Keeps that claim and says its delivery is not known.
-func (q *Queries) MarkStandItemUnconfirmed(ctx context.Context, arg MarkStandItemUnconfirmedParams) error {
-	_, err := q.db.ExecContext(ctx, markStandItemUnconfirmed,
+// Nothing was sent: the card is open again.
+func (q *Queries) ReleaseStandClaim(ctx context.Context, arg ReleaseStandClaimParams) error {
+	_, err := q.db.ExecContext(ctx, releaseStandClaim,
 		arg.ProjectID,
 		arg.ItemID,
 		arg.Revision,
-		arg.Answer,
-	)
-	return err
-}
-
-const reopenStandItem = `-- name: ReopenStandItem :exec
-UPDATE stand_items SET answer = '', answered_at = NULL, unconfirmed = 0
-WHERE project_id = ?1
-  AND item_id = ?2
-  AND revision = ?3
-  AND answer = ?4
-  AND answered_at IS NOT NULL
-`
-
-type ReopenStandItemParams struct {
-	ProjectID string
-	ItemID    string
-	Revision  string
-	Answer    string
-}
-
-// Takes back a claim whose message could not be delivered: only that claim of
-// that version, never one made on a replacement.
-func (q *Queries) ReopenStandItem(ctx context.Context, arg ReopenStandItemParams) error {
-	_, err := q.db.ExecContext(ctx, reopenStandItem,
-		arg.ProjectID,
-		arg.ItemID,
-		arg.Revision,
-		arg.Answer,
+		arg.ClaimToken,
 	)
 	return err
 }
@@ -376,9 +340,10 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     answer = '',
     answered_at = NULL,
     unconfirmed = 0,
+    claim_token = '',
     updated_at = excluded.updated_at,
     revision = excluded.revision
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token
 `
 
 type UpsertStandItemParams struct {
@@ -439,6 +404,7 @@ func (q *Queries) UpsertStandItem(ctx context.Context, arg UpsertStandItemParams
 		&i.AskedID,
 		&i.AskedQuestion,
 		&i.Unconfirmed,
+		&i.ClaimToken,
 	)
 	return i, err
 }

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -259,9 +258,6 @@ type Manager struct {
 	turnEndObservers []TurnEndObserver
 	turnObserverMu   sync.RWMutex
 	turnObserver     TurnObserver
-
-	// promptClaimer shares turnObserverMu.
-	promptClaimer PromptClaimer
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
@@ -383,27 +379,6 @@ type TurnObserver interface {
 	// SessionTurnIdle is told a turn that was running ended and the session went
 	// idle. finalMessage is the agent's last message when the signal carried it.
 	SessionTurnIdle(rec domain.SessionRecord, event, finalMessage string)
-}
-
-// PromptClaimer knows the messages AO typed for the user from the Stand. Such a
-// prompt answers only the question it was given for, not whatever the session
-// asks by the time it is submitted. ClaimPrompt must not block or call back
-// into lifecycle: it runs on the caller's activity path.
-type PromptClaimer interface {
-	ClaimPrompt(id domain.SessionID, prompt string) (settle func(context.Context), ok bool)
-}
-
-// SetPromptClaimer wires the optional owner of AO-typed answers.
-func (m *Manager) SetPromptClaimer(c PromptClaimer) {
-	m.turnObserverMu.Lock()
-	m.promptClaimer = c
-	m.turnObserverMu.Unlock()
-}
-
-func (m *Manager) currentPromptClaimer() PromptClaimer {
-	m.turnObserverMu.RLock()
-	defer m.turnObserverMu.RUnlock()
-	return m.promptClaimer
 }
 
 // promptObserver is a TurnObserver that also hears what a permission prompt asks
@@ -1216,26 +1191,14 @@ retryProjection:
 	// at the end of its last turn. A prompt AO coordinated (a worker's message)
 	// does not: the question is still open. A wrongly cleared wait heals itself,
 	// because the orchestrator declares again when its next turn ends.
-	var settle func(context.Context)
 	if next.Kind == domain.KindOrchestrator && s.Event == "user-prompt-submit" &&
-		s.ConversationCheckpointOrigin != domain.ConversationCheckpointOriginCoordination {
-		if claimer := m.currentPromptClaimer(); claimer != nil {
-			if claimed, ok := claimer.ClaimPrompt(next.ID, s.LatestUserPrompt); ok {
-				// An answer from the Stand resolves only its own question, so
-				// nothing here may close the session's wait.
-				settle = claimed
-				resolutions = slices.DeleteFunc(resolutions, func(r ports.NotificationResolution) bool {
-					return r.Type == domain.NotificationOrchestratorWaiting
-				})
-			}
-		}
-		if settle == nil && !hasResolution(resolutions, domain.NotificationOrchestratorWaiting) {
-			resolutions = append(resolutions, ports.NotificationResolution{
-				Type:       domain.NotificationOrchestratorWaiting,
-				SessionID:  next.ID,
-				ResolvedAt: now,
-			})
-		}
+		s.ConversationCheckpointOrigin != domain.ConversationCheckpointOriginCoordination &&
+		!hasResolution(resolutions, domain.NotificationOrchestratorWaiting) {
+		resolutions = append(resolutions, ports.NotificationResolution{
+			Type:       domain.NotificationOrchestratorWaiting,
+			SessionID:  next.ID,
+			ResolvedAt: now,
+		})
 	}
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	m.mu.Unlock()
@@ -1266,9 +1229,6 @@ retryProjection:
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
-	if settle != nil {
-		settle(ctx)
-	}
 	return nil
 }
 

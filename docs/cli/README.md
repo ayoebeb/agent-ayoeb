@@ -206,20 +206,20 @@ also becomes a card on the Stand, or points at an existing item with `--item`.
 (what waits on the human, and what runs or waits on someone else). Items are
 stored per project and upserted by `--id`; live workers, reviews, PR state,
 usage-limit pauses and Autopilot parked items are derived by the daemon on every
-read and never stored. The human answers in the app or on a paired device; the
-answer is only sent to the orchestrator as `Antwoord op '<title>': <label>`. On
-both listeners an answer passes the user-client gate (the desktop renderer with
-its key, or a paired device), so the CLI, agents and other local processes cannot
-give it. An answer names the item's `revision` and claims only that version, and
-closes only the question that item carried when it was claimed. A terminal
-orchestrator's prompt hook recognises the typed answer by its text, confirms it
-and resolves that question only, never whatever it asks by then; a prompt without
-that text is the user's own. A card that takes over a new question gets
-a new revision. The question card does not count towards the 50-item limit. A delivery that
-may have happened (`SESSION_DELIVERY_UNCONFIRMED` or an unnamed error) keeps the
-claim, marked `unconfirmed`; only a named refusal reopens the item. On the
-LAN listener, only reading and answering are reachable, with email addresses
-masked.
+read and never stored.
+
+A card closes in two ways only: the human's answer, claimed for the exact
+`revision` they saw and accepted by the send path, or its orchestrator updating or
+removing it. A reply typed in the chat or a terminal closes no card. The human
+answers in the app or on a paired device; both listeners require the user-client
+gate, so the CLI, agents and other local processes cannot. The answer goes to the
+orchestrator as `Antwoord op '<title>': <label>`, delivered like `ao send` so no
+terminal hook reads it as a reply to its current question. A named refusal reopens
+the card; any other failure leaves it open, marked `unconfirmed`, and not sendable
+again. Only an accepted answer closes the question the card carried when it was
+claimed. A card that takes over a new question gets a new revision. The question
+card does not count towards the 50-item limit. On the LAN listener, only reading
+and answering are reachable, with email addresses masked.
 
 `ao autopilot` runs one task to completion without the human. The human starts
 it (`ao autopilot start "<task>" --session <id>`, or the Autopilot control in the

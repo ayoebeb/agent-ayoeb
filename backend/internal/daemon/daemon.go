@@ -689,8 +689,6 @@ func Run(buildVersion string) error {
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	standSvc.Bind(sessionSvc, orchestratorWaiting)
-	// An answer typed into a terminal orchestrator closes only its own question.
-	lcStack.LCM.SetPromptClaimer(standSvc)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {

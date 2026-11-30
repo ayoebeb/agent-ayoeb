@@ -91,75 +91,56 @@ func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID,
 	return nil
 }
 
-// DeleteStandItem removes an item and reports whether it existed.
-func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id string) (bool, error) {
+// DeleteStandItem removes one version of an item and reports whether it was
+// still there.
+func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.DeleteStandItem(ctx, gen.DeleteStandItemParams{ProjectID: string(project), ItemID: id})
+	n, err := s.qw.DeleteStandItem(ctx, gen.DeleteStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision})
 	if err != nil {
 		return false, fmt.Errorf("delete stand item %s/%s: %w", project, id, err)
 	}
 	return n > 0, nil
 }
 
-// DeleteUnansweredStandItemOfSession removes a session's item unless the owner
-// already answered it.
-func (s *Store) DeleteUnansweredStandItemOfSession(ctx context.Context, session domain.SessionID, id string) (bool, error) {
+// ClaimStandItem takes one unanswered version of an item for the send that
+// holds token, and returns the item as claimed. False means that version was
+// already claimed, was replaced, or is gone.
+func (s *Store) ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.DeleteUnansweredStandItemOfSession(ctx, gen.DeleteUnansweredStandItemOfSessionParams{SessionID: string(session), ItemID: id})
-	if err != nil {
-		return false, fmt.Errorf("close stand item %s of %s: %w", id, session, err)
-	}
-	return n > 0, nil
-}
-
-// AnswerStandItem records the owner's answer on one unanswered version of an
-// item and returns the item as claimed. False means that version was already
-// answered, was replaced, or is gone.
-func (s *Store) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	row, err := s.qw.AnswerStandItem(ctx, gen.AnswerStandItemParams{
-		Answer: answer, AnsweredAt: sql.NullTime{Time: at, Valid: true}, ProjectID: string(project), ItemID: id, Revision: revision,
+	row, err := s.qw.ClaimStandItem(ctx, gen.ClaimStandItemParams{
+		Answer: answer, AnsweredAt: sql.NullTime{Time: at, Valid: true}, ClaimToken: token,
+		ProjectID: string(project), ItemID: id, Revision: revision,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.StandItem{}, false, nil
 	}
 	if err != nil {
-		return domain.StandItem{}, false, fmt.Errorf("answer stand item %s/%s: %w", project, id, err)
+		return domain.StandItem{}, false, fmt.Errorf("claim stand item %s/%s: %w", project, id, err)
 	}
 	item, err := standItemFromGen(row)
 	return item, err == nil, err
 }
 
-// ReopenStandItem takes back an answer that could not be delivered. It touches
-// only that answer on that version, never a replacement's.
-func (s *Store) ReopenStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
+// AcceptStandClaim closes the card: the send path accepted this claim's answer.
+// False means the version was replaced meanwhile.
+func (s *Store) AcceptStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.ReopenStandItem(ctx, gen.ReopenStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
-		return fmt.Errorf("reopen stand item %s/%s: %w", project, id, err)
+	n, err := s.qw.AcceptStandClaim(ctx, gen.AcceptStandClaimParams{ProjectID: string(project), ItemID: id, Revision: revision, ClaimToken: token})
+	if err != nil {
+		return false, fmt.Errorf("accept answer on stand item %s/%s: %w", project, id, err)
 	}
-	return nil
+	return n > 0, nil
 }
 
-// MarkStandItemUnconfirmed keeps a claim whose delivery is not known.
-func (s *Store) MarkStandItemUnconfirmed(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
+// ReleaseStandClaim reopens the card: nothing of this claim was sent.
+func (s *Store) ReleaseStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.MarkStandItemUnconfirmed(ctx, gen.MarkStandItemUnconfirmedParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
-		return fmt.Errorf("mark stand item %s/%s unconfirmed: %w", project, id, err)
-	}
-	return nil
-}
-
-// ConfirmStandItem records that an answer on one version of an item arrived.
-func (s *Store) ConfirmStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.ConfirmStandItem(ctx, gen.ConfirmStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
-		return fmt.Errorf("confirm stand item %s/%s: %w", project, id, err)
+	if err := s.qw.ReleaseStandClaim(ctx, gen.ReleaseStandClaimParams{ProjectID: string(project), ItemID: id, Revision: revision, ClaimToken: token}); err != nil {
+		return fmt.Errorf("release stand item %s/%s: %w", project, id, err)
 	}
 	return nil
 }

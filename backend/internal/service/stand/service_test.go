@@ -33,8 +33,6 @@ type fakeSessions struct {
 	// onSend runs inside a delivery, to change the Stand while it is under way.
 	onSend   func() error
 	attempts int
-	// last is the message of the delivery under way or last tried.
-	last string
 }
 
 func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
@@ -49,7 +47,6 @@ func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]
 
 func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
 	f.attempts++
-	f.last = message
 	if f.onSend != nil {
 		if err := f.onSend(); err != nil {
 			return err
@@ -103,11 +100,11 @@ func (s *racingStore) DeleteExpiredStandItem(ctx context.Context, project domain
 	return s.Store.DeleteExpiredStandItem(ctx, project, id, revision)
 }
 
-func (s *racingStore) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error) {
+func (s *racingStore) ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error) {
 	if s.beforeClaim != nil {
 		s.beforeClaim()
 	}
-	return s.Store.AnswerStandItem(ctx, project, id, revision, answer, at)
+	return s.Store.ClaimStandItem(ctx, project, id, revision, token, answer, at)
 }
 
 type fixture struct {
@@ -323,8 +320,8 @@ func TestAnswerSendsTheOwnersWordsOnce(t *testing.T) {
 			if len(f.sessions.sent) != 1 || f.sessions.sent[0].id != f.orch.ID || f.sessions.sent[0].message != want {
 				t.Fatalf("sent = %+v, want %q", f.sessions.sent, want)
 			}
-			if !f.sessions.sent[0].options.AuthoredByUser {
-				t.Fatal("the answer is the owner's own message")
+			if f.sessions.sent[0].options.AuthoredByUser {
+				t.Fatal("the answer goes out like ao send")
 			}
 			if item.Answer != tc.want || !item.Answered() {
 				t.Fatalf("item = %+v", item)
@@ -515,17 +512,8 @@ func openQuestions(t *testing.T, f *fixture) []string {
 	return out
 }
 
-// submit is the terminal agent's hook reporting the answer it was typed: it must
-// be claimed, and settles the question it was for.
-func submit(t *testing.T, f *fixture) {
-	t.Helper()
-	settle, ok := f.svc.ClaimPrompt(f.orch.ID, f.sessions.last)
-	if !ok {
-		t.Fatalf("the typed answer %q was not claimed", f.sessions.last)
-	}
-	settle(context.Background())
-}
-
+// Answers go out like `ao send`, so no terminal hook takes one for the reply
+// to whatever the orchestrator asks.
 func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
 	f, waits := waitFixture(t)
 	ctx := context.Background()
@@ -534,15 +522,13 @@ func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
 		t.Fatalf("declare: %v", err)
 	}
 
-	// The last ordinary card: the notify-user question still needs its answer,
-	// also once the terminal reports the answer as the user's prompt.
+	// The last ordinary card: the notify-user question still needs its answer.
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 		t.Fatalf("answer: %v", err)
 	}
-	if !f.sessions.sent[0].options.AuthoredByUser {
-		t.Fatal("the answer is the owner's own message")
+	if f.sessions.sent[0].options.AuthoredByUser {
+		t.Fatal("the answer must not be taken for a typed reply by a terminal hook")
 	}
-	submit(t, f)
 	if got := openQuestions(t, f); !slices.Equal(got, []string{"Ship today?"}) {
 		t.Fatalf("open = %v, want the question still open", got)
 	}
@@ -556,7 +542,6 @@ func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
 	if got := openQuestions(t, f); len(got) != 0 {
 		t.Fatalf("open = %v, want the question answered", got)
 	}
-	submit(t, f)
 }
 
 func TestAnsweringTheQuestionsItemClosesItWhateverElseWaits(t *testing.T) {
@@ -583,7 +568,6 @@ func TestAnsweringTheQuestionsItemClosesItWhateverElseWaits(t *testing.T) {
 			if _, err := f.answer("mer", "token", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 				t.Fatalf("answer: %v", err)
 			}
-			submit(t, f)
 			if got := openQuestions(t, f); len(got) != 1 {
 				t.Fatalf("open = %v, want the question left open by an unrelated card", got)
 			}
@@ -721,163 +705,6 @@ type waitOff struct{}
 
 func (waitOff) OrchestratorWaiting(context.Context) (bool, time.Duration, error) {
 	return false, 0, nil
-}
-
-// The terminal reports the typed answer at its own moment, which can be after
-// the orchestrator declared a follow-up while the send was still waiting.
-func TestATerminalPromptNeverClosesAFollowUp(t *testing.T) {
-	for name, tc := range map[string]struct {
-		followUp   string
-		hookInSend bool
-	}{
-		"reported while sending":              {"Ship tomorrow instead?", true},
-		"reported while sending, same words":  {"Ship today?", true},
-		"reported after the send returned":    {"Ship tomorrow instead?", false},
-		"reported after the send, same words": {"Ship today?", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, waits := waitFixture(t)
-			ctx := context.Background()
-			if _, err := waits.Declare(ctx, f.orch.ID, "Ship today?"); err != nil {
-				t.Fatalf("declare: %v", err)
-			}
-			f.sessions.onSend = func() error {
-				if _, err := waits.Declare(ctx, f.orch.ID, tc.followUp); err != nil {
-					return err
-				}
-				if tc.hookInSend {
-					submit(t, f)
-				}
-				return nil
-			}
-			if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
-				t.Fatalf("answer: %v", err)
-			}
-			if !tc.hookInSend {
-				submit(t, f)
-			}
-			if got := openQuestions(t, f); !slices.Equal(got, []string{tc.followUp}) {
-				t.Fatalf("open = %v, want only the follow-up", got)
-			}
-			card, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
-			if err != nil || !found || card.Answered() || card.AskedBy != f.orch.ID {
-				t.Fatalf("card = %+v found = %v err = %v, want the follow-up waiting", card, found, err)
-			}
-		})
-	}
-}
-
-// A reported prompt proves an unconfirmed answer arrived, whether it comes after
-// the send gave up or before it did: the card is confirmed, stops counting and
-// expires like any other.
-func TestAReportedPromptConfirmsTheAnswer(t *testing.T) {
-	for name, whileSending := range map[string]bool{"after the send gave up": false, "before the send gave up": true} {
-		t.Run(name, func(t *testing.T) {
-			f, waits := waitFixture(t)
-			if _, err := waits.Declare(context.Background(), f.orch.ID, "Ship today?"); err != nil {
-				t.Fatalf("declare: %v", err)
-			}
-			unconfirmed := apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
-			if whileSending {
-				f.sessions.onSend = func() error {
-					submit(t, f)
-					return unconfirmed
-				}
-			} else {
-				f.sessions.sendErr = unconfirmed
-			}
-			item, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone})
-			if err != nil {
-				t.Fatalf("answer: %v", err)
-			}
-			if !whileSending {
-				if got := openQuestions(t, f); len(got) != 1 || !item.Unconfirmed {
-					t.Fatalf("open = %v item = %+v, want it open while unconfirmed", got, item)
-				}
-				submit(t, f)
-			} else if item.Unconfirmed {
-				t.Fatalf("item = %+v, want it delivered", item)
-			}
-			if got := openQuestions(t, f); len(got) != 0 {
-				t.Fatalf("open = %v, want it answered", got)
-			}
-			stored, found, err := f.store.GetStandItem(context.Background(), "mer", domain.StandWaitingItemID)
-			if err != nil || !found || stored.Unconfirmed || stored.Answer != stand.DoneAnswer {
-				t.Fatalf("stored = %+v found = %v err = %v, want a confirmed answer", stored, found, err)
-			}
-			f.now = f.now.Add(stand.AnsweredFor)
-			if got := f.items(); len(got) != 0 {
-				t.Fatalf("items = %+v, want the confirmed card to expire", got)
-			}
-		})
-	}
-}
-
-// After a send that could not be confirmed, what the user types next is theirs:
-// it must not be taken for the Stand's answer.
-func TestAGenuineReplyAfterAnUnconfirmedSendIsNotClaimed(t *testing.T) {
-	f := newFixture(t)
-	f.set(merge())
-	f.sessions.sendErr = apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
-	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
-		t.Fatalf("answer: %v", err)
-	}
-	for _, reply := range []string{"", "   ", "Never mind, wait with that", "Gedaan"} {
-		if _, ok := f.svc.ClaimPrompt(f.orch.ID, reply); ok {
-			t.Fatalf("claimed the user's own prompt %q", reply)
-		}
-	}
-	if got := f.items(); len(got) != 1 || !got[0].Unconfirmed {
-		t.Fatalf("items = %+v, want it still unconfirmed", got)
-	}
-}
-
-func TestClaimPromptRecognisesOnlyWhatTheStandTyped(t *testing.T) {
-	f := newFixture(t)
-	claimed := func(session domain.SessionID, prompt string) bool {
-		_, ok := f.svc.ClaimPrompt(session, prompt)
-		return ok
-	}
-	round := 0
-	answer := func() {
-		round++
-		f.set(func() stand.SetInput { in := merge(); in.Detail = fmt.Sprintf("Round %d", round); return in }())
-		if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
-			t.Fatalf("answer: %v", err)
-		}
-	}
-	const typed = "Antwoord op 'Merge the invoice export?': Gedaan"
-
-	answer()
-	for _, other := range []string{"", "Merge it", "As I said: " + typed, "Why did you send " + typed + " yesterday?"} {
-		if claimed(f.orch.ID, other) {
-			t.Fatalf("claimed %q", other)
-		}
-	}
-	if claimed("mer-99", typed) {
-		t.Fatal("claimed another session's prompt")
-	}
-	if !claimed(f.orch.ID, "  "+typed+"\n") || claimed(f.orch.ID, typed) {
-		t.Fatal("want the typed answer claimed exactly once")
-	}
-	answer()
-	if !claimed(f.orch.ID, "AO ORCHESTRATOR DIRECTIVE\n\nUSER MESSAGE:\n"+typed) {
-		t.Fatal("want it claimed behind an agent's preamble")
-	}
-	answer()
-	f.now = f.now.Add(time.Hour)
-	if claimed(f.orch.ID, typed) {
-		t.Fatal("claimed an answer typed too long ago")
-	}
-	// An answer that never reached the agent leaves nothing to claim.
-	f.set(merge())
-	f.sessions.sendErr = refused()
-	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err == nil {
-		t.Fatal("want the send error")
-	}
-	if claimed(f.orch.ID, typed) {
-		t.Fatal("claimed an answer that was never typed")
-	}
 }
 
 // Cleanup removes only the version that expired: one set again between reading
@@ -1038,10 +865,14 @@ func TestWaitingQuestionBecomesOneCard(t *testing.T) {
 	if got = f.items(); len(got) != 1 || got[0].Title != "Ship tomorrow?" {
 		t.Fatalf("items = %+v", got)
 	}
-	// Closed from anywhere else: the card goes.
+	// A reply elsewhere says nothing about this card: it stays, unlinked, until
+	// the orchestrator updates or removes it.
 	f.svc.WaitClosed(ctx, f.orch.ID)
-	if got = f.items(); len(got) != 0 {
-		t.Fatalf("items = %+v, want the card closed", got)
+	if got = f.items(); len(got) != 1 || got[0].Answered() || got[0].AskedBy != "" {
+		t.Fatalf("items = %+v, want the card still open", got)
+	}
+	if removed, err := f.svc.Remove(ctx, f.orch.ID, domain.StandWaitingItemID); err != nil || !removed {
+		t.Fatalf("remove = %v, %v", removed, err)
 	}
 
 	// A question about an item already on the Stand adds no second card.

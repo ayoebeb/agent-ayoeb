@@ -58,10 +58,15 @@ You receive:
 Antwoord op '<title>': <label, "Gedaan" or their text>
 ```
 
-A button only sends the answer: nothing is done until you do it. Act on it, then
-`ao stand rm --id <slug>`, or update the item (for example to group `others`
-while a worker carries it out). An answered item disappears by itself after a few
-hours.
+A button only sends the answer: nothing is done until you do it. It arrives like
+other AO messages, so before anything hard to undo, check that `ao stand ls`
+shows that answer on the item. Act on it, then `ao stand rm --id <slug>`, or
+update the item (for example to group `others` while a worker carries it out). An
+answered item disappears by itself after a few hours.
+
+A card closes only that way, or when you update or remove it. When the user answers
+you in the chat or a terminal instead, AO closes no card: remove it yourself
+(`ao stand rm --id <slug>`, or `ao notify-user --clear` for the question card).
 
 ## Together with notify-user
 
@@ -74,5 +79,5 @@ Answering that card answers your question. Answering any other card leaves the
 question open. Only an unanswered `you` item can be that card; otherwise the
 question gets its own.
 
-When AO could not confirm that an answer reached you, the card says so and it is
-not sent again. Set the item again to ask anew.
+While AO cannot confirm that an answer reached you, the card stays open, says so
+and is not sent again. Update the item to ask anew.
