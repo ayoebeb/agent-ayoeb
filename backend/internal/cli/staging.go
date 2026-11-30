@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -62,8 +63,10 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 		Long: "Staging is the project orchestrator's worktree on a local staging branch that is\n" +
 			"never pushed. All work comes together there, its servers run there, and it is\n" +
 			"where a person tests before anything counts as done.\n\n" +
-			"Only the orchestrator and the person change staging; the person does so from a\n" +
-			"terminal tab in Orchestrator. Workers report done and ask for testing.",
+			"Only the project's orchestrator runs sync, start and stop; they are refused\n" +
+			"anywhere else, so ask the orchestrator. `ao staging status` works anywhere, and\n" +
+			"Live in the app stops or restarts the staging server. Workers report done and\n" +
+			"ask for testing.",
 		Example: `  ao staging sync --worker my-project-7
   ao staging sync --pr 42
   ao staging start web
@@ -170,13 +173,15 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-// postStaging sends a staging write with this shell's credential: an agent
-// session's, or that of a terminal tab the person opened. Without either the
-// daemon refuses and says where to run it. A zero timeout lets a fetch or a
-// slow server start finish.
+// postStaging sends a staging write with this agent session's credential. Only
+// the project's orchestrator is admitted; without a credential the daemon's
+// refusal says to ask it. A zero timeout lets a fetch or a slow server start
+// finish.
 func (c *commandContext) postStaging(ctx context.Context, path string, body, out any, timeout time.Duration) error {
-	// No credential is not a local error: the daemon's refusal explains it.
-	headers, _ := previewServerHeaders()
+	headers := map[string]string{}
+	if capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")); capability != "" {
+		headers[browserCapabilityHeader] = capability
+	}
 	return c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/"+path, body, out, headers, timeout)
 }
 

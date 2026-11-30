@@ -12,6 +12,7 @@ func TestStagingCommandsCallTheProjectRoutes(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
 	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	// A terminal tab's preview credential grants nothing and is never sent.
 	t.Setenv("AO_PREVIEW_CAPABILITY", "shell-token")
 	var calls, credentials []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +57,8 @@ func TestStagingCommandsCallTheProjectRoutes(t *testing.T) {
 	if _, _, err = executeCLI(t, deps, "staging", "status", "-p", "web"); err == nil || !strings.Contains(err.Error(), "start the orchestrator first") {
 		t.Fatalf("status error = %v", err)
 	}
-	if got := strings.Join(credentials, ","); got != "|shell-token,|shell-token" {
-		t.Fatalf("writes must carry this shell's credential: %v", got)
+	if got := strings.Join(credentials, ","); got != "|,|" {
+		t.Fatalf("a shell without an agent credential sends none: %v", got)
 	}
 	t.Setenv("AO_BROWSER_CAPABILITY", "agent-token")
 	if _, _, err = executeCLI(t, deps, "staging", "start", "-p", "web"); err != nil || credentials[len(credentials)-1] != "agent-token|" {

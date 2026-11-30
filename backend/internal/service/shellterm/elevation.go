@@ -77,19 +77,14 @@ func (s *Service) ElevationAccess(ctx context.Context) ElevationAccess {
 		return ElevationAccess{Reason: ElevationUnsupported}
 	case requestscope.IsLAN(ctx):
 		return ElevationAccess{Reason: ElevationRemote}
-	case !s.fromDesktop(ctx):
+	case caller.From(ctx) != "":
+		return ElevationAccess{Reason: ElevationDesktopOnly}
+	case s.desktopElevationSecret == "",
+		subtle.ConstantTimeCompare([]byte(requestscope.DesktopCredential(ctx)), []byte(s.desktopElevationSecret)) != 1:
 		return ElevationAccess{Reason: ElevationDesktopOnly}
 	default:
 		return ElevationAccess{Available: true}
 	}
-}
-
-// fromDesktop reports whether a request comes from the desktop app that spawned
-// this daemon: on the loopback listener, naming no agent session, and carrying
-// the secret only that app holds.
-func (s *Service) fromDesktop(ctx context.Context) bool {
-	return !requestscope.IsLAN(ctx) && caller.From(ctx) == "" && s.desktopElevationSecret != "" &&
-		subtle.ConstantTimeCompare([]byte(requestscope.DesktopCredential(ctx)), []byte(s.desktopElevationSecret)) == 1
 }
 
 func elevationDenied(access ElevationAccess) error {

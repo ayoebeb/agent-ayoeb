@@ -39,7 +39,7 @@ func TestBuildSystemPrompt_StagingRules(t *testing.T) {
 
 	orchestrator := build(sessionPromptRoleOrchestrator, false)
 	assertContains(orchestrator, "## Staging", "ao staging sync --worker <session-id>", "ao staging start [config]",
-		"tell the user what to test and the URL", "after merges", "never resolve it yourself", "Workers never start servers; you do.")
+		"tell the user what to test and the URL", "after merges", "never resolve it yourself", "Workers never start servers; you do.", "Only you can run `ao staging sync`", "`ao staging status` works anywhere")
 	assertContains(build(sessionPromptRoleOrchestrator, true), "testing before done still happens in staging")
 }
 

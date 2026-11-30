@@ -59,13 +59,6 @@ func (fakeStagingCapabilities) Valid(_ domain.SessionID, token, verifier string)
 	return token != "" && token == verifier
 }
 
-// fakeStagingShells holds the token of the person's own shell per session.
-type fakeStagingShells map[domain.SessionID]string
-
-func (f fakeStagingShells) ValidOwnerCapability(_ context.Context, id domain.SessionID, token string) (bool, error) {
-	return token != "" && f[id] == token, nil
-}
-
 func stagingSession(id, project string, kind domain.SessionKind, terminated bool) domain.Session {
 	sess := domain.Session{}
 	sess.ID, sess.ProjectID, sess.Kind, sess.IsTerminated = domain.SessionID(id), domain.ProjectID(project), kind, terminated
@@ -73,7 +66,7 @@ func stagingSession(id, project string, kind domain.SessionKind, terminated bool
 	return sess
 }
 
-func TestStagingWritesNeedAVerifiedOwnerOrOrchestrator(t *testing.T) {
+func TestOnlyTheProjectOrchestratorChangesStaging(t *testing.T) {
 	svc := &fakeStagingService{}
 	router := chi.NewRouter()
 	router.Use(caller.Middleware)
@@ -86,7 +79,6 @@ func TestStagingWritesNeedAVerifiedOwnerOrOrchestrator(t *testing.T) {
 			stagingSession("q-1", "q", domain.KindOrchestrator, false),
 		},
 		Capabilities: fakeStagingCapabilities{},
-		Shells:       fakeStagingShells{"p-2": "shell-p-2", "q-1": "shell-q-1"},
 	}).Register(router)
 
 	call := func(method, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -110,13 +102,12 @@ func TestStagingWritesNeedAVerifiedOwnerOrOrchestrator(t *testing.T) {
 		"worker agent":                       {browser: "agent-p-2", caller.Header: "p-2"},
 		"another project's orchestrator":     {browser: "agent-q-1"},
 		"terminated orchestrator":            {browser: "agent-p-old"},
-		"another project's shell":            {preview: "shell-q-1"},
-		"agent token sent as a shell token":  {preview: "agent-p-1"},
-		"made up":                            {browser: "nope", preview: "nope"},
+		"the person's terminal tab":          {preview: "shell-p-2"},
+		"made up":                            {browser: "nope"},
 	}
 	for name, headers := range refused {
 		for _, path := range writes {
-			if rec := call(http.MethodPost, path, headers); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "STAGING_CAPABILITY_REQUIRED") {
+			if rec := call(http.MethodPost, path, headers); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "STAGING_ORCHESTRATOR_ONLY") {
 				t.Errorf("%s %s = %d %s", name, path, rec.Code, rec.Body.String())
 			}
 		}
@@ -125,17 +116,12 @@ func TestStagingWritesNeedAVerifiedOwnerOrOrchestrator(t *testing.T) {
 		t.Fatalf("a refused request reached staging: %v", svc.writes)
 	}
 
-	for name, headers := range map[string]map[string]string{
-		"orchestrator":   {browser: "agent-p-1"},
-		"person's shell": {preview: "shell-p-2"},
-	} {
-		for _, path := range writes {
-			if rec := call(http.MethodPost, path, headers); rec.Code != http.StatusOK {
-				t.Errorf("%s %s = %d %s", name, path, rec.Code, rec.Body.String())
-			}
+	for _, path := range writes {
+		if rec := call(http.MethodPost, path, map[string]string{browser: "agent-p-1"}); rec.Code != http.StatusOK {
+			t.Errorf("orchestrator %s = %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	if len(svc.writes) != 6 {
+	if len(svc.writes) != 3 {
 		t.Fatalf("writes = %v", svc.writes)
 	}
 	// Reading needs no credential.

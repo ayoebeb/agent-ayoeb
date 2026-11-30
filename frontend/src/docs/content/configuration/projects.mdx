@@ -42,7 +42,7 @@ ao project rm <project-id>
 | `canonicalRepoURL` | Trusted upstream for numeric PR claims. It does not change where Orchestrator checks out or pushes. |
 | `autoReview` | Default automatic-review setting copied to new worker sessions. |
 | `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
-| `workersMayStartServers` | When unset, workers never start long-running servers: the orchestrator runs them from its staging worktree (`ao staging sync` and `ao staging start`), where you test, and a Claude Code worker's command that clearly starts a dev server is refused. Other harnesses follow the rule from their prompt only. When `true`, workers may start servers themselves. |
+| `workersMayStartServers` | When unset, workers never start long-running servers: the orchestrator runs them from its staging worktree (`ao staging sync` and `ao staging start`), where you test, and a Claude Code worker's command that clearly starts a dev server is refused. Other harnesses follow the rule from their prompt only. Only the orchestrator can sync, start or stop staging, so ask it; `ao staging status` works anywhere and Live can stop or restart the staging server. Anyone who can type into the orchestrator's terminal or message it can direct staging through it. When `true`, workers may start servers themselves. |
 | `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
 | `sessionPrefix` | Prefix for generated session identifiers. |
 | `env` | Extra environment variables passed to agent runtimes. |

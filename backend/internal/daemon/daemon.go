@@ -1422,7 +1422,6 @@ func Run(buildVersion string) error {
 		Staging:                  staging,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,
-		StagingOwnerShells:       shellTermSvc,
 	})
 	if err != nil {
 		stop()

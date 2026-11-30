@@ -2,14 +2,17 @@
 
 Staging is the project orchestrator's worktree on a local `ao/staging` branch
 that is never pushed. All work comes together there, servers run there, and the
-person tests there before anything counts as done. Only the orchestrator and the
-person change it (`status` is open to everyone); a worker reports done and asks
-for testing instead of starting a server.
+person tests there before anything counts as done.
 
-`sync`, `start` and `stop` need a credential: the orchestrator session's own, or
-the one held by a terminal tab you opened in the Orchestrator desktop app on this
-computer, for any session of the project. Everything else is refused, including a
-terminal outside Orchestrator and a tab opened before the daemon last started.
+**Only the project's orchestrator runs `sync`, `start` and `stop`.** They are
+refused everywhere else, including a worker's shell, a terminal tab in the app
+and a terminal outside Orchestrator: ask the orchestrator. `ao staging status`
+works anywhere, and Live in the app can stop or restart the staging server.
+
+The orchestrator's own terminal and messages to it are part of its trust:
+whoever can type into that terminal or `ao send` to the orchestrator can direct
+staging through it.
+
 `sync` needs Git 2.38 or newer.
 
 | Command | What it does |

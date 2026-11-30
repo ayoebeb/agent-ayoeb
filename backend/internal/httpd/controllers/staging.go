@@ -23,26 +23,18 @@ type StagingService interface {
 	Stop(ctx context.Context, project domain.ProjectID) (previewserver.Status, error)
 }
 
-// StagingSessions lists a project's sessions, whose credentials a staging
-// write is verified against.
+// StagingSessions lists a project's sessions, whose credential a staging write
+// is verified against.
 type StagingSessions interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
-}
-
-// StagingOwnerShells verifies the credential of a terminal tab the person
-// opened from the desktop app.
-type StagingOwnerShells interface {
-	ValidOwnerCapability(ctx context.Context, sessionID domain.SessionID, token string) (bool, error)
 }
 
 // StagingController owns the /projects/{projectId}/staging routes.
 type StagingController struct {
 	Svc      StagingService
 	Sessions StagingSessions
-	// Capabilities verifies an agent session's credential, and Shells the one
-	// held by a terminal tab the person opened.
+	// Capabilities verifies an agent session's credential.
 	Capabilities SessionCapabilityValidator
-	Shells       StagingOwnerShells
 }
 
 // Register mounts the staging routes.
@@ -57,46 +49,32 @@ func stagingProject(r *http.Request) domain.ProjectID {
 	return domain.ProjectID(chi.URLParam(r, "projectId"))
 }
 
-// admit lets only a verified caller change staging: the project's orchestrator,
-// by its agent credential, or the person, by the credential of a terminal tab
-// they opened from the desktop app in one of the project's sessions. Neither the
-// caller header nor holding some shell's preview token is evidence of that.
+// admit lets only the project's orchestrator change staging, verified by its
+// agent credential; the caller header is not evidence of it. A person asks the
+// orchestrator, and stops or restarts a staging server from Live. Whoever can
+// type into the orchestrator's terminal or send it messages can direct it, and
+// so is trusted like it.
 func (c *StagingController) admit(w http.ResponseWriter, r *http.Request, method, route string) bool {
 	if c.Svc == nil || c.Sessions == nil || c.Capabilities == nil {
 		apispec.NotImplemented(w, r, method, "/api/v1/projects/{projectId}/"+route)
 		return false
 	}
-	agent := strings.TrimSpace(r.Header.Get(browserCapabilityHeader))
-	shell := strings.TrimSpace(r.Header.Get("X-AO-Preview-Capability"))
-	if agent != "" || shell != "" {
+	if token := strings.TrimSpace(r.Header.Get(browserCapabilityHeader)); token != "" {
 		sessions, err := c.Sessions.List(r.Context(), sessionsvc.ListFilter{ProjectID: stagingProject(r)})
 		if err != nil {
 			envelope.WriteError(w, r, err)
 			return false
 		}
 		for _, sess := range sessions {
-			if sess.IsTerminated {
-				continue
-			}
-			if agent != "" && sess.Kind == domain.KindOrchestrator &&
-				c.Capabilities.Valid(sess.ID, agent, sess.Metadata.BrowserCapabilityVerifier) {
+			if !sess.IsTerminated && sess.Kind == domain.KindOrchestrator &&
+				c.Capabilities.Valid(sess.ID, token, sess.Metadata.BrowserCapabilityVerifier) {
 				return true
-			}
-			if shell != "" && c.Shells != nil {
-				valid, err := c.Shells.ValidOwnerCapability(r.Context(), sess.ID, shell)
-				if err != nil {
-					envelope.WriteError(w, r, err)
-					return false
-				}
-				if valid {
-					return true
-				}
 			}
 		}
 	}
-	envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "STAGING_CAPABILITY_REQUIRED",
-		"Staging can only be changed by this project's orchestrator, or by you from a terminal tab of one of its sessions "+
-			"that you opened in the Orchestrator desktop app on this computer (open a new tab if it predates the last restart). "+
+	envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "STAGING_ORCHESTRATOR_ONLY",
+		"Only this project's orchestrator can change staging: ask it to sync, start or stop. "+
+			"`ao staging status` works anywhere, and Live in the app can stop or restart the staging server. "+
 			"A worker reports its work as done and asks for testing.", nil)
 	return false
 }

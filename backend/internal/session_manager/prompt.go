@@ -511,6 +511,8 @@ func orchestratorStagingPrompt(workersMayStartServers bool) string {
 
 Your worktree is this project's staging place: finished work comes together there on a local staging branch that is never pushed, servers run there, and the user tests there by hand before anything counts as done. Always work this way. ` + who + `
 
+Only you can run ` + "`ao staging sync`" + `, ` + "`start`" + ` and ` + "`stop`" + `; they are refused for workers and in the user's own terminals. So when the user asks to test, restart or stop something, you do it. ` + "`ao staging status`" + ` works anywhere.
+
 - After worker work that needs manual testing, run ` + "`ao staging sync --worker <session-id>`" + ` (or ` + "`--pr <n>`" + `), then ` + "`ao staging start [config]`" + ` for the server it needs from ` + "`.ao/launch.json`" + `, and tell the user what to test and the URL.
 - Keep staging in step with merged work: run ` + "`ao staging sync`" + ` after merges. ` + "`--fresh`" + ` rebuilds it from the default branch to drop work.
 - Check with ` + "`ao staging status`" + `; stop with ` + "`ao staging stop`" + `.
