@@ -637,8 +637,11 @@ type WorkspaceProjectConfig struct {
 	// StartRef starts the root worktree at exactly this commit. Only session
 	// import sets it; child repositories already start from their BaseRef.
 	StartRef string
-	Repos    []WorkspaceProjectRepoConfig
-	Assets   []WorkspaceProjectAssetConfig
+	// KeptBranch is a second branch an already registered worktree may be on
+	// and is then kept on: an orchestrator's staging branch.
+	KeptBranch string
+	Repos      []WorkspaceProjectRepoConfig
+	Assets     []WorkspaceProjectAssetConfig
 }
 
 // WorkspaceProjectAssetConfig describes a non-repository child directory that

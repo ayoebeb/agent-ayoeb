@@ -1784,3 +1784,53 @@ func TestWorkspaceIntegrationDestroyStaleAddLockStillPreservesDirtyWork(t *testi
 		t.Fatalf("dirty work lost: %v", err)
 	}
 }
+
+// A stop preserves a dirty orchestrator worktree that `ao staging sync` left on
+// the staging branch; the next orchestrator must be able to take it over.
+func TestWorkspaceIntegrationProjectOrchestratorRestartsOnPreservedStaging(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "proj-1", Kind: domain.KindOrchestrator, SessionPrefix: "proj",
+		Branch: "ao/proj-orchestrator", RootRepoPath: rootRepo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main"}},
+	}
+	first, err := ws.CreateWorkspaceProject(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, worktree := range first.Worktrees {
+		runGit(t, git, worktree.Path, "switch", "-c", "ao/staging")
+	}
+	dirty := filepath.Join(first.Root.Path, "README.md")
+	if err := os.WriteFile(dirty, []byte("tried by hand\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.SessionID = "proj-2"
+	if _, err := ws.CreateWorkspaceProject(context.Background(), cfg); err == nil {
+		t.Fatal("a worktree on an unexpected branch must still be refused")
+	}
+	cfg.KeptBranch = "ao/staging"
+	second, err := ws.CreateWorkspaceProject(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("restart on preserved staging: %v", err)
+	}
+	if second.Root.Branch != "ao/staging" || second.Worktrees[1].Branch != "ao/staging" {
+		t.Fatalf("branches = %q, %q; want the staging checkouts kept", second.Root.Branch, second.Worktrees[1].Branch)
+	}
+	for _, worktree := range second.Worktrees {
+		if got := gitOutput(t, git, worktree.Path, "branch", "--show-current"); got != "ao/staging" {
+			t.Fatalf("%s is on %q", worktree.Path, got)
+		}
+	}
+	if content, err := os.ReadFile(dirty); err != nil || string(content) != "tried by hand\n" {
+		t.Fatalf("preserved change lost: %q %v", content, err)
+	}
+}

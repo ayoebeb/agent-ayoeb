@@ -1098,6 +1098,64 @@ type PreviewServerStatusResponse struct {
 	Logs          []string         `json:"logs"`
 }
 
+// StagingProjectIDParam is the {projectId} path parameter of the staging routes.
+type StagingProjectIDParam struct {
+	ProjectID string `path:"projectId" description:"Project whose staging checkout is used."`
+}
+
+// StagingSyncRequest names what to merge into staging on top of the default
+// branch.
+type StagingSyncRequest struct {
+	Workers []string `json:"workers,omitempty" description:"Worker sessions whose committed work is merged."`
+	PRs     []int    `json:"prs,omitempty" description:"Pull request numbers whose heads are fetched and merged."`
+	Fresh   bool     `json:"fresh,omitempty" description:"Rebuild staging from the default branch, dropping earlier merges."`
+}
+
+// StagingStartRequest selects one named entry from .ao/launch.json.
+type StagingStartRequest struct {
+	Configuration string `json:"configuration,omitempty"`
+}
+
+// StagingMergeResponse is one source's outcome in a sync.
+type StagingMergeResponse struct {
+	Source string `json:"source"`
+	Commit string `json:"commit"`
+	Result string `json:"result" enum:"merged,already included"`
+}
+
+// StagingRepoSyncResponse is what a sync did to one repository.
+type StagingRepoSyncResponse struct {
+	Path   string                 `json:"path" description:"Repository path inside the project; empty for the root."`
+	Base   string                 `json:"base"`
+	Head   string                 `json:"head"`
+	Merged []StagingMergeResponse `json:"merged"`
+}
+
+// StagingSyncResponse reports a successful sync.
+type StagingSyncResponse struct {
+	Branch    string                    `json:"branch"`
+	Workspace string                    `json:"workspace"`
+	Repos     []StagingRepoSyncResponse `json:"repos"`
+	Warnings  []string                  `json:"warnings"`
+}
+
+// StagingRepoStatusResponse describes one repository of the staging checkout.
+type StagingRepoStatusResponse struct {
+	Path          string   `json:"path"`
+	CurrentBranch string   `json:"currentBranch"`
+	Head          string   `json:"head"`
+	Includes      []string `json:"includes"`
+}
+
+// StagingStatusResponse is the state of a project's staging checkout and server.
+type StagingStatusResponse struct {
+	Branch                string                      `json:"branch"`
+	OrchestratorSessionID domain.SessionID            `json:"orchestratorSessionId"`
+	Workspace             string                      `json:"workspace"`
+	Repos                 []StagingRepoStatusResponse `json:"repos"`
+	Server                PreviewServerStatusResponse `json:"server"`
+}
+
 // BrowserStatusQuery selects the session whose logical browser is inspected.
 type BrowserStatusQuery struct {
 	SessionID domain.SessionID `query:"sessionId" description:"AO session identifier."`

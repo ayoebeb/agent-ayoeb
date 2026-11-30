@@ -470,6 +470,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	}
 	requestedBranch := firstNonEmpty(cfg.Branch, defaultSessionBranchName(cfg.SessionID))
 	existing := make(map[int]struct{}, len(repos))
+	kept := make(map[int]string)
 	recovering := false
 	for i, repo := range repos {
 		records, err := w.listRecords(ctx, repo.repoPath)
@@ -480,7 +481,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if !ok {
 			continue
 		}
-		if record.Branch != requestedBranch {
+		if record.Branch != requestedBranch && (cfg.KeptBranch == "" || record.Branch != cfg.KeptBranch) {
 			return ports.WorkspaceProjectInfo{}, fmt.Errorf(
 				"gitworktree: managed path %q already contains branch %q, want %q",
 				repo.outputPath, record.Branch, requestedBranch,
@@ -493,6 +494,9 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		if !missing {
 			existing[i] = struct{}{}
+			if record.Branch != requestedBranch {
+				kept[i] = record.Branch
+			}
 		}
 	}
 	branch := requestedBranch
@@ -568,9 +572,13 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 				}
 			}
 		}
+		repoBranch := branch
+		if name, ok := kept[repoIndex]; ok {
+			repoBranch = name
+		}
 		info := ports.WorkspaceRepoInfo{
 			RepoName: repo.name, RepoPath: repo.repoPath, Path: repo.outputPath,
-			Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
+			Branch: repoBranch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
 			SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 		}
 		baseSHA, err := w.revParse(ctx, repo.repoPath, repo.baseRef)
@@ -596,7 +604,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			if cfg.FreshBranch {
 				rootSHA = creationSHA
 			}
-			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
+			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: repoBranch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
 		}
 		if repoIndex == 0 {
 			_, rootAlreadyExisted := existing[repoIndex]

@@ -90,6 +90,13 @@ type ProjectConfig struct {
 	// Read at spawn, when the worker prompt is built.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
 
+	// WorkersMayStartServers relaxes the staging rule. When unset (the
+	// default), workers never start long-running servers: the orchestrator
+	// runs them from its staging worktree, and a Claude worker's command that
+	// clearly starts a dev server is refused. The prompt side is read at spawn;
+	// the refusal reads the current value.
+	WorkersMayStartServers bool `json:"workersMayStartServers,omitempty"`
+
 	// OrchestratorStyleDisabled opts the project's orchestrator sessions out of
 	// AO's built-in communication style (the "Communication Style" section of
 	// the orchestrator system prompt). The style is on by default, so the zero

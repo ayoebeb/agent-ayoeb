@@ -430,3 +430,53 @@ func TestListenerWithoutAChainToTheSessionRootIsNotStoppable(t *testing.T) {
 		t.Fatalf("servers = %+v, want a listener outside the session tree not to be detected", servers)
 	}
 }
+
+func TestOrchestratorServersAreStaging(t *testing.T) {
+	listeners := []Listener{{PID: 11, Port: 3000, Addr: "127.0.0.1"}}
+	h := newHarness(t, listeners, psRows, []Session{{ID: "s1", Name: "worker", RootPIDs: []int{10}}, {ID: "o1", Name: "orchestrator", Orchestrator: true}})
+	h.managed.statuses = []previewserver.Status{{SessionID: "o1", State: previewserver.StateReady, Port: 4100, URL: "http://127.0.0.1:4100/"}}
+	got, err := h.svc.List(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := map[string]bool{}
+	for _, s := range got {
+		staging[s.Key] = s.Staging
+	}
+	if !reflect.DeepEqual(staging, map[string]bool{"managed:o1": true, "detected:3000": false}) {
+		t.Fatalf("staging = %v", staging)
+	}
+}
+
+func TestOrchestratorServerOffStagingIsNeitherLabelledNorRestarted(t *testing.T) {
+	h := newHarness(t, nil, psRows, []Session{{ID: "o1", Name: "orchestrator", WorkspacePath: "/w/o1", Orchestrator: true}})
+	h.managed.statuses = []previewserver.Status{{SessionID: "o1", State: previewserver.StateReady, Configuration: "web", Port: 4100, URL: "http://127.0.0.1:4100/"}}
+	offStaging := errors.New("not on ao/staging")
+	h.svc.deps.StagingCheck = func(context.Context, domain.ProjectID, domain.SessionID) error { return offStaging }
+	var restarts []string
+	h.svc.deps.StagingRestart = func(_ context.Context, _ domain.ProjectID, id domain.SessionID, configuration string) (previewserver.Status, error) {
+		if offStaging != nil {
+			return previewserver.Status{}, offStaging
+		}
+		restarts = append(restarts, string(id)+"|"+configuration)
+		return previewserver.Status{SessionID: id, State: previewserver.StateReady, Configuration: configuration}, nil
+	}
+
+	got, err := h.svc.List(context.Background(), "p1")
+	if err != nil || len(got) != 1 || got[0].Staging {
+		t.Fatalf("list = %+v, %v; want one server not labelled staging", got, err)
+	}
+	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); !errors.Is(err, offStaging) || len(h.managed.started) != 0 {
+		t.Fatalf("restart = %v, started = %v", err, h.managed.started)
+	}
+
+	offStaging = nil
+	got, err = h.svc.List(context.Background(), "p1")
+	if err != nil || !got[0].Staging {
+		t.Fatalf("list = %+v, %v; want staging", got, err)
+	}
+	// The launch goes through staging, never around its lock.
+	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); err != nil || len(h.managed.started) != 0 || len(restarts) != 1 || restarts[0] != "o1|web" {
+		t.Fatalf("restart = %v, started = %v, staging restarts = %v", err, h.managed.started, restarts)
+	}
+}

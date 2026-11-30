@@ -2156,7 +2156,13 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			BaseRef:    baseRefs[filepath.Clean(repoPath)],
 		})
 	}
+	keptBranch := ""
+	if cfg.Kind == domain.KindOrchestrator {
+		// `ao staging sync` leaves the orchestrator's worktrees on staging.
+		keptBranch = StagingBranch(m.dataDir)
+	}
 	info, err := workspaceProject.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+		KeptBranch:       keptBranch,
 		ProjectID:        cfg.ProjectID,
 		SessionID:        id,
 		Kind:             cfg.Kind,
@@ -6038,6 +6044,12 @@ func DefaultOrchestratorBranch(prefix, dataDir string) string {
 	return defaultSessionBranch("", domain.KindOrchestrator, prefix, generatedBranchNamespace(dataDir))
 }
 
+// StagingBranch is the local branch the orchestrator's worktree is switched to
+// when it serves as the project's staging checkout. It is never pushed.
+func StagingBranch(dataDir string) string {
+	return aoBranch(generatedBranchNamespace(dataDir), "staging")
+}
+
 func aoBranch(namespace string, parts ...string) string {
 	all := []string{"ao"}
 	if namespace != "" {
@@ -6109,7 +6121,8 @@ func promptProjectContext(projectID domain.ProjectID, project domain.ProjectReco
 		DefaultBranch: cfg.DefaultBranch,
 		Path:          project.Path,
 
-		WorkersRequestReview: cfg.WorkersRequestReview,
+		WorkersRequestReview:   cfg.WorkersRequestReview,
+		WorkersMayStartServers: cfg.WorkersMayStartServers,
 	}
 }
 

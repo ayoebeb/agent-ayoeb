@@ -128,6 +128,12 @@ func isLANControlBlockedPath(path string) bool {
 	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
 		return true
 	}
+	// Staging starts processes on this computer, like the preview server above.
+	if rest, ok := strings.CutPrefix(path, "/api/v1/projects/"); ok {
+		if _, route, _ := strings.Cut(rest, "/"); route == "staging" || strings.HasPrefix(route, "staging/") {
+			return true
+		}
+	}
 	for _, prefix := range lanControlBlockedPrefixes {
 		trimmed := prefix
 		if len(trimmed) > 1 && trimmed[len(trimmed)-1] == '/' {

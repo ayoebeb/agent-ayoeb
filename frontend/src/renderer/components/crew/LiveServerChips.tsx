@@ -32,7 +32,7 @@ export function LiveServerChips({ servers, onOpen }: { servers: readonly LiveSer
 					<Tooltip key={server.key}>
 						<TooltipTrigger asChild>
 							<Pressable
-								aria-label={t("live.chip.aria", { label, health })}
+								aria-label={t("live.chip.aria", { label: server.staging ? `${t("live.staging")} ${label}` : label, health })}
 								className="inline-flex h-5 min-w-0 items-center gap-1.5 rounded-full border border-border px-2 font-mono text-caption text-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
 								data-health={server.health}
 								data-testid={`live-chip-${server.key}`}
@@ -40,6 +40,7 @@ export function LiveServerChips({ servers, onOpen }: { servers: readonly LiveSer
 							>
 								<LiveHealthDot health={server.health} />
 								<span className="truncate">{label}</span>
+								{server.staging ? <span className="shrink-0 font-sans text-muted-foreground">{t("live.staging")}</span> : null}
 							</Pressable>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">

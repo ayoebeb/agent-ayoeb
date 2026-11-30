@@ -94,6 +94,11 @@ Start a named configuration from `.ao/launch.json`, wait for its loopback URL,
 and open it in this worker's Browser panel. The name is optional when exactly
 one configuration exists.
 
+It runs a server, so a project worker does not use it unless the project setting
+"Workers may start servers themselves" is on: report the work done and ask the
+orchestrator to run `ao staging sync` and `ao staging start` (see
+[staging.md](staging.md)). `ao preview <file or url>` stays open to workers.
+
 Configurations come from two files: `.ao/launch.json` in the project's main
 checkout, which every worktree of the project inherits, and the worktree's own
 `.ao/launch.json`, which replaces an inherited entry of the same name. Do not
