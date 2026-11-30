@@ -4706,6 +4706,7 @@
 	"crew.approval.allowOnce": "한 번 허용",
 	"crew.approval.deny": "거부",
 	"crew.approval.always": "항상 허용",
+	"crew.approval.allowSession": "이 세션에서 허용",
 	"crew.approval.openChat": "채팅 열기",
 	"crew.approval.answerInChat": "채팅에서 답변",
 	"crew.approval.sending": "전송 중…",

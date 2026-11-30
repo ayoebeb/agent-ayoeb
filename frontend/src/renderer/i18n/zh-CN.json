@@ -4688,6 +4688,7 @@
 	"crew.approval.allowOnce": "允许一次",
 	"crew.approval.deny": "拒绝",
 	"crew.approval.always": "始终允许",
+	"crew.approval.allowSession": "本次会话内允许",
 	"crew.approval.openChat": "打开聊天",
 	"crew.approval.answerInChat": "在聊天中回答",
 	"crew.approval.sending": "发送中…",

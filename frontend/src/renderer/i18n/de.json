@@ -4706,6 +4706,7 @@
 	"crew.approval.allowOnce": "Einmal erlauben",
 	"crew.approval.deny": "Ablehnen",
 	"crew.approval.always": "Immer erlauben",
+	"crew.approval.allowSession": "Für diese Sitzung erlauben",
 	"crew.approval.openChat": "Chat öffnen",
 	"crew.approval.answerInChat": "Im Chat antworten",
 	"crew.approval.sending": "Wird gesendet …",

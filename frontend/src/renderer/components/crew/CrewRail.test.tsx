@@ -377,7 +377,7 @@ describe("CrewRail", () => {
 		expect(within(prompt).getByRole("button", { name: "Allow once" })).toBeDisabled();
 	});
 
-	it("sends Always as the narrowest standing grant offered and says what it grants", async () => {
+	it("sends Always as Claude Code's narrow rule and says what it grants", async () => {
 		setCrew([worker({ id: "asks", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } })]);
 		conversations.asks = {
 			approval: {
@@ -392,6 +392,34 @@ describe("CrewRail", () => {
 		expect(screen.getByText("Always allow git add *")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Always allow" }));
 		expect(resolve).toHaveBeenCalledWith("r5", "allow_always");
+	});
+
+	const askWith = (provider: WorkspaceSession["provider"], decisions: ConversationActivity["decisions"]) => {
+		setCrew([worker({ id: "asks", provider, status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } })]);
+		conversations.asks = { approval: { ...approvalFor("r7"), decisions } as ConversationActivity };
+		renderRail();
+		return within(row("asks")).getByTestId("crew-approval");
+	};
+
+	it("takes the session grant, never the permanent one, when Hermes offers both", async () => {
+		const prompt = askWith("hermes", [
+			{ id: "allow_always", label: "Allow always", kind: "allow_always" },
+			{ id: "allow_session", label: "Allow for this session", kind: "allow_always" },
+		]);
+		expect(within(prompt).queryByRole("button", { name: "Always allow" })).toBeNull();
+		await userEvent.click(within(prompt).getByRole("button", { name: "Allow for session" }));
+		expect(resolve).toHaveBeenCalledWith("r7", "allow_session");
+	});
+
+	it.each([
+		["claude-code", "allow_always_server"],
+		["hermes", "allow_always"],
+	] as const)("leaves a %s grant of unknown or wider scope (%s) in the chat", (provider, id) => {
+		const prompt = askWith(provider, [
+			{ id: "allow", label: "Allow once", kind: "allow_once" },
+			{ id, label: "Always", kind: "allow_always" },
+		]);
+		expect(within(prompt).getAllByRole("button").map((button) => button.textContent)).toEqual(["Allow once", "Open chat"]);
 	});
 
 	const approvalFor = (requestId: string): ConversationActivity => ({

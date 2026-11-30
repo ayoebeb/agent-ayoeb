@@ -23,8 +23,10 @@ import { useRemoteProjectQuery, workspaceQueryOptions } from "./useWorkspaceQuer
 const DIFF_POLL_MS = 20_000;
 /** Re-evaluate who has gone quiet. Coarse on purpose: the threshold is minutes. */
 const QUIET_TICK_MS = 30_000;
-/** A page small enough to poll: the newest rows hold the pending request and the turn's plan. */
+/** A page small enough to poll: the newest rows hold the turn's plan and, nearly always, the pending request. */
 const CREW_CONVERSATION_LIMIT = 40;
+/** The largest page the daemon serves, read when a waiting worker's request is not on the small one. */
+const PENDING_SEARCH_LIMIT = 500;
 const CREW_CONVERSATION_OUTPUT_LIMIT = 64;
 const CONVERSATION_POLL_MS = 15_000;
 
@@ -115,11 +117,16 @@ export function useCrewConversation(session: WorkspaceSession, enabled: boolean)
 		session.id,
 		session.hostId,
 		enabled && session.mode === "chat" && sessionIsActive(session) && !session.cloud && !session.needsResume,
+		session.status === "needs_input",
 	);
 }
 
-/** The same small read by session id, for a row that holds no session record. */
-export function usePendingRequest(sessionId: string, hostId: string | undefined, watch: boolean): CrewConversation | undefined {
+/**
+ * The same read by session id, for a row that holds no session record. waiting
+ * says the worker needs input: parallel tools can push its unanswered request off
+ * the small page, so the large one is read until the request turns up.
+ */
+export function usePendingRequest(sessionId: string, hostId: string | undefined, watch: boolean, waiting: boolean): CrewConversation | undefined {
 	const query = useQuery({
 		queryKey: crewConversationQueryKey(sessionId, hostId),
 		enabled: watch,
@@ -127,15 +134,19 @@ export function usePendingRequest(sessionId: string, hostId: string | undefined,
 		refetchInterval: CONVERSATION_POLL_MS,
 		retry: false,
 		queryFn: async (): Promise<CrewConversation> => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
-				params: {
-					path: { sessionId },
-					query: { limit: CREW_CONVERSATION_LIMIT, outputLimit: CREW_CONVERSATION_OUTPUT_LIMIT },
-				},
-			});
-			if (error || !data) throw error ?? new Error("conversation unavailable");
-			const snapshot = toSnapshot(data as Parameters<typeof toSnapshot>[0]);
-			return { plan: currentPlan(snapshot), approval: pendingApproval(snapshot), question: pendingUserInput(snapshot) };
+			const read = async (limit: number) => {
+				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
+					params: { path: { sessionId }, query: { limit, outputLimit: CREW_CONVERSATION_OUTPUT_LIMIT } },
+				});
+				if (error || !data) throw error ?? new Error("conversation unavailable");
+				return toSnapshot(data as Parameters<typeof toSnapshot>[0]);
+			};
+			let snapshot = await read(CREW_CONVERSATION_LIMIT);
+			const plan = currentPlan(snapshot);
+			if (waiting && snapshot.hasMoreBefore && !pendingApproval(snapshot) && !pendingUserInput(snapshot)) {
+				snapshot = await read(PENDING_SEARCH_LIMIT);
+			}
+			return { plan, approval: pendingApproval(snapshot), question: pendingUserInput(snapshot) };
 		},
 	});
 	return watch ? query.data : undefined;

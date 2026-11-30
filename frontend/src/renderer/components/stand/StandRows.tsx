@@ -135,7 +135,7 @@ export function StandAutoRow({ item, now, showProject, hostLabel }: RowProps & {
 			title={title}
 		>
 			{item.kind === "worker" && item.status === "needs_input" && sessionId && open ? (
-				<WaitingWorkerRequest hostId={item.hostId === LOCAL_HOST ? undefined : item.hostId} onOpenChat={open} sessionId={sessionId} />
+				<WaitingWorkerRequest harness={item.who} hostId={item.hostId === LOCAL_HOST ? undefined : item.hostId} onOpenChat={open} sessionId={sessionId} />
 			) : null}
 		</Row>
 	);

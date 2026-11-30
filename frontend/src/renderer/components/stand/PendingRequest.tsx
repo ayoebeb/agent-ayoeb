@@ -3,18 +3,34 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConversationCommands } from "../../hooks/useConversation";
 import { crewConversationQueryKey, usePendingRequest } from "../../hooks/useCrew";
-import type { ConversationActivity } from "../../types/conversation";
+import type { ConversationActivity, DecisionOption } from "../../types/conversation";
 import { Button } from "../ui/button";
 
 /**
- * A command or edit a chat worker waits on, answered where it is read. Only what
- * the provider offers is shown, by its meaning (allow once, deny, always) in our
- * own words and sentence case, sending the provider's own decision id. "Always"
- * is a standing permission: it is the narrowest one offered, and the provider's
- * wording under the buttons says what it grants. Only a person's click answers.
+ * The standing grant whose scope is known: one the provider's id scopes to the
+ * session, or Claude Code's own narrow rule. The decision kind does not say how
+ * far a grant reaches (Hermes' permanent grant and a class or server wide one
+ * carry the same kind), so anything else stays in the chat.
  */
-export function ApprovalPrompt({ approval, hostId, onOpenChat, sessionId }: {
+function standingGrant(decisions: DecisionOption[], harness?: string) {
+	const standing = decisions.filter((decision) => decision.kind === "allow_always");
+	const session = standing.find((decision) => decision.id === "allow_session" || decision.id === "acceptForSession");
+	if (session) return { decision: session, label: "crew.approval.allowSession" as const };
+	const claude = harness === "claude-code" ? standing.find((decision) => decision.id === "allow_always") : undefined;
+	return claude ? { decision: claude, label: "crew.approval.always" as const } : undefined;
+}
+
+/**
+ * A command or edit a chat worker waits on, answered where it is read. Only what
+ * the provider offers is shown, by its meaning (allow once, deny, standing grant)
+ * in our own words and sentence case, sending the provider's own decision id. The
+ * provider's wording under the buttons says what a standing grant covers. Only a
+ * person's click answers.
+ */
+export function ApprovalPrompt({ approval, harness, hostId, onOpenChat, sessionId }: {
 	approval: ConversationActivity;
+	/** The worker's agent, which decides what a standing grant's id means. */
+	harness?: string;
 	hostId?: string;
 	onOpenChat: () => void;
 	sessionId: string;
@@ -28,9 +44,7 @@ export function ApprovalPrompt({ approval, hostId, onOpenChat, sessionId }: {
 	const decisions = approval.decisions ?? [];
 	const allow = decisions.find((decision) => decision.kind === "allow_once");
 	const deny = decisions.find((decision) => decision.kind === "reject_once");
-	// Providers may also offer wider grants (a command class, a whole MCP server)
-	// under their own ids; those stay in the chat.
-	const always = decisions.find((decision) => decision.id === "allow_always") ?? decisions.find((decision) => decision.kind === "allow_always");
+	const standing = standingGrant(decisions, harness);
 	const requestId = approval.requestId;
 	const current = outcome && outcome.requestId === requestId ? outcome.status : undefined;
 	const sending = current === "sending";
@@ -54,9 +68,9 @@ export function ApprovalPrompt({ approval, hostId, onOpenChat, sessionId }: {
 						{t("crew.approval.allowOnce")}
 					</Button>
 				) : null}
-				{requestId && always ? (
-					<Button disabled={sending} onClick={() => void answer(always.id)} size="xs" title={always.label} variant="secondary">
-						{t("crew.approval.always")}
+				{requestId && standing ? (
+					<Button disabled={sending} onClick={() => void answer(standing.decision.id)} size="xs" title={standing.decision.label} variant="secondary">
+						{t(standing.label)}
 					</Button>
 				) : null}
 				{requestId && deny ? (
@@ -70,7 +84,7 @@ export function ApprovalPrompt({ approval, hostId, onOpenChat, sessionId }: {
 				{sending ? <span className="text-caption text-passive" role="status">{t("crew.approval.sending")}</span> : null}
 				{current === "failed" ? <span className="text-caption text-destructive" role="alert">{t("crew.approval.failed")}</span> : null}
 			</div>
-			{requestId && always?.label ? <p className="break-words text-caption text-passive">{always.label}</p> : null}
+			{requestId && standing?.decision.label ? <p className="break-words text-caption text-passive">{standing.decision.label}</p> : null}
 		</div>
 	);
 }
@@ -92,8 +106,13 @@ export function QuestionPrompt({ onOpenChat }: { onOpenChat: () => void }) {
  * project's, a linked computer's, or Home's. A Terminal worker has no
  * conversation, so nothing shows and its row opens the terminal.
  */
-export function WaitingWorkerRequest({ hostId, onOpenChat, sessionId }: { hostId?: string; onOpenChat: () => void; sessionId: string }) {
-	const pending = usePendingRequest(sessionId, hostId, true);
+export function WaitingWorkerRequest({ harness, hostId, onOpenChat, sessionId }: {
+	harness?: string;
+	hostId?: string;
+	onOpenChat: () => void;
+	sessionId: string;
+}) {
+	const pending = usePendingRequest(sessionId, hostId, true, true);
 	const request = pending?.approval ?? pending?.question;
 	if (!request) return null;
 	return (
@@ -102,7 +121,7 @@ export function WaitingWorkerRequest({ hostId, onOpenChat, sessionId }: { hostId
 				{request.summary}
 			</p>
 			{pending?.approval ? (
-				<ApprovalPrompt approval={pending.approval} hostId={hostId} onOpenChat={onOpenChat} sessionId={sessionId} />
+				<ApprovalPrompt approval={pending.approval} harness={harness} hostId={hostId} onOpenChat={onOpenChat} sessionId={sessionId} />
 			) : (
 				<QuestionPrompt onOpenChat={onOpenChat} />
 			)}

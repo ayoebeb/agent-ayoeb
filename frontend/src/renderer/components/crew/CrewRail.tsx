@@ -262,7 +262,7 @@ function CrewRowView({ active, now, orchestrator, reviewPaused, room, row }: Cre
 				</p>
 				{row.quietMs !== undefined ? <QuietNudge orchestrator={orchestrator} row={row} /> : null}
 				{conversation?.approval ? (
-					<ApprovalPrompt approval={conversation.approval} hostId={session.hostId} onOpenChat={openChat} sessionId={session.id} />
+					<ApprovalPrompt approval={conversation.approval} harness={session.provider} hostId={session.hostId} onOpenChat={openChat} sessionId={session.id} />
 				) : conversation?.question ? (
 					<QuestionPrompt onOpenChat={openChat} />
 				) : null}

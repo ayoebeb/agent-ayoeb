@@ -4821,6 +4821,7 @@
 	"crew.approval.allowOnce": "Autoriser une fois",
 	"crew.approval.deny": "Refuser",
 	"crew.approval.always": "Toujours autoriser",
+	"crew.approval.allowSession": "Autoriser pour la session",
 	"crew.approval.openChat": "Ouvrir le chat",
 	"crew.approval.answerInChat": "Répondre dans le chat",
 	"crew.approval.sending": "Envoi…",

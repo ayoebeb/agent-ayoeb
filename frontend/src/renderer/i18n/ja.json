@@ -4706,6 +4706,7 @@
 	"crew.approval.allowOnce": "今回のみ許可",
 	"crew.approval.deny": "拒否",
 	"crew.approval.always": "常に許可",
+	"crew.approval.allowSession": "このセッションで許可",
 	"crew.approval.openChat": "チャットを開く",
 	"crew.approval.answerInChat": "チャットで回答",
 	"crew.approval.sending": "送信中…",
