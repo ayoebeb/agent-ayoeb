@@ -67,6 +67,25 @@ WHERE project_id = sqlc.arg(project_id)
   AND answer = sqlc.arg(answer)
   AND answered_at IS NOT NULL;
 
+-- The agent reported the typed answer as its prompt: it arrived.
+-- name: ConfirmStandItem :exec
+UPDATE stand_items SET unconfirmed = 0
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision)
+  AND answer = sqlc.arg(answer)
+  AND answered_at IS NOT NULL;
+
+-- Removes one expired version; an item set again meanwhile has another
+-- revision and is left alone.
+-- name: DeleteExpiredStandItem :execrows
+DELETE FROM stand_items
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision)
+  AND answered_at IS NOT NULL
+  AND unconfirmed = 0;
+
 -- name: SetStandItemAskedBy :exec
 UPDATE stand_items
 SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question),

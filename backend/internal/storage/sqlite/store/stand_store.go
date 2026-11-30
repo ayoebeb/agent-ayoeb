@@ -154,6 +154,28 @@ func (s *Store) MarkStandItemUnconfirmed(ctx context.Context, project domain.Pro
 	return nil
 }
 
+// ConfirmStandItem records that an answer on one version of an item arrived.
+func (s *Store) ConfirmStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.ConfirmStandItem(ctx, gen.ConfirmStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
+		return fmt.Errorf("confirm stand item %s/%s: %w", project, id, err)
+	}
+	return nil
+}
+
+// DeleteExpiredStandItem removes one answered version of an item and reports
+// whether it was still there.
+func (s *Store) DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeleteExpiredStandItem(ctx, gen.DeleteExpiredStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision})
+	if err != nil {
+		return false, fmt.Errorf("delete expired stand item %s/%s: %w", project, id, err)
+	}
+	return n > 0, nil
+}
+
 // SetStandItemAskedBy makes an item the card of the session's open question,
 // named by askedID, at the given revision.
 func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error {

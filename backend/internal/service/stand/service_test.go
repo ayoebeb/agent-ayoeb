@@ -88,10 +88,19 @@ func (s promptStore) ListUsageLimitPromptStops(context.Context, string) ([]domai
 	return s.stops, nil
 }
 
-// racingStore replaces an item between the answer's check and its claim.
+// racingStore replaces an item between the answer's check and its claim, or
+// between reading it as expired and deleting it.
 type racingStore struct {
 	*sqlite.Store
-	beforeClaim func()
+	beforeClaim   func()
+	beforeReclaim func()
+}
+
+func (s *racingStore) DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
+	if s.beforeReclaim != nil {
+		s.beforeReclaim()
+	}
+	return s.Store.DeleteExpiredStandItem(ctx, project, id, revision)
 }
 
 func (s *racingStore) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error) {
@@ -758,28 +767,73 @@ func TestATerminalPromptNeverClosesAFollowUp(t *testing.T) {
 	}
 }
 
-// An unconfirmed answer whose prompt is reported after all did arrive.
-func TestALateTerminalPromptSettlesAnUnconfirmedAnswer(t *testing.T) {
-	f, waits := waitFixture(t)
-	if _, err := waits.Declare(context.Background(), f.orch.ID, "Ship today?"); err != nil {
-		t.Fatalf("declare: %v", err)
+// A reported prompt proves an unconfirmed answer arrived, whether it comes after
+// the send gave up or before it did: the card is confirmed, stops counting and
+// expires like any other.
+func TestAReportedPromptConfirmsTheAnswer(t *testing.T) {
+	for name, whileSending := range map[string]bool{"after the send gave up": false, "before the send gave up": true} {
+		t.Run(name, func(t *testing.T) {
+			f, waits := waitFixture(t)
+			if _, err := waits.Declare(context.Background(), f.orch.ID, "Ship today?"); err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			unconfirmed := apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
+			if whileSending {
+				f.sessions.onSend = func() error {
+					submit(t, f)
+					return unconfirmed
+				}
+			} else {
+				f.sessions.sendErr = unconfirmed
+			}
+			item, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone})
+			if err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			if !whileSending {
+				if got := openQuestions(t, f); len(got) != 1 || !item.Unconfirmed {
+					t.Fatalf("open = %v item = %+v, want it open while unconfirmed", got, item)
+				}
+				submit(t, f)
+			} else if item.Unconfirmed {
+				t.Fatalf("item = %+v, want it delivered", item)
+			}
+			if got := openQuestions(t, f); len(got) != 0 {
+				t.Fatalf("open = %v, want it answered", got)
+			}
+			stored, found, err := f.store.GetStandItem(context.Background(), "mer", domain.StandWaitingItemID)
+			if err != nil || !found || stored.Unconfirmed || stored.Answer != stand.DoneAnswer {
+				t.Fatalf("stored = %+v found = %v err = %v, want a confirmed answer", stored, found, err)
+			}
+			f.now = f.now.Add(stand.AnsweredFor)
+			if got := f.items(); len(got) != 0 {
+				t.Fatalf("items = %+v, want the confirmed card to expire", got)
+			}
+		})
 	}
+}
+
+// After a send that could not be confirmed, what the user types next is theirs:
+// it must not be taken for the Stand's answer.
+func TestAGenuineReplyAfterAnUnconfirmedSendIsNotClaimed(t *testing.T) {
+	f := newFixture(t)
+	f.set(merge())
 	f.sessions.sendErr = apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
-	if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 		t.Fatalf("answer: %v", err)
 	}
-	if got := openQuestions(t, f); len(got) != 1 {
-		t.Fatalf("open = %v, want it open while unconfirmed", got)
+	for _, reply := range []string{"", "   ", "Never mind, wait with that", "Gedaan"} {
+		if _, ok := f.svc.ClaimPrompt(f.orch.ID, reply); ok {
+			t.Fatalf("claimed the user's own prompt %q", reply)
+		}
 	}
-	submit(t, f)
-	if got := openQuestions(t, f); len(got) != 0 {
-		t.Fatalf("open = %v, want it answered", got)
+	if got := f.items(); len(got) != 1 || !got[0].Unconfirmed {
+		t.Fatalf("items = %+v, want it still unconfirmed", got)
 	}
 }
 
 func TestClaimPromptRecognisesOnlyWhatTheStandTyped(t *testing.T) {
 	f := newFixture(t)
-	f.set(merge())
 	claimed := func(session domain.SessionID, prompt string) bool {
 		_, ok := f.svc.ClaimPrompt(session, prompt)
 		return ok
@@ -795,8 +849,13 @@ func TestClaimPromptRecognisesOnlyWhatTheStandTyped(t *testing.T) {
 	const typed = "Antwoord op 'Merge the invoice export?': Gedaan"
 
 	answer()
-	if claimed("mer-99", typed) || claimed(f.orch.ID, "Merge it") || claimed(f.orch.ID, "Why did you send "+typed+" yesterday?") {
-		t.Fatal("claimed a prompt the Stand did not type")
+	for _, other := range []string{"", "Merge it", "As I said: " + typed, "Why did you send " + typed + " yesterday?"} {
+		if claimed(f.orch.ID, other) {
+			t.Fatalf("claimed %q", other)
+		}
+	}
+	if claimed("mer-99", typed) {
+		t.Fatal("claimed another session's prompt")
 	}
 	if !claimed(f.orch.ID, "  "+typed+"\n") || claimed(f.orch.ID, typed) {
 		t.Fatal("want the typed answer claimed exactly once")
@@ -806,23 +865,47 @@ func TestClaimPromptRecognisesOnlyWhatTheStandTyped(t *testing.T) {
 		t.Fatal("want it claimed behind an agent's preamble")
 	}
 	answer()
-	f.now = f.now.Add(2 * time.Minute)
-	if claimed(f.orch.ID, "") {
-		t.Fatal("a textless report can only be tied to a just-typed answer")
-	}
-	answer()
-	if !claimed(f.orch.ID, "") {
-		t.Fatal("want a textless report claimed right after typing")
+	f.now = f.now.Add(time.Hour)
+	if claimed(f.orch.ID, typed) {
+		t.Fatal("claimed an answer typed too long ago")
 	}
 	// An answer that never reached the agent leaves nothing to claim.
 	f.set(merge())
-	f.now = f.now.Add(time.Hour)
 	f.sessions.sendErr = refused()
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err == nil {
 		t.Fatal("want the send error")
 	}
 	if claimed(f.orch.ID, typed) {
 		t.Fatal("claimed an answer that was never typed")
+	}
+}
+
+// Cleanup removes only the version that expired: one set again between reading
+// it as expired and deleting it stays.
+func TestReclaimKeepsAnItemSetAgainMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	racing := &racingStore{Store: f.store}
+	f.svc = stand.New(stand.Deps{Store: racing, Sessions: f.sessions, Replies: f.replies, Clock: func() time.Time { return f.now }})
+	f.set(merge())
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	f.now = f.now.Add(stand.AnsweredFor)
+	racing.beforeReclaim = func() {
+		racing.beforeReclaim = nil
+		fresh := merge()
+		fresh.Title = "Merge the second export?"
+		f.set(fresh)
+		// Even already answered, it is a new version and not the one that expired.
+		if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+			t.Fatalf("answer the fresh question: %v", err)
+		}
+	}
+	f.set(stand.SetInput{ID: "unrelated", Group: domain.StandGroupOthers, Title: "Build"})
+
+	got := f.items()
+	if !slices.Equal(ids(got), []string{"merge-42", "unrelated"}) || got[0].Title != "Merge the second export?" {
+		t.Fatalf("items = %+v, want the fresh question kept", got)
 	}
 }
 

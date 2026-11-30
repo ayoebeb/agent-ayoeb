@@ -75,6 +75,58 @@ func (q *Queries) ClearStandItemsAskedBy(ctx context.Context, askedBy string) er
 	return err
 }
 
+const confirmStandItem = `-- name: ConfirmStandItem :exec
+UPDATE stand_items SET unconfirmed = 0
+WHERE project_id = ?1
+  AND item_id = ?2
+  AND revision = ?3
+  AND answer = ?4
+  AND answered_at IS NOT NULL
+`
+
+type ConfirmStandItemParams struct {
+	ProjectID string
+	ItemID    string
+	Revision  string
+	Answer    string
+}
+
+// The agent reported the typed answer as its prompt: it arrived.
+func (q *Queries) ConfirmStandItem(ctx context.Context, arg ConfirmStandItemParams) error {
+	_, err := q.db.ExecContext(ctx, confirmStandItem,
+		arg.ProjectID,
+		arg.ItemID,
+		arg.Revision,
+		arg.Answer,
+	)
+	return err
+}
+
+const deleteExpiredStandItem = `-- name: DeleteExpiredStandItem :execrows
+DELETE FROM stand_items
+WHERE project_id = ?1
+  AND item_id = ?2
+  AND revision = ?3
+  AND answered_at IS NOT NULL
+  AND unconfirmed = 0
+`
+
+type DeleteExpiredStandItemParams struct {
+	ProjectID string
+	ItemID    string
+	Revision  string
+}
+
+// Removes one expired version; an item set again meanwhile has another
+// revision and is left alone.
+func (q *Queries) DeleteExpiredStandItem(ctx context.Context, arg DeleteExpiredStandItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredStandItem, arg.ProjectID, arg.ItemID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteStandItem = `-- name: DeleteStandItem :execrows
 DELETE FROM stand_items WHERE project_id = ? AND item_id = ?
 `

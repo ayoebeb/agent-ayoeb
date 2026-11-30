@@ -73,6 +73,8 @@ type Store interface {
 	ReopenStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
 	SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error
 	MarkStandItemUnconfirmed(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
+	ConfirmStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
+	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error
 
 	ListRunningReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
@@ -104,7 +106,10 @@ type Service struct {
 	sessions Sessions
 	replies  Replies
 	// typed are answers waiting for their terminal prompt to be reported.
-	typed []typedAnswer
+	typed []*typedAnswer
+	// delivery orders recording a failed send's outcome against confirming it
+	// from the agent's prompt.
+	delivery sync.Mutex
 }
 
 // Deps configures a Service.
@@ -251,10 +256,14 @@ func (s *Service) reclaim(ctx context.Context, project domain.ProjectID, now tim
 			continue
 		}
 		if expired(item, now) {
-			if _, err := s.store.DeleteStandItem(ctx, project, item.ID); err != nil {
+			// Only the version that expired: one set again meanwhile stays.
+			deleted, err := s.store.DeleteExpiredStandItem(ctx, project, item.ID, item.Revision)
+			if err != nil {
 				return 0, err
 			}
-			continue
+			if deleted {
+				continue
+			}
 		}
 		if item.ID != domain.StandWaitingItemID {
 			count++
@@ -530,7 +539,10 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		return domain.StandItem{}, changedItem()
 	}
 
-	typed := typedAnswer{session: owner, message: Message(item.Title, answer), answer: answer, at: s.clock()}
+	typed := &typedAnswer{
+		session: owner, project: project, item: id, revision: in.Revision,
+		message: Message(item.Title, answer), answer: answer, at: s.clock(),
+	}
 	if item.AskedBy == owner {
 		typed.questionID = item.AskedID
 	}
@@ -539,20 +551,29 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	s.expectPrompt(typed)
 	options := ports.MessageDeliveryOptions{AuthoredByUser: true}
 	if err := sessions.SendWithOptions(ctx, owner, typed.message, nil, options); err != nil {
-		if notDelivered(err) {
+		s.delivery.Lock()
+		switch {
+		case s.arrived(typed):
+			// The agent already reported it as its prompt: it was delivered.
+			s.delivery.Unlock()
+		case notDelivered(err):
 			// The orchestrator never got it, so the item is still waiting.
 			s.forgetPrompt(typed)
 			s.reopen(ctx, project, id, in.Revision, answer)
+			s.delivery.Unlock()
 			return domain.StandItem{}, err
+		default:
+			slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", err)
+			markErr := s.store.MarkStandItemUnconfirmed(context.WithoutCancel(ctx), project, id, in.Revision, answer)
+			s.delivery.Unlock()
+			if markErr != nil {
+				return domain.StandItem{}, markErr
+			}
+			// The question stays open until something says the agent has the
+			// answer, such as its prompt being reported after all.
+			item.Unconfirmed = true
+			return item, nil
 		}
-		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", err)
-		if err := s.store.MarkStandItemUnconfirmed(context.WithoutCancel(ctx), project, id, in.Revision, answer); err != nil {
-			return domain.StandItem{}, err
-		}
-		// The question stays open until something says the agent has the answer,
-		// such as its prompt being reported after all.
-		item.Unconfirmed = true
-		return item, nil
 	}
 	if owner != item.SessionID {
 		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {
