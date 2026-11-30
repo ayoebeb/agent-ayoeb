@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -82,4 +83,8 @@ type takesEveryWait struct{}
 
 func (takesEveryWait) OnWaitDeclared(context.Context, domain.SessionID, string) (bool, error) {
 	return true, nil
+}
+
+func (c *fakeCards) WaitIdentity(context.Context, domain.ProjectID, domain.SessionID, string, time.Time) string {
+	return ""
 }

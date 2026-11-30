@@ -79,13 +79,15 @@ type Autopilot interface {
 type Cards interface {
 	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error
 	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
+	// WaitIdentity names the card version of the question declared at since,
+	// empty when that cannot be told exactly.
+	WaitIdentity(ctx context.Context, project domain.ProjectID, session domain.SessionID, question string, since time.Time) string
 }
 
-// AnswerRecorder hears each question an orchestrator asks and the owner's
-// answer to it, so Autopilot can learn how they decide. It must not block.
+// AnswerRecorder hears the owner's answer to a question an orchestrator was
+// waiting on, so Autopilot can learn how they decide. It must be quick.
 type AnswerRecorder interface {
-	QuestionDeclared(session, question string)
-	RecordAnswer(ctx context.Context, project, session, question, answer string)
+	RecordAnswer(ctx context.Context, project, session, question, answer, identity string, asked time.Time)
 }
 
 // Service declares, clears and reminds about orchestrator waits.
@@ -169,10 +171,6 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
-	}
-	// The same open question declared again is still the same declaration.
-	if s.recorder != nil && outcome != OutcomeUnchanged {
-		s.recorder.QuestionDeclared(string(id), question)
 	}
 	// The Stand shows the question even with the notification switched off. It is
 	// written after announce, which closes the question this one replaces.
@@ -263,7 +261,11 @@ func (s *Service) UserRepliedText(ctx context.Context, id domain.SessionID, text
 	}
 	if s.recorder != nil {
 		if open, err := s.open(ctx, id); err == nil && len(open) > 0 && strings.TrimSpace(open[0].Body) != "" {
-			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text)
+			wait, identity := open[0], ""
+			if s.cards != nil {
+				identity = s.cards.WaitIdentity(ctx, wait.ProjectID, id, wait.Body, wait.CreatedAt)
+			}
+			s.recorder.RecordAnswer(ctx, string(wait.ProjectID), string(id), wait.Body, text, identity, wait.CreatedAt)
 		}
 	}
 	s.UserReplied(ctx, id)

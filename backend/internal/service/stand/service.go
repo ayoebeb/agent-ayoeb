@@ -94,9 +94,9 @@ type Sessions interface {
 }
 
 // Learner hears the owner's decisions on cards, so Autopilot can learn from
-// them. It must not block. *autopilotlearn.Service satisfies it.
+// them. It must be quick. *autopilotlearn.Service satisfies it.
 type Learner interface {
-	BeginCard(ctx context.Context, answer autopilotlearn.CardAnswer) (done func(decided bool))
+	RecordCard(ctx context.Context, answer autopilotlearn.CardAnswer)
 }
 
 // Service stores, derives and answers Stand items.
@@ -139,22 +139,23 @@ func (s *Service) SetLearner(learner Learner) {
 	s.learner = learner
 }
 
-// learn starts recording an answer that decides something: a picked option or
-// the owner's own words. "Done" decides nothing. The caller reports whether the
-// answer stood.
-func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) func(decided bool) {
+// learn records a sent answer that decided something: a picked option or the
+// owner's own words. "Done" decides nothing. item is the version the claim took.
+func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) {
 	s.mu.RLock()
 	learner := s.learner
 	s.mu.RUnlock()
 	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
-		return func(bool) {}
+		return
 	}
 	card := autopilotlearn.CardAnswer{
 		Project: string(item.ProjectID), Session: string(owner), Title: item.Title, Detail: item.Detail,
-		Item: item.ID, Revision: item.Revision, Answer: answer, At: item.AnsweredAt,
+		Identity: autopilotlearn.CardIdentity(string(item.ProjectID), item.ID, item.Revision),
+		Answer:   answer, At: item.AnsweredAt,
 	}
 	if domain.IsStandQuestionID(item.ID) {
 		card.Declarer = strings.TrimPrefix(item.ID, domain.StandQuestionIDPrefix)
+		card.Asked = item.UpdatedAt
 	}
 	for _, option := range item.Options {
 		card.Options = append(card.Options, option.Label)
@@ -162,7 +163,7 @@ func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain
 			card.Recommendation = option.Label
 		}
 	}
-	return learner.BeginCard(ctx, card)
+	learner.RecordCard(ctx, card)
 }
 
 func (s *Service) bound() Sessions {
@@ -331,6 +332,17 @@ func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, qu
 	return err
 }
 
+// WaitIdentity is the identity of the orchestrator's question card when its
+// version was written for the question declared at since. An older version may
+// have been asked before, so it names no single question.
+func (s *Service) WaitIdentity(ctx context.Context, project domain.ProjectID, session domain.SessionID, question string, since time.Time) string {
+	item, found, err := s.store.GetStandItem(ctx, project, domain.StandQuestionID(session))
+	if err != nil || !found || item.Title != question || item.UpdatedAt.Before(since.Truncate(time.Millisecond)) {
+		return ""
+	}
+	return autopilotlearn.CardIdentity(string(project), item.ID, item.Revision)
+}
+
 // WaitWithdrawn removes the orchestrator's question card because it took the
 // question back.
 func (s *Service) WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error) {
@@ -432,18 +444,13 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
-	// Before the send: the orchestrator may ask its next question during it.
-	learned := s.learn(ctx, item, owner, in.Kind, answer)
 	sendErr := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{})
 	if sendErr != nil && notDelivered(sendErr) {
-		learned(false)
 		if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
 			slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
 		}
 		return domain.StandItem{}, sendErr
 	}
-	// The owner decided, whether or not the delivery is confirmed.
-	learned(true)
 	if sendErr != nil {
 		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", sendErr)
 		return item, nil
@@ -452,6 +459,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		slog.Default().Warn("stand: record sent answer", "project", project, "item", id, "err", err)
 		return item, nil
 	}
+	// Only a sent answer is learned. The card may have been replaced meanwhile:
+	// item is still the version that was answered.
+	s.learn(ctx, item, owner, in.Kind, answer)
 	item.Unconfirmed = false
 	if owner != item.SessionID {
 		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {

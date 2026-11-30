@@ -3,7 +3,6 @@ package autopilotlearn
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -27,17 +26,6 @@ type Service struct {
 	clock      func() time.Time
 
 	importMu sync.Mutex
-
-	// captures holds, per question instance, the answers still being captured.
-	captureMu sync.Mutex
-	captures  map[string]*capture
-}
-
-// capture is one question instance with answers in flight. Nothing of it is
-// stored, so the learner sees none, until all are in and the first one is known.
-type capture struct {
-	open  int
-	first *Pair
 }
 
 // ServiceDeps configures a Service.
@@ -62,131 +50,71 @@ func NewService(d ServiceDeps) *Service {
 	return s
 }
 
-// QuestionDeclared remembers that an orchestrator asked the owner a question
-// now. A failure only costs the deduplication and the options' turn.
-func (s *Service) QuestionDeclared(session, question string) {
-	if s == nil {
-		return
-	}
-	if err := s.store.declare(session, question); err != nil {
-		slog.Default().Warn("autopilot learning: remember declared question", "session", session, "err", err)
-	}
+// CardIdentity names one version of a Stand card: one question, decided once.
+func CardIdentity(project, item, revision string) string {
+	return project + "\n" + item + "\n" + revision
 }
 
 // RecordAnswer stores a decision the owner made in normal mode: the question an
-// orchestrator declared (`ao notify-user --waiting`) and the owner's reply in
-// the chat. The options and the recommendation are read from the message of the
-// turn that asked. It never blocks the caller and never fails it.
-func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string) {
+// orchestrator declared (`ao notify-user --waiting`) at asked and the owner's
+// reply in the chat. identity is the CardIdentity of the question's card, empty
+// when it is not known exactly. It reads only local data and never fails the
+// caller.
+func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer, identity string, asked time.Time) {
 	if s == nil {
 		return
 	}
-	declared := s.store.declaration(session, question)
-	s.begin(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, declared.ID, session, declared.At)(true)
+	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, identity, session, asked)
 }
 
-// CardAnswer is the owner's answer to a Stand card.
+// CardAnswer is the owner's answer to a Stand card, once it is sent.
 type CardAnswer struct {
 	Project, Session       string
-	Item, Revision         string
+	Identity               string
 	Title, Detail          string
 	Options                []string
 	Recommendation, Answer string
 	// At is when it was answered.
 	At time.Time
 	// Declarer is set for the card of `ao notify-user --waiting`: the session
-	// that asked. Such a card carries no options of its own.
+	// that asked, at Asked. Such a card carries no options of its own.
 	Declarer string
+	Asked    time.Time
 }
 
-// BeginCard takes the owner's answer on a Stand card before it is sent, which
-// fixes which question it answers. The caller then reports once whether it was
-// decided: false when the send was refused.
-func (s *Service) BeginCard(ctx context.Context, c CardAnswer) (done func(decided bool)) {
+// RecordCard stores the decision the owner made on a Stand card.
+func (s *Service) RecordCard(ctx context.Context, c CardAnswer) {
 	if s == nil {
-		return func(bool) {}
+		return
 	}
-	instance := "card\n" + c.Project + "\n" + c.Item + "\n" + c.Revision
-	var declared Declaration
-	if c.Declarer != "" {
-		if declared = s.store.declaration(c.Declarer, c.Title); declared.ID != "" {
-			instance = declared.ID
-		}
-	}
-	return s.begin(ctx, Pair{
+	s.record(ctx, Pair{
 		Project: c.Project, Session: c.Session, At: c.At,
 		Question: c.Title, Context: c.Detail, Options: c.Options,
 		Recommendation: c.Recommendation, Answer: c.Answer,
-	}, instance, c.Declarer, declared.At)
+	}, c.Identity, c.Declarer, c.Asked)
 }
 
-// begin is the one way a live decision enters the store. instance names the
-// question asked, empty when unknown; declarer is the session that declared it,
-// empty for a card that is no declaration.
-func (s *Service) begin(ctx context.Context, p Pair, instance, declarer string, asked time.Time) func(decided bool) {
+// record is the one way a live decision enters the store: inserted once, before
+// it returns. A second answer with the same identity changes nothing. declarer
+// is the session that declared the question, empty for any other card.
+func (s *Service) record(ctx context.Context, p Pair, identity, declarer string, asked time.Time) {
 	if _, ok := humanTextOf(p.Answer); !ok {
-		return func(bool) {}
+		return
 	}
 	p.Source = SourceLive
 	if p.At.IsZero() {
 		p.At = s.clock()
 	}
-	if instance != "" {
-		p.ID = PairID("live", instance, "")
-		s.captureMu.Lock()
-		if s.captures == nil {
-			s.captures = map[string]*capture{}
-		}
-		if s.captures[p.ID] == nil {
-			s.captures[p.ID] = &capture{}
-		}
-		s.captures[p.ID].open++
-		s.captureMu.Unlock()
+	if identity != "" {
+		p.ID = PairID("card", identity, "")
 	}
-	return func(decided bool) {
-		if !decided {
-			s.finish(p.ID, nil)
-			return
-		}
-		s.background(func() {
-			if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
-				if asked.IsZero() {
-					asked = p.At
-				}
-				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				defer cancel()
-				p.Context = s.agentText(bg, declarer, asked)
-				p.Options, p.Recommendation = ExtractOptions(p.Context)
-			}
-			s.finish(p.ID, &p)
-		})
+	if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		p.Context = s.agentText(bg, declarer, asked)
+		p.Options, p.Recommendation = ExtractOptions(p.Context)
 	}
-}
-
-// finish ends one capture of the instance id, with its pair if it decided, and
-// stores the first answer once no other is in flight.
-func (s *Service) finish(id string, p *Pair) {
-	s.captureMu.Lock()
-	defer s.captureMu.Unlock()
-	if c := s.captures[id]; c != nil {
-		if p != nil && (c.first == nil || p.At.Before(c.first.At)) {
-			c.first = p
-		}
-		c.open--
-		if c.open > 0 {
-			return
-		}
-		delete(s.captures, id)
-		p = c.first
-	}
-	if p == nil {
-		return
-	}
-	add := s.store.addLive
-	if p.ID == "" {
-		add = func(p Pair) (int, error) { return s.store.AddPairs([]Pair{p}) }
-	}
-	if n, err := add(*p); err == nil && n > 0 {
+	if n, err := s.store.AddPairs([]Pair{p}); err == nil && n > 0 {
 		s.learner.Poke()
 	}
 }

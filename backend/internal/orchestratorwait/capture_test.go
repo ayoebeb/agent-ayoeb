@@ -3,13 +3,12 @@ package orchestratorwait
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type fakeRecorder struct{ got []string }
 
-func (f *fakeRecorder) QuestionDeclared(string, string) {}
-
-func (f *fakeRecorder) RecordAnswer(_ context.Context, project, session, question, answer string) {
+func (f *fakeRecorder) RecordAnswer(_ context.Context, project, session, question, answer, _ string, _ time.Time) {
 	f.got = append(f.got, project+"|"+session+"|"+question+"|"+answer)
 }
 

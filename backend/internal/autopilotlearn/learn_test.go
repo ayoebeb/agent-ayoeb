@@ -246,9 +246,9 @@ func TestCaptureRecordsQuestionOptionsAndAnswer(t *testing.T) {
 			return "Patch or refactor?\n1. Patch (Recommended)\n2. Refactor"
 		},
 	})
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch")
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x")
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ")
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch", "", t0)
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x", "", t0)
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ", "", t0)
 	got := st.Pairs()
 	if len(got) != 1 {
 		t.Fatalf("want 1 pair, got %+v", got)

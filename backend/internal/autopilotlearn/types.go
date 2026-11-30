@@ -83,15 +83,6 @@ type Pair struct {
 	Folded bool `json:"folded,omitempty"`
 }
 
-// Declaration is one time an orchestrator asked the owner a question.
-type Declaration struct {
-	ID string    `json:"id"`
-	At time.Time `json:"at"`
-}
-
-// maxDeclarations bounds the questions remembered.
-const maxDeclarations = 200
-
 // Rule is one line of the decision profile.
 type Rule struct {
 	ID string `json:"id"`
