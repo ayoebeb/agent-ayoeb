@@ -9440,6 +9440,8 @@ export interface components {
             options: components["schemas"]["StandOptionResponse"][];
             projectId: string;
             projectName: string;
+            /** @description The orchestrator's open notify-user question this item is the card of; empty otherwise. */
+            question: string;
             /** @description This version of the item; send it back with an answer. */
             revision: string;
             /** @description The orchestrator an answer goes to. */

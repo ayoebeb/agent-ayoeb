@@ -104,6 +104,10 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 				<span className="tabular-nums">{t(`crew.age.${age.unit}`, { count: age.count })}</span>
 			</div>
 			{item.detail ? <p className="whitespace-pre-line break-words pl-4 text-sm text-muted-foreground">{item.detail}</p> : null}
+			{/* The orchestrator's open question, when this card carries it in other words than its title. */}
+			{item.question && item.question !== item.title ? (
+				<p className="break-words pl-4 text-sm font-medium text-foreground" data-testid="stand-question">{t("stand.question", { question: item.question })}</p>
+			) : null}
 			{item.command ? <CopyableCommand command={item.command} /> : null}
 			{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
 

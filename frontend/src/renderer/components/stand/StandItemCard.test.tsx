@@ -58,6 +58,7 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 	updatedAt: "2026-11-30T11:55:00Z",
 	revision: "rev-1",
 	unconfirmed: false,
+	question: "",
 	...over,
 });
 
@@ -184,6 +185,17 @@ describe("StandItemCard", () => {
 		expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
 		expect(standWaitingCount({ items: [unconfirmed], auto: [] })).toBe(1);
 		expect(standWaitingCount({ items: [{ ...unconfirmed, unconfirmed: false }], auto: [] })).toBe(0);
+	});
+
+	// A card that takes over another question arrives as a new revision that says so.
+	it("shows the question a card carries, and drops a choice made before it", async () => {
+		const { rerender } = renderCard(item({ confirm: true }));
+		expect(screen.queryByTestId("stand-question")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
+		rerender(item({ confirm: true, revision: "rev-2", question: "And delete the branch too?" }));
+		expect(screen.getByTestId("stand-question")).toHaveTextContent("Question: And delete the branch too?");
+		expect(screen.queryByTestId("stand-confirm")).toBeNull();
+		expect(mocks.post).not.toHaveBeenCalled();
 	});
 
 	it("copies the command and opens a web link without running anything", async () => {

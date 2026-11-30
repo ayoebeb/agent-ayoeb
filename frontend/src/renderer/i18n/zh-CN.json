@@ -4646,6 +4646,7 @@
 	"stand.replyPlaceholder": "输入你的回复",
 	"stand.draftDropped": "此项已更改，你的回复未发送。请查看后重新回复。",
 	"stand.unconfirmed": "未确认送达。重新发送前请先查看对话。",
+	"stand.question": "问题：{{question}}",
 	"stand.send": "发送",
 	"stand.sending": "正在发送…",
 	"stand.failed": "无法发送回复：{{error}}",

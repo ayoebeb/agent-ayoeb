@@ -75,17 +75,6 @@ func (q *Queries) ClearStandItemsAskedBy(ctx context.Context, askedBy string) er
 	return err
 }
 
-const countStandItemsForProject = `-- name: CountStandItemsForProject :one
-SELECT COUNT(*) FROM stand_items WHERE project_id = ?
-`
-
-func (q *Queries) CountStandItemsForProject(ctx context.Context, projectID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countStandItemsForProject, projectID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteStandItem = `-- name: DeleteStandItem :execrows
 DELETE FROM stand_items WHERE project_id = ? AND item_id = ?
 `
@@ -265,14 +254,16 @@ func (q *Queries) ReopenStandItem(ctx context.Context, arg ReopenStandItemParams
 
 const setStandItemAskedBy = `-- name: SetStandItemAskedBy :exec
 UPDATE stand_items
-SET asked_by = ?1, asked_id = ?2, asked_question = ?3
-WHERE project_id = ?4 AND item_id = ?5
+SET asked_by = ?1, asked_id = ?2, asked_question = ?3,
+    revision = ?4
+WHERE project_id = ?5 AND item_id = ?6
 `
 
 type SetStandItemAskedByParams struct {
 	AskedBy       string
 	AskedID       string
 	AskedQuestion string
+	Revision      string
 	ProjectID     string
 	ItemID        string
 }
@@ -282,6 +273,7 @@ func (q *Queries) SetStandItemAskedBy(ctx context.Context, arg SetStandItemAsked
 		arg.AskedBy,
 		arg.AskedID,
 		arg.AskedQuestion,
+		arg.Revision,
 		arg.ProjectID,
 		arg.ItemID,
 	)

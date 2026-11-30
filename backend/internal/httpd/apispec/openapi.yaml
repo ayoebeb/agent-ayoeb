@@ -26817,6 +26817,10 @@ components:
           type: string
         projectName:
           type: string
+        question:
+          description: The orchestrator's open notify-user question this item is the
+            card of; empty otherwise.
+          type: string
         revision:
           description: This version of the item; send it back with an answer.
           type: string
@@ -26852,6 +26856,7 @@ components:
       - updatedAt
       - revision
       - unconfirmed
+      - question
       type: object
     StandOptionResponse:
       properties:

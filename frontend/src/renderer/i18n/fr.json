@@ -4779,6 +4779,7 @@
 	"stand.replyPlaceholder": "Écrivez votre réponse",
 	"stand.draftDropped": "Cet élément a changé, votre réponse n’a pas été envoyée. Vérifiez-le puis répondez à nouveau.",
 	"stand.unconfirmed": "Envoi non confirmé. Vérifiez la discussion avant de renvoyer.",
+	"stand.question": "Question : {{question}}",
 	"stand.send": "Envoyer",
 	"stand.sending": "Envoi…",
 	"stand.failed": "Impossible d’envoyer votre réponse : {{error}}",

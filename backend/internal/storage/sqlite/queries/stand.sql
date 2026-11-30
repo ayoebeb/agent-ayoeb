@@ -69,7 +69,8 @@ WHERE project_id = sqlc.arg(project_id)
 
 -- name: SetStandItemAskedBy :exec
 UPDATE stand_items
-SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question)
+SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question),
+    revision = sqlc.arg(revision)
 WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id);
 
 -- name: ClearStandItemsAskedBy :exec
@@ -83,6 +84,3 @@ WHERE session_id = ? AND item_id = ? AND answered_at IS NULL;
 
 -- name: ListStandItems :many
 SELECT * FROM stand_items ORDER BY created_at, project_id, item_id;
-
--- name: CountStandItemsForProject :one
-SELECT COUNT(*) FROM stand_items WHERE project_id = ?;

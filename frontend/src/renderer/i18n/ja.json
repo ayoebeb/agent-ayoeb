@@ -4664,6 +4664,7 @@
 	"stand.replyPlaceholder": "回答を入力",
 	"stand.draftDropped": "項目が変更されたため、返信は送信されていません。内容を確認して返信し直してください。",
 	"stand.unconfirmed": "配信を確認できません。再送する前にチャットを確認してください。",
+	"stand.question": "質問: {{question}}",
 	"stand.send": "送信",
 	"stand.sending": "送信中…",
 	"stand.failed": "回答を送信できませんでした: {{error}}",

@@ -42,15 +42,6 @@ func (s *Store) ListStandItems(ctx context.Context) ([]domain.StandItem, error) 
 	return out, nil
 }
 
-// CountStandItems counts a project's items.
-func (s *Store) CountStandItems(ctx context.Context, project domain.ProjectID) (int, error) {
-	n, err := s.qr.CountStandItemsForProject(ctx, string(project))
-	if err != nil {
-		return 0, fmt.Errorf("count stand items of %s: %w", project, err)
-	}
-	return int(n), nil
-}
-
 // UpsertStandItem creates the item or replaces it, which also reopens it.
 func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error) {
 	options := item.Options
@@ -164,12 +155,12 @@ func (s *Store) MarkStandItemUnconfirmed(ctx context.Context, project domain.Pro
 }
 
 // SetStandItemAskedBy makes an item the card of the session's open question,
-// named by askedID.
-func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question string) error {
+// named by askedID, at the given revision.
+func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetStandItemAskedBy(ctx, gen.SetStandItemAskedByParams{
-		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, ProjectID: string(project), ItemID: id,
+		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, Revision: revision, ProjectID: string(project), ItemID: id,
 	}); err != nil {
 		return fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
 	}

@@ -33,6 +33,8 @@ type fakeSessions struct {
 	// onSend runs inside a delivery, to change the Stand while it is under way.
 	onSend   func() error
 	attempts int
+	// last is the message of the delivery under way or last tried.
+	last string
 }
 
 func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
@@ -47,6 +49,7 @@ func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]
 
 func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
 	f.attempts++
+	f.last = message
 	if f.onSend != nil {
 		if err := f.onSend(); err != nil {
 			return err
@@ -503,11 +506,15 @@ func openQuestions(t *testing.T, f *fixture) []string {
 	return out
 }
 
-// lastDeliveredAsReply reports whether the last answer reached the agent as the
-// owner's own message, which a terminal agent's hook takes as the reply to its
-// open question.
-func lastDeliveredAsReply(f *fixture) bool {
-	return f.sessions.sent[len(f.sessions.sent)-1].options.AuthoredByUser
+// submit is the terminal agent's hook reporting the answer it was typed: it must
+// be claimed, and settles the question it was for.
+func submit(t *testing.T, f *fixture) {
+	t.Helper()
+	settle, ok := f.svc.ClaimPrompt(f.orch.ID, f.sessions.last)
+	if !ok {
+		t.Fatalf("the typed answer %q was not claimed", f.sessions.last)
+	}
+	settle(context.Background())
 }
 
 func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
@@ -518,26 +525,29 @@ func TestAnsweringAnotherCardLeavesTheQuestionOpen(t *testing.T) {
 		t.Fatalf("declare: %v", err)
 	}
 
-	// The last ordinary card: the notify-user question still needs its answer.
+	// The last ordinary card: the notify-user question still needs its answer,
+	// also once the terminal reports the answer as the user's prompt.
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 		t.Fatalf("answer: %v", err)
 	}
+	if !f.sessions.sent[0].options.AuthoredByUser {
+		t.Fatal("the answer is the owner's own message")
+	}
+	submit(t, f)
 	if got := openQuestions(t, f); !slices.Equal(got, []string{"Ship today?"}) {
 		t.Fatalf("open = %v, want the question still open", got)
 	}
 	if got := ids(f.items()); !slices.Contains(got, domain.StandWaitingItemID) {
 		t.Fatalf("items = %v, want the question card kept", got)
 	}
-	if lastDeliveredAsReply(f) {
-		t.Fatal("the answer must not reach the agent as the reply to its question")
-	}
 
 	if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerText, Text: "Yes"}); err != nil {
 		t.Fatalf("answer the question: %v", err)
 	}
-	if got := openQuestions(t, f); len(got) != 0 || !lastDeliveredAsReply(f) {
-		t.Fatalf("open = %v reply = %v, want the question answered", got, lastDeliveredAsReply(f))
+	if got := openQuestions(t, f); len(got) != 0 {
+		t.Fatalf("open = %v, want the question answered", got)
 	}
+	submit(t, f)
 }
 
 func TestAnsweringTheQuestionsItemClosesItWhateverElseWaits(t *testing.T) {
@@ -564,7 +574,8 @@ func TestAnsweringTheQuestionsItemClosesItWhateverElseWaits(t *testing.T) {
 			if _, err := f.answer("mer", "token", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 				t.Fatalf("answer: %v", err)
 			}
-			if got := openQuestions(t, f); len(got) != 1 || lastDeliveredAsReply(f) {
+			submit(t, f)
+			if got := openQuestions(t, f); len(got) != 1 {
 				t.Fatalf("open = %v, want the question left open by an unrelated card", got)
 			}
 			f.set(func() stand.SetInput { in := other; in.Detail = "Still needed."; return in }())
@@ -572,7 +583,7 @@ func TestAnsweringTheQuestionsItemClosesItWhateverElseWaits(t *testing.T) {
 			if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption, Option: 0}); err != nil {
 				t.Fatalf("answer the question's item: %v", err)
 			}
-			if got := openQuestions(t, f); len(got) != 0 || !lastDeliveredAsReply(f) {
+			if got := openQuestions(t, f); len(got) != 0 {
 				t.Fatalf("open = %v, want the question closed although another card waits", got)
 			}
 		})
@@ -701,6 +712,193 @@ type waitOff struct{}
 
 func (waitOff) OrchestratorWaiting(context.Context) (bool, time.Duration, error) {
 	return false, 0, nil
+}
+
+// The terminal reports the typed answer at its own moment, which can be after
+// the orchestrator declared a follow-up while the send was still waiting.
+func TestATerminalPromptNeverClosesAFollowUp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		followUp   string
+		hookInSend bool
+	}{
+		"reported while sending":              {"Ship tomorrow instead?", true},
+		"reported while sending, same words":  {"Ship today?", true},
+		"reported after the send returned":    {"Ship tomorrow instead?", false},
+		"reported after the send, same words": {"Ship today?", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, waits := waitFixture(t)
+			ctx := context.Background()
+			if _, err := waits.Declare(ctx, f.orch.ID, "Ship today?"); err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			f.sessions.onSend = func() error {
+				if _, err := waits.Declare(ctx, f.orch.ID, tc.followUp); err != nil {
+					return err
+				}
+				if tc.hookInSend {
+					submit(t, f)
+				}
+				return nil
+			}
+			if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			if !tc.hookInSend {
+				submit(t, f)
+			}
+			if got := openQuestions(t, f); !slices.Equal(got, []string{tc.followUp}) {
+				t.Fatalf("open = %v, want only the follow-up", got)
+			}
+			card, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
+			if err != nil || !found || card.Answered() || card.AskedBy != f.orch.ID {
+				t.Fatalf("card = %+v found = %v err = %v, want the follow-up waiting", card, found, err)
+			}
+		})
+	}
+}
+
+// An unconfirmed answer whose prompt is reported after all did arrive.
+func TestALateTerminalPromptSettlesAnUnconfirmedAnswer(t *testing.T) {
+	f, waits := waitFixture(t)
+	if _, err := waits.Declare(context.Background(), f.orch.ID, "Ship today?"); err != nil {
+		t.Fatalf("declare: %v", err)
+	}
+	f.sessions.sendErr = apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
+	if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if got := openQuestions(t, f); len(got) != 1 {
+		t.Fatalf("open = %v, want it open while unconfirmed", got)
+	}
+	submit(t, f)
+	if got := openQuestions(t, f); len(got) != 0 {
+		t.Fatalf("open = %v, want it answered", got)
+	}
+}
+
+func TestClaimPromptRecognisesOnlyWhatTheStandTyped(t *testing.T) {
+	f := newFixture(t)
+	f.set(merge())
+	claimed := func(session domain.SessionID, prompt string) bool {
+		_, ok := f.svc.ClaimPrompt(session, prompt)
+		return ok
+	}
+	round := 0
+	answer := func() {
+		round++
+		f.set(func() stand.SetInput { in := merge(); in.Detail = fmt.Sprintf("Round %d", round); return in }())
+		if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+			t.Fatalf("answer: %v", err)
+		}
+	}
+	const typed = "Antwoord op 'Merge the invoice export?': Gedaan"
+
+	answer()
+	if claimed("mer-99", typed) || claimed(f.orch.ID, "Merge it") || claimed(f.orch.ID, "Why did you send "+typed+" yesterday?") {
+		t.Fatal("claimed a prompt the Stand did not type")
+	}
+	if !claimed(f.orch.ID, "  "+typed+"\n") || claimed(f.orch.ID, typed) {
+		t.Fatal("want the typed answer claimed exactly once")
+	}
+	answer()
+	if !claimed(f.orch.ID, "AO ORCHESTRATOR DIRECTIVE\n\nUSER MESSAGE:\n"+typed) {
+		t.Fatal("want it claimed behind an agent's preamble")
+	}
+	answer()
+	f.now = f.now.Add(2 * time.Minute)
+	if claimed(f.orch.ID, "") {
+		t.Fatal("a textless report can only be tied to a just-typed answer")
+	}
+	answer()
+	if !claimed(f.orch.ID, "") {
+		t.Fatal("want a textless report claimed right after typing")
+	}
+	// An answer that never reached the agent leaves nothing to claim.
+	f.set(merge())
+	f.now = f.now.Add(time.Hour)
+	f.sessions.sendErr = refused()
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err == nil {
+		t.Fatal("want the send error")
+	}
+	if claimed(f.orch.ID, typed) {
+		t.Fatal("claimed an answer that was never typed")
+	}
+}
+
+// A card that takes over another question is a new version: a choice made for
+// the earlier question must not answer the later one.
+func TestANewQuestionOnACardRefusesTheOldChoice(t *testing.T) {
+	f, waits := waitFixture(t)
+	ctx := context.Background()
+	stored, _ := f.set(merge())
+	declare := func(question string) domain.StandItem {
+		t.Helper()
+		if _, err := waits.DeclareAbout(ctx, f.orch.ID, question, "merge-42"); err != nil {
+			t.Fatalf("declare: %v", err)
+		}
+		item, _, err := f.store.GetStandItem(ctx, "mer", "merge-42")
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return item
+	}
+	first := declare("Merge now?")
+	if first.Revision == stored.Revision || first.AskedQuestion != "Merge now?" {
+		t.Fatalf("item = %+v, want a new version showing the question", first)
+	}
+	if again := declare("Merge now?"); again.Revision != first.Revision {
+		t.Fatalf("revision changed on an identical redeclaration: %s -> %s", first.Revision, again.Revision)
+	}
+	second := declare("And delete the branch too?")
+	if second.Revision == first.Revision {
+		t.Fatalf("item = %+v, want a new version for the new question", second)
+	}
+	_, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption, Option: 0, Revision: first.Revision})
+	wantCode(t, err, "STAND_ITEM_CHANGED")
+	if got := openQuestions(t, f); !slices.Equal(got, []string{"And delete the branch too?"}) || len(f.sessions.sent) != 0 {
+		t.Fatalf("open = %v sent = %v, want the follow-up untouched", got, f.sessions.sent)
+	}
+}
+
+// A full Stand must not swallow a question, and answered items nobody sees any
+// more must not fill it.
+func TestAFullStandKeepsRoomForTheQuestion(t *testing.T) {
+	f, waits := waitFixture(t)
+	ctx := context.Background()
+	f.set(merge())
+	for i := 1; i < stand.MaxItemsPerProject; i++ {
+		f.set(stand.SetInput{ID: fmt.Sprintf("item-%d", i), Group: domain.StandGroupYou, Title: fmt.Sprintf("Item %d", i)})
+	}
+	extra := stand.SetInput{ID: "one-more", Group: domain.StandGroupYou, Title: "One more"}
+	_, _, err := f.svc.Set(ctx, f.orch.ID, extra)
+	wantCode(t, err, "STAND_FULL")
+
+	card := func(title string) {
+		t.Helper()
+		item, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
+		if err != nil || !found || item.Title != title || item.AskedBy != f.orch.ID {
+			t.Fatalf("card = %+v found = %v err = %v, want %q waiting", item, found, err, title)
+		}
+	}
+	if _, err := waits.DeclareAbout(ctx, f.orch.ID, "Merge now?", "merge-42"); err != nil {
+		t.Fatalf("declare: %v", err)
+	}
+	f.set(stand.SetInput{ID: "merge-42", Group: domain.StandGroupOthers, Title: "Merging"})
+	card("Merge now?")
+	if _, err := waits.Declare(ctx, f.orch.ID, "Something else?"); err != nil {
+		t.Fatalf("declare: %v", err)
+	}
+	card("Something else?")
+
+	if _, err := f.answer("mer", "item-1", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	f.now = f.now.Add(stand.AnsweredFor)
+	f.set(extra)
+	if _, found, _ := f.store.GetStandItem(ctx, "mer", "item-1"); found {
+		t.Fatal("want the expired item reclaimed")
+	}
 }
 
 func TestAnsweredItemsExpireAndItemsPassToTheNextOrchestrator(t *testing.T) {

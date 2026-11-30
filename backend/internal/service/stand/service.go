@@ -65,14 +65,13 @@ type Store interface {
 
 	GetStandItem(ctx context.Context, project domain.ProjectID, id string) (domain.StandItem, bool, error)
 	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
-	CountStandItems(ctx context.Context, project domain.ProjectID) (int, error)
 	UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error)
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id string) (bool, error)
 	DeleteUnansweredStandItemOfSession(ctx context.Context, session domain.SessionID, id string) (bool, error)
 	AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error)
 	ReopenStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
-	SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question string) error
+	SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question, revision string) error
 	MarkStandItemUnconfirmed(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
 	ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error
 
@@ -104,6 +103,8 @@ type Service struct {
 	mu       sync.RWMutex
 	sessions Sessions
 	replies  Replies
+	// typed are answers waiting for their terminal prompt to be reported.
+	typed []typedAnswer
 }
 
 // Deps configures a Service.
@@ -202,8 +203,10 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		}
 		return existing, SetUnchanged, nil
 	}
-	if !found {
-		count, err := s.store.CountStandItems(ctx, item.ProjectID)
+	// The question card is not counted or refused: a full Stand must not swallow
+	// the orchestrator's question.
+	if !found && item.ID != domain.StandWaitingItemID {
+		count, err := s.reclaim(ctx, item.ProjectID, now)
 		if err != nil {
 			return domain.StandItem{}, "", err
 		}
@@ -221,7 +224,7 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	}
 	// Moved to "others", the item can no longer answer the question it carried.
 	if found && stored.Group != domain.StandGroupYou && existing.AskedBy != "" {
-		if err := s.store.SetStandItemAskedBy(ctx, item.ProjectID, item.ID, "", "", ""); err != nil {
+		if err := s.store.SetStandItemAskedBy(ctx, item.ProjectID, item.ID, "", "", "", stored.Revision); err != nil {
 			return domain.StandItem{}, "", err
 		}
 		stored.AskedBy, stored.AskedID, stored.AskedQuestion = "", "", ""
@@ -233,6 +236,31 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		return stored, SetUpdated, nil
 	}
 	return stored, SetCreated, nil
+}
+
+// reclaim removes the project's expired items, which no client shows any more,
+// and counts the ones left that take up room.
+func (s *Service) reclaim(ctx context.Context, project domain.ProjectID, now time.Time) (int, error) {
+	items, err := s.store.ListStandItems(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, item := range items {
+		if item.ProjectID != project {
+			continue
+		}
+		if expired(item, now) {
+			if _, err := s.store.DeleteStandItem(ctx, project, item.ID); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if item.ID != domain.StandWaitingItemID {
+			count++
+		}
+	}
+	return count, nil
 }
 
 // Remove deletes one item of the calling orchestrator's project and reports
@@ -262,12 +290,17 @@ func (s *Service) keepAnswerable(ctx context.Context, before domain.StandItem) e
 	if before.AskedBy == "" || before.ID == domain.StandWaitingItemID || before.Answered() {
 		return nil
 	}
-	return s.questionCard(ctx, before.ProjectID, before.AskedBy, before.AskedQuestion, before.AskedID)
+	card, _, err := s.store.GetStandItem(ctx, before.ProjectID, domain.StandWaitingItemID)
+	if err != nil {
+		return err
+	}
+	return s.questionCard(ctx, before.ProjectID, before.AskedBy, before.AskedQuestion, before.AskedID, card.AskedID)
 }
 
 // questionCard puts a question on its own card. An answered card is replaced:
-// asking again, even in the same words, is a new question to answer.
-func (s *Service) questionCard(ctx context.Context, project domain.ProjectID, session domain.SessionID, question, askedID string) error {
+// asking again, even in the same words, is a new question to answer. carried is
+// the question the card held before.
+func (s *Service) questionCard(ctx context.Context, project domain.ProjectID, session domain.SessionID, question, askedID, carried string) error {
 	existing, found, err := s.store.GetStandItem(ctx, project, domain.StandWaitingItemID)
 	if err != nil {
 		return err
@@ -283,7 +316,22 @@ func (s *Service) questionCard(ctx context.Context, project domain.ProjectID, se
 	}); err != nil {
 		return err
 	}
-	return s.store.SetStandItemAskedBy(ctx, project, domain.StandWaitingItemID, session, askedID, question)
+	return s.link(ctx, project, domain.StandWaitingItemID, session, question, askedID, carried)
+}
+
+// link makes an item the card of a question. A card that takes over a different
+// question than the one it carried becomes a new version, so an answer chosen
+// for the earlier question is refused instead of answering this one.
+func (s *Service) link(ctx context.Context, project domain.ProjectID, card string, session domain.SessionID, question, askedID, carried string) error {
+	item, found, err := s.store.GetStandItem(ctx, project, card)
+	if err != nil || !found {
+		return err
+	}
+	revision := item.Revision
+	if carried != askedID {
+		revision = uuid.NewString()
+	}
+	return s.store.SetStandItemAskedBy(ctx, project, card, session, askedID, question, revision)
 }
 
 // WaitDeclared puts the question of `ao notify-user --waiting` on the Stand and
@@ -292,11 +340,24 @@ func (s *Service) questionCard(ctx context.Context, project domain.ProjectID, se
 // the question as its title, that item is the card and no second one is made.
 // Only an unanswered item that waits on the user can be that card.
 func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error {
-	// Declaring the same question again while its card is open keeps its name;
-	// anything else is a new question.
-	askedID, err := s.openQuestionID(ctx, rec.ID, question)
+	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
 		return err
+	}
+	// Declaring the same question again while its card is open keeps its name;
+	// anything else is a new question. carried is what each card held until now.
+	askedID := uuid.NewString()
+	carried := map[string]string{}
+	for _, i := range items {
+		if i.AskedBy != rec.ID {
+			continue
+		}
+		if i.ProjectID == rec.ProjectID {
+			carried[i.ID] = i.AskedID
+		}
+		if i.AskedQuestion == question && !i.Answered() {
+			askedID = i.AskedID
+		}
 	}
 	if err := s.store.ClearStandItemsAskedBy(ctx, rec.ID); err != nil {
 		return err
@@ -306,25 +367,12 @@ func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, qu
 		return err
 	}
 	if card == "" {
-		return s.questionCard(ctx, rec.ProjectID, rec.ID, question, askedID)
+		return s.questionCard(ctx, rec.ProjectID, rec.ID, question, askedID, carried[domain.StandWaitingItemID])
 	}
 	if _, err := s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID); err != nil {
 		return err
 	}
-	return s.store.SetStandItemAskedBy(ctx, rec.ProjectID, card, rec.ID, askedID, question)
-}
-
-func (s *Service) openQuestionID(ctx context.Context, session domain.SessionID, question string) (string, error) {
-	items, err := s.store.ListStandItems(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, i := range items {
-		if i.AskedBy == session && i.AskedQuestion == question && !i.Answered() {
-			return i.AskedID, nil
-		}
-	}
-	return uuid.NewString(), nil
+	return s.link(ctx, rec.ProjectID, card, rec.ID, question, askedID, carried[card])
 }
 
 // QuestionOpen reports whether the named question is still the one the session
@@ -434,7 +482,8 @@ func answeredItem() error {
 // version, and takes back only its own claim when delivery is known to have
 // failed; when delivery is unknown the claim is kept and marked unconfirmed, so
 // it is not sent twice. It answers only the notify-user question this item
-// carried when it was claimed.
+// carried when it was claimed, whether the agent's prompt hook or the send
+// reports it first.
 func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id string, in AnswerInput) (domain.StandItem, error) {
 	sessions, replies := s.bound()
 	if sessions == nil {
@@ -481,21 +530,18 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		return domain.StandItem{}, changedItem()
 	}
 
-	reply := item.AskedBy == owner
-	otherQuestion := false
-	if !reply {
-		if otherQuestion, err = s.asking(ctx, owner); err != nil {
-			s.reopen(ctx, project, id, in.Revision, answer)
-			return domain.StandItem{}, err
-		}
+	typed := typedAnswer{session: owner, message: Message(item.Title, answer), answer: answer, at: s.clock()}
+	if item.AskedBy == owner {
+		typed.questionID = item.AskedID
 	}
-	// A terminal agent's prompt hook takes any message the owner typed as the
-	// reply to its open question. While another question is open, this answer is
-	// therefore delivered like `ao send`, which leaves that question open.
-	options := ports.MessageDeliveryOptions{AuthoredByUser: !otherQuestion}
-	if err := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, options); err != nil {
+	// Registered before sending: the agent can report the prompt while the send
+	// is still confirming it.
+	s.expectPrompt(typed)
+	options := ports.MessageDeliveryOptions{AuthoredByUser: true}
+	if err := sessions.SendWithOptions(ctx, owner, typed.message, nil, options); err != nil {
 		if notDelivered(err) {
 			// The orchestrator never got it, so the item is still waiting.
+			s.forgetPrompt(typed)
 			s.reopen(ctx, project, id, in.Revision, answer)
 			return domain.StandItem{}, err
 		}
@@ -503,7 +549,8 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		if err := s.store.MarkStandItemUnconfirmed(context.WithoutCancel(ctx), project, id, in.Revision, answer); err != nil {
 			return domain.StandItem{}, err
 		}
-		// The question stays open: nothing says the agent has the answer.
+		// The question stays open until something says the agent has the answer,
+		// such as its prompt being reported after all.
 		item.Unconfirmed = true
 		return item, nil
 	}
@@ -513,8 +560,8 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		}
 		item.SessionID = owner
 	}
-	if reply && replies != nil {
-		replies.AnswerQuestion(ctx, owner, item.AskedID, answer)
+	if typed.questionID != "" && replies != nil {
+		replies.AnswerQuestion(ctx, owner, typed.questionID, answer)
 	}
 	return item, nil
 }
@@ -531,17 +578,6 @@ func (s *Service) reopen(ctx context.Context, project domain.ProjectID, id, revi
 	if err := s.store.ReopenStandItem(context.WithoutCancel(ctx), project, id, revision, answer); err != nil {
 		slog.Default().Warn("stand: reopen undelivered answer", "project", project, "item", id, "err", err)
 	}
-}
-
-// asking reports whether the orchestrator has a question open on some card.
-func (s *Service) asking(ctx context.Context, session domain.SessionID) (bool, error) {
-	items, err := s.store.ListStandItems(ctx)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(items, func(i domain.StandItem) bool {
-		return i.AskedBy == session && !i.Answered()
-	}), nil
 }
 
 // liveOwner is the orchestrator an answer goes to: the one that set the item,

@@ -4645,6 +4645,7 @@
 	"stand.replyPlaceholder": "Write your answer",
 	"stand.draftDropped": "This item changed, so your reply was not sent. Check it and reply again.",
 	"stand.unconfirmed": "Delivery not confirmed. Check the chat before sending it again.",
+	"stand.question": "Question: {{question}}",
 	"stand.send": "Send",
 	"stand.sending": "Sending…",
 	"stand.failed": "Could not send your answer: {{error}}",
