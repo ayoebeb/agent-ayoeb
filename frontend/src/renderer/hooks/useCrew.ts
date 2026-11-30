@@ -25,7 +25,8 @@ const DIFF_POLL_MS = 20_000;
 const QUIET_TICK_MS = 30_000;
 /** A page small enough to poll: the newest rows hold the turn's plan and, nearly always, the pending request. */
 const CREW_CONVERSATION_LIMIT = 40;
-/** The largest page the daemon serves, read when a waiting worker's request is not on the small one. */
+/** Earlier pages read, at most, to find a waiting worker's request that is not on the newest one. */
+const PENDING_SEARCH_PAGES = 10;
 const PENDING_SEARCH_LIMIT = 500;
 const CREW_CONVERSATION_OUTPUT_LIMIT = 64;
 const CONVERSATION_POLL_MS = 15_000;
@@ -124,7 +125,7 @@ export function useCrewConversation(session: WorkspaceSession, enabled: boolean)
 /**
  * The same read by session id, for a row that holds no session record. waiting
  * says the worker needs input: parallel tools can push its unanswered request off
- * the small page, so the large one is read until the request turns up.
+ * the newest page, so earlier pages are read until the request turns up.
  */
 export function usePendingRequest(sessionId: string, hostId: string | undefined, watch: boolean, waiting: boolean): CrewConversation | undefined {
 	const query = useQuery({
@@ -134,17 +135,20 @@ export function usePendingRequest(sessionId: string, hostId: string | undefined,
 		refetchInterval: CONVERSATION_POLL_MS,
 		retry: false,
 		queryFn: async (): Promise<CrewConversation> => {
-			const read = async (limit: number) => {
+			const read = async (limit: number, beforeSequence?: number) => {
 				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
-					params: { path: { sessionId }, query: { limit, outputLimit: CREW_CONVERSATION_OUTPUT_LIMIT } },
+					params: { path: { sessionId }, query: { limit, beforeSequence, outputLimit: CREW_CONVERSATION_OUTPUT_LIMIT } },
 				});
 				if (error || !data) throw error ?? new Error("conversation unavailable");
 				return toSnapshot(data as Parameters<typeof toSnapshot>[0]);
 			};
 			let snapshot = await read(CREW_CONVERSATION_LIMIT);
 			const plan = currentPlan(snapshot);
-			if (waiting && snapshot.hasMoreBefore && !pendingApproval(snapshot) && !pendingUserInput(snapshot)) {
-				snapshot = await read(PENDING_SEARCH_LIMIT);
+			// The daemon caps a page's activities and bytes whatever the limit says, so
+			// only an earlier page can hold a request that parallel work pushed back.
+			for (let page = 0; waiting && page < PENDING_SEARCH_PAGES && snapshot.hasMoreBefore; page += 1) {
+				if (pendingApproval(snapshot) || pendingUserInput(snapshot)) break;
+				snapshot = await read(PENDING_SEARCH_LIMIT, snapshot.oldestSequence);
 			}
 			return { plan, approval: pendingApproval(snapshot), question: pendingUserInput(snapshot) };
 		},

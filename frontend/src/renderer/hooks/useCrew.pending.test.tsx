@@ -12,14 +12,22 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 vi.mock("./useConversation", () => ({ toSnapshot: (wire: unknown) => wire }));
 
 const approval = { kind: "activity", activityKind: "approval", status: "pending", requestId: "r1", sequence: 1 };
-const later = Array.from({ length: 41 }, (_, index) => ({ kind: "activity", activityKind: "command", status: "completed", sequence: index + 2 }));
-const all = [approval, ...later];
+const command = (sequence: number) => ({ kind: "activity", activityKind: "command", status: "completed", sequence });
 
-/** The daemon serves only the newest `limit` entries. */
-const serve = (_path: string, options: { params: { query: { limit: number } } }) => {
-	const { limit } = options.params.query;
-	return Promise.resolve({ data: { turns: [], items: all.slice(-limit), hasMoreBefore: all.length > limit } });
+/** The daemon caps a page's activities whatever `limit` says: `limit` counts messages. */
+const PAGE_ACTIVITIES = 20;
+let entries: { sequence: number }[] = [];
+
+const serve = (_path: string, options: { params: { query: { beforeSequence?: number } } }) => {
+	const { beforeSequence = Number.POSITIVE_INFINITY } = options.params.query;
+	const below = entries.filter((entry) => entry.sequence < beforeSequence);
+	const items = below.slice(-PAGE_ACTIVITIES);
+	return Promise.resolve({ data: { turns: [], items, hasMoreBefore: below.length > items.length, oldestSequence: items[0]?.sequence ?? 0 } });
 };
+
+/** The request followed by `later` entries of parallel work. */
+const buried = (later: number) => [approval, ...Array.from({ length: later }, (_, index) => command(index + 2))];
+const cursors = () => get.mock.calls.map(([, options]) => options.params.query.beforeSequence);
 
 function read(waiting: boolean) {
 	const client = new QueryClient();
@@ -29,16 +37,25 @@ function read(waiting: boolean) {
 
 describe("usePendingRequest", () => {
 	beforeEach(() => {
+		entries = buried(55);
 		get.mockReset().mockImplementation(serve);
 	});
 
-	it("finds a waiting worker's request behind more than 40 newer entries", async () => {
+	it("walks back to a waiting worker's request that the page caps cut off", async () => {
 		const { result } = read(true);
 		await waitFor(() => expect(result.current?.approval?.requestId).toBe("r1"));
-		expect(get.mock.calls.map(([, options]) => options.params.query.limit)).toEqual([40, 500]);
+		expect(cursors()).toEqual([undefined, 37, 17]);
 	});
 
-	it("keeps to the small page for a worker that does not wait", async () => {
+	it("stops walking back after a bounded number of pages", async () => {
+		entries = buried(1000);
+		const { result } = read(true);
+		await waitFor(() => expect(result.current).toBeDefined());
+		expect(result.current?.approval).toBeUndefined();
+		expect(get).toHaveBeenCalledTimes(11);
+	});
+
+	it("keeps to the newest page for a worker that does not wait", async () => {
 		const { result } = read(false);
 		await waitFor(() => expect(result.current).toBeDefined());
 		expect(result.current?.approval).toBeUndefined();
