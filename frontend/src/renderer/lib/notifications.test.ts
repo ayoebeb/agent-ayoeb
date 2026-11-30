@@ -668,7 +668,8 @@ describe("createNotificationsTransport", () => {
 				expect.objectContaining({ id: "after-clear" }),
 			]),
 		);
-		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(4));
+		// The two notification lists twice over, and the Stand once on connect.
+		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(5));
 	});
 
 	it("buffers live creates while an explicit reconciliation refreshes snapshots", async () => {
@@ -955,7 +956,10 @@ describe("createNotificationsTransport", () => {
 			source.dispatch("notification_created", waiting());
 			source.dispatch("notification_reminder", waiting());
 			source.dispatch("notification_resolved", waiting({ resolvedAt: "2026-06-16T10:05:00Z" }));
-			expect(refetch).toHaveBeenCalledTimes(3);
+			const refetched = refetch.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+			expect(refetched.filter((key) => key === "orchestrator-waiting")).toHaveLength(3);
+			// A wait is also a card on the Stand.
+			expect(refetched).toContain("stand");
 			expect(refetch).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["orchestrator-waiting"] }));
 		});
 	});

@@ -83,6 +83,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
+	standsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
@@ -342,6 +343,9 @@ func Run(buildVersion string) error {
 	// Autopilot is built after the chat and session services it drives. Until then
 	// nothing is suppressed, so no notification is ever lost to a half-started daemon.
 	var autopilotRef atomic.Pointer[autopilot.Service]
+	// The Stand screen: what waits on the user. Its session side is bound once
+	// that exists.
+	standSvc := standsvc.New(standsvc.Deps{Store: store})
 	notificationWriter := notify.New(notify.Deps{
 		Store: store, Publisher: notificationHub, Barrier: notificationBarrier,
 		// Autopilot answers the permission requests of the Chat sessions it covers
@@ -434,7 +438,7 @@ func Run(buildVersion string) error {
 	// Tells the user when a project's orchestrator is waiting for them, and once
 	// more if it still is after the configured delay.
 	orchestratorWaiting := orchestratorwait.New(orchestratorwait.Deps{
-		Store: store, Notifier: notificationWriter, Settings: settingsSvc,
+		Store: store, Notifier: notificationWriter, Settings: settingsSvc, Cards: standSvc,
 	})
 	go func() {
 		defer sentryobs.RecoverBackground()
@@ -683,6 +687,7 @@ func Run(buildVersion string) error {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	standSvc.Bind(sessionSvc)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {
@@ -1362,6 +1367,7 @@ func Run(buildVersion string) error {
 		Reviews:                reviewSvc,
 		Notifications:          notifier,
 		OrchestratorWaiting:    orchestratorWaiting,
+		Stand:                  standSvc,
 		Autopilot:              autopilotSvc,
 		AutopilotLearning:      autopilotLearningAPI,
 		Reports:                reportSvc,

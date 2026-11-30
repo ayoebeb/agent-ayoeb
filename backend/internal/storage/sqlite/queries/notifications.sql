@@ -191,6 +191,17 @@ WHERE session_id = sqlc.arg(session_id)
   AND resolved_at IS NULL
 RETURNING *;
 
+-- A pause ending closes the waits derived from it, not the questions the
+-- orchestrator declared (domain.DeclaredWaitingSourceKeyPrefix).
+-- name: ResolveActivityOrchestratorWaitingNotifications :many
+UPDATE notifications
+SET resolved_at = sqlc.arg(resolved_at)
+WHERE session_id = sqlc.arg(session_id)
+  AND type = 'orchestrator_waiting'
+  AND resolved_at IS NULL
+  AND source_key NOT LIKE 'orchestrator_waiting:declared:%'
+RETURNING *;
+
 -- Restart reconciliation for orchestrator waits: an orchestrator that ended
 -- while the daemon was down never reached lifecycle.
 -- name: ResolveStaleOrchestratorWaitingNotifications :many

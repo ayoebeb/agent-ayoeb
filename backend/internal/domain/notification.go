@@ -56,6 +56,11 @@ func (t NotificationType) Valid() bool {
 // its own row.
 const OrchestratorWaitingSourceKeyPrefix = "orchestrator_waiting:"
 
+// DeclaredWaitingSourceKeyPrefix starts the source key of a question the
+// orchestrator declared itself. Unlike a wait derived from its activity, it stays
+// open when a pause ends for any reason but the user's reply.
+const DeclaredWaitingSourceKeyPrefix = OrchestratorWaitingSourceKeyPrefix + "declared:"
+
 // OrchestratorWaitingSourceKey is the source key of a wait derived from a
 // session entering the needs-input family at the given time. The same transition
 // always yields the same key, so replaying it cannot notify twice, while a later

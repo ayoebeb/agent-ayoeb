@@ -33,10 +33,18 @@ The question is one line, at most 240 characters, and must stand alone: it is
 shown in a toast and on a phone with no other context. Say what they must decide,
 not that you have an update.
 
+The question also appears on the Stand (see [stand.md](stand.md)) as a card of
+its own. Do not set a Stand item for the same question as well; when items already
+hold the decisions, make the question a short pointer to them.
 ## What happens next
 
-- It stays open until the human replies in your chat, answers your approval, or
-  you run `ao notify-user --clear`. A message from a worker does not close it.
+- Its card on the Stand stays until you update or remove it, or the user dismisses
+  it. An answer on a Stand card only sends you a message: it closes neither the
+  card nor your question, so run `ao notify-user --clear` once you have your
+  answer.
+- The notification stays open until you run `ao notify-user --clear` or ask
+  something else, or the human replies in your chat or answers your approval. A
+  message from AO or a worker, a Stand answer included, does not close it.
 - If it is still open after the delay the human chose (10 minutes by default),
   AO announces it once more, and never again.
 - Declaring the same question again while it is open does nothing, so it is safe

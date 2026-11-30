@@ -15911,6 +15911,302 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/stand:
+    get:
+      operationId: listStand
+      parameters:
+      - description: Only this project's items.
+        in: query
+        name: projectId
+        schema:
+          description: Only this project's items.
+          type: string
+      - description: Only the items of this session's project.
+        in: query
+        name: sessionId
+        schema:
+          description: Only the items of this session's project.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The Stand: what waits on the user, and what runs or waits on someone
+        else'
+      tags:
+      - notifications
+  /api/v1/stand/projects/{projectId}/items/{itemId}/answer:
+    post:
+      operationId: answerStandItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerStandItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send the user's answer to the orchestrator that owns a Stand item
+      tags:
+      - notifications
+  /api/v1/stand/projects/{projectId}/items/{itemId}/dismiss:
+    post:
+      operationId: dismissStandItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DismissStandItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DismissStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a Stand item on the user's behalf
+      tags:
+      - notifications
+  /api/v1/stand/sessions/{sessionId}/items/{itemId}:
+    delete:
+      operationId: removeStandItem
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove one item from an orchestrator's Stand
+      tags:
+      - notifications
+    put:
+      operationId: setStandItem
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetStandItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create or update one item of an orchestrator's Stand
+      tags:
+      - notifications
   /api/v1/system/github-auth:
     get:
       operationId: getGitHubAuthRequirement
@@ -17370,6 +17666,34 @@ components:
       required:
       - liveSessions
       - level
+      type: object
+    AnswerStandItemRequest:
+      properties:
+        kind:
+          enum:
+          - option
+          - done
+          - text
+          type: string
+        option:
+          description: Index of the picked option, for kind option.
+          type: integer
+        revision:
+          description: The revision of the item the user saw; a replaced item is refused.
+          type: string
+        text:
+          description: The answer, for kind text.
+          type: string
+      required:
+      - kind
+      - revision
+      type: object
+    AnswerStandItemResponse:
+      properties:
+        item:
+          $ref: '#/components/schemas/StandItemResponse'
+      required:
+      - item
       type: object
     AppMemoryResponse:
       properties:
@@ -21593,6 +21917,21 @@ components:
       required:
       - report
       type: object
+    DismissStandItemRequest:
+      properties:
+        revision:
+          description: The revision of the item the user saw; a replaced item is refused.
+          type: string
+      required:
+      - revision
+      type: object
+    DismissStandItemResponse:
+      properties:
+        dismissed:
+          type: boolean
+      required:
+      - dismissed
+      type: object
     DomainActivity:
       properties:
         lastActivityAt:
@@ -23802,6 +24141,13 @@ components:
       - projectId
       - removedStorageDir
       type: object
+    RemoveStandItemResponse:
+      properties:
+        removed:
+          type: boolean
+      required:
+      - removed
+      type: object
     RenameSessionRequest:
       properties:
         displayName:
@@ -25579,6 +25925,47 @@ components:
           - autohand
           type: string
       type: object
+    SetStandItemRequest:
+      properties:
+        command:
+          type: string
+        confirm:
+          type: boolean
+        detail:
+          type: string
+        group:
+          enum:
+          - you
+          - others
+          type: string
+        link:
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/StandOptionResponse'
+          type: array
+        title:
+          type: string
+        who:
+          type: string
+      required:
+      - group
+      - title
+      type: object
+    SetStandItemResponse:
+      properties:
+        item:
+          $ref: '#/components/schemas/StandItemResponse'
+        outcome:
+          enum:
+          - created
+          - updated
+          - unchanged
+          type: string
+      required:
+      - outcome
+      - item
+      type: object
     SetTurnAutoResumeRequest:
       properties:
         enabled:
@@ -26407,6 +26794,189 @@ components:
       - workspace
       - repos
       - warnings
+      type: object
+    StandAutoItemResponse:
+      properties:
+        detail:
+          type: string
+        group:
+          enum:
+          - you
+          - others
+          type: string
+        key:
+          description: Tells two items of one kind apart.
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator_input
+          - usage_prompt
+          - autopilot_parked
+          type: string
+        pr:
+          $ref: '#/components/schemas/StandPRResponse'
+        projectId:
+          type: string
+        projectName:
+          type: string
+        resumesAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        review:
+          description: 'The state of AO''s reviewer: running, paused or empty.'
+          type: string
+        sessionId:
+          type: string
+        since:
+          format: date-time
+          type:
+          - "null"
+          - string
+        status:
+          description: The derived session status, for a session item.
+          type: string
+        title:
+          type: string
+        who:
+          type: string
+      required:
+      - kind
+      - group
+      - projectId
+      - projectName
+      - sessionId
+      - key
+      - title
+      - detail
+      - who
+      - status
+      - review
+      type: object
+    StandItemResponse:
+      properties:
+        answer:
+          description: What the user answered; empty while unanswered.
+          type: string
+        answeredAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        command:
+          description: Text the user can copy. AO never runs it.
+          type: string
+        confirm:
+          description: Ask for a second step before an answer is sent.
+          type: boolean
+        createdAt:
+          format: date-time
+          type: string
+        detail:
+          type: string
+        group:
+          description: 'you: waits on the user. others: runs, or waits on someone
+            else.'
+          enum:
+          - you
+          - others
+          type: string
+        id:
+          description: The orchestrator's slug, unique per project. Ids starting with
+            "waiting." are the questions of ao notify-user --waiting, one per orchestrator.
+          type: string
+        link:
+          description: An http, https or ao:// address, or empty.
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/StandOptionResponse'
+          type: array
+        projectId:
+          type: string
+        projectName:
+          type: string
+        revision:
+          description: This version of the item; send it back with an answer or a
+            dismissal.
+          type: string
+        sessionId:
+          description: The orchestrator an answer goes to.
+          type: string
+        title:
+          type: string
+        unconfirmed:
+          description: Sending the answer did not return successfully, so it may not
+            have arrived; it is not sent again.
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+        who:
+          type: string
+      required:
+      - projectId
+      - projectName
+      - sessionId
+      - id
+      - group
+      - title
+      - detail
+      - who
+      - link
+      - options
+      - command
+      - confirm
+      - answer
+      - createdAt
+      - updatedAt
+      - revision
+      - unconfirmed
+      type: object
+    StandOptionResponse:
+      properties:
+        label:
+          type: string
+        recommended:
+          type: boolean
+      required:
+      - label
+      - recommended
+      type: object
+    StandPRResponse:
+      properties:
+        ci:
+          type: string
+        draft:
+          type: boolean
+        number:
+          type: integer
+        review:
+          type: string
+        url:
+          type: string
+      required:
+      - number
+      - url
+      - draft
+      - ci
+      - review
+      type: object
+    StandResponse:
+      properties:
+        auto:
+          items:
+            $ref: '#/components/schemas/StandAutoItemResponse'
+          type: array
+        items:
+          items:
+            $ref: '#/components/schemas/StandItemResponse'
+          type: array
+      required:
+      - items
+      - auto
       type: object
     StartAgentAccountLoginRequest:
       properties:

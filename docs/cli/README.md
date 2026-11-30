@@ -199,7 +199,37 @@ waiting for you" (the daemon stores it in English; the desktop app shows it in
 the user's own language). It closes when the human replies (a worker's message does not count), when
 the orchestrator runs `ao notify-user --clear`, or when the session ends; it is
 announced once more after the delay set in Settings (10 minutes by default) and
-never again. Declaring the same question while it is open is a no-op.
+never again. Declaring the same question while it is open is a no-op. The question
+also becomes a card on the Stand: one per orchestrator, never merged with an item.
+
+`ao stand set|rm|ls` is how a project orchestrator keeps the Stand screen current
+(what waits on the human, and what runs or waits on someone else). Items are
+stored per project and upserted by `--id`; live workers, reviews, PR state,
+usage-limit pauses and Autopilot parked items are derived by the daemon on every
+read and never stored.
+
+Three rules:
+
+1. **An answer is only a message.** It goes to the orchestrator as
+   `Antwoord op '<title>': <label>`, delivered like `ao send`. The card stays,
+   collapsed to "Sent: ...", and no `notify-user` question closes.
+2. **A card goes away only** when its orchestrator updates or removes it, the
+   human dismisses it, or four hours after it was answered.
+3. **A new revision is a new, open card.** An answer or dismissal names the
+   `revision` the human saw; a replaced one is refused, and an answer already on
+   its way stays with the old revision.
+
+The human answers and dismisses in the app or on a paired device; both listeners
+require the user-client gate, so the CLI, agents and other local processes
+cannot. An answer is sent once: a named refusal reopens the card, and a send that
+fails any other way leaves it answered and marked `unconfirmed`. A
+`notify-user` question is closed by `ao notify-user --clear`, a new question, or
+the human replying in the chat; a pause ending for any other reason leaves it
+open. A question card belongs to its orchestrator alone: no item covers it,
+declaring the same words changes nothing (also while an answer is on its way), and
+new words are a new, open revision. A question card does not count towards the 50-item limit. On the LAN
+listener, only reading, answering and dismissing are reachable, with email
+addresses masked.
 
 `ao autopilot` runs one task to completion without the human. The human starts
 it (`ao autopilot start "<task>" --session <id>`, or the Autopilot control in the

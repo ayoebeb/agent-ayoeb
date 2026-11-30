@@ -1,0 +1,236 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { standWaitingCount, type StandItem } from "../../lib/stand";
+import { TooltipProvider } from "../ui/tooltip";
+import { StandItemCard } from "./StandItemCard";
+
+const mocks = vi.hoisted(() => ({
+	navigate: vi.fn(),
+	post: vi.fn(),
+	hostPost: vi.fn(),
+	writeText: vi.fn(),
+	openExternal: vi.fn(),
+	openSessionLink: vi.fn(),
+	key: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-router")>()),
+	useNavigate: () => mocks.navigate,
+}));
+vi.mock("../../lib/api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/api-client")>()),
+	apiClient: { POST: mocks.post },
+}));
+vi.mock("../../lib/host-clients", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/host-clients")>()),
+	clientForHost: () => ({ POST: mocks.hostPost }),
+}));
+vi.mock("../../lib/bridge", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../../lib/bridge")>();
+	return {
+		...original,
+		aoBridge: { ...original.aoBridge, clipboard: { writeText: mocks.writeText }, app: { ...original.aoBridge.app, openExternal: mocks.openExternal }, commandRuns: { key: mocks.key } },
+	};
+});
+vi.mock("../../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => mocks.openSessionLink }));
+
+const NOW = Date.parse("2026-11-30T12:00:00Z");
+
+const item = (over: Partial<StandItem> = {}): StandItem => ({
+	hostId: "local",
+	projectId: "mer",
+	projectName: "Mercury",
+	sessionId: "mer-1",
+	id: "merge-42",
+	group: "you",
+	title: "Merge the invoice export?",
+	detail: "CI is green.",
+	who: "",
+	link: "",
+	options: [{ label: "Merge now", recommended: true }, { label: "Wait", recommended: false }],
+	command: "",
+	confirm: false,
+	answer: "",
+	createdAt: "2026-11-30T11:00:00Z",
+	updatedAt: "2026-11-30T11:55:00Z",
+	revision: "rev-1",
+	unconfirmed: false,
+	...over,
+});
+
+function renderCard(value: StandItem, props: { showProject?: boolean } = {}) {
+	const client = new QueryClient();
+	const view = (next: StandItem) => (
+		<QueryClientProvider client={client}>
+			<TooltipProvider>
+				<ul>
+					<StandItemCard item={next} now={NOW} {...props} />
+				</ul>
+			</TooltipProvider>
+		</QueryClientProvider>
+	);
+	const result = render(view(value));
+	return { rerender: (next: StandItem) => result.rerender(view(next)) };
+}
+
+const answerRequest = (body: object, revision = "rev-1", headers: object = { "X-AO-Command-Run-Key": "desktop-key" }) => [
+	"/api/v1/stand/projects/{projectId}/items/{itemId}/answer",
+	{ params: { path: { projectId: "mer", itemId: "merge-42" } }, headers, body: { ...body, revision } },
+];
+
+describe("StandItemCard", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.post.mockResolvedValue({ error: undefined });
+		mocks.hostPost.mockResolvedValue({ error: undefined });
+		mocks.writeText.mockResolvedValue(undefined);
+		mocks.key.mockResolvedValue("desktop-key");
+	});
+
+	it("shows the project, age, detail and marks the recommended option", () => {
+		renderCard(item(), { showProject: true });
+		expect(screen.getByTestId("stand-project")).toHaveTextContent("Mercury");
+		expect(screen.getByTestId("stand-item")).toHaveTextContent("5m");
+		expect(screen.getByTestId("stand-item")).toHaveTextContent("CI is green.");
+		expect(screen.getByRole("button", { name: /Merge now/ })).toHaveTextContent("recommended");
+		expect(screen.getByRole("button", { name: "Wait" })).not.toHaveTextContent("recommended");
+	});
+
+	it("sends the picked option, Done and a written answer", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		await userEvent.click(screen.getByRole("button", { name: "Done" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "  Tomorrow  ");
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(3));
+		expect(mocks.post.mock.calls).toEqual([
+			answerRequest({ kind: "option", option: 1 }),
+			answerRequest({ kind: "done" }),
+			answerRequest({ kind: "text", text: "Tomorrow" }),
+		]);
+		expect(mocks.hostPost).not.toHaveBeenCalled();
+	});
+
+	// This computer's desktop key must never travel to another host, which knows
+	// this one by its pairing.
+	it("answers on the computer the item came from, without the local key", async () => {
+		renderCard(item({ hostId: "box" }));
+		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		await waitFor(() => expect(mocks.hostPost.mock.calls).toEqual([answerRequest({ kind: "option", option: 1 }, "rev-1", {})]));
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+
+	it("asks to confirm before a --confirm item sends, and can be cancelled", async () => {
+		renderCard(item({ confirm: true }));
+		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
+		expect(screen.getByTestId("stand-confirm")).toHaveTextContent("Send “Merge now” to the orchestrator?");
+		expect(mocks.post).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(mocks.post).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
+		await userEvent.click(screen.getByRole("button", { name: "Yes, send" }));
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([answerRequest({ kind: "option", option: 0 })]));
+	});
+
+	it("drops a pending confirmation when the item is replaced", async () => {
+		const { rerender } = renderCard(item({ confirm: true }));
+		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
+		rerender(item({ confirm: true, revision: "rev-2", options: [{ label: "Delete it", recommended: false }] }));
+		expect(screen.queryByTestId("stand-confirm")).toBeNull();
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+
+	it("never sends a reply written for the question an item had before", async () => {
+		const { rerender } = renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "Yes, do it");
+		rerender(item({ title: "Delete the production data?", revision: "rev-2" }));
+		expect(screen.queryByRole("textbox")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+		expect(screen.getByRole("alert")).toHaveTextContent("your reply was not sent");
+		expect(mocks.post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		expect(screen.getByRole("textbox")).toHaveValue("");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await userEvent.type(screen.getByRole("textbox"), "No");
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([answerRequest({ kind: "text", text: "No" }, "rev-2")]));
+	});
+	it("says why an answer was not sent and keeps the buttons", async () => {
+		mocks.post.mockResolvedValue({ error: { code: "STAND_ITEM_CHANGED", message: "This item changed; read it again first" } });
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("This item changed");
+		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
+	});
+
+	it("collapses an answered card to what was sent, without answer buttons", () => {
+		const answered = item({ answer: "Merge now", answeredAt: "2026-11-30T11:58:00Z", command: "gh auth login" });
+		renderCard(answered);
+		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Sent: Merge now");
+		expect(screen.getByTestId("stand-item")).toHaveTextContent("Merge the invoice export?");
+		expect(screen.getByTestId("stand-item")).not.toHaveTextContent("CI is green.");
+		expect(screen.queryByTestId("stand-command")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" })).toBeEnabled();
+		expect(standWaitingCount({ items: [answered], auto: [] })).toBe(0);
+	});
+
+	// The daemon keeps an unconfirmed answer, so the card offers no second send.
+	it("says when an answer's delivery is not known, and still counts it as waiting", () => {
+		const unconfirmed = item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z", unconfirmed: true });
+		renderCard(unconfirmed);
+		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Delivery not confirmed. Check the chat before sending it again.");
+		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
+		expect(standWaitingCount({ items: [unconfirmed], auto: [] })).toBe(1);
+	});
+
+	it("dismisses the version shown, open or answered, without answering", async () => {
+		const { rerender } = renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
+		rerender(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z", revision: "rev-2" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
+		const request = (revision: string) => [
+			"/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss",
+			{ params: { path: { projectId: "mer", itemId: "merge-42" } }, headers: { "X-AO-Command-Run-Key": "desktop-key" }, body: { revision } },
+		];
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([request("rev-1"), request("rev-2")]));
+	});
+
+	// A new revision is a new open card.
+	it("drops a choice made before the item was replaced", async () => {
+		const { rerender } = renderCard(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z" }));
+		rerender(item({ revision: "rev-2" }));
+		expect(screen.queryByTestId("stand-answered")).toBeNull();
+		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
+	});
+	it("copies the command and opens a web link without running anything", async () => {
+		renderCard(item({ command: "gh auth login", link: "https://github.com/o/r/pull/42" }));
+		await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
+		expect(mocks.writeText).toHaveBeenCalledWith("gh auth login");
+		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /github\.com/ }));
+		expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/42");
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+
+	it("opens an ao:// link inside the app", async () => {
+		renderCard(item({ link: "ao://sessions/mer/mer-2" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open link" }));
+		expect(mocks.openSessionLink).toHaveBeenCalledWith("ao://sessions/mer/mer-2");
+		expect(mocks.openExternal).not.toHaveBeenCalled();
+	});
+
+	it("offers no Done button on the notify-user question, which wants an answer", () => {
+		renderCard(item({ id: "waiting.mer-1", options: [] }));
+		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Reply" })).toBeInTheDocument();
+	});
+});

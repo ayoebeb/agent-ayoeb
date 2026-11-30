@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -502,12 +503,14 @@ func needsInputResolutions(prev, next domain.SessionRecord, now time.Time) []por
 		})
 		// An orchestrator's wait is the same fact under its own notification kind
 		// (the kind depends on a setting that may have changed while it waited), so
-		// it closes with it.
+		// it closes with it. A question it declared is a different fact: the pause
+		// ending, for example on a message AO sent, does not answer it.
 		if next.Kind == domain.KindOrchestrator {
 			out = append(out, ports.NotificationResolution{
-				Type:       domain.NotificationOrchestratorWaiting,
-				SessionID:  next.ID,
-				ResolvedAt: now,
+				Type:         domain.NotificationOrchestratorWaiting,
+				SessionID:    next.ID,
+				ResolvedAt:   now,
+				KeepDeclared: !next.IsTerminated,
 			})
 		}
 	}
@@ -522,15 +525,6 @@ func needsInputResolutions(prev, next domain.SessionRecord, now time.Time) []por
 		})
 	}
 	return out
-}
-
-func hasResolution(list []ports.NotificationResolution, typ domain.NotificationType) bool {
-	for _, res := range list {
-		if res.Type == typ {
-			return true
-		}
-	}
-	return false
 }
 
 // ApplyRuntimeObservation only writes when runtime liveness is unambiguous. A
@@ -1192,8 +1186,12 @@ retryProjection:
 	// does not: the question is still open. A wrongly cleared wait heals itself,
 	// because the orchestrator declares again when its next turn ends.
 	if next.Kind == domain.KindOrchestrator && s.Event == "user-prompt-submit" &&
-		s.ConversationCheckpointOrigin != domain.ConversationCheckpointOriginCoordination &&
-		!hasResolution(resolutions, domain.NotificationOrchestratorWaiting) {
+		s.ConversationCheckpointOrigin != domain.ConversationCheckpointOriginCoordination {
+		// This closes declared questions too, so it replaces the pause's own
+		// narrower resolution.
+		resolutions = slices.DeleteFunc(resolutions, func(res ports.NotificationResolution) bool {
+			return res.Type == domain.NotificationOrchestratorWaiting
+		})
 		resolutions = append(resolutions, ports.NotificationResolution{
 			Type:       domain.NotificationOrchestratorWaiting,
 			SessionID:  next.ID,

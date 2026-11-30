@@ -142,6 +142,28 @@ func (s *Store) CountUnresolvedNotifications(ctx context.Context) (int64, error)
 	return count, nil
 }
 
+// ResolveActivityWaits resolves the orchestrator's waits that came from its
+// activity, leaving the questions it declared open.
+func (s *Store) ResolveActivityWaits(ctx context.Context, id domain.SessionID, at time.Time) ([]domain.NotificationRecord, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var rows []gen.Notification
+	err := s.inTx(ctx, "resolve activity waits", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.ResolveActivityOrchestratorWaitingNotifications(ctx,
+			gen.ResolveActivityOrchestratorWaitingNotificationsParams{ResolvedAt: nullTime(at), SessionID: id})
+		if err != nil {
+			return err
+		}
+		_, err = q.DeleteResolvedDismissedNotifications(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resolve activity waits %s: %w", id, err)
+	}
+	return notificationsFromGen(rows), nil
+}
+
 // ResolveSessionNotifications marks every open notification of one type on a
 // session resolved and returns the rows it changed.
 func (s *Store) ResolveSessionNotifications(

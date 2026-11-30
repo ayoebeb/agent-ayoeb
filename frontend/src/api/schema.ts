@@ -5186,6 +5186,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stand": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Stand: what waits on the user, and what runs or waits on someone else */
+        get: operations["listStand"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stand/projects/{projectId}/items/{itemId}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the user's answer to the orchestrator that owns a Stand item */
+        post: operations["answerStandItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a Stand item on the user's behalf */
+        post: operations["dismissStandItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stand/sessions/{sessionId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Create or update one item of an orchestrator's Stand */
+        put: operations["setStandItem"];
+        post?: never;
+        /** Remove one item from an orchestrator's Stand */
+        delete: operations["removeStandItem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/github-auth": {
         parameters: {
             query?: never;
@@ -5801,6 +5870,19 @@ export interface components {
             liveSessions: number;
             /** @description Sessions that run this harness or own a reviewer that does. */
             sessionIds?: string[];
+        };
+        AnswerStandItemRequest: {
+            /** @enum {string} */
+            kind: "option" | "done" | "text";
+            /** @description Index of the picked option, for kind option. */
+            option?: number;
+            /** @description The revision of the item the user saw; a replaced item is refused. */
+            revision: string;
+            /** @description The answer, for kind text. */
+            text?: string;
+        };
+        AnswerStandItemResponse: {
+            item: components["schemas"]["StandItemResponse"];
         };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */
@@ -7405,6 +7487,13 @@ export interface components {
         DevImportProjectsResponse: {
             report: components["schemas"]["DevImportProjectsReport"];
         };
+        DismissStandItemRequest: {
+            /** @description The revision of the item the user saw; a replaced item is refused. */
+            revision: string;
+        };
+        DismissStandItemResponse: {
+            dismissed: boolean;
+        };
         DomainActivity: {
             /** Format: date-time */
             lastActivityAt: string;
@@ -8276,6 +8365,9 @@ export interface components {
             projectId: string;
             removedStorageDir: boolean;
         };
+        RemoveStandItemResponse: {
+            removed: boolean;
+        };
         RenameSessionRequest: {
             displayName: string;
         };
@@ -8997,6 +9089,22 @@ export interface components {
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
         };
+        SetStandItemRequest: {
+            command?: string;
+            confirm?: boolean;
+            detail?: string;
+            /** @enum {string} */
+            group: "you" | "others";
+            link?: string;
+            options?: components["schemas"]["StandOptionResponse"][];
+            title: string;
+            who?: string;
+        };
+        SetStandItemResponse: {
+            item: components["schemas"]["StandItemResponse"];
+            /** @enum {string} */
+            outcome: "created" | "updated" | "unchanged";
+        };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
         };
@@ -9308,6 +9416,79 @@ export interface components {
             repos: components["schemas"]["StagingRepoSyncResponse"][];
             warnings: string[];
             workspace: string;
+        };
+        StandAutoItemResponse: {
+            detail: string;
+            /** @enum {string} */
+            group: "you" | "others";
+            /** @description Tells two items of one kind apart. */
+            key: string;
+            /** @enum {string} */
+            kind: "worker" | "orchestrator_input" | "usage_prompt" | "autopilot_parked";
+            pr?: components["schemas"]["StandPRResponse"];
+            projectId: string;
+            projectName: string;
+            /** Format: date-time */
+            resumesAt?: null | string;
+            /** @description The state of AO's reviewer: running, paused or empty. */
+            review: string;
+            sessionId: string;
+            /** Format: date-time */
+            since?: null | string;
+            /** @description The derived session status, for a session item. */
+            status: string;
+            title: string;
+            who: string;
+        };
+        StandItemResponse: {
+            /** @description What the user answered; empty while unanswered. */
+            answer: string;
+            /** Format: date-time */
+            answeredAt?: null | string;
+            /** @description Text the user can copy. AO never runs it. */
+            command: string;
+            /** @description Ask for a second step before an answer is sent. */
+            confirm: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            detail: string;
+            /**
+             * @description you: waits on the user. others: runs, or waits on someone else.
+             * @enum {string}
+             */
+            group: "you" | "others";
+            /** @description The orchestrator's slug, unique per project. Ids starting with "waiting." are the questions of ao notify-user --waiting, one per orchestrator. */
+            id: string;
+            /** @description An http, https or ao:// address, or empty. */
+            link: string;
+            options: components["schemas"]["StandOptionResponse"][];
+            projectId: string;
+            projectName: string;
+            /** @description This version of the item; send it back with an answer or a dismissal. */
+            revision: string;
+            /** @description The orchestrator an answer goes to. */
+            sessionId: string;
+            title: string;
+            /** @description Sending the answer did not return successfully, so it may not have arrived; it is not sent again. */
+            unconfirmed: boolean;
+            /** Format: date-time */
+            updatedAt: string;
+            who: string;
+        };
+        StandOptionResponse: {
+            label: string;
+            recommended: boolean;
+        };
+        StandPRResponse: {
+            ci: string;
+            draft: boolean;
+            number: number;
+            review: string;
+            url: string;
+        };
+        StandResponse: {
+            auto: components["schemas"]["StandAutoItemResponse"][];
+            items: components["schemas"]["StandItemResponse"][];
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
@@ -29799,6 +29980,369 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listStand: {
+        parameters: {
+            query?: {
+                /** @description Only this project's items. */
+                projectId?: string;
+                /** @description Only the items of this session's project. */
+                sessionId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    answerStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerStandItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissStandItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DismissStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStandItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

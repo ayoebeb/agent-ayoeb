@@ -188,6 +188,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao stop":                   {},
 	"ao version":                {},
 	"ao notify-user":            {},
+	"ao stand":                  {},
+	"ao stand ls":               {},
+	"ao stand rm":               {},
+	"ao stand set":              {},
 
 	// Their own group so the longer keys do not re-align the list above.
 	"ao session approvals":         {},

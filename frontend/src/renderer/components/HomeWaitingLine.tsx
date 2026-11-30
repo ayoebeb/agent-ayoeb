@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorWaiting } from "../hooks/useOrchestratorWaiting";
 import { cn } from "../lib/utils";
-import { NOTIFICATION_TYPE_ORCHESTRATOR_WAITING, localizedNotificationCopy } from "../lib/orchestrator-waiting";
+import { NOTIFICATION_TYPE_ORCHESTRATOR_WAITING, localizedNotificationCopy, type OrchestratorWaiting } from "../lib/orchestrator-waiting";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { Pressable } from "./ui/pressable";
@@ -10,12 +10,14 @@ import { Pressable } from "./ui/pressable";
 /**
  * The one line Home shows when something is waiting for the user, and nothing
  * otherwise. One waiting orchestrator is named and a click opens its chat; more
- * than one is counted and a click opens the Projects page.
+ * than one is counted and a click opens the Projects page. covered leaves out
+ * the waits the Stand above already shows as a card.
  */
-export function HomeWaitingLine() {
+export function HomeWaitingLine({ covered }: { covered?: (wait: OrchestratorWaiting) => boolean } = {}) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const { waiting } = useOrchestratorWaiting();
+	const all = useOrchestratorWaiting().waiting;
+	const waiting = covered ? all.filter((wait) => !covered(wait)) : all;
 	if (waiting.length === 0) return null;
 	const only = waiting.length === 1 ? waiting[0] : undefined;
 	// The daemon's own title, in the user's language: "<project>: orchestrator is waiting for you".

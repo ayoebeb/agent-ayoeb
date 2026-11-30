@@ -53,11 +53,14 @@ func newNotifyUserCommand(ctx *commandContext) *cobra.Command {
 Run it as the last step of any turn that ends by asking the user something. The
 user gets a clear notification (desktop toast with sound, phone push, a badge and
 a marker in the sidebar) that names the project and shows your one-line question.
-It stays open until the user replies, and AO reminds them once if it is still
-unanswered after a delay they chose. Declaring the same question again while it
-is open does nothing, so it is safe to run at the end of every turn that needs
-the user.
+The notification stays open until the user replies in your chat or you clear it;
+an answer on the Stand only sends you a message. Run --clear once you have your
+answer. AO reminds them once if it is still unanswered after a delay they chose.
+Declaring the same question again while it is open does nothing, so it is safe to
+run at the end of every turn that needs the user.
 
+The question also shows on the Stand under "Waiting on you", as a card of its own.
+The same words again change nothing on it; new words open it again.
 Only a project orchestrator can use it: a worker asks its orchestrator with
 "ao report --needs-input". The session is taken from AO_SESSION_ID.
 

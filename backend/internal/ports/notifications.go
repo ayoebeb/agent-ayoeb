@@ -57,4 +57,7 @@ type NotificationResolution struct {
 	SessionID  domain.SessionID
 	PRURL      string
 	ResolvedAt time.Time
+	// KeepDeclared, for orchestrator_waiting, leaves the questions the
+	// orchestrator declared open: only waits derived from its activity are over.
+	KeepDeclared bool
 }

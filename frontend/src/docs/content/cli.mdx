@@ -198,7 +198,20 @@ ao notify-user --waiting "Merge PR 42 now, or wait for the second review?"
 ao notify-user --clear
 ```
 
-It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`.
+It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`. The question also appears on the Stand, as a card of its own: one per orchestrator, never merged with an item.
+
+### `ao stand`
+
+The Stand is the screen that shows what waits on you and what runs or waits on someone else: a tab beside the orchestrator's chat, and "Waiting on you" on Home across all projects and linked computers. Orchestrators keep it current instead of writing status tables. Live workers, reviews, pull request checks, usage-limit pauses and Autopilot parked items appear on their own.
+
+```bash
+ao stand set --id merge-export --group you --title "Merge the invoice export?" --option "Merge now|recommended" --option "Wait" --confirm
+ao stand set --id store-review --group others --title "App Store review" --who Apple
+ao stand ls
+ao stand rm --id merge-export
+```
+
+An answer button, "Gedaan" or your own text only sends your words to the orchestrator; it never performs the action. The card then stays, showing what you sent, until the orchestrator updates or removes it, you dismiss it, or four hours pass. A question the orchestrator asked stays open until the orchestrator clears it or you reply in its chat.
 
 ### `ao autopilot`
 

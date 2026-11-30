@@ -70,6 +70,14 @@ func accountUserClientGate(allowedOrigins []string, key string) func(http.Handle
 		"Accounts can only be managed from the Orchestrator app")
 }
 
+// standUserClientGate admits only a person's client to answer or dismiss a Stand
+// item, on both listeners, and to read it over the LAN, by the same rule as
+// commandRunGate: an answer reaches an orchestrator as the user's own words.
+func standUserClientGate(allowedOrigins []string, key string) func(http.Handler) http.Handler {
+	return userClientGate(allowedOrigins, key, "STAND_USER_CLIENT_REQUIRED",
+		"The Stand can only be read and answered from the Orchestrator app")
+}
+
 func userClientGate(allowedOrigins []string, key, code, message string) func(http.Handler) http.Handler {
 	allowed := exactAllowedOrigins(allowedOrigins)
 	return func(next http.Handler) http.Handler {

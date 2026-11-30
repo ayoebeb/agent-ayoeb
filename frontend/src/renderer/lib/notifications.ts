@@ -5,6 +5,7 @@ import { aoBridge } from "./bridge";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { localizedNotificationCopy, NOTIFICATION_TYPE_ORCHESTRATOR_WAITING, refreshOrchestratorWaiting } from "./orchestrator-waiting";
+import { refreshStand } from "./stand";
 import { NOTIFICATION_TYPE_AUTOPILOT_PARKED } from "./autopilot";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
@@ -552,6 +553,7 @@ export function createNotificationsTransport(
 				// question, so those events leave the waits alone.
 				if ("notification" in event && event.notification.type === NOTIFICATION_TYPE_ORCHESTRATOR_WAITING) {
 					refreshOrchestratorWaiting(queryClient);
+					void refreshStand(queryClient);
 				}
 				if (event.kind === "reminder") {
 					const copy = localizedNotificationCopy(event.notification);
@@ -697,6 +699,7 @@ export function createNotificationsTransport(
 						invalidateNotifications();
 						// Waits opened or answered while the stream was down.
 						refreshOrchestratorWaiting(queryClient);
+						void refreshStand(queryClient);
 					};
 					source.onerror = () => {
 						if (source?.readyState === EVENTSOURCE_CLOSED) scheduleRetry();

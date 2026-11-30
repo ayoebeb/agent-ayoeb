@@ -12,10 +12,14 @@ import {
 } from "@/components/app-icons";
 import { useControlRoom } from "../../hooks/useControlRoom";
 import { useConversationCommands } from "../../hooks/useConversation";
+import { useStand } from "../../hooks/useStand";
+import { useStandAllProjects } from "../../hooks/useStandAllProjects";
 import { crewConversationQueryKey, useCrew, useCrewConversation } from "../../hooks/useCrew";
-import { clientForSessionHost } from "../../lib/host-clients";
+import { clientForSessionHost, labelForHost } from "../../lib/host-clients";
+import { LOCAL_HOST } from "../../lib/hosts";
 import {
 	compactAge,
+	crewRowWaitsOnYou,
 	lastSignalAt,
 	planProgress,
 	quietNudgeMessage,
@@ -25,21 +29,18 @@ import {
 	type CrewModel,
 } from "../../lib/crew";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { primaryPR, type WorkspaceSession } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
+import { StandItemCard } from "../stand/StandItemCard";
+import { StandAutoRow, StandOthersRow } from "../stand/StandRows";
+import { StandSection } from "../stand/StandSection";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-
-const GROUP_LABEL_KEYS = {
-	needsYou: "crew.group.needsYou",
-	working: "crew.group.working",
-	inReview: "crew.group.inReview",
-	done: "crew.group.done",
-} as const satisfies Record<CrewGroupId, string>;
 
 const OVERLAPS_SHOWN = 3;
 
@@ -54,92 +55,137 @@ export function shortBranch(branch: string | undefined): string | undefined {
 }
 
 /**
- * The orchestrator's crew: every worker of the project in one list, grouped by
- * what the person has to do about it. A shared list with dividers, not a card per
- * agent. Rows answer "who is doing what, and does it need me" without opening a session.
+ * The Stand beside the orchestrator's chat: what waits on the user, then what
+ * runs or waits on someone else. For this project the crew is part of it, one
+ * row per worker: who is doing what, and does it need me, without opening a
+ * session. For all projects it lists what every computer's Stand reports.
  */
 export function CrewRail({ active = true, orchestrator }: { active?: boolean; orchestrator: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const { model, now } = useCrew(orchestrator, true);
 	const room = useControlRoom(orchestrator);
 	const [doneOpen, setDoneOpen] = useState(false);
-	const counts = (["needsYou", "working", "inReview"] as const)
-		.map((id) => ({ id, count: model.groups.find((group) => group.id === id)?.rows.length ?? 0 }))
-		.filter((entry) => entry.count > 0)
-		.map((entry) => t(`crew.counts.${entry.id}`, { count: entry.count }));
+	const [allProjects, setAllProjects] = useStandAllProjects();
+	const hostId = orchestrator.hostId ?? LOCAL_HOST;
+	const stand = useStand(allProjects ? { kind: "all" } : { kind: "project", hostId, projectId: orchestrator.workspaceId }, active);
+	const nowMs = now.getTime();
+
+	const rowsOf = (id: CrewGroupId) => (allProjects ? [] : (model.groups.find((group) => group.id === id)?.rows ?? []));
+	// Only a worker with an approval or question waits on the person. One with a
+	// failing check or requested changes still runs, or waits on others.
+	const flagged = rowsOf("needsYou");
+	const needsYou = flagged.filter(crewRowWaitsOnYou);
+	const running = [...flagged.filter((row) => !crewRowWaitsOnYou(row)), ...rowsOf("working"), ...rowsOf("inReview")];
+	const done = rowsOf("done");
+	// This project's workers are the crew rows below, so their derived item would
+	// list them twice.
+	const auto = allProjects ? stand.auto : stand.auto.filter((item) => item.kind !== "worker");
+	const pausedReviews = new Set(stand.auto.filter((item) => item.review === "paused").map((item) => item.sessionId));
+	const you = stand.items.filter((item) => item.group === "you");
+	const others = stand.items.filter((item) => item.group === "others");
+	const autoYou = auto.filter((item) => item.group === "you");
+	const autoOthers = auto.filter((item) => item.group === "others");
+	const waiting = standWaitingCount(stand, allProjects ? undefined : needsYou.length);
+	const working = others.length + autoOthers.length + running.length;
+	const hostLabel = (id: string) => (allProjects && id !== LOCAL_HOST ? (labelForHost(id) ?? id) : undefined);
+	const crewRow = (row: CrewRow) => (
+		<CrewRowView
+			active={active}
+			key={row.session.id}
+			now={nowMs}
+			orchestrator={orchestrator}
+			reviewPaused={pausedReviews.has(row.session.id)}
+			room={room}
+			row={row}
+		/>
+	);
+	const othersRows = others.length + autoOthers.length + running.length;
 
 	return (
-		<section aria-label={t("crew.aria")} className="flex h-full min-h-0 flex-col" data-testid="crew-rail">
-			<header className="flex shrink-0 items-baseline gap-2 px-3 pb-1.5 pt-2.5">
-				<h2 className="text-base font-semibold text-foreground">{t("crew.title")}</h2>
-				<p className="min-w-0 truncate text-caption text-passive" data-testid="crew-counts">
-					{counts.join(" · ")}
-				</p>
+		<section aria-label={t("stand.aria")} className="flex h-full min-h-0 flex-col" data-testid="crew-rail">
+			<header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5">
+				<h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{t("stand.title")}</h2>
+				<div aria-label={t("stand.scopeLabel")} className="flex shrink-0 items-center gap-1" role="group">
+					<Button aria-pressed={!allProjects} onClick={() => setAllProjects(false)} size="xs" variant="quiet">
+						{t("stand.scopeProject")}
+					</Button>
+					<Button aria-pressed={allProjects} onClick={() => setAllProjects(true)} size="xs" variant="quiet">
+						{t("stand.scopeAll")}
+					</Button>
+				</div>
 			</header>
 			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pb-3">
-				{model.rows.length === 0 ? (
-					<p className="px-3 py-2 text-sm text-passive" data-testid="crew-empty">{t("crew.empty")}</p>
-				) : (
-					model.groups
-						.filter((group) => group.rows.length > 0)
-						.map((group) => (
-							<CrewGroup
-								collapsible={group.id === "done"}
-								count={group.rows.length}
-								key={group.id}
-								label={t(GROUP_LABEL_KEYS[group.id])}
-								onOpenChange={setDoneOpen}
-								open={group.id !== "done" || doneOpen}
-							>
-								<ul className="flex flex-col divide-y divide-border">
-									{group.rows.map((row) => (
-										<CrewRowView active={active} key={row.session.id} now={now.getTime()} orchestrator={orchestrator} room={room} row={row} />
-									))}
-								</ul>
-							</CrewGroup>
-						))
-				)}
-				<OverlapNotice model={model} onReview={() => room.show("changes")} />
+				{stand.isError ? <p className="px-3 py-1 text-caption text-destructive" role="alert">{t("stand.loadFailed")}</p> : null}
+				<StandSection count={waiting} label={t("stand.groupYou")} testId="stand-group-you">
+					{you.length > 0 ? (
+						<ul className="flex flex-col gap-1.5 px-2">
+							{you.map((item) => (
+								<StandItemCard hostLabel={hostLabel(item.hostId)} item={item} key={standItemKey(item)} now={nowMs} showProject={allProjects} />
+							))}
+						</ul>
+					) : null}
+					{autoYou.length + needsYou.length > 0 ? (
+						<ul className="flex flex-col divide-y divide-border">
+							{autoYou.map((item) => (
+								<StandAutoRow hostLabel={hostLabel(item.hostId)} item={item} key={standAutoKey(item)} now={nowMs} showProject={allProjects} />
+							))}
+							{needsYou.map(crewRow)}
+						</ul>
+					) : null}
+					{you.length + autoYou.length + needsYou.length === 0 ? (
+						<p className="px-3 py-1 text-sm text-passive" data-testid="stand-empty-you">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>
+					) : null}
+				</StandSection>
+				<StandSection count={working} label={t("stand.groupOthers")} testId="stand-group-others">
+					{othersRows > 0 ? (
+						<ul className="flex flex-col divide-y divide-border">
+							{others.map((item) => (
+								<StandOthersRow hostLabel={hostLabel(item.hostId)} item={item} key={standItemKey(item)} now={nowMs} showProject={allProjects} />
+							))}
+							{autoOthers.map((item) => (
+								<StandAutoRow hostLabel={hostLabel(item.hostId)} item={item} key={standAutoKey(item)} now={nowMs} showProject={allProjects} />
+							))}
+							{running.map(crewRow)}
+						</ul>
+					) : (
+						<p className="px-3 py-1 text-sm text-passive" data-testid="stand-empty-others">{t("stand.empty")}</p>
+					)}
+					{done.length > 0 ? (
+						<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
+							<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
+						</DoneGroup>
+					) : null}
+				</StandSection>
+				{allProjects ? null : <OverlapNotice model={model} onReview={() => room.show("changes")} />}
 			</div>
 		</section>
 	);
 }
 
-function CrewGroup({
+/** Finished workers, folded away until asked for. */
+function DoneGroup({
 	children,
-	collapsible,
 	count,
-	label,
 	onOpenChange,
 	open,
 }: {
 	children: ReactNode;
-	collapsible: boolean;
 	count: number;
-	label: string;
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
 }) {
-	const heading = (
-		<>
-			<span className="min-w-0 truncate">{label}</span>
-			<span className="tabular-nums text-passive">{count}</span>
-		</>
-	);
+	const { t } = useTranslation();
 	return (
 		<div className="pt-1.5" data-testid="crew-group">
-			{collapsible ? (
-				<Pressable
-					aria-expanded={open}
-					className="flex w-full items-center gap-1.5 px-3 py-1 text-caption text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-					onClick={() => onOpenChange(!open)}
-				>
-					<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform duration-(--duration-fast)", open && "rotate-90")} />
-					{heading}
-				</Pressable>
-			) : (
-				<h3 className="flex items-center gap-1.5 px-3 py-1 text-caption text-muted-foreground">{heading}</h3>
-			)}
+			<Pressable
+				aria-expanded={open}
+				className="flex w-full items-center gap-1.5 px-3 py-1 text-caption text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+				onClick={() => onOpenChange(!open)}
+			>
+				<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform duration-(--duration-fast)", open && "rotate-90")} />
+				<span className="min-w-0 truncate">{t("crew.group.done")}</span>
+				<span className="tabular-nums text-passive">{count}</span>
+			</Pressable>
 			{open ? children : null}
 		</div>
 	);
@@ -150,11 +196,13 @@ type CrewRowProps = {
 	active: boolean;
 	now: number;
 	orchestrator: WorkspaceSession;
+	/** AO's review of this worker is paused on a usage limit. */
+	reviewPaused: boolean;
 	room: ReturnType<typeof useControlRoom>;
 	row: CrewRow;
 };
 
-function CrewRowView({ active, now, orchestrator, room, row }: CrewRowProps) {
+function CrewRowView({ active, now, orchestrator, reviewPaused, room, row }: CrewRowProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { session } = row;
@@ -212,6 +260,7 @@ function CrewRowView({ active, now, orchestrator, room, row }: CrewRowProps) {
 					{branch ? <span className="min-w-0 max-w-full truncate font-mono" title={session.branch}>{branch}</span> : null}
 					<DiffStat row={row} />
 					{pr ? <PrSummary session={session} /> : null}
+					{reviewPaused ? <span>{t("stand.auto.aoReviewPaused")}</span> : null}
 				</p>
 				{row.quietMs !== undefined ? <QuietNudge orchestrator={orchestrator} row={row} /> : null}
 				{conversation?.approval ? (

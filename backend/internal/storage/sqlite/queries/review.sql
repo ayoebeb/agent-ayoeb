@@ -215,6 +215,11 @@ UPDATE review_run SET status = 'failed', body = ? WHERE review_id = ? AND status
 SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
 FROM review_run WHERE review_id = ? AND status = 'paused' AND verdict = '' ORDER BY created_at ASC, id ASC;
 
+-- Every usage-limit paused pass of every worker, for the Stand screen.
+-- name: ListPausedReviewRuns :many
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
+FROM review_run WHERE status = 'paused' AND verdict = '' ORDER BY created_at ASC, id ASC;
+
 -- name: ListRunningReviewRuns :many
 SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
 FROM review_run WHERE status = 'running' AND verdict = '' ORDER BY created_at ASC, id ASC;

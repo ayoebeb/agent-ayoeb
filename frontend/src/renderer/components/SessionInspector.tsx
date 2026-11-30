@@ -3,6 +3,7 @@ import { BrowserIcon } from "./icons";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { Chat, CheckWaves, Folder, List, Package, Server, Users } from "@/components/app-icons";
 import { CrewRail } from "./crew/CrewRail";
+import { useStandWaiting } from "../hooks/useStand";
 import { LiveRail } from "./crew/LiveRail";
 import { useCrew } from "../hooks/useCrew";
 import { AppLink } from "./AppLink";
@@ -47,7 +48,7 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -125,10 +126,11 @@ export type { InspectorView } from "@aoagents/product-ui";
 
 const VIEW_DEFS: {
 	id: InspectorView;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.sideChat" | "inspector.files" | "artifacts.title" | "crew.title" | "inspector.live";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.sideChat" | "inspector.files" | "artifacts.title" | "stand.title" | "inspector.live";
 	icon: ReactNode;
 }[] = [
-	{ id: "crew", labelKey: "crew.title", icon: <Users /> },
+	// The Stand, with the crew in it. The view id predates its name.
+	{ id: "crew", labelKey: "stand.title", icon: <Users /> },
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
@@ -270,7 +272,14 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	// Workers that wait on the person, on the crew tab, so a closed-in-the-corner
 	// view still says when someone needs an answer.
-	const crewNeedsYou = useCrew(hasCrew ? session : undefined, Boolean(hasCrew)).model.needsYouCount;
+	const waitingWorkers = useCrew(hasCrew ? session : undefined, Boolean(hasCrew)).model.needsYouCount;
+	const standWaiting = useStandWaiting(
+		{ kind: "project", hostId: session?.hostId ?? LOCAL_HOST, projectId: session?.workspaceId ?? "" },
+		waitingWorkers,
+		Boolean(hasCrew),
+	);
+	// The tab counts what the Stand's "Waiting on you" counts.
+	const crewNeedsYou = hasCrew ? standWaiting : 0;
 	const tabs = availableViewDefs.map((entry) => {
 		const label = t(entry.labelKey);
 		return {

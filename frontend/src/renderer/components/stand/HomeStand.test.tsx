@@ -1,0 +1,103 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HomeStand } from "./HomeStand";
+
+const mocks = vi.hoisted(() => ({
+	stand: { items: [] as unknown[], auto: [] as unknown[], isPending: false, isError: false },
+	scopes: [] as unknown[],
+	waiting: [] as unknown[],
+}));
+
+vi.mock("../../hooks/useStand", () => ({
+	useStand: (scope: unknown) => {
+		mocks.scopes.push(scope);
+		return mocks.stand;
+	},
+}));
+vi.mock("../../hooks/useOrchestratorWaiting", () => ({ useOrchestratorWaiting: () => ({ waiting: mocks.waiting }) }));
+vi.mock("../../lib/host-clients", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/host-clients")>()),
+	labelForHost: () => "Studio Mac",
+}));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-router")>()),
+	useNavigate: () => vi.fn(),
+}));
+vi.mock("./StandItemCard", () => ({
+	StandItemCard: ({ item, hostLabel, showProject }: { item: { title: string }; hostLabel?: string; showProject?: boolean }) => (
+		<li data-testid="card">{[item.title, hostLabel, showProject ? "project" : ""].filter(Boolean).join("|")}</li>
+	),
+	ItemLink: () => null,
+}));
+
+const card = (id: string, over: object = {}) => ({ hostId: "local", projectId: "mer", sessionId: "o-1", id, group: "you", title: id, ...over });
+const wait = (projectId: string, sessionId: string, hostId = "local") => ({
+	notificationId: `n-${projectId}`,
+	projectId,
+	sessionId,
+	hostId,
+	question: "Merge?",
+	title: `${projectId}: orchestrator is waiting for you`,
+});
+
+describe("HomeStand", () => {
+	beforeEach(() => {
+		mocks.stand = { items: [], auto: [], isPending: false, isError: false };
+		mocks.scopes.length = 0;
+		mocks.waiting = [];
+	});
+
+	it("reads every project and computer and says when nothing waits", () => {
+		render(<HomeStand showEmpty />);
+		expect(mocks.scopes.at(-1)).toEqual({ kind: "all" });
+		expect(screen.getByRole("heading")).toHaveTextContent("Waiting on you");
+		expect(screen.getByTestId("home-stand-empty")).toHaveTextContent("Nothing right now.");
+	});
+
+	it("stays out of the way on a first run with nothing waiting", () => {
+		const { container } = render(<HomeStand showEmpty={false} />);
+		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("shows what waits on the user only, naming the linked computer", () => {
+		mocks.stand.items = [card("Merge it?"), card("Remote one", { hostId: "box" }), card("CI run", { group: "others" })];
+		mocks.stand.auto = [
+			{ hostId: "local", kind: "autopilot_parked", group: "you", key: "e", projectId: "mer", projectName: "Mercury", sessionId: "o-1", title: "Buy it", detail: "", who: "", status: "", review: "" },
+			{ hostId: "local", kind: "worker", group: "others", key: "w", projectId: "mer", sessionId: "w", title: "Busy worker", detail: "", who: "", status: "working", review: "" },
+		];
+		render(<HomeStand showEmpty />);
+		expect(screen.getAllByTestId("card").map((element) => element.textContent)).toEqual(["Merge it?|project", "Remote one|Studio Mac|project"]);
+		expect(screen.getByTestId("stand-auto-row")).toHaveTextContent("Buy it");
+		expect(screen.queryByText("Busy worker")).toBeNull();
+		expect(screen.queryByTestId("home-stand-empty")).toBeNull();
+	});
+
+	it("keeps the waiting line only for a wait without its own question card", () => {
+		// The decision card of venus's orchestrator is not its question.
+		mocks.stand.items = [card("waiting.o-1"), card("Merge it?", { sessionId: "o-2", hostId: "box" })];
+		mocks.waiting = [wait("mer", "o-1"), wait("venus", "o-2", "box")];
+		render(<HomeStand showEmpty />);
+		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
+	});
+
+	// The wait stays open until its orchestrator closes it; the answered question
+	// card must not bring the line back.
+	it("does not announce a wait again right after its question card was answered", () => {
+		const answered = { answeredAt: "2026-11-30T11:58:00Z", unconfirmed: false };
+		mocks.stand.items = [card("waiting.o-1", answered), card("Merge it?", { ...answered, sessionId: "o-2", hostId: "box" })];
+		mocks.waiting = [wait("mer", "o-1"), wait("venus", "o-2", "box")];
+		render(<HomeStand showEmpty />);
+		expect(screen.getAllByTestId("card")).toHaveLength(2);
+		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
+		expect(screen.getByTestId("home-waiting-line")).not.toHaveTextContent("2 orchestrators");
+	});
+
+	it("folds a long list", async () => {
+		mocks.stand.items = ["a", "b", "c", "d", "e", "f"].map((id) => card(id));
+		render(<HomeStand showEmpty />);
+		expect(screen.getAllByTestId("card")).toHaveLength(4);
+		await userEvent.click(screen.getByRole("button", { name: "Show all (6)" }));
+		expect(screen.getAllByTestId("card")).toHaveLength(6);
+	});
+});

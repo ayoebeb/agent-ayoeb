@@ -92,6 +92,9 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
 	"/api/v1/agents/accounts",
+	// Setting and removing Stand items is for this computer's orchestrators;
+	// isLANStandRouteAllowed lets reading and answering through.
+	"/api/v1/stand",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -173,7 +176,33 @@ func isLANAccountRouteAllowed(method, path string) bool {
 // isLANControlBlocked reports whether the LAN listener answers 404 for a
 // request of this method and path.
 func isLANControlBlocked(method, path string) bool {
-	return (isLANControlBlockedPath(path) && !isLANAccountRouteAllowed(method, path)) || isLANControlBlockedRequest(method, path)
+	allowed := isLANAccountRouteAllowed(method, path) || isLANStandRouteAllowed(method, path)
+	return (isLANControlBlockedPath(path) && !allowed) || isLANControlBlockedRequest(method, path)
+}
+
+// isLANStandRouteAllowed reports the only /api/v1/stand routes a phone or a
+// desktop on another computer may reach: reading the Stand, and answering or
+// dismissing one item. The controller additionally admits only a person's client and masks
+// email addresses there.
+func isLANStandRouteAllowed(method, path string) bool {
+	trimmed := strings.TrimSuffix(path, "/")
+	if trimmed == "/api/v1/stand" {
+		return method == http.MethodGet
+	}
+	rest, ok := strings.CutPrefix(trimmed, "/api/v1/stand/projects/")
+	if !ok || method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 4 || parts[1] != "items" || (parts[3] != "answer" && parts[3] != "dismiss") {
+		return false
+	}
+	for _, id := range []string{parts[0], parts[2]} {
+		if id == "" || id == "." || id == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // IsLANControlBlockedForTest is IsLANControlBlockedPathForTest for a method and path.
