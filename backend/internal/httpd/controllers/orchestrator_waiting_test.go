@@ -26,7 +26,7 @@ type fakeWaitingService struct {
 	wasOpened bool
 }
 
-func (f *fakeWaitingService) Declare(_ context.Context, id domain.SessionID, question string) (orchestratorwait.Outcome, error) {
+func (f *fakeWaitingService) DeclareAbout(_ context.Context, id domain.SessionID, question, _ string) (orchestratorwait.Outcome, error) {
 	f.declared = append(f.declared, string(id)+"|"+question)
 	return f.outcome, f.err
 }

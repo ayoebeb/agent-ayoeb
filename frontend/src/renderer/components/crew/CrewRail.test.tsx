@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-11-16T12:00:00Z");
 const MIN = 60_000;
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 
-const { navigate, post, resolve, room, crewState, conversations, watching, hostClient } = vi.hoisted(() => ({
+const { navigate, post, resolve, room, crewState, conversations, watching, hostClient, stand } = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	hostClient: vi.fn(),
 	post: vi.fn(),
@@ -24,6 +24,7 @@ const { navigate, post, resolve, room, crewState, conversations, watching, hostC
 		show: vi.fn(),
 	},
 	crewState: { current: undefined as unknown },
+	stand: { current: { items: [] as unknown[], auto: [] as unknown[], isPending: false, isError: false }, scopes: [] as unknown[] },
 	conversations: {} as Record<string, { plan?: ConversationPlan; approval?: ConversationActivity; question?: ConversationActivity } | undefined>,
 	watching: {} as Record<string, boolean>,
 }));
@@ -39,7 +40,17 @@ vi.mock("../../hooks/useCrew", () => ({
 	},
 	crewConversationQueryKey: (id: string) => ["crew-conversation", id],
 }));
-vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: (hostId?: string) => hostClient(hostId) }));
+vi.mock("../../lib/host-clients", () => ({
+	clientForSessionHost: (hostId?: string) => hostClient(hostId),
+	labelForHost: (hostId: string) => hostId,
+	clientForHost: (hostId: string) => hostClient(hostId),
+}));
+vi.mock("../../hooks/useStand", () => ({
+	useStand: (scope: unknown) => {
+		stand.scopes.push(scope);
+		return stand.current;
+	},
+}));
 
 import { CrewRail } from "./CrewRail";
 import { TooltipProvider } from "../ui/tooltip";
@@ -106,25 +117,80 @@ beforeEach(() => {
 	resolve.mockResolvedValue(undefined);
 	hostClient.mockReset();
 	hostClient.mockImplementation(() => ({ POST: post }));
+	stand.current = { items: [], auto: [], isPending: false, isError: false };
+	stand.scopes.length = 0;
+	window.localStorage.clear();
 });
 
 describe("CrewRail", () => {
-	it("says there is nobody yet when the project has no workers", () => {
+	it("says there is nothing right now when nothing waits or runs", () => {
 		setCrew([]);
 		renderRail();
-		expect(screen.getByTestId("crew-empty")).toHaveTextContent("No workers yet. Ask the orchestrator to start one.");
+		expect(screen.getByTestId("stand-empty-you")).toHaveTextContent("Nothing right now.");
+		expect(screen.getByTestId("stand-empty-others")).toHaveTextContent("Nothing right now.");
 	});
 
-	it("groups workers by what the person must do and counts them in the header", () => {
+	it("puts the workers that need the person under Waiting on you and the rest below", () => {
 		setCrew([
 			worker({ id: "asks", title: "Anchor links", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } }),
 			worker({ id: "builds", title: "Jira toggle" }),
 			worker({ id: "reviewed", title: "Chat polish", status: "pr_open", kanbanColumn: "validating", displayStatus: "Reviewing" }),
 		]);
 		renderRail();
-		expect(screen.getByTestId("crew-counts")).toHaveTextContent("1 need you · 1 working · 1 in review");
-		const groups = screen.getAllByTestId("crew-group").map((group) => group.querySelector("h3")?.textContent);
-		expect(groups).toEqual(["Needs you1", "Working1", "In review1"]);
+		const you = screen.getByTestId("stand-group-you");
+		const others = screen.getByTestId("stand-group-others");
+		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you1");
+		expect(others.querySelector("h3")?.textContent).toBe("Running, or waiting on others2");
+		expect(within(you).getByTestId("crew-row")).toHaveTextContent("Anchor links");
+		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId)).toEqual(["builds", "reviewed"]);
+	});
+
+	it("shows the orchestrator's items with the crew, and derives no second row for a worker", () => {
+		setCrew([worker({ id: "builds", title: "Jira toggle" })]);
+		const base = { hostId: "local", projectId: "p", projectName: "Mercury", sessionId: "p-orchestrator", who: "", link: "", command: "", confirm: false, answer: "", detail: "", options: [], createdAt: ago(MIN), updatedAt: ago(MIN) };
+		const fact = { hostId: "local", projectId: "p", projectName: "Mercury", detail: "", who: "claude-code", status: "working", review: "" };
+		stand.current = {
+			items: [
+				{ ...base, id: "merge", group: "you", title: "Merge the export?" },
+				{ ...base, id: "store", group: "others", title: "Store review", who: "Apple" },
+			],
+			auto: [
+				{ ...fact, kind: "worker", group: "others", key: "builds", sessionId: "builds", title: "Jira toggle", review: "paused" },
+				{ ...fact, kind: "autopilot_parked", group: "you", key: "ev-1", sessionId: "p-orchestrator", title: "Buy the licence", status: "" },
+			],
+			isPending: false,
+			isError: false,
+		};
+		renderRail();
+		const you = screen.getByTestId("stand-group-you");
+		expect(within(you).getByTestId("stand-item")).toHaveTextContent("Merge the export?");
+		expect(within(you).getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autopilot");
+		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you2");
+		const others = screen.getByTestId("stand-group-others");
+		expect(within(others).getByTestId("stand-others-row")).toHaveTextContent("Apple");
+		expect(within(others).queryByTestId("stand-auto-row")).toBeNull();
+		expect(row("builds")).toHaveTextContent("review paused (usage limit)");
+	});
+
+	it("switches between this project and all projects, and remembers it", async () => {
+		setCrew([worker({ id: "builds", title: "Jira toggle" })]);
+		stand.current = {
+			items: [],
+			auto: [{ hostId: "box", kind: "worker", group: "others", key: "w", sessionId: "w", projectId: "v", projectName: "Venus", title: "Other project work", detail: "", who: "codex", status: "working", review: "" }],
+			isPending: false,
+			isError: false,
+		};
+		const { unmount } = renderRail();
+		expect(stand.scopes.at(-1)).toEqual({ kind: "project", hostId: "local", projectId: "p" });
+		await userEvent.click(screen.getByRole("button", { name: "All projects" }));
+		expect(stand.scopes.at(-1)).toEqual({ kind: "all" });
+		expect(screen.getByRole("button", { name: "All projects" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.queryByTestId("crew-row")).toBeNull();
+		expect(screen.getByTestId("stand-auto-row")).toHaveTextContent("Venus");
+		expect(screen.getByTestId("stand-auto-row")).toHaveTextContent("box");
+		unmount();
+		renderRail();
+		expect(screen.getByRole("button", { name: "All projects" })).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("shows the step a chat worker is on and falls back to its derived status", () => {

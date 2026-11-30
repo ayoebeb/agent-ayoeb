@@ -57,6 +57,8 @@ type APIDeps struct {
 	Notifications          controllers.NotificationService
 	// OrchestratorWaiting records and lists orchestrators waiting for the user.
 	OrchestratorWaiting controllers.OrchestratorWaitingService
+	// Stand serves the Stand screen: what waits on the user, and what runs.
+	Stand controllers.StandService
 	// Autopilot runs a task to completion without the user: start, stop, the
 	// agent's own commands, and the run log.
 	Autopilot controllers.AutopilotService
@@ -173,6 +175,7 @@ type API struct {
 	reviews                *controllers.ReviewsController
 	notifications          *controllers.NotificationsController
 	orchWaiting            *controllers.OrchestratorWaitingController
+	stand                  *controllers.StandController
 	autopilot              *controllers.AutopilotController
 	autopilotLearning      *controllers.AutopilotLearningController
 	reports                *controllers.ReportsController
@@ -247,6 +250,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:           &controllers.ReviewsController{Svc: deps.Reviews},
 		notifications:     &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		orchWaiting:       &controllers.OrchestratorWaitingController{Svc: deps.OrchestratorWaiting},
+		stand:             &controllers.StandController{Svc: deps.Stand, LANUserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},
@@ -405,6 +409,7 @@ func (a *API) Register(root chi.Router) {
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.orchWaiting.Register(r)
+			a.stand.Register(r)
 			a.autopilot.Register(r)
 			a.autopilotLearning.Register(r)
 			a.reports.Register(r)

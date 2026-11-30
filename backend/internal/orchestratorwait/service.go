@@ -74,6 +74,14 @@ type Autopilot interface {
 	OnWaitDeclared(ctx context.Context, id domain.SessionID, question string) (bool, error)
 }
 
+// Cards keeps the question on the Stand screen while it is open.
+// *stand.Service satisfies it.
+type Cards interface {
+	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error
+	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
+	WaitClosed(ctx context.Context, id domain.SessionID)
+}
+
 // AnswerRecorder hears the owner's answer to a question an orchestrator was
 // waiting on, so Autopilot can learn how they decide. It must not block.
 type AnswerRecorder interface {
@@ -87,6 +95,7 @@ type Service struct {
 	settings  Settings
 	autopilot Autopilot
 	recorder  AnswerRecorder
+	cards     Cards
 	clock     func() time.Time
 	newKey    func() string
 }
@@ -98,12 +107,14 @@ type Deps struct {
 	Settings Settings
 	// Autopilot is optional; without it every wait notifies the user.
 	Autopilot Autopilot
-	Clock     func() time.Time
+	// Cards is optional; without it a question is only notified.
+	Cards Cards
+	Clock func() time.Time
 }
 
 // New constructs the service.
 func New(d Deps) *Service {
-	s := &Service{store: d.Store, notifier: d.Notifier, settings: d.Settings, autopilot: d.Autopilot, clock: d.Clock}
+	s := &Service{store: d.Store, notifier: d.Notifier, settings: d.Settings, autopilot: d.Autopilot, cards: d.Cards, clock: d.Clock}
 	if s.clock == nil {
 		s.clock = func() time.Time { return time.Now().UTC() }
 	}
@@ -136,6 +147,12 @@ const (
 // a no-op, so an orchestrator that declares at the end of every turn does not
 // re-notify. A different question replaces the old one.
 func (s *Service) Declare(ctx context.Context, id domain.SessionID, question string) (Outcome, error) {
+	return s.DeclareAbout(ctx, id, question, "")
+}
+
+// DeclareAbout is Declare for a question about an item already on the Stand:
+// that item is then the question's card.
+func (s *Service) DeclareAbout(ctx context.Context, id domain.SessionID, question, itemID string) (Outcome, error) {
 	question = NormalizeQuestion(question)
 	if question == "" {
 		return "", apierr.Invalid("WAITING_QUESTION_REQUIRED", "A one-line question for the user is required", nil)
@@ -155,6 +172,24 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 			return OutcomeAutopilot, nil
 		}
 	}
+	outcome, err := s.announce(ctx, rec, question)
+	if err != nil {
+		return "", err
+	}
+	// The Stand shows the question even with the notification switched off. It is
+	// written after announce, which closes the question this one replaces.
+	if s.cards != nil {
+		if err := s.cards.WaitDeclared(ctx, rec, question, itemID); err != nil {
+			return "", fmt.Errorf("orchestrator waiting: put the question on the stand: %w", err)
+		}
+	}
+	return outcome, nil
+}
+
+// announce notifies the user of the question, unless it is already open or the
+// notification is switched off.
+func (s *Service) announce(ctx context.Context, rec domain.SessionRecord, question string) (Outcome, error) {
+	id := rec.ID
 	enabled, _, err := s.settings.OrchestratorWaiting(ctx)
 	if err != nil {
 		return "", fmt.Errorf("orchestrator waiting: read settings: %w", err)
@@ -194,15 +229,22 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 // Clear withdraws an open wait, for example because the orchestrator found the
 // answer itself. It reports whether one was open.
 func (s *Service) Clear(ctx context.Context, id domain.SessionID) (bool, error) {
-	if _, err := s.orchestrator(ctx, id); err != nil {
+	rec, err := s.orchestrator(ctx, id)
+	if err != nil {
 		return false, err
+	}
+	carded := false
+	if s.cards != nil {
+		if carded, err = s.cards.WaitWithdrawn(ctx, rec); err != nil {
+			return false, fmt.Errorf("orchestrator waiting: clear the stand card: %w", err)
+		}
 	}
 	open, err := s.open(ctx, id)
 	if err != nil {
 		return false, err
 	}
 	if len(open) == 0 {
-		return false, nil
+		return carded, nil
 	}
 	if err := s.notifier.Resolve(ctx, ports.NotificationResolution{
 		Type: domain.NotificationOrchestratorWaiting, SessionID: id, ResolvedAt: s.clock(),
@@ -235,6 +277,10 @@ func (s *Service) UserRepliedText(ctx context.Context, id domain.SessionID, text
 func (s *Service) UserReplied(ctx context.Context, id domain.SessionID) {
 	if s == nil {
 		return
+	}
+	// Also with the notification switched off, when no notification row is open.
+	if s.cards != nil {
+		s.cards.WaitClosed(ctx, id)
 	}
 	open, err := s.open(ctx, id)
 	if err != nil || len(open) == 0 {

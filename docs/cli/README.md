@@ -199,7 +199,17 @@ waiting for you" (the daemon stores it in English; the desktop app shows it in
 the user's own language). It closes when the human replies (a worker's message does not count), when
 the orchestrator runs `ao notify-user --clear`, or when the session ends; it is
 announced once more after the delay set in Settings (10 minutes by default) and
-never again. Declaring the same question while it is open is a no-op.
+never again. Declaring the same question while it is open is a no-op. The question
+also becomes a card on the Stand, or points at an existing item with `--item`.
+
+`ao stand set|rm|ls` is how a project orchestrator keeps the Stand screen current
+(what waits on the human, and what runs or waits on someone else). Items are
+stored per project and upserted by `--id`; live workers, reviews, PR state,
+usage-limit pauses and Autopilot parked items are derived by the daemon on every
+read and never stored. The human answers in the app or on a paired device; the
+answer is only sent to the orchestrator as `Antwoord op '<title>': <label>`, and
+an agent session cannot give it. On the LAN listener, only reading and answering
+are reachable, behind the user-client gate, with email addresses masked.
 
 `ao autopilot` runs one task to completion without the human. The human starts
 it (`ao autopilot start "<task>" --session <id>`, or the Autopilot control in the

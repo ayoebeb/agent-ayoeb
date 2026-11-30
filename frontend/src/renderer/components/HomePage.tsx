@@ -24,7 +24,7 @@ import {
 } from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
-import { HomeWaitingLine } from "./HomeWaitingLine";
+import { HomeStand } from "./stand/HomeStand";
 import { SessionImportOffer } from "./SessionImportOffer";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { dragStyle } from "./PageTopbar";
@@ -41,10 +41,9 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
  *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
  * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
  *   flat `hover:bg-interactive-hover` wash.
- * - One quiet line ({@link HomeWaitingLine}) sits above the heading, and only
- *   while an orchestrator is waiting for the user: it names the one that waits,
- *   or counts them and leads to the Projects page. Nothing else is added above
- *   the grid (DESIGN.md decisions log, 2026-11-17).
+ * - "Waiting on you" ({@link HomeStand}) sits above the heading: the Stand's
+ *   items of every project and linked computer that wait on the user. Nothing
+ *   else is added above the grid (DESIGN.md decisions log, 2026-11-30).
  * - One heading ({@link HOME_SECTION_TITLE_CLASS}) above the grid: Get started
  *   with no projects, otherwise Jump back right in. Recent-project rows sit
  *   under the grid with no heading of their own; each is one compact line
@@ -275,11 +274,12 @@ function HomePageContent() {
 	}
 
 	return (
-		<div ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-16">
-			<div className="w-full max-w-[640px]">
+		<div ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] relative flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-16">
+			{/* Auto margins center a short page and keep a long one scrollable from its top. */}
+			<div className="my-auto h-fit w-full max-w-[640px]">
 				<div className="space-y-6">
 					<section className="space-y-3 px-3" style={firstRunPromptOpen ? { visibility: "hidden" } : undefined}>
-							<HomeWaitingLine />
+							<HomeStand headingClassName={HOME_SECTION_TITLE_CLASS} showEmpty={recentProjects.length > 0} />
 						<div className="flex items-baseline justify-between gap-4">
 							<h1 className={HOME_SECTION_TITLE_CLASS}>{recentProjects.length === 0 ? t("home.getStarted") : t("home.jumpBack")}</h1>
 						</div>

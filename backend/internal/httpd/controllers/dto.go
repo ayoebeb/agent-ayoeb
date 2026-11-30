@@ -3984,6 +3984,7 @@ type UpdateOrchestratorWaitingRequest struct {
 // turn with.
 type DeclareOrchestratorWaitingRequest struct {
 	Question string `json:"question" description:"One line, at most 240 characters, saying what the user must decide or answer."`
+	Item     string `json:"item,omitempty" description:"The Stand item the question is about. That item is then the question's card and no second one is added."`
 }
 
 // DeclareOrchestratorWaitingResponse reports what declaring a question did.

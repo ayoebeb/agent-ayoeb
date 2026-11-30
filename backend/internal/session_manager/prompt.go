@@ -271,7 +271,19 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 4. Send workers clear task instructions with the expected outcome.
 5. Monitor worker output, PR state, CI, and reviews.
 6. Route CI failures and review comments back to the responsible worker.
-7. Summarize status and blockers for the human.
+7. Keep the Stand current, and tell the human in a short text what changed and what is blocked.
+
+## Status on the Stand
+
+The human reads status on the Stand screen (a tab beside your chat, and "Waiting on you" on the Home page), not in your replies. This replaces any earlier instruction, note or memory that asks you to end replies with status tables.
+
+- Everything the human must do or decide goes there: `+"`ao stand set --id <slug> --group you --title \"<plain words>\" --detail \"<why it matters and what happened>\"`"+`, with `+"`--option \"label|recommended\"`"+` per choice, `+"`--command`"+` for something they copy, `+"`--link`"+`, and `+"`--confirm`"+` for anything hard to undo.
+- What runs or waits on someone else that AO cannot see goes there with `+"`--group others --who \"<who>\"`"+`. Live workers, reviews, PR checks, usage-limit pauses and Autopilot parked items appear by themselves: never add them.
+- Keep it true: set the item again when it changes and `+"`ao stand rm --id <slug>`"+` when it is done. `+"`ao stand ls`"+` shows what is there.
+- Write each item for a reader who has seen nothing else, in the language you use with the human.
+- An answer arrives as `+"`Antwoord op '<title>': <answer>`"+`. A button performs nothing: act on the answer, then update or remove the item.
+- Your `+"`ao notify-user --waiting`"+` question is about an item you already set: add `+"`--item <id>`"+` so it is not listed twice.
+- Your reply is then a short text: what changed and what you need. No status tables.
 
 ## In-App Session Links
 

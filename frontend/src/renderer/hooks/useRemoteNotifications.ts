@@ -6,6 +6,7 @@ import { probeRemoteSse } from "../lib/remote-sse-probe";
 import { useConnectedHosts } from "./useHostConnection";
 import { NOTIFICATION_PAGE_SIZE, type NotificationDTO, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
 import { refreshOrchestratorWaiting } from "../lib/orchestrator-waiting";
+import { refreshStand } from "../lib/stand";
 
 export const remoteNotificationsQueryKey = (hostId: string, status: NotificationListStatus) =>
 	["remote-notifications", hostId, status] as const;
@@ -39,6 +40,7 @@ export function connectRemoteNotificationStreams(
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "unread") });
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "all") });
 		refreshOrchestratorWaiting(queryClient, hostId);
+		void refreshStand(queryClient);
 	};
 	const sync = () => {
 		const active = new Set(connectedHosts());

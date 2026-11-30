@@ -55,6 +55,7 @@ type Manager struct {
 	projectName    func(context.Context, domain.ProjectID) string
 	waitingEnabled func(context.Context) bool
 	suppress       func(context.Context, ports.NotificationIntent) bool
+	waitClosed     func(context.Context, domain.SessionID)
 }
 
 // Deps configures a Manager.
@@ -79,6 +80,10 @@ type Deps struct {
 	// only flash a toast for a question that is gone a moment later. It is asked
 	// about needs_input and orchestrator_waiting intents only. Nil suppresses nothing.
 	Suppress func(context.Context, ports.NotificationIntent) bool
+	// WaitClosed hears that an orchestrator's question is no longer open, from
+	// whichever path closed it: a reply, an answered approval or the session
+	// ending. It is called also when no notification row was open. Optional.
+	WaitClosed func(context.Context, domain.SessionID)
 }
 
 // New constructs a write-side notification manager.
@@ -86,6 +91,7 @@ func New(d Deps) *Manager {
 	m := &Manager{
 		store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID,
 		projectName: d.ProjectName, waitingEnabled: d.WaitingEnabled, suppress: d.Suppress,
+		waitClosed: d.WaitClosed,
 	}
 	if m.barrier == nil {
 		m.barrier = &sync.Mutex{}
@@ -172,6 +178,9 @@ func (m *Manager) Resolve(ctx context.Context, res Resolution) error {
 	at := res.ResolvedAt
 	if at.IsZero() {
 		at = m.clock().UTC()
+	}
+	if m.waitClosed != nil && res.Type == domain.NotificationOrchestratorWaiting && res.SessionID != "" {
+		m.waitClosed(ctx, res.SessionID)
 	}
 	m.barrier.Lock()
 	defer m.barrier.Unlock()

@@ -15,7 +15,7 @@ your chat.
 ## Syntax
 
 ```text
-ao notify-user --waiting "<one-line question>"
+ao notify-user --waiting "<one-line question>" [--item <stand item id>]
 ao notify-user --clear
 ```
 
@@ -32,6 +32,10 @@ answer yourself.
 The question is one line, at most 240 characters, and must stand alone: it is
 shown in a toast and on a phone with no other context. Say what they must decide,
 not that you have an update.
+
+The question also appears on the Stand (see [stand.md](stand.md)). When you
+already put it there with `ao stand set`, pass `--item <id>` so it is not listed
+twice.
 
 ## What happens next
 

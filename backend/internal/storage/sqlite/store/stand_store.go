@@ -1,0 +1,203 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// GetStandItem returns one item of a project's Stand.
+func (s *Store) GetStandItem(ctx context.Context, project domain.ProjectID, id string) (domain.StandItem, bool, error) {
+	row, err := s.qr.GetStandItem(ctx, gen.GetStandItemParams{ProjectID: string(project), ItemID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.StandItem{}, false, nil
+	}
+	if err != nil {
+		return domain.StandItem{}, false, fmt.Errorf("get stand item %s/%s: %w", project, id, err)
+	}
+	item, err := standItemFromGen(row)
+	return item, err == nil, err
+}
+
+// ListStandItems returns every stored item, oldest first.
+func (s *Store) ListStandItems(ctx context.Context) ([]domain.StandItem, error) {
+	rows, err := s.qr.ListStandItems(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list stand items: %w", err)
+	}
+	out := make([]domain.StandItem, 0, len(rows))
+	for _, row := range rows {
+		item, err := standItemFromGen(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// CountStandItems counts a project's items.
+func (s *Store) CountStandItems(ctx context.Context, project domain.ProjectID) (int, error) {
+	n, err := s.qr.CountStandItemsForProject(ctx, string(project))
+	if err != nil {
+		return 0, fmt.Errorf("count stand items of %s: %w", project, err)
+	}
+	return int(n), nil
+}
+
+// UpsertStandItem creates the item or replaces it, which also reopens it.
+func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error) {
+	options := item.Options
+	if options == nil {
+		options = []domain.StandOption{}
+	}
+	encoded, err := json.Marshal(options)
+	if err != nil {
+		return domain.StandItem{}, fmt.Errorf("encode stand options: %w", err)
+	}
+	confirm := int64(0)
+	if item.Confirm {
+		confirm = 1
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	row, err := s.qw.UpsertStandItem(ctx, gen.UpsertStandItemParams{
+		ProjectID: string(item.ProjectID),
+		ItemID:    item.ID,
+		SessionID: string(item.SessionID),
+		Grp:       string(item.Group),
+		Title:     item.Title,
+		Detail:    item.Detail,
+		Who:       item.Who,
+		Link:      item.Link,
+		Options:   string(encoded),
+		Command:   item.Command,
+		Confirm:   confirm,
+		CreatedAt: item.CreatedAt,
+		UpdatedAt: item.UpdatedAt,
+	})
+	if err != nil {
+		return domain.StandItem{}, fmt.Errorf("upsert stand item %s/%s: %w", item.ProjectID, item.ID, err)
+	}
+	return standItemFromGen(row)
+}
+
+// SetStandItemOwner moves an item to another orchestrator session without
+// reopening it.
+func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStandItemOwner(ctx, gen.SetStandItemOwnerParams{SessionID: string(session), ProjectID: string(project), ItemID: id}); err != nil {
+		return fmt.Errorf("move stand item %s/%s: %w", project, id, err)
+	}
+	return nil
+}
+
+// DeleteStandItem removes an item and reports whether it existed.
+func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeleteStandItem(ctx, gen.DeleteStandItemParams{ProjectID: string(project), ItemID: id})
+	if err != nil {
+		return false, fmt.Errorf("delete stand item %s/%s: %w", project, id, err)
+	}
+	return n > 0, nil
+}
+
+// DeleteUnansweredStandItemOfSession removes a session's item unless the owner
+// already answered it.
+func (s *Store) DeleteUnansweredStandItemOfSession(ctx context.Context, session domain.SessionID, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeleteUnansweredStandItemOfSession(ctx, gen.DeleteUnansweredStandItemOfSessionParams{SessionID: string(session), ItemID: id})
+	if err != nil {
+		return false, fmt.Errorf("close stand item %s of %s: %w", id, session, err)
+	}
+	return n > 0, nil
+}
+
+// AnswerStandItem records the owner's answer on an unanswered item. False means
+// it was already answered, or is gone.
+func (s *Store) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, answer string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.AnswerStandItem(ctx, gen.AnswerStandItemParams{
+		Answer: answer, AnsweredAt: sql.NullTime{Time: at, Valid: true}, ProjectID: string(project), ItemID: id,
+	})
+	if err != nil {
+		return false, fmt.Errorf("answer stand item %s/%s: %w", project, id, err)
+	}
+	return n > 0, nil
+}
+
+// ReopenStandItem takes back an answer that could not be delivered.
+func (s *Store) ReopenStandItem(ctx context.Context, project domain.ProjectID, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.ReopenStandItem(ctx, gen.ReopenStandItemParams{ProjectID: string(project), ItemID: id}); err != nil {
+		return fmt.Errorf("reopen stand item %s/%s: %w", project, id, err)
+	}
+	return nil
+}
+
+// ListAllOpenParkedAutopilotEvents returns every Autopilot parked item nobody
+// handled yet, with the project of its run (empty for a projectless run).
+func (s *Store) ListAllOpenParkedAutopilotEvents(ctx context.Context) ([]domain.AutopilotEvent, []domain.ProjectID, error) {
+	rows, err := s.qr.ListAllOpenParkedAutopilotEvents(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list all open parked autopilot events: %w", err)
+	}
+	events := make([]domain.AutopilotEvent, 0, len(rows))
+	projects := make([]domain.ProjectID, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, autopilotEventFromGen(gen.AutopilotEvent{
+			ID: row.ID, RunID: row.RunID, SessionID: row.SessionID, Kind: row.Kind, Iteration: row.Iteration,
+			Summary: row.Summary, Detail: row.Detail, CreatedAt: row.CreatedAt, ResolvedAt: row.ResolvedAt,
+		}))
+		projects = append(projects, domain.ProjectID(row.ProjectID.String))
+	}
+	return events, projects, nil
+}
+
+// ListPausedReviewRuns returns every usage-limit paused review pass, oldest first.
+func (s *Store) ListPausedReviewRuns(ctx context.Context) ([]domain.ReviewRun, error) {
+	rows, err := s.qr.ListPausedReviewRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list paused review runs: %w", err)
+	}
+	out := make([]domain.ReviewRun, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, reviewRunFromRow(row))
+	}
+	return out, nil
+}
+
+func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
+	var options []domain.StandOption
+	if err := json.Unmarshal([]byte(row.Options), &options); err != nil {
+		return domain.StandItem{}, fmt.Errorf("decode stand options of %s/%s: %w", row.ProjectID, row.ItemID, err)
+	}
+	return domain.StandItem{
+		ProjectID:  domain.ProjectID(row.ProjectID),
+		ID:         row.ItemID,
+		SessionID:  domain.SessionID(row.SessionID),
+		Group:      domain.StandGroup(row.Grp),
+		Title:      row.Title,
+		Detail:     row.Detail,
+		Who:        row.Who,
+		Link:       row.Link,
+		Options:    options,
+		Command:    row.Command,
+		Confirm:    row.Confirm != 0,
+		Answer:     row.Answer,
+		AnsweredAt: timeFromNull(row.AnsweredAt),
+		CreatedAt:  row.CreatedAt,
+		UpdatedAt:  row.UpdatedAt,
+	}, nil
+}

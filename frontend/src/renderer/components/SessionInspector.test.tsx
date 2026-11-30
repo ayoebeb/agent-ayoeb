@@ -393,14 +393,14 @@ afterEach(() => {
 describe("SessionInspector tabs", () => {
   it("gives an orchestrator Crew, Summary and Browser, with its account but no branch", () => {
     renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator" })} />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Crew", "Summary", "Browser", "Live"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Stand", "Summary", "Browser", "Live"]);
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
     expect(screen.queryByTestId("inspector-branch")).not.toBeInTheDocument();
   });
 
   it("gives a remote orchestrator the same tabs without a local account", () => {
     renderWithQuery(<SessionInspector orchestrator hostId="box-a" session={session([], { kind: "orchestrator", hostId: "box-a" })} />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Crew", "Summary", "Browser", "Live"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Stand", "Summary", "Browser", "Live"]);
     expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
   });
 
@@ -408,8 +408,8 @@ describe("SessionInspector tabs", () => {
     crewMockState.needsYouCount = 2;
     try {
       renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator" })} view="crew" />);
-      expect(screen.getByRole("tab", { name: "Crew" })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("tab", { name: "Crew" })).toHaveTextContent("2");
+      expect(screen.getByRole("tab", { name: "Stand" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Stand" })).toHaveTextContent("2");
       expect(screen.getByTestId("crew-rail")).toBeInTheDocument();
     } finally {
       crewMockState.needsYouCount = 0;
@@ -418,10 +418,10 @@ describe("SessionInspector tabs", () => {
 
   it("leaves the Crew tab off a Cloud orchestrator and off every worker", () => {
     const { unmount } = renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator", cloud: { orgId: "org-1" } })} />);
-    expect(screen.queryByRole("tab", { name: "Crew" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Stand" })).not.toBeInTheDocument();
     unmount();
     renderWithQuery(<SessionInspector session={session([])} />);
-    expect(screen.queryByRole("tab", { name: "Crew" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Stand" })).not.toBeInTheDocument();
   });
 
   it("keeps a Cloud orchestrator on Summary and Browser", () => {
@@ -450,7 +450,7 @@ describe("SessionInspector tabs", () => {
       ],
     })} />);
 
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Crew", "Summary", "Browser", "Live", "Artifacts"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Stand", "Summary", "Browser", "Live", "Artifacts"]);
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("tab", { name: "Artifacts" }));
     expect(screen.getByText("direct.html")).toBeInTheDocument();

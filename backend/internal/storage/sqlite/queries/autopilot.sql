@@ -76,6 +76,15 @@ WHERE run_id = sqlc.arg(run_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(row_limit);
 
+-- Every parked item nobody handled yet, of every run, for the Stand screen.
+-- name: ListAllOpenParkedAutopilotEvents :many
+SELECT e.*, r.project_id
+FROM autopilot_events AS e
+JOIN autopilot_runs AS r ON r.id = e.run_id
+WHERE e.kind = 'parked'
+  AND e.resolved_at IS NULL
+ORDER BY e.created_at, e.id;
+
 -- name: ListOpenParkedAutopilotEvents :many
 SELECT *
 FROM autopilot_events

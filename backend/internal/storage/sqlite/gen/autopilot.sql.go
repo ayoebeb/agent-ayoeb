@@ -320,6 +320,63 @@ func (q *Queries) ListActiveAutopilotRunsForProject(ctx context.Context, project
 	return items, nil
 }
 
+const listAllOpenParkedAutopilotEvents = `-- name: ListAllOpenParkedAutopilotEvents :many
+SELECT e.id, e.run_id, e.session_id, e.kind, e.iteration, e.summary, e.detail, e.created_at, e.resolved_at, r.project_id
+FROM autopilot_events AS e
+JOIN autopilot_runs AS r ON r.id = e.run_id
+WHERE e.kind = 'parked'
+  AND e.resolved_at IS NULL
+ORDER BY e.created_at, e.id
+`
+
+type ListAllOpenParkedAutopilotEventsRow struct {
+	ID         string
+	RunID      string
+	SessionID  string
+	Kind       string
+	Iteration  int64
+	Summary    string
+	Detail     string
+	CreatedAt  time.Time
+	ResolvedAt sql.NullTime
+	ProjectID  sql.NullString
+}
+
+// Every parked item nobody handled yet, of every run, for the Stand screen.
+func (q *Queries) ListAllOpenParkedAutopilotEvents(ctx context.Context) ([]ListAllOpenParkedAutopilotEventsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllOpenParkedAutopilotEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllOpenParkedAutopilotEventsRow{}
+	for rows.Next() {
+		var i ListAllOpenParkedAutopilotEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.SessionID,
+			&i.Kind,
+			&i.Iteration,
+			&i.Summary,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutopilotEventsForRun = `-- name: ListAutopilotEventsForRun :many
 SELECT id, run_id, session_id, kind, iteration, summary, detail, created_at, resolved_at
 FROM autopilot_events
