@@ -654,19 +654,27 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
 	// httpd/controllers — project cue wire envelopes
-	"ControllersCueIDParam":               "CueIDParam",
-	"ControllersCueProjectIDParam":        "CueProjectIDParam",
-	"ControllersLiveServerProjectIDParam": "LiveServerProjectIDParam",
-	"ControllersLiveServerResponse":       "LiveServerResponse",
-	"ControllersListLiveServersResponse":  "ListLiveServersResponse",
-	"ControllersLiveServerActionRequest":  "LiveServerActionRequest",
-	"ControllersLiveServerEnvelope":       "LiveServerEnvelope",
-	"ControllersCueDefinitionRequest":     "CueDefinitionRequest",
-	"ControllersCueResponse":              "CueResponse",
-	"ControllersListCuesResponse":         "ListCuesResponse",
-	"ControllersInvokeCueRequest":         "InvokeCueRequest",
-	"ControllersInvokeCueResponse":        "InvokeCueResponse",
-	"ControllersCueEnvelope":              "CueEnvelope",
+	"ControllersCueIDParam":                "CueIDParam",
+	"ControllersCueProjectIDParam":         "CueProjectIDParam",
+	"ControllersLiveServerProjectIDParam":  "LiveServerProjectIDParam",
+	"ControllersLiveServerResponse":        "LiveServerResponse",
+	"ControllersListLiveServersResponse":   "ListLiveServersResponse",
+	"ControllersLiveServerActionRequest":   "LiveServerActionRequest",
+	"ControllersLiveServerEnvelope":        "LiveServerEnvelope",
+	"ControllersStagingProjectIDParam":     "StagingProjectIDParam",
+	"ControllersStagingSyncRequest":        "StagingSyncRequest",
+	"ControllersStagingStartRequest":       "StagingStartRequest",
+	"ControllersStagingMergeResponse":      "StagingMergeResponse",
+	"ControllersStagingRepoSyncResponse":   "StagingRepoSyncResponse",
+	"ControllersStagingSyncResponse":       "StagingSyncResponse",
+	"ControllersStagingRepoStatusResponse": "StagingRepoStatusResponse",
+	"ControllersStagingStatusResponse":     "StagingStatusResponse",
+	"ControllersCueDefinitionRequest":      "CueDefinitionRequest",
+	"ControllersCueResponse":               "CueResponse",
+	"ControllersListCuesResponse":          "ListCuesResponse",
+	"ControllersInvokeCueRequest":          "InvokeCueRequest",
+	"ControllersInvokeCueResponse":         "InvokeCueResponse",
+	"ControllersCueEnvelope":               "CueEnvelope",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":          "MergePRRequest",
 	"ControllersMergePRResponse":         "MergePRResponse",
@@ -882,6 +890,7 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, liveServerOperations()...)
+	ops = append(ops, stagingOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
@@ -4554,6 +4563,52 @@ func jiraOperations() []operation {
 			summary:    "Send a Jira ticket to the project's orchestrator as a new task",
 			pathParams: []any{controllers.ProjectIDParam{}, controllers.JiraIssueKeyParam{}},
 			resps:      with(respUnit{http.StatusAccepted, jirasvc.StartResult{}}),
+		},
+	}
+}
+
+// stagingOperations declares the project staging surface: the orchestrator's
+// worktree where finished work is merged and run for testing.
+func stagingOperations() []operation {
+	responses := func(ok any) []respUnit {
+		return []respUnit{
+			{http.StatusOK, ok},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusUnprocessableEntity, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		}
+	}
+	params := []any{controllers.StagingProjectIDParam{}}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/projects/{projectId}/staging", id: "getProjectStaging", tag: "staging",
+			summary:    "Show what a project's staging checkout holds and whether its server runs",
+			pathParams: params,
+			resps:      responses(controllers.StagingStatusResponse{}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{projectId}/staging/sync", id: "syncProjectStaging", tag: "staging",
+			summary:    "Merge the default branch, chosen workers and pull requests into staging",
+			pathParams: params,
+			reqBody:    controllers.StagingSyncRequest{},
+			resps:      responses(controllers.StagingSyncResponse{}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{projectId}/staging/start", id: "startProjectStaging", tag: "staging",
+			summary:    "Run a .ao/launch.json configuration from the staging checkout",
+			pathParams: params,
+			reqBody:    controllers.StagingStartRequest{},
+			resps:      responses(controllers.PreviewServerStatusResponse{}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{projectId}/staging/stop", id: "stopProjectStaging", tag: "staging",
+			summary:    "Stop the staging server",
+			pathParams: params,
+			resps:      responses(controllers.PreviewServerStatusResponse{}),
 		},
 	}
 }

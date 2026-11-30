@@ -52,7 +52,10 @@ type Server struct {
 	URL         string
 	SessionID   domain.SessionID
 	SessionName string
-	StartedAt   time.Time
+	// Staging marks a server of the project's orchestrator while its worktree
+	// is a valid staging checkout.
+	Staging   bool
+	StartedAt time.Time
 	// State is the managed run's lifecycle state; detected servers are "ready".
 	State      string
 	Health     Health
@@ -84,6 +87,8 @@ type Session struct {
 	// RootPIDs are the process ids the session's tree starts from.
 	RootPIDs   []int
 	Terminated bool
+	// Orchestrator marks the project's staging session.
+	Orchestrator bool
 }
 
 // ProcessRef names one process by pid and the start time it had when AO
@@ -120,6 +125,13 @@ type Deps struct {
 	Managed Managed
 	// Sessions lists a project's sessions with their process roots.
 	Sessions func(ctx context.Context, project domain.ProjectID) ([]Session, error)
+	// StagingCheck says why the orchestrator session's checkout does not count
+	// as staging (nil error when it does); the rule `ao staging start` applies.
+	StagingCheck func(ctx context.Context, project domain.ProjectID, id domain.SessionID) error
+	// StagingRestart restarts the orchestrator session's server as a staging
+	// operation: checked and launched without a sync running in between, with
+	// the Browser preview kept in step.
+	StagingRestart func(ctx context.Context, project domain.ProjectID, id domain.SessionID, configuration string) (previewserver.Status, error)
 	// ProjectEnv is the project's configured environment for a restart.
 	ProjectEnv func(ctx context.Context, project domain.ProjectID) map[string]string
 	// Listeners lists every listening TCP socket on this computer.
@@ -222,13 +234,35 @@ func (s *Service) discover(ctx context.Context, project domain.ProjectID) ([]Ser
 	if err == nil {
 		out = append(out, detected...)
 	}
+	s.markStaging(ctx, project, byID, out)
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Staging != out[j].Staging {
+			return out[i].Staging
+		}
 		if out[i].Source != out[j].Source {
 			return out[i].Source == SourceManaged
 		}
 		return out[i].Port < out[j].Port
 	})
 	return out, nil
+}
+
+// markStaging labels the orchestrator's servers, but only while its checkout
+// passes the staging check.
+func (s *Service) markStaging(ctx context.Context, project domain.ProjectID, sessions map[domain.SessionID]Session, servers []Server) {
+	checked := map[domain.SessionID]bool{}
+	for i := range servers {
+		sess := sessions[servers[i].SessionID]
+		if !sess.Orchestrator || sess.Terminated {
+			continue
+		}
+		valid, done := checked[sess.ID]
+		if !done {
+			valid = s.deps.StagingCheck == nil || s.deps.StagingCheck(ctx, project, sess.ID) == nil
+			checked[sess.ID] = valid
+		}
+		servers[i].Staging = valid
+	}
 }
 
 // ignoredProcesses are agent harness and AO executables that open local
@@ -459,8 +493,16 @@ func (s *Service) Restart(ctx context.Context, project domain.ProjectID, key str
 	}
 	workspace := ""
 	for _, sess := range sessions {
-		if sess.ID == sv.SessionID {
-			workspace = sess.WorkspacePath
+		if sess.ID != sv.SessionID {
+			continue
+		}
+		workspace = sess.WorkspacePath
+		if sess.Orchestrator && s.deps.StagingRestart != nil {
+			status, err := s.deps.StagingRestart(ctx, project, sess.ID, sv.Name)
+			if err != nil {
+				return Server{}, err
+			}
+			return restarted(sv, status), nil
 		}
 	}
 	var env map[string]string
@@ -478,7 +520,12 @@ func (s *Service) Restart(ctx context.Context, project domain.ProjectID, key str
 			return Server{}, err
 		}
 	}
-	return Server{Key: sv.Key, Source: SourceManaged, Name: status.Configuration, URL: status.URL, Port: status.Port, SessionID: sv.SessionID, State: string(status.State)}, nil
+	return restarted(sv, status), nil
+}
+
+// restarted is the server as its new run reports it.
+func restarted(sv Server, status previewserver.Status) Server {
+	return Server{Key: sv.Key, Source: SourceManaged, Name: status.Configuration, URL: status.URL, Port: status.Port, SessionID: sv.SessionID, State: string(status.State)}
 }
 
 func (s *Service) find(ctx context.Context, project domain.ProjectID, key string) (Server, error) {

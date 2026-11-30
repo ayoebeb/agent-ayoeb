@@ -23,6 +23,9 @@ type promptProject struct {
 	// WorkersRequestReview is the project's opt-in for workers to request an
 	// AO review of their own PR when it is ready.
 	WorkersRequestReview bool
+	// WorkersMayStartServers is the project's opt-out from staging for
+	// servers a worker would start.
+	WorkersMayStartServers bool
 }
 
 type taskPromptConfig struct {
@@ -86,7 +89,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
-		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
+		sections = append(sections, orchestratorSystemPrompt(cfg.Project), orchestratorStagingPrompt(cfg.Project.WorkersMayStartServers))
 		if !cfg.OrchestratorStyleDisabled {
 			sections = append(sections, orchestratorCommunicationStylePrompt())
 		}
@@ -106,7 +109,11 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
 		}
-		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerDevServerPrompt(), workerGitIsolationPrompt())
+		devServers := workerStagingPrompt()
+		if cfg.Project.WorkersMayStartServers {
+			devServers = workerDevServerPrompt()
+		}
+		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), devServers, workerGitIsolationPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
 			sections = append(sections, "## Project Rules\n"+rules)
 		}
@@ -474,8 +481,42 @@ func projectValue(value string) string {
 	return "not configured"
 }
 
-// workerDevServerPrompt asks workers to start long-running dev servers through
-// ao preview, so they show in the Live overview with a terminal.
+// workerDevServerPrompt asks a worker that may start servers (a standalone
+// session, or a project that allows it) to do so through ao preview, so they
+// show in the Live overview with a terminal.
 func workerDevServerPrompt() string {
-	return "## Dev Servers\n\nStart long-running dev servers through `ao preview` (with a `.ao/launch.json` configuration; the one in the project's main checkout is inherited by every worktree) instead of a background shell command, so they appear in Live with a terminal and Stop/Restart buttons."
+	return `## Dev Servers
+
+Start long-running dev servers through ` + "`ao preview`" + ` (with a ` + "`.ao/launch.json`" + ` configuration; the one in the project's main checkout is inherited by every worktree) instead of a background shell command, so they appear in Live with a terminal and Stop/Restart buttons.`
+}
+
+// workerStagingPrompt is the default for project workers: everything runs from
+// the orchestrator's staging worktree.
+func workerStagingPrompt() string {
+	return `## Dev Servers And Testing
+
+Never start a dev server or another long-running server yourself: no ` + "`npm run dev`" + `, ` + "`vite`" + `, ` + "`ao preview start`" + ` or background server processes. Servers run only from the orchestrator's staging worktree, and that is where the user tests. Tests, builds, lint and one-shot commands are fine, and so is ` + "`ao preview <file or url>`" + ` to show a static file or open a page.
+
+When your work needs to be tried by hand, commit it, report it done and ask for testing: name what to check and the ` + "`.ao/launch.json`" + ` configuration to run. The orchestrator then runs ` + "`ao staging sync`" + ` and ` + "`ao staging start`" + `. With no orchestrator, ask the user to start one.`
+}
+
+// orchestratorStagingPrompt makes the orchestrator the one place where work
+// comes together, runs and is tested.
+func orchestratorStagingPrompt(workersMayStartServers bool) string {
+	who := "Workers never start servers; you do."
+	if workersMayStartServers {
+		who = "This project lets workers start their own servers, but testing before done still happens in staging."
+	}
+	return `## Staging
+
+Your worktree is this project's staging place: finished work comes together there on a local staging branch that is never pushed, servers run there, and the user tests there by hand before anything counts as done. Always work this way. ` + who + `
+
+Only you can run ` + "`ao staging sync`" + `, ` + "`start`" + ` and ` + "`stop`" + `; they are refused for workers and in the user's own terminals. So when the user asks to test, restart or stop something, you do it. ` + "`ao staging status`" + ` works anywhere.
+
+- After worker work that needs manual testing, run ` + "`ao staging sync --worker <session-id>`" + ` (or ` + "`--pr <n>`" + `), then ` + "`ao staging start [config]`" + ` for the server it needs from ` + "`.ao/launch.json`" + `, and tell the user what to test and the URL.
+- Keep staging in step with merged work: run ` + "`ao staging sync`" + ` after merges. ` + "`--fresh`" + ` rebuilds it from the default branch to drop work.
+- Check with ` + "`ao staging status`" + `; stop with ` + "`ao staging stop`" + `.
+- A sync conflict leaves staging unchanged. Ask the named worker to merge the default branch and resolve it; never resolve it yourself.
+- Installing dependencies in your worktree so a server can run is allowed. If ` + "`.ao/launch.json`" + ` is missing or wrong, have a worker add it.
+- Do not report work as done until the user has tested it or said it needs no test.`
 }

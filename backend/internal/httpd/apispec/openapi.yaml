@@ -6268,6 +6268,271 @@ paths:
       summary: Stop one running dev server
       tags:
       - liveServers
+  /api/v1/projects/{projectId}/staging:
+    get:
+      operationId: getProjectStaging
+      parameters:
+      - description: Project whose staging checkout is used.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: Project whose staging checkout is used.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StagingStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Show what a project's staging checkout holds and whether its server
+        runs
+      tags:
+      - staging
+  /api/v1/projects/{projectId}/staging/start:
+    post:
+      operationId: startProjectStaging
+      parameters:
+      - description: Project whose staging checkout is used.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: Project whose staging checkout is used.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StagingStartRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewServerStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run a .ao/launch.json configuration from the staging checkout
+      tags:
+      - staging
+  /api/v1/projects/{projectId}/staging/stop:
+    post:
+      operationId: stopProjectStaging
+      parameters:
+      - description: Project whose staging checkout is used.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: Project whose staging checkout is used.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewServerStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop the staging server
+      tags:
+      - staging
+  /api/v1/projects/{projectId}/staging/sync:
+    post:
+      operationId: syncProjectStaging
+      parameters:
+      - description: Project whose staging checkout is used.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: Project whose staging checkout is used.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StagingSyncRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StagingSyncResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Merge the default branch, chosen workers and pull requests into staging
+      tags:
+      - staging
   /api/v1/projects/clone:
     post:
       operationId: cloneProject
@@ -22664,6 +22929,9 @@ components:
           - managed
           - detected
           type: string
+        staging:
+          description: true when the server runs from the orchestrator's staging worktree.
+          type: boolean
         startedAt:
           format: date-time
           type:
@@ -22687,6 +22955,7 @@ components:
       - port
       - url
       - sessionId
+      - staging
       - state
       - health
       - healthMs
@@ -23286,6 +23555,8 @@ components:
           $ref: '#/components/schemas/TrackerIntakeConfig'
         worker:
           $ref: '#/components/schemas/RoleOverride'
+        workersMayStartServers:
+          type: boolean
         workersRequestReview:
           type: boolean
       type: object
@@ -26017,6 +26288,121 @@ components:
       required:
       - sessionId
       - paths
+      type: object
+    StagingMergeResponse:
+      properties:
+        commit:
+          type: string
+        result:
+          enum:
+          - merged
+          - already included
+          type: string
+        source:
+          type: string
+      required:
+      - source
+      - commit
+      - result
+      type: object
+    StagingRepoStatusResponse:
+      properties:
+        currentBranch:
+          type: string
+        head:
+          type: string
+        includes:
+          items:
+            type: string
+          type: array
+        path:
+          type: string
+      required:
+      - path
+      - currentBranch
+      - head
+      - includes
+      type: object
+    StagingRepoSyncResponse:
+      properties:
+        base:
+          type: string
+        head:
+          type: string
+        merged:
+          items:
+            $ref: '#/components/schemas/StagingMergeResponse'
+          type: array
+        path:
+          description: Repository path inside the project; empty for the root.
+          type: string
+      required:
+      - path
+      - base
+      - head
+      - merged
+      type: object
+    StagingStartRequest:
+      properties:
+        configuration:
+          type: string
+      type: object
+    StagingStatusResponse:
+      properties:
+        branch:
+          type: string
+        orchestratorSessionId:
+          type: string
+        repos:
+          items:
+            $ref: '#/components/schemas/StagingRepoStatusResponse'
+          type: array
+        server:
+          $ref: '#/components/schemas/PreviewServerStatusResponse'
+        workspace:
+          type: string
+      required:
+      - branch
+      - orchestratorSessionId
+      - workspace
+      - repos
+      - server
+      type: object
+    StagingSyncRequest:
+      properties:
+        fresh:
+          description: Rebuild staging from the default branch, dropping earlier merges.
+          type: boolean
+        prs:
+          description: Pull request numbers whose heads are fetched and merged.
+          items:
+            type: integer
+          type: array
+        workers:
+          description: Worker sessions whose committed work is merged.
+          items:
+            type: string
+          type: array
+      type: object
+    StagingSyncResponse:
+      properties:
+        branch:
+          type: string
+        repos:
+          items:
+            $ref: '#/components/schemas/StagingRepoSyncResponse'
+          type: array
+        warnings:
+          items:
+            type: string
+          type: array
+        workspace:
+          type: string
+      required:
+      - branch
+      - workspace
+      - repos
+      - warnings
       type: object
     StartAgentAccountLoginRequest:
       properties:

@@ -1055,7 +1055,11 @@ func Run(buildVersion string) error {
 	reapAbandonedPreviewTerminals(ctx, shellTermSvc, log)
 	// Every worktree inherits the launch.json in its project's main checkout.
 	managedPreview.SetProjectRoot(managedPreviewProjectRoot(sessionSvc, projectSvc, log))
-	liveServers := newLiveServerService(liveServerDeps{dataDir: cfg.DataDir, managed: managedPreview, sessions: sessionSvc, projects: projectSvc, runtime: runtimeAdapter})
+	staging, err := newStagingService(cfg.DataDir, managedPreview, sessionSvc, projectSvc, projectRepoResolver{store: store})
+	if err != nil {
+		return err
+	}
+	liveServers := newLiveServerService(liveServerDeps{dataDir: cfg.DataDir, managed: managedPreview, sessions: sessionSvc, projects: projectSvc, runtime: runtimeAdapter, stagingCheck: staging.Eligible, stagingRestart: staging.Restart})
 	// Agents started by hand in a shell give its tab their logo and status.
 	if rt, ok := runtimeAdapter.(shellagent.Runtime); ok {
 		shellAgents := shellagent.NewManager(ctx, rt, agents, log)
@@ -1415,6 +1419,7 @@ func Run(buildVersion string) error {
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PreviewServer:            managedPreview,
 		LiveServers:              liveServers,
+		Staging:                  staging,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,
 	})

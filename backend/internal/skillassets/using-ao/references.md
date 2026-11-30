@@ -5,7 +5,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | You want to... | Command |
 |---|---|
 | Show me this webpage / open this page | `ao preview "<url>"` |
-| Start an existing configured dev app | `ao preview start [configuration]` |
+| Start an existing configured dev app | Orchestrator: `ao staging start [configuration]`; a worker asks the orchestrator |
 | Check or stop the worker's managed dev app | `ao preview status` / `ao preview stop` |
 | Show this Markdown or HTML file without a server | `ao preview "<workspace-path>"` |
 | Hand off a newly created browser-displayable artifact | `ao preview "<workspace-path>"` immediately after writing the primary artifact |

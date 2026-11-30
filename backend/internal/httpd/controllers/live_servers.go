@@ -59,6 +59,7 @@ type LiveServerResponse struct {
 	URL             string     `json:"url"`
 	SessionID       string     `json:"sessionId"`
 	SessionName     string     `json:"sessionName,omitempty"`
+	Staging         bool       `json:"staging" description:"true when the server runs from the orchestrator's staging worktree."`
 	StartedAt       *time.Time `json:"startedAt,omitempty"`
 	State           string     `json:"state" description:"Lifecycle state: starting, ready, stopping or failed."`
 	Health          string     `json:"health" enum:"up,down" description:"up when the server answered an HTTP request within a few seconds."`
@@ -103,7 +104,7 @@ func liveServerResponse(s liveserver.Server) LiveServerResponse {
 	}
 	out := LiveServerResponse{
 		Key: s.Key, Source: string(s.Source), Name: s.Name, Command: s.Command, Port: s.Port, URL: s.URL,
-		SessionID: string(s.SessionID), SessionName: s.SessionName, State: s.State,
+		SessionID: string(s.SessionID), SessionName: s.SessionName, Staging: s.Staging, State: s.State,
 		Health: string(s.Health), HealthMs: s.HealthMs, HealthNote: s.HealthNote,
 		TerminalID: s.TerminalID, WorkingDir: s.WorkingDir, PID: s.PID, Logs: logs,
 		OutputAvailable: s.OutputAvailable, CanRestart: s.CanRestart, Error: s.Error,
