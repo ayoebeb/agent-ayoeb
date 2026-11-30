@@ -553,10 +553,10 @@ func (s *Service) Start(ctx context.Context, id domain.ProjectID, configuration 
 	if err != nil {
 		return previewserver.Status{}, err
 	}
-	if project.Kind != domain.ProjectKindScratch {
-		if branch, _ := git(ctx, project.Workspace, "branch", "--show-current"); branch != s.deps.Branch {
-			return previewserver.Status{}, apierr.Conflict("STAGING_NOT_SYNCED", "The orchestrator worktree is not on "+s.deps.Branch+" yet; run `ao staging sync` first.", nil)
-		}
+	if off := s.offStaging(ctx, project); len(off) > 0 {
+		return previewserver.Status{}, apierr.Conflict("STAGING_NOT_SYNCED",
+			"Not on "+s.deps.Branch+" yet in the orchestrator worktree: "+strings.Join(off, ", ")+"; run `ao staging sync` first.",
+			map[string]any{"repos": off})
 	}
 	orchestrator := project.Orchestrator
 	previous := s.deps.Managed.Status(orchestrator)
@@ -575,6 +575,30 @@ func (s *Service) Start(ctx context.Context, id domain.ProjectID, configuration 
 		}
 	}
 	return status, nil
+}
+
+// offStaging names the checkouts of the staging worktree that are not on the
+// staging branch. Every one counts: a workspace project's child checkout can be
+// recreated on a fresh branch while its root stays on staging.
+func (s *Service) offStaging(ctx context.Context, project Project) []string {
+	if project.Kind == domain.ProjectKindScratch {
+		return nil
+	}
+	var off []string
+	for _, repo := range project.Repos {
+		dir := filepath.Join(project.Workspace, filepath.FromSlash(repo.Path))
+		if repo.Path != "" && !isCheckout(dir) {
+			continue
+		}
+		if branch, _ := git(ctx, dir, "branch", "--show-current"); branch != s.deps.Branch {
+			name := repo.Path
+			if name == "" {
+				name = "the root repository"
+			}
+			off = append(off, name)
+		}
+	}
+	return off
 }
 
 // Stop ends the staging server.

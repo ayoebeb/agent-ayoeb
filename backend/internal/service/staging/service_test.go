@@ -68,6 +68,8 @@ type fixture struct {
 	resolved int
 	// gitVersion, when set, replaces the installed Git's version string.
 	gitVersion string
+	// repos, when set, makes this a workspace project.
+	repos []Repo
 }
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -117,7 +119,11 @@ func (f *fixture) worker(id, file, content string) domain.SessionID {
 func (f *fixture) service() *Service {
 	return New(Deps{
 		Project: func(context.Context, domain.ProjectID) (Project, error) {
-			return Project{Kind: domain.ProjectKindSingleRepo, Orchestrator: orchestrator, Workspace: f.orch, Repos: []Repo{{}}}, nil
+			kind, repos := domain.ProjectKindSingleRepo, []Repo{{}}
+			if f.repos != nil {
+				kind, repos = domain.ProjectKindWorkspace, f.repos
+			}
+			return Project{Kind: kind, Orchestrator: orchestrator, Workspace: f.orch, Repos: repos}, nil
 		},
 		Worker: func(_ context.Context, _ domain.ProjectID, id domain.SessionID) (Worker, error) {
 			return f.workers[id], nil
@@ -401,6 +407,41 @@ func TestSyncNamesTheGitItNeeds(t *testing.T) {
 	}
 	f.gitVersion = "git version 3.0.0"
 	if _, err := f.service().Sync(context.Background(), "p", SyncRequest{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartRefusesAChildRepositoryOffStaging(t *testing.T) {
+	f := newFixture(t)
+	childMain := filepath.Join(f.root, "child")
+	if err := os.MkdirAll(childMain, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	run(t, childMain, "init", "-b", "main")
+	run(t, childMain, "config", "core.autocrlf", "false")
+	commitFile(t, childMain, "child.txt", "child\n")
+	child := filepath.Join(f.orch, "api")
+	run(t, childMain, "worktree", "add", "-b", orchBranch, child)
+	f.repos = []Repo{{}, {Path: "api"}}
+	svc := f.service()
+	if _, err := svc.Sync(context.Background(), "p", SyncRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	staged := run(t, child, "rev-parse", "HEAD")
+
+	// A restart recreated the child on a new session branch; the root stayed.
+	run(t, child, "switch", "-c", "ao/p-orchestrator-2")
+	_, err := svc.Start(context.Background(), "p", "web")
+	if code(err) != "STAGING_NOT_SYNCED" || !strings.Contains(err.Error(), "api") || len(f.managed.started) != 0 {
+		t.Fatalf("err = %v, started = %v", err, f.managed.started)
+	}
+	if _, err := svc.Sync(context.Background(), "p", SyncRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, child, "rev-parse", "HEAD"); got != staged {
+		t.Fatalf("sync should restore the staged child commit: %s != %s", got, staged)
+	}
+	if _, err := svc.Start(context.Background(), "p", "web"); err != nil {
 		t.Fatal(err)
 	}
 }
