@@ -28,7 +28,7 @@ type fileData struct {
 	Profile Profile `json:"profile"`
 	// Imported records the one-time history import.
 	ImportedAt time.Time `json:"importedAt,omitempty"`
-	// Declared is the latest question each orchestrator session declared.
+	// Declared is the latest time each session asked each question.
 	Declared map[string]Declaration `json:"declared,omitempty"`
 }
 
@@ -87,7 +87,7 @@ func (s *Store) saveLocked() error {
 func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.addLocked(pairs)
+	return s.appendLocked(pairs, true)
 }
 
 // declare remembers that a session asked a question now, as a new declaration.
@@ -97,12 +97,12 @@ func (s *Store) declare(session, question string) error {
 	if s.data.Declared == nil {
 		s.data.Declared = map[string]Declaration{}
 	}
-	s.data.Declared[session] = Declaration{ID: uuid.NewString(), Question: questionKey(question), At: s.clock()}
+	s.data.Declared[declarationKey(session, question)] = Declaration{ID: uuid.NewString(), At: s.clock()}
 	for len(s.data.Declared) > maxDeclarations {
 		oldest := ""
-		for id, d := range s.data.Declared {
+		for key, d := range s.data.Declared {
 			if oldest == "" || d.At.Before(s.data.Declared[oldest].At) {
-				oldest = id
+				oldest = key
 			}
 		}
 		delete(s.data.Declared, oldest)
@@ -110,23 +110,24 @@ func (s *Store) declare(session, question string) error {
 	return s.saveLocked()
 }
 
-// declaration is the session's latest declaration, if it asked these words.
+// declaration is the latest time the session asked these words.
 func (s *Store) declaration(session, question string) Declaration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d := s.data.Declared[session]; d.Question == questionKey(question) {
-		return d
-	}
-	return Declaration{}
+	return s.data.Declared[declarationKey(session, question)]
 }
 
-// addLive stores a live pair. A declared question answered both in the chat and
-// on the Stand keeps the answer given first, whichever is stored first.
+func declarationKey(session, question string) string {
+	return session + "\n" + questionKey(question)
+}
+
+// addLive stores the answer to one question instance, which p.ID names: it
+// keeps the answer given first.
 func (s *Store) addLive(p Pair) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, old := range s.data.Pairs {
-		if p.Declaration == "" || old.Declaration != p.Declaration || old.Via == p.Via {
+		if old.ID != p.ID {
 			continue
 		}
 		if !p.At.Before(old.At) {
@@ -135,17 +136,23 @@ func (s *Store) addLive(p Pair) (int, error) {
 		s.data.Pairs = append(s.data.Pairs[:i:i], s.data.Pairs[i+1:]...)
 		break
 	}
-	return s.addLocked([]Pair{p})
+	// Not by content: the same words may decide two different questions.
+	return s.appendLocked([]Pair{p}, false)
 }
 
 func questionKey(question string) string {
 	return strings.ToLower(strings.Join(strings.Fields(clip(question, MaxQuestionRunes)), " "))
 }
 
-func (s *Store) addLocked(pairs []Pair) (int, error) {
-	seen := make(map[string]bool, len(s.data.Pairs))
+func (s *Store) appendLocked(pairs []Pair, byContent bool) (int, error) {
+	seen := make(map[string]bool, 2*len(s.data.Pairs))
 	for _, p := range s.data.Pairs {
 		seen[p.ID] = true
+		// A live pair is keyed by its question instance; an import of the same
+		// words must still find it.
+		if byContent {
+			seen[PairID(p.Project, p.Question, p.Answer)] = true
+		}
 	}
 	added := 0
 	for _, p := range pairs {

@@ -96,7 +96,7 @@ type Sessions interface {
 // Learner hears the owner's decisions on cards, so Autopilot can learn from
 // them. It must not block. *autopilotlearn.Service satisfies it.
 type Learner interface {
-	RecordCard(ctx context.Context, answer autopilotlearn.CardAnswer)
+	BeginCard(ctx context.Context, answer autopilotlearn.CardAnswer) (done func(decided bool))
 }
 
 // Service stores, derives and answers Stand items.
@@ -139,18 +139,19 @@ func (s *Service) SetLearner(learner Learner) {
 	s.learner = learner
 }
 
-// learn records an answer that decided something: a picked option or the
-// owner's own words. "Done" decides nothing.
-func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) {
+// learn starts recording an answer that decides something: a picked option or
+// the owner's own words. "Done" decides nothing. The caller reports whether the
+// answer stood.
+func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) func(decided bool) {
 	s.mu.RLock()
 	learner := s.learner
 	s.mu.RUnlock()
 	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
-		return
+		return func(bool) {}
 	}
 	card := autopilotlearn.CardAnswer{
 		Project: string(item.ProjectID), Session: string(owner), Title: item.Title, Detail: item.Detail,
-		Answer: answer, At: item.AnsweredAt,
+		Item: item.ID, Revision: item.Revision, Answer: answer, At: item.AnsweredAt,
 	}
 	if domain.IsStandQuestionID(item.ID) {
 		card.Declarer = strings.TrimPrefix(item.ID, domain.StandQuestionIDPrefix)
@@ -161,7 +162,7 @@ func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain
 			card.Recommendation = option.Label
 		}
 	}
-	learner.RecordCard(ctx, card)
+	return learner.BeginCard(ctx, card)
 }
 
 func (s *Service) bound() Sessions {
@@ -431,15 +432,18 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
+	// Before the send: the orchestrator may ask its next question during it.
+	learned := s.learn(ctx, item, owner, in.Kind, answer)
 	sendErr := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{})
 	if sendErr != nil && notDelivered(sendErr) {
+		learned(false)
 		if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
 			slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
 		}
 		return domain.StandItem{}, sendErr
 	}
 	// The owner decided, whether or not the delivery is confirmed.
-	s.learn(ctx, item, owner, in.Kind, answer)
+	learned(true)
 	if sendErr != nil {
 		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", sendErr)
 		return item, nil

@@ -27,6 +27,17 @@ type Service struct {
 	clock      func() time.Time
 
 	importMu sync.Mutex
+
+	// captures holds, per question instance, the answers still being captured.
+	captureMu sync.Mutex
+	captures  map[string]*capture
+}
+
+// capture is one question instance with answers in flight. Nothing of it is
+// stored, so the learner sees none, until all are in and the first one is known.
+type capture struct {
+	open  int
+	first *Pair
 }
 
 // ServiceDeps configures a Service.
@@ -67,12 +78,17 @@ func (s *Service) QuestionDeclared(session, question string) {
 // the chat. The options and the recommendation are read from the message of the
 // turn that asked. It never blocks the caller and never fails it.
 func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string) {
-	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, session)
+	if s == nil {
+		return
+	}
+	declared := s.store.declaration(session, question)
+	s.begin(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, declared.ID, session, declared.At)(true)
 }
 
 // CardAnswer is the owner's answer to a Stand card.
 type CardAnswer struct {
 	Project, Session       string
+	Item, Revision         string
 	Title, Detail          string
 	Options                []string
 	Recommendation, Answer string
@@ -83,50 +99,96 @@ type CardAnswer struct {
 	Declarer string
 }
 
-// RecordCard stores the decision the owner made on a Stand card, like
-// RecordAnswer does for a chat reply.
-func (s *Service) RecordCard(ctx context.Context, c CardAnswer) {
-	s.record(ctx, Pair{
-		Project: c.Project, Session: c.Session, At: c.At, Via: ViaStand,
+// BeginCard takes the owner's answer on a Stand card before it is sent, which
+// fixes which question it answers. The caller then reports once whether it was
+// decided: false when the send was refused.
+func (s *Service) BeginCard(ctx context.Context, c CardAnswer) (done func(decided bool)) {
+	if s == nil {
+		return func(bool) {}
+	}
+	instance := "card\n" + c.Project + "\n" + c.Item + "\n" + c.Revision
+	var declared Declaration
+	if c.Declarer != "" {
+		if declared = s.store.declaration(c.Declarer, c.Title); declared.ID != "" {
+			instance = declared.ID
+		}
+	}
+	return s.begin(ctx, Pair{
+		Project: c.Project, Session: c.Session, At: c.At,
 		Question: c.Title, Context: c.Detail, Options: c.Options,
 		Recommendation: c.Recommendation, Answer: c.Answer,
-	}, c.Declarer)
+	}, instance, c.Declarer, declared.At)
 }
 
-// record is the one way a live decision enters the store. declarer is the
-// session that declared the question, empty for a card that is no declaration.
-func (s *Service) record(ctx context.Context, p Pair, declarer string) {
-	if s == nil {
-		return
-	}
+// begin is the one way a live decision enters the store. instance names the
+// question asked, empty when unknown; declarer is the session that declared it,
+// empty for a card that is no declaration.
+func (s *Service) begin(ctx context.Context, p Pair, instance, declarer string, asked time.Time) func(decided bool) {
 	if _, ok := humanTextOf(p.Answer); !ok {
-		return
+		return func(bool) {}
 	}
 	p.Source = SourceLive
 	if p.At.IsZero() {
 		p.At = s.clock()
 	}
-	// Read now: the session's next question replaces this one.
-	var declared Declaration
-	if declarer != "" {
-		declared = s.store.declaration(declarer, p.Question)
-		p.Declaration = declared.ID
+	if instance != "" {
+		p.ID = PairID("live", instance, "")
+		s.captureMu.Lock()
+		if s.captures == nil {
+			s.captures = map[string]*capture{}
+		}
+		if s.captures[p.ID] == nil {
+			s.captures[p.ID] = &capture{}
+		}
+		s.captures[p.ID].open++
+		s.captureMu.Unlock()
 	}
-	s.background(func() {
-		if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
-			asked := declared.At
-			if asked.IsZero() {
-				asked = p.At
+	return func(decided bool) {
+		if !decided {
+			s.finish(p.ID, nil)
+			return
+		}
+		s.background(func() {
+			if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
+				if asked.IsZero() {
+					asked = p.At
+				}
+				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				p.Context = s.agentText(bg, declarer, asked)
+				p.Options, p.Recommendation = ExtractOptions(p.Context)
 			}
-			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			p.Context = s.agentText(bg, declarer, asked)
-			p.Options, p.Recommendation = ExtractOptions(p.Context)
+			s.finish(p.ID, &p)
+		})
+	}
+}
+
+// finish ends one capture of the instance id, with its pair if it decided, and
+// stores the first answer once no other is in flight.
+func (s *Service) finish(id string, p *Pair) {
+	s.captureMu.Lock()
+	defer s.captureMu.Unlock()
+	if c := s.captures[id]; c != nil {
+		if p != nil && (c.first == nil || p.At.Before(c.first.At)) {
+			c.first = p
 		}
-		if n, err := s.store.addLive(p); err == nil && n > 0 {
-			s.learner.Poke()
+		c.open--
+		if c.open > 0 {
+			return
 		}
-	})
+		delete(s.captures, id)
+		p = c.first
+	}
+	if p == nil {
+		return
+	}
+	add := s.store.addLive
+	if p.ID == "" {
+		add = func(p Pair) (int, error) { return s.store.AddPairs([]Pair{p}) }
+	}
+	if n, err := add(*p); err == nil && n > 0 {
+		s.learner.Poke()
+	}
 }
 
 // RecordCorrection stores that the owner undid a choice Autopilot made: a strong

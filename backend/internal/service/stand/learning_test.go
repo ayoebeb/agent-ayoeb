@@ -190,7 +190,8 @@ func TestARegularCardNeverHidesTheChatReply(t *testing.T) {
 	}
 }
 
-// The capture jobs may finish in any order: the answer given first is kept.
+// The capture jobs may finish in any order: the answer given first is kept, and
+// the learner sees nothing before it is known.
 func TestFirstAnswerWinsWhenCaptureRunsInReverse(t *testing.T) {
 	for _, standFirst := range []bool{true, false} {
 		f := newFixture(t)
@@ -227,9 +228,66 @@ func TestFirstAnswerWinsWhenCaptureRunsInReverse(t *testing.T) {
 			t.Fatalf("queued = %d, want 2", len(queued))
 		}
 		queued[1]()
+		if pairs := store.Pairs(); len(pairs) != 0 {
+			t.Fatalf("standFirst = %v: learner could see %+v before the first answer", standFirst, pairs)
+		}
 		queued[0]()
 		if pairs := store.Pairs(); len(pairs) != 1 || pairs[0].Answer != want {
 			t.Fatalf("standFirst = %v: pairs = %+v, want %q", standFirst, pairs, want)
 		}
+	}
+}
+
+// The next question, asked while the answer is on its way, changes nothing about
+// which question was answered.
+func TestAQuestionReplacedDuringDeliveryKeepsItsIdentity(t *testing.T) {
+	f := newFixture(t)
+	store, svc := learning(t, f)
+	waits := declaring(f, svc)
+	ctx := context.Background()
+	if _, err := waits.Declare(ctx, f.orch.ID, "Ship it?"); err != nil {
+		t.Fatal(err)
+	}
+	revision := f.card(f.questionID()).Revision
+	waits.UserRepliedText(ctx, f.orch.ID, "chat says ship")
+	f.sessions.onSend = func() error {
+		f.now = f.now.Add(time.Second)
+		for _, question := range []string{"Next one?", "Ship it?"} {
+			if _, err := waits.Declare(ctx, f.orch.ID, question); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	in := stand.AnswerInput{Kind: stand.AnswerText, Text: "card says ship", Revision: revision}
+	if _, err := f.answer("mer", f.questionID(), in); err != nil {
+		t.Fatal(err)
+	}
+	if pairs := store.Pairs(); len(pairs) != 1 || pairs[0].Answer != "chat says ship" {
+		t.Fatalf("pairs = %+v, want only the first answer to the first question", pairs)
+	}
+}
+
+func TestLivePairsAreOnePerQuestionInstance(t *testing.T) {
+	f := newFixture(t)
+	store, svc := learning(t, f)
+	ctx := context.Background()
+	for _, id := range []string{"first", "second"} {
+		f.set(stand.SetInput{ID: id, Group: domain.StandGroupYou, Title: "Approve?", Detail: id,
+			Options: []domain.StandOption{{Label: "Yes"}}})
+		if _, err := f.answer("mer", id, stand.AnswerInput{Kind: stand.AnswerOption}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pairs := store.Pairs(); len(pairs) != 2 {
+		t.Fatalf("pairs = %+v, want one per card", pairs)
+	}
+	// Two chat replies that saw the same open wait.
+	svc.QuestionDeclared("orch", "Ship it?")
+	svc.RecordAnswer(ctx, "mer", "orch", "Ship it?", "yes")
+	f.now = f.now.Add(time.Second)
+	svc.RecordAnswer(ctx, "mer", "orch", "Ship it?", "and hurry")
+	if pairs := store.Pairs(); len(pairs) != 3 {
+		t.Fatalf("pairs = %+v, want one for the declared question", pairs)
 	}
 }

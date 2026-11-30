@@ -30,9 +30,6 @@ const (
 	SourceCorrection = "correction"
 )
 
-// ViaStand marks a live pair answered on a Stand card; a chat reply has none.
-const ViaStand = "stand"
-
 // Where a profile rule came from.
 const (
 	OriginLearned    = "learned"
@@ -73,10 +70,6 @@ type Pair struct {
 	Session string    `json:"session,omitempty"`
 	At      time.Time `json:"at"`
 	Source  string    `json:"source"`
-	Via     string    `json:"via,omitempty"`
-	// Declaration is the id of the declared question this answers, shared by
-	// the chat reply and the question's Stand card.
-	Declaration string `json:"declaration,omitempty"`
 	// Question is the one-line question (the `ao notify-user --waiting` text).
 	Question string `json:"question"`
 	// Context is the orchestrator's message the question came from, clipped. The
@@ -92,12 +85,11 @@ type Pair struct {
 
 // Declaration is one time an orchestrator asked the owner a question.
 type Declaration struct {
-	ID       string    `json:"id"`
-	Question string    `json:"question"`
-	At       time.Time `json:"at"`
+	ID string    `json:"id"`
+	At time.Time `json:"at"`
 }
 
-// maxDeclarations bounds the questions remembered, one per orchestrator.
+// maxDeclarations bounds the questions remembered.
 const maxDeclarations = 200
 
 // Rule is one line of the decision profile.
