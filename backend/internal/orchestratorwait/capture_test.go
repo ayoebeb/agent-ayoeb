@@ -6,9 +6,16 @@ import (
 	"time"
 )
 
-type fakeRecorder struct{ got []string }
+type fakeRecorder struct {
+	got []string
+	// during runs while the answer is being recorded.
+	during func()
+}
 
 func (f *fakeRecorder) RecordAnswer(_ context.Context, project, session, question, answer, _ string, _ time.Time) {
+	if f.during != nil {
+		f.during()
+	}
 	f.got = append(f.got, project+"|"+session+"|"+question+"|"+answer)
 }
 
@@ -61,5 +68,22 @@ func TestAnAutopilotDecidedQuestionIsNotCaptured(t *testing.T) {
 	svc.UserRepliedText(ctx, "mer-orchestrator-1", "ja")
 	if len(rec.got) != 0 {
 		t.Fatalf("recorded %v, want nothing", rec.got)
+	}
+}
+
+func TestAFollowUpAskedWhileRecordingStaysOpen(t *testing.T) {
+	w := newWorld()
+	svc := w.service()
+	svc.SetAnswerRecorder(&fakeRecorder{during: func() {
+		if _, err := svc.Declare(ctx, "mer-orchestrator-1", "And Q2?"); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	if _, err := svc.Declare(ctx, "mer-orchestrator-1", "Q1?"); err != nil {
+		t.Fatal(err)
+	}
+	svc.UserRepliedText(ctx, "mer-orchestrator-1", "yes")
+	if open := w.open(); len(open) != 1 || open[0].Body != "And Q2?" {
+		t.Fatalf("open = %+v, want the follow-up", open)
 	}
 }

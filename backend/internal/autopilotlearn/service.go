@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // adviceSimilar is how many past decisions Autopilot is shown for one question.
@@ -57,12 +59,16 @@ func CardIdentity(project, item, revision string) string {
 
 // RecordAnswer stores a decision the owner made in normal mode: the question an
 // orchestrator declared (`ao notify-user --waiting`) at asked and the owner's
-// reply in the chat. identity is the CardIdentity of the question's card, empty
-// when it is not known exactly. It reads only local data and never fails the
-// caller.
-func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer, identity string, asked time.Time) {
+// reply in the chat. declaration is the id of that ask, which is also the
+// revision of the Stand card written for it; empty when unknown. It reads only
+// local data and never fails the caller.
+func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer, declaration string, asked time.Time) {
 	if s == nil {
 		return
+	}
+	identity := ""
+	if declaration != "" {
+		identity = CardIdentity(project, domain.StandQuestionID(domain.SessionID(session)), declaration)
 	}
 	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, identity, session, asked)
 }

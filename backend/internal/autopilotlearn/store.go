@@ -86,16 +86,18 @@ func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	seen := make(map[string]bool, len(s.data.Pairs))
+	// A pair keyed by its question card is still known by its words, so an
+	// import does not add it again. Only an import: the same words answered
+	// live may decide another question.
+	words := make(map[string]bool, len(s.data.Pairs))
 	for _, p := range s.data.Pairs {
 		seen[p.ID] = true
-		// A pair keyed by its question card is still known by its words, so an
-		// import does not add it again.
-		seen[PairID(p.Project, p.Question, p.Answer)] = true
+		words[PairID(p.Project, p.Question, p.Answer)] = true
 	}
 	added := 0
 	for _, p := range pairs {
 		c, ok := p.Clean()
-		if !ok || seen[c.ID] {
+		if !ok || seen[c.ID] || (c.Source == SourceImport && words[c.ID]) {
 			continue
 		}
 		if c.At.IsZero() {

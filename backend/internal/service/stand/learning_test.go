@@ -15,7 +15,7 @@ import (
 )
 
 // learning binds the real learning store to the fixture's Stand.
-func learning(t *testing.T, f *fixture) (*autopilotlearn.Store, *orchestratorwait.Service) {
+func learning(t *testing.T, f *fixture, during ...func()) (*autopilotlearn.Store, *orchestratorwait.Service) {
 	t.Helper()
 	store, err := autopilotlearn.Open(t.TempDir(), nil)
 	if err != nil {
@@ -31,8 +31,23 @@ func learning(t *testing.T, f *fixture) (*autopilotlearn.Store, *orchestratorwai
 		Store: f.store, Notifier: notify.New(notify.Deps{Store: f.store, Publisher: notify.NewHub()}),
 		Settings: waitOn{}, Cards: f.svc, Clock: func() time.Time { return f.now },
 	})
-	waits.SetAnswerRecorder(svc)
+	waits.SetAnswerRecorder(recorder{svc, func() {
+		for _, run := range during {
+			run()
+		}
+	}})
 	return store, waits
+}
+
+// recorder runs during, then records as the learning service does.
+type recorder struct {
+	*autopilotlearn.Service
+	during func()
+}
+
+func (r recorder) RecordAnswer(ctx context.Context, project, session, question, answer, declaration string, asked time.Time) {
+	r.during()
+	r.Service.RecordAnswer(ctx, project, session, question, answer, declaration, asked)
 }
 
 func declare(t *testing.T, f *fixture, waits *orchestratorwait.Service, question string) {
@@ -206,4 +221,28 @@ func TestAnUncertainChatReplyIsItsOwnPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAnswers(t, store, "not today", "yes, now", "card")
+}
+
+// The same words withdrawn and asked again while a reply is being recorded are a
+// new ask: its card keeps its own identity, and it stays open.
+func TestAReaskDuringRecordingIsAnotherQuestion(t *testing.T) {
+	f := newFixture(t)
+	var during func()
+	store, waits := learning(t, f, func() { during() })
+	ctx := context.Background()
+	declare(t, f, waits, "Ship it?")
+	during = func() {
+		if _, err := waits.Clear(ctx, f.orch.ID); err != nil {
+			t.Fatal(err)
+		}
+		declare(t, f, waits, "Ship it?")
+	}
+	waits.UserRepliedText(ctx, f.orch.ID, "first")
+	if got := openQuestions(t, f); !slices.Equal(got, []string{"Ship it?"}) {
+		t.Fatalf("open = %q, want the new ask", got)
+	}
+	if _, err := f.answer("mer", f.questionID(), stand.AnswerInput{Kind: stand.AnswerText, Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	wantAnswers(t, store, "first", "second")
 }

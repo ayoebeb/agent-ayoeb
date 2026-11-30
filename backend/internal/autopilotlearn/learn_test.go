@@ -420,3 +420,19 @@ func TestEditAndDeleteRules(t *testing.T) {
 		t.Fatal("empty rule must be refused")
 	}
 }
+
+func TestOnlyAnImportIsMatchedByWords(t *testing.T) {
+	st := newStore(t)
+	svc := NewService(ServiceDeps{Store: st, Learner: NewLearner(st, nil, nil), Clock: func() time.Time { return t0 }})
+	ctx := context.Background()
+	svc.RecordCard(ctx, CardAnswer{Project: "p", Identity: CardIdentity("p", "item", "r1"), Title: "Approve?", Answer: "Yes"})
+	// A chat reply with no known card, in the same words.
+	svc.RecordAnswer(ctx, "p", "orch", "Approve?", "Yes", "", t0)
+	if got := len(st.Pairs()); got != 2 {
+		t.Fatalf("pairs = %d, want both decisions", got)
+	}
+	n, err := st.AddPairs([]Pair{{Project: "p", Source: SourceImport, Question: "Approve?", Answer: "Yes"}})
+	if err != nil || n != 0 {
+		t.Fatalf("import added %d (%v), want 0", n, err)
+	}
+}

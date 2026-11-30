@@ -250,8 +250,11 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		}
 	}
 	item.CreatedAt, item.UpdatedAt = now, now
-	// Never reused, so an item removed and set again is a new version too.
-	item.Revision = uuid.NewString()
+	// Never reused, so an item removed and set again is a new version too. A
+	// question card brings the id of its ask, which is used once.
+	if item.Revision == "" {
+		item.Revision = uuid.NewString()
+	}
 	stored, err := s.store.UpsertStandItem(ctx, item)
 	if err != nil {
 		return domain.StandItem{}, "", err
@@ -324,23 +327,12 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 // WaitDeclared puts the question of `ao notify-user --waiting` on its own card,
 // one per orchestrator. New words are a new, open version; the same words change
 // nothing, whether that version is open, being answered or answered.
-func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error {
+func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, revision string) error {
 	_, _, err := s.upsert(ctx, domain.StandItem{
 		ProjectID: rec.ProjectID, ID: domain.StandQuestionID(rec.ID), SessionID: rec.ID,
-		Group: domain.StandGroupYou, Title: question,
+		Group: domain.StandGroupYou, Title: question, Revision: revision,
 	})
 	return err
-}
-
-// WaitIdentity is the identity of the orchestrator's question card when its
-// version was written for the question declared at since. An older version may
-// have been asked before, so it names no single question.
-func (s *Service) WaitIdentity(ctx context.Context, project domain.ProjectID, session domain.SessionID, question string, since time.Time) string {
-	item, found, err := s.store.GetStandItem(ctx, project, domain.StandQuestionID(session))
-	if err != nil || !found || item.Title != question || item.UpdatedAt.Before(since.Truncate(time.Millisecond)) {
-		return ""
-	}
-	return autopilotlearn.CardIdentity(string(project), item.ID, item.Revision)
 }
 
 // WaitWithdrawn removes the orchestrator's question card because it took the
