@@ -64,6 +64,7 @@ type standItem struct {
 	Answer      string        `json:"answer"`
 	AnsweredAt  *time.Time    `json:"answeredAt,omitempty"`
 	UpdatedAt   time.Time     `json:"updatedAt"`
+	Unconfirmed bool          `json:"unconfirmed"`
 }
 
 type standPR struct {
@@ -314,6 +315,9 @@ func printStand(w io.Writer, view standResponse) {
 			}
 			if item.Answer != "" {
 				line += fmt.Sprintf("  [answered: %s]", item.Answer)
+				if item.Unconfirmed {
+					line += " (delivery not confirmed)"
+				}
 			}
 			if item.ProjectName != "" {
 				line += "  · " + item.ProjectName

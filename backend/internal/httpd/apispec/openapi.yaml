@@ -26439,6 +26439,10 @@ components:
           type: string
         title:
           type: string
+        unconfirmed:
+          description: The answer may or may not have reached the orchestrator; it
+            is not sent again.
+          type: boolean
         updatedAt:
           format: date-time
           type: string
@@ -26461,6 +26465,7 @@ components:
       - createdAt
       - updatedAt
       - revision
+      - unconfirmed
       type: object
     StandOptionResponse:
       properties:

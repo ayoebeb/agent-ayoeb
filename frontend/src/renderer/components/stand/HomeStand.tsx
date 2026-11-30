@@ -5,7 +5,7 @@ import { useStand } from "../../hooks/useStand";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import type { OrchestratorWaiting } from "../../lib/orchestrator-waiting";
-import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
+import { standAutoKey, standItemKey, standWaitingCount, stillWaits } from "../../lib/stand";
 import { HomeWaitingLine } from "../HomeWaitingLine";
 import { Button } from "../ui/button";
 import { StandItemCard } from "./StandItemCard";
@@ -28,7 +28,7 @@ export function HomeStand({ headingClassName, showEmpty }: { headingClassName?: 
 
 	// A waiting orchestrator that has a card here is not announced a second time.
 	const carded = new Set(
-		[...items.filter((item) => !item.answeredAt), ...auto.filter((item) => item.kind === "orchestrator_input")].map(
+		[...items.filter(stillWaits), ...auto.filter((item) => item.kind === "orchestrator_input")].map(
 			(item) => `${item.hostId}:${item.sessionId}`,
 		),
 	);

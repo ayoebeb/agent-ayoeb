@@ -4775,6 +4775,7 @@
 	"stand.replyLabel": "Tu respuesta a {{title}}",
 	"stand.replyPlaceholder": "Escribe tu respuesta",
 	"stand.draftDropped": "Este elemento cambió y tu respuesta no se envió. Revísalo y responde de nuevo.",
+	"stand.unconfirmed": "Entrega sin confirmar. Revisa el chat antes de enviarlo otra vez.",
 	"stand.send": "Enviar",
 	"stand.sending": "Enviando…",
 	"stand.failed": "No se pudo enviar tu respuesta: {{error}}",

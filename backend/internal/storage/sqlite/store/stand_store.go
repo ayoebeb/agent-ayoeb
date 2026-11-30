@@ -153,11 +153,24 @@ func (s *Store) ReopenStandItem(ctx context.Context, project domain.ProjectID, i
 	return nil
 }
 
-// SetStandItemAskedBy makes an item the card of the session's open question.
-func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error {
+// MarkStandItemUnconfirmed keeps a claim whose delivery is not known.
+func (s *Store) MarkStandItemUnconfirmed(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetStandItemAskedBy(ctx, gen.SetStandItemAskedByParams{AskedBy: string(session), ProjectID: string(project), ItemID: id}); err != nil {
+	if err := s.qw.MarkStandItemUnconfirmed(ctx, gen.MarkStandItemUnconfirmedParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
+		return fmt.Errorf("mark stand item %s/%s unconfirmed: %w", project, id, err)
+	}
+	return nil
+}
+
+// SetStandItemAskedBy makes an item the card of the session's open question,
+// named by askedID.
+func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID, askedID, question string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStandItemAskedBy(ctx, gen.SetStandItemAskedByParams{
+		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, ProjectID: string(project), ItemID: id,
+	}); err != nil {
 		return fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
 	}
 	return nil
@@ -211,22 +224,25 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		return domain.StandItem{}, fmt.Errorf("decode stand options of %s/%s: %w", row.ProjectID, row.ItemID, err)
 	}
 	return domain.StandItem{
-		ProjectID:  domain.ProjectID(row.ProjectID),
-		ID:         row.ItemID,
-		SessionID:  domain.SessionID(row.SessionID),
-		Group:      domain.StandGroup(row.Grp),
-		Title:      row.Title,
-		Detail:     row.Detail,
-		Who:        row.Who,
-		Link:       row.Link,
-		Options:    options,
-		Command:    row.Command,
-		Confirm:    row.Confirm != 0,
-		Answer:     row.Answer,
-		AnsweredAt: timeFromNull(row.AnsweredAt),
-		CreatedAt:  row.CreatedAt,
-		UpdatedAt:  row.UpdatedAt,
-		Revision:   row.Revision,
-		AskedBy:    domain.SessionID(row.AskedBy),
+		ProjectID:     domain.ProjectID(row.ProjectID),
+		ID:            row.ItemID,
+		SessionID:     domain.SessionID(row.SessionID),
+		Group:         domain.StandGroup(row.Grp),
+		Title:         row.Title,
+		Detail:        row.Detail,
+		Who:           row.Who,
+		Link:          row.Link,
+		Options:       options,
+		Command:       row.Command,
+		Confirm:       row.Confirm != 0,
+		Answer:        row.Answer,
+		AnsweredAt:    timeFromNull(row.AnsweredAt),
+		CreatedAt:     row.CreatedAt,
+		UpdatedAt:     row.UpdatedAt,
+		Revision:      row.Revision,
+		AskedBy:       domain.SessionID(row.AskedBy),
+		AskedID:       row.AskedID,
+		AskedQuestion: row.AskedQuestion,
+		Unconfirmed:   row.Unconfirmed != 0,
 	}, nil
 }

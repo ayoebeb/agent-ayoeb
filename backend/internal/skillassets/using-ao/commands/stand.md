@@ -71,4 +71,8 @@ points at the item you already set. Without `--item`, the question becomes its
 own card.
 
 Answering that card answers your question. Answering any other card leaves the
-question open.
+question open. Only an unanswered `you` item can be that card; otherwise the
+question gets its own.
+
+When AO could not confirm that an answer reached you, the card says so and it is
+not sent again. Set the item again to ask anew.

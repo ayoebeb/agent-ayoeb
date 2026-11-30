@@ -176,7 +176,7 @@ func standItemResponse(item domain.StandItem, projectName string, remote bool) S
 		Title: standText(item.Title, remote), Detail: standText(item.Detail, remote), Who: standText(item.Who, remote),
 		Link: standText(item.Link, remote), Command: standText(item.Command, remote), Confirm: item.Confirm,
 		Options: make([]StandOptionResponse, 0, len(item.Options)),
-		Answer:  standText(item.Answer, remote), CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, Revision: item.Revision,
+		Answer:  standText(item.Answer, remote), CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, Revision: item.Revision, Unconfirmed: item.Unconfirmed,
 	}
 	for _, option := range item.Options {
 		out.Options = append(out.Options, StandOptionResponse{Label: standText(option.Label, remote), Recommended: option.Recommended})
@@ -233,6 +233,7 @@ type StandItemResponse struct {
 	CreatedAt   time.Time             `json:"createdAt"`
 	UpdatedAt   time.Time             `json:"updatedAt"`
 	Revision    string                `json:"revision" description:"This version of the item; send it back with an answer."`
+	Unconfirmed bool                  `json:"unconfirmed" description:"The answer may or may not have reached the orchestrator; it is not sent again."`
 }
 
 // StandPRResponse is the open pull request of a worker.

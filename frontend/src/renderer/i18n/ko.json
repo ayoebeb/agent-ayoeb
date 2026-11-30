@@ -4660,6 +4660,7 @@
 	"stand.replyLabel": "{{title}}에 대한 답변",
 	"stand.replyPlaceholder": "답변을 입력하세요",
 	"stand.draftDropped": "항목이 변경되어 답장을 보내지 않았습니다. 확인한 뒤 다시 답장하세요.",
+	"stand.unconfirmed": "전달이 확인되지 않았습니다. 다시 보내기 전에 채팅을 확인하세요.",
 	"stand.send": "보내기",
 	"stand.sending": "보내는 중…",
 	"stand.failed": "답변을 보내지 못했습니다: {{error}}",

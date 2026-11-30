@@ -59,8 +59,13 @@ type StandItem struct {
 	// and an answer names the version it answers.
 	Revision string
 	// AskedBy is the orchestrator whose open notify-user question this item is
-	// the card of; empty otherwise.
-	AskedBy SessionID
+	// the card of; empty otherwise. AskedID names that one question, so an
+	// answer never resolves a later one, and AskedQuestion is its text.
+	AskedBy       SessionID
+	AskedID       string
+	AskedQuestion string
+	// Unconfirmed marks an answer that may or may not have reached the agent.
+	Unconfirmed bool
 }
 
 // Answered reports whether the owner answered the item since it was last set.

@@ -3,6 +3,7 @@ package stand_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,8 @@ type fakeSessions struct {
 	sent    []sentMessage
 	sendErr error
 	// onSend runs inside a delivery, to change the Stand while it is under way.
-	onSend func() error
+	onSend   func() error
+	attempts int
 }
 
 func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
@@ -44,6 +46,7 @@ func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]
 }
 
 func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+	f.attempts++
 	if f.onSend != nil {
 		if err := f.onSend(); err != nil {
 			return err
@@ -61,7 +64,7 @@ type fakeReplies struct {
 	texts   []string
 }
 
-func (f *fakeReplies) UserRepliedText(_ context.Context, id domain.SessionID, text string) {
+func (f *fakeReplies) AnswerQuestion(_ context.Context, id domain.SessionID, _, text string) {
 	f.replied = append(f.replied, id)
 	f.texts = append(f.texts, text)
 }
@@ -345,10 +348,15 @@ func TestAnswerRefusesAChangedItemAndUnknownOptions(t *testing.T) {
 	}
 }
 
-func TestAnswerThatCannotBeDeliveredStaysOpen(t *testing.T) {
+// refused is a send AO refuses before anything reaches the agent.
+func refused() error {
+	return apierr.Conflict("SESSION_COMPOSER_BUSY", "Session composer has an unsent draft", nil)
+}
+
+func TestAnswerThatWasNotDeliveredStaysOpen(t *testing.T) {
 	f := newFixture(t)
 	f.set(merge())
-	f.sessions.sendErr = errors.New("agent is gone")
+	f.sessions.sendErr = refused()
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err == nil {
 		t.Fatal("want the send error")
 	}
@@ -357,6 +365,47 @@ func TestAnswerThatCannotBeDeliveredStaysOpen(t *testing.T) {
 	}
 	if len(f.replies.replied) != 0 {
 		t.Fatalf("replied = %v, want the wait left open", f.replies.replied)
+	}
+	f.sessions.sendErr = nil
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+		t.Fatalf("a fresh send after a known failure: %v", err)
+	}
+}
+
+// A write the agent never confirmed may still have arrived: the claim is kept,
+// the card says so, and nothing is sent a second time.
+func TestUnconfirmedDeliveryIsNeverSentTwice(t *testing.T) {
+	for name, sendErr := range map[string]error{
+		"unconfirmed terminal write": apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil),
+		"an error AO does not name":  errors.New("pane write: broken pipe"),
+		"a cancelled request":        context.Canceled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.set(merge())
+			f.sessions.sendErr = sendErr
+
+			item, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone})
+			if err != nil || !item.Unconfirmed || item.Answer != stand.DoneAnswer {
+				t.Fatalf("item = %+v err = %v, want an unconfirmed answer", item, err)
+			}
+			f.sessions.sendErr = nil
+			_, err = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone})
+			wantCode(t, err, "STAND_ITEM_ANSWERED")
+			if f.sessions.attempts != 1 || len(f.replies.replied) != 0 {
+				t.Fatalf("attempts = %d replied = %v, want one send and the question left open", f.sessions.attempts, f.replies.replied)
+			}
+			f.now = f.now.Add(2 * stand.AnsweredFor)
+			if got := f.items(); len(got) != 1 || !got[0].Unconfirmed {
+				t.Fatalf("items = %+v, want it still shown", got)
+			}
+			// The orchestrator's update is what moves it on.
+			changed := merge()
+			changed.Detail = "Did my message arrive?"
+			if got, _ := f.set(changed); got.Answered() || got.Unconfirmed {
+				t.Fatalf("item = %+v, want it open again", got)
+			}
+		})
 	}
 }
 
@@ -409,7 +458,7 @@ func TestFailedDeliveryLeavesAReplacementsAnswer(t *testing.T) {
 		if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
 			t.Fatalf("answer the replacement: %v", err)
 		}
-		return errors.New("agent is gone")
+		return refused()
 	}
 	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone, Revision: stored.Revision}); err == nil {
 		t.Fatal("want the send error")
@@ -542,6 +591,116 @@ func TestAClosedQuestionNoLongerBelongsToItsItem(t *testing.T) {
 	if got := f.items(); len(got) != 1 || got[0].AskedBy != "" {
 		t.Fatalf("items = %+v, want the item kept and unlinked", got)
 	}
+}
+
+// A question follows the card the owner can answer: a named item that cannot be
+// answered gets a card of its own, with the notification on or off.
+func TestAQuestionAboutAnUnanswerableItemGetsItsOwnCard(t *testing.T) {
+	for name, prepare := range map[string]func(*fixture){
+		"an item waiting on others": func(f *fixture) {
+			f.set(stand.SetInput{ID: "merge-42", Group: domain.StandGroupOthers, Title: "Store review"})
+		},
+		"an answered item": func(f *fixture) {
+			f.set(merge())
+			if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+				f.t.Fatalf("answer: %v", err)
+			}
+		},
+	} {
+		for _, settings := range []orchestratorwait.Settings{waitOn{}, waitOff{}} {
+			t.Run(fmt.Sprintf("%s, %T", name, settings), func(t *testing.T) {
+				f := newFixture(t)
+				notifier := notify.New(notify.Deps{Store: f.store, Publisher: notify.NewHub(), WaitClosed: f.svc.WaitClosed})
+				waits := orchestratorwait.New(orchestratorwait.Deps{Store: f.store, Notifier: notifier, Settings: settings, Cards: f.svc})
+				f.svc.Bind(f.sessions, waits)
+				prepare(f)
+				if _, err := waits.DeclareAbout(context.Background(), f.orch.ID, "Ship today?", "merge-42"); err != nil {
+					t.Fatalf("declare: %v", err)
+				}
+				got := f.items()
+				i := slices.IndexFunc(got, func(i stand.Item) bool { return i.ID == domain.StandWaitingItemID })
+				if i < 0 || got[i].Answered() || got[i].Title != "Ship today?" || got[i].AskedBy != f.orch.ID {
+					t.Fatalf("items = %+v, want a card to answer the question on", got)
+				}
+			})
+		}
+	}
+}
+
+// The same holds when the item stops being answerable after the declaration.
+func TestAnOpenQuestionKeepsACardWhenItsItemGoes(t *testing.T) {
+	for name, drop := range map[string]func(*fixture){
+		"removed": func(f *fixture) {
+			if _, err := f.svc.Remove(context.Background(), f.orch.ID, "merge-42"); err != nil {
+				f.t.Fatalf("remove: %v", err)
+			}
+		},
+		"moved to others": func(f *fixture) {
+			f.set(stand.SetInput{ID: "merge-42", Group: domain.StandGroupOthers, Title: "Merging"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, waits := waitFixture(t)
+			f.set(merge())
+			if _, err := waits.DeclareAbout(context.Background(), f.orch.ID, "Merge now or wait?", "merge-42"); err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			drop(f)
+			card, found, err := f.store.GetStandItem(context.Background(), "mer", domain.StandWaitingItemID)
+			if err != nil || !found || card.Title != "Merge now or wait?" || card.AskedBy != f.orch.ID {
+				t.Fatalf("card = %+v found = %v err = %v", card, found, err)
+			}
+			if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerText, Text: "Merge"}); err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			if got := openQuestions(t, f); len(got) != 0 {
+				t.Fatalf("open = %v, want it answered", got)
+			}
+		})
+	}
+}
+
+// A question declared while an answer is still being delivered is a new one,
+// also in the same words: the old answer must not close it.
+func TestAFollowUpDeclaredDuringDeliveryStaysOpen(t *testing.T) {
+	for name, tc := range map[string]struct{ about, followUp string }{
+		"a new question":               {"", "Ship tomorrow instead?"},
+		"the same words again":         {"", "Ship today?"},
+		"after answering a named item": {"merge-42", "And the changelog?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, waits := waitFixture(t)
+			ctx := context.Background()
+			f.set(merge())
+			if _, err := waits.DeclareAbout(ctx, f.orch.ID, "Ship today?", tc.about); err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			answered := domain.StandWaitingItemID
+			if tc.about != "" {
+				answered = tc.about
+			}
+			f.sessions.onSend = func() error {
+				_, err := waits.Declare(ctx, f.orch.ID, tc.followUp)
+				return err
+			}
+			if _, err := f.answer("mer", answered, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			if got := openQuestions(t, f); !slices.Equal(got, []string{tc.followUp}) {
+				t.Fatalf("open = %v, want only the follow-up", got)
+			}
+			card, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
+			if err != nil || !found || card.Answered() || card.Title != tc.followUp {
+				t.Fatalf("card = %+v found = %v err = %v, want the follow-up waiting", card, found, err)
+			}
+		})
+	}
+}
+
+type waitOff struct{}
+
+func (waitOff) OrchestratorWaiting(context.Context) (bool, time.Duration, error) {
+	return false, 0, nil
 }
 
 func TestAnsweredItemsExpireAndItemsPassToTheNextOrchestrator(t *testing.T) {

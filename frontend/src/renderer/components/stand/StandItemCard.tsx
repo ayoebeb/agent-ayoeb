@@ -2,12 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Copy, ExternalLink, MessageSquare } from "@/components/app-icons";
+import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { answerStandItem, refreshStand, STAND_WAITING_ITEM_ID, type StandAnswer, type StandItem } from "../../lib/stand";
+import { answerStandItem, refreshStand, STAND_WAITING_ITEM_ID, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { refreshOrchestratorWaiting } from "../../lib/orchestrator-waiting";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
@@ -80,7 +80,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 			data-testid="stand-item"
 		>
 			<div className="flex min-w-0 items-start gap-2">
-				<span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", answered ? "bg-muted-foreground" : "bg-status-needs-you")} />
+				<span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", stillWaits(item) ? "bg-status-needs-you" : "bg-muted-foreground")} />
 				<p className="min-w-0 flex-1 break-words text-control font-medium text-foreground">{item.title}</p>
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -108,10 +108,17 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 			{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
 
 			{answered ? (
-				<p className="flex items-start gap-1.5 pl-4 text-sm text-foreground" data-testid="stand-answered" role="status">
-					<Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-success" />
-					<span className="min-w-0 break-words">{t("stand.answered", { answer: item.answer })}</span>
-				</p>
+				<div className="flex flex-col gap-1 pl-4" data-testid="stand-answered" role="status">
+					<p className="flex items-start gap-1.5 text-sm text-foreground">
+						{item.unconfirmed ? (
+							<AlertTriangle aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-status-in-review" />
+						) : (
+							<Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-success" />
+						)}
+						<span className="min-w-0 break-words">{t("stand.answered", { answer: item.answer })}</span>
+					</p>
+					{item.unconfirmed ? <p className="break-words text-caption text-muted-foreground">{t("stand.unconfirmed")}</p> : null}
+				</div>
 			) : pending ? (
 				<div className="flex flex-col gap-1.5 pl-4" data-testid="stand-confirm">
 					<p className="break-words text-sm font-medium text-foreground">{t("stand.confirmQuestion", { answer: pending.label })}</p>

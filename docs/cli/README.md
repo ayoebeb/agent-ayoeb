@@ -211,7 +211,9 @@ answer is only sent to the orchestrator as `Antwoord op '<title>': <label>`. On
 both listeners an answer passes the user-client gate (the desktop renderer with
 its key, or a paired device), so the CLI, agents and other local processes cannot
 give it. An answer names the item's `revision` and claims only that version, and
-closes the declared question only when the item is that question's card. On the
+closes only the question that item carried when it was claimed. A delivery that
+may have happened (`SESSION_DELIVERY_UNCONFIRMED` or an unnamed error) keeps the
+claim, marked `unconfirmed`; only a named refusal reopens the item. On the
 LAN listener, only reading and answering are reachable, with email addresses
 masked.
 

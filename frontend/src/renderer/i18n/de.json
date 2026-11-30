@@ -4660,6 +4660,7 @@
 	"stand.replyLabel": "Ihre Antwort zu {{title}}",
 	"stand.replyPlaceholder": "Antwort schreiben",
 	"stand.draftDropped": "Dieser Eintrag hat sich geändert, Ihre Antwort wurde nicht gesendet. Bitte prüfen und erneut antworten.",
+	"stand.unconfirmed": "Zustellung nicht bestätigt. Prüfen Sie den Chat, bevor Sie erneut senden.",
 	"stand.send": "Senden",
 	"stand.sending": "Wird gesendet …",
 	"stand.failed": "Antwort konnte nicht gesendet werden: {{error}}",

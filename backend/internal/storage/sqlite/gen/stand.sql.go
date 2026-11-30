@@ -18,7 +18,7 @@ WHERE project_id = ?3
   AND item_id = ?4
   AND revision = ?5
   AND answered_at IS NULL
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed
 `
 
 type AnswerStandItemParams struct {
@@ -59,12 +59,15 @@ func (q *Queries) AnswerStandItem(ctx context.Context, arg AnswerStandItemParams
 		&i.UpdatedAt,
 		&i.Revision,
 		&i.AskedBy,
+		&i.AskedID,
+		&i.AskedQuestion,
+		&i.Unconfirmed,
 	)
 	return i, err
 }
 
 const clearStandItemsAskedBy = `-- name: ClearStandItemsAskedBy :exec
-UPDATE stand_items SET asked_by = '' WHERE asked_by = ?
+UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?
 `
 
 func (q *Queries) ClearStandItemsAskedBy(ctx context.Context, askedBy string) error {
@@ -121,7 +124,7 @@ func (q *Queries) DeleteUnansweredStandItemOfSession(ctx context.Context, arg De
 }
 
 const getStandItem = `-- name: GetStandItem :one
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by FROM stand_items WHERE project_id = ? AND item_id = ?
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed FROM stand_items WHERE project_id = ? AND item_id = ?
 `
 
 type GetStandItemParams struct {
@@ -150,12 +153,15 @@ func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (Sta
 		&i.UpdatedAt,
 		&i.Revision,
 		&i.AskedBy,
+		&i.AskedID,
+		&i.AskedQuestion,
+		&i.Unconfirmed,
 	)
 	return i, err
 }
 
 const listStandItems = `-- name: ListStandItems :many
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by FROM stand_items ORDER BY created_at, project_id, item_id
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed FROM stand_items ORDER BY created_at, project_id, item_id
 `
 
 func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
@@ -185,6 +191,9 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 			&i.UpdatedAt,
 			&i.Revision,
 			&i.AskedBy,
+			&i.AskedID,
+			&i.AskedQuestion,
+			&i.Unconfirmed,
 		); err != nil {
 			return nil, err
 		}
@@ -199,8 +208,35 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 	return items, nil
 }
 
+const markStandItemUnconfirmed = `-- name: MarkStandItemUnconfirmed :exec
+UPDATE stand_items SET unconfirmed = 1
+WHERE project_id = ?1
+  AND item_id = ?2
+  AND revision = ?3
+  AND answer = ?4
+  AND answered_at IS NOT NULL
+`
+
+type MarkStandItemUnconfirmedParams struct {
+	ProjectID string
+	ItemID    string
+	Revision  string
+	Answer    string
+}
+
+// Keeps that claim and says its delivery is not known.
+func (q *Queries) MarkStandItemUnconfirmed(ctx context.Context, arg MarkStandItemUnconfirmedParams) error {
+	_, err := q.db.ExecContext(ctx, markStandItemUnconfirmed,
+		arg.ProjectID,
+		arg.ItemID,
+		arg.Revision,
+		arg.Answer,
+	)
+	return err
+}
+
 const reopenStandItem = `-- name: ReopenStandItem :exec
-UPDATE stand_items SET answer = '', answered_at = NULL
+UPDATE stand_items SET answer = '', answered_at = NULL, unconfirmed = 0
 WHERE project_id = ?1
   AND item_id = ?2
   AND revision = ?3
@@ -228,17 +264,27 @@ func (q *Queries) ReopenStandItem(ctx context.Context, arg ReopenStandItemParams
 }
 
 const setStandItemAskedBy = `-- name: SetStandItemAskedBy :exec
-UPDATE stand_items SET asked_by = ? WHERE project_id = ? AND item_id = ?
+UPDATE stand_items
+SET asked_by = ?1, asked_id = ?2, asked_question = ?3
+WHERE project_id = ?4 AND item_id = ?5
 `
 
 type SetStandItemAskedByParams struct {
-	AskedBy   string
-	ProjectID string
-	ItemID    string
+	AskedBy       string
+	AskedID       string
+	AskedQuestion string
+	ProjectID     string
+	ItemID        string
 }
 
 func (q *Queries) SetStandItemAskedBy(ctx context.Context, arg SetStandItemAskedByParams) error {
-	_, err := q.db.ExecContext(ctx, setStandItemAskedBy, arg.AskedBy, arg.ProjectID, arg.ItemID)
+	_, err := q.db.ExecContext(ctx, setStandItemAskedBy,
+		arg.AskedBy,
+		arg.AskedID,
+		arg.AskedQuestion,
+		arg.ProjectID,
+		arg.ItemID,
+	)
 	return err
 }
 
@@ -285,9 +331,10 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     confirm = excluded.confirm,
     answer = '',
     answered_at = NULL,
+    unconfirmed = 0,
     updated_at = excluded.updated_at,
     revision = excluded.revision
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed
 `
 
 type UpsertStandItemParams struct {
@@ -345,6 +392,9 @@ func (q *Queries) UpsertStandItem(ctx context.Context, arg UpsertStandItemParams
 		&i.UpdatedAt,
 		&i.Revision,
 		&i.AskedBy,
+		&i.AskedID,
+		&i.AskedQuestion,
+		&i.Unconfirmed,
 	)
 	return i, err
 }

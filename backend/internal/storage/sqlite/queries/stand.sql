@@ -25,6 +25,7 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     confirm = excluded.confirm,
     answer = '',
     answered_at = NULL,
+    unconfirmed = 0,
     updated_at = excluded.updated_at,
     revision = excluded.revision
 RETURNING *;
@@ -50,7 +51,16 @@ RETURNING *;
 -- Takes back a claim whose message could not be delivered: only that claim of
 -- that version, never one made on a replacement.
 -- name: ReopenStandItem :exec
-UPDATE stand_items SET answer = '', answered_at = NULL
+UPDATE stand_items SET answer = '', answered_at = NULL, unconfirmed = 0
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision)
+  AND answer = sqlc.arg(answer)
+  AND answered_at IS NOT NULL;
+
+-- Keeps that claim and says its delivery is not known.
+-- name: MarkStandItemUnconfirmed :exec
+UPDATE stand_items SET unconfirmed = 1
 WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision)
@@ -58,10 +68,12 @@ WHERE project_id = sqlc.arg(project_id)
   AND answered_at IS NOT NULL;
 
 -- name: SetStandItemAskedBy :exec
-UPDATE stand_items SET asked_by = ? WHERE project_id = ? AND item_id = ?;
+UPDATE stand_items
+SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question)
+WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id);
 
 -- name: ClearStandItemsAskedBy :exec
-UPDATE stand_items SET asked_by = '' WHERE asked_by = ?;
+UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?;
 
 -- Removes the card of a question that is no longer open. A card the owner
 -- answered from the screen stays until it expires, so they see their answer.

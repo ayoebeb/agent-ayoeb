@@ -62,6 +62,12 @@ export function refreshStand(queryClient: QueryClient): Promise<void> {
 	return queryClient.invalidateQueries({ queryKey: allStandQueryKey });
 }
 
+/**
+ * Whether an item still needs the user: unanswered, or answered without knowing
+ * that the answer arrived.
+ */
+export const stillWaits = (item: StandItem) => !item.answeredAt || item.unconfirmed;
+
 export const standItemKey = (item: StandItem) => `${item.hostId}:${item.projectId}:${item.id}`;
 export const standAutoKey = (item: StandAutoItem) => `${item.hostId}:${item.kind}:${item.projectId}:${item.key}`;
 
@@ -75,13 +81,13 @@ export const standAutoKey = (item: StandAutoItem) => `${item.hostId}:${item.kind
  * number of them that wait, in place of the Stand's slightly older entries.
  */
 export function standWaitingCount({ items, auto }: Pick<StandData, "items" | "auto">, liveWorkers?: number): number {
-	const open = items.filter((item) => item.group === "you" && !item.answeredAt).length;
+	const open = items.filter((item) => item.group === "you" && stillWaits(item)).length;
 	const derived = auto.filter((item) => item.group === "you" && (liveWorkers === undefined || item.kind !== "worker")).length;
 	return open + derived + (liveWorkers ?? 0);
 }
 
 /** The newest first: what was just asked is what the user is looking for. */
 export function sortStandItems(items: StandItem[]): StandItem[] {
-	const open = (item: StandItem) => (item.answeredAt ? 1 : 0);
-	return [...items].sort((a, b) => open(a) - open(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+	const settled = (item: StandItem) => (stillWaits(item) ? 0 : 1);
+	return [...items].sort((a, b) => settled(a) - settled(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { StandItem } from "../../lib/stand";
+import { standWaitingCount, type StandItem } from "../../lib/stand";
 import { TooltipProvider } from "../ui/tooltip";
 import { StandItemCard } from "./StandItemCard";
 
@@ -57,6 +57,7 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 	createdAt: "2026-11-30T11:00:00Z",
 	updatedAt: "2026-11-30T11:55:00Z",
 	revision: "rev-1",
+	unconfirmed: false,
 	...over,
 });
 
@@ -172,6 +173,17 @@ describe("StandItemCard", () => {
 		renderCard(item({ answer: "Merge now", answeredAt: "2026-11-30T11:58:00Z" }));
 		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Answered: Merge now");
 		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
+	});
+
+	// The daemon keeps an unconfirmed answer, so the card offers no second send.
+	it("says when an answer's delivery is not known, and still counts it as waiting", () => {
+		const unconfirmed = item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z", unconfirmed: true });
+		renderCard(unconfirmed);
+		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Delivery not confirmed. Check the chat before sending it again.");
+		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+		expect(standWaitingCount({ items: [unconfirmed], auto: [] })).toBe(1);
+		expect(standWaitingCount({ items: [{ ...unconfirmed, unconfirmed: false }], auto: [] })).toBe(0);
 	});
 
 	it("copies the command and opens a web link without running anything", async () => {

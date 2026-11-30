@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -80,6 +81,8 @@ type Cards interface {
 	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error
 	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
 	WaitClosed(ctx context.Context, id domain.SessionID)
+	// QuestionOpen reports whether the named question is still the open one.
+	QuestionOpen(ctx context.Context, id domain.SessionID, questionID string) (bool, error)
 }
 
 // AnswerRecorder hears the owner's answer to a question an orchestrator was
@@ -96,6 +99,9 @@ type Service struct {
 	autopilot Autopilot
 	recorder  AnswerRecorder
 	cards     Cards
+	// questions orders declaring and withdrawing a question against resolving
+	// an answered one, so an answer never closes a question declared after it.
+	questions sync.Mutex
 	clock     func() time.Time
 	newKey    func() string
 }
@@ -172,6 +178,8 @@ func (s *Service) DeclareAbout(ctx context.Context, id domain.SessionID, questio
 			return OutcomeAutopilot, nil
 		}
 	}
+	s.questions.Lock()
+	defer s.questions.Unlock()
 	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
@@ -233,6 +241,8 @@ func (s *Service) Clear(ctx context.Context, id domain.SessionID) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	s.questions.Lock()
+	defer s.questions.Unlock()
 	carded := false
 	if s.cards != nil {
 		if carded, err = s.cards.WaitWithdrawn(ctx, rec); err != nil {
@@ -293,6 +303,25 @@ func (s *Service) UserReplied(ctx context.Context, id domain.SessionID) {
 		Type: domain.NotificationOrchestratorWaiting, SessionID: id, ResolvedAt: s.clock(),
 	}); err != nil {
 		slog.Default().Warn("orchestrator waiting: clear on reply", "session", id, "err", err)
+	}
+}
+
+// AnswerQuestion closes the question the user answered from the Stand, and only
+// that one: when the orchestrator has since declared another, or the question
+// closed by another path, nothing happens.
+func (s *Service) AnswerQuestion(ctx context.Context, id domain.SessionID, questionID, answer string) {
+	if s == nil || s.cards == nil {
+		return
+	}
+	s.questions.Lock()
+	defer s.questions.Unlock()
+	open, err := s.cards.QuestionOpen(ctx, id, questionID)
+	if err != nil {
+		slog.Default().Warn("orchestrator waiting: read the answered question", "session", id, "err", err)
+		return
+	}
+	if open {
+		s.UserRepliedText(ctx, id, answer)
 	}
 }
 

@@ -9331,6 +9331,8 @@ export interface components {
             /** @description The orchestrator an answer goes to. */
             sessionId: string;
             title: string;
+            /** @description The answer may or may not have reached the orchestrator; it is not sent again. */
+            unconfirmed: boolean;
             /** Format: date-time */
             updatedAt: string;
             who: string;
