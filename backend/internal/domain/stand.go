@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // The Stand screen shows what waits on the owner and what runs or waits on
 // someone else. An orchestrator states the items it knows (StandItem, stored);
@@ -22,9 +25,17 @@ const (
 // Valid reports whether g is a known group.
 func (g StandGroup) Valid() bool { return g == StandGroupYou || g == StandGroupOthers }
 
-// StandWaitingItemID is the id of the card `ao notify-user --waiting` creates.
-// `ao stand set` may not use it.
-const StandWaitingItemID = "waiting"
+// StandQuestionIDPrefix starts the id of the card of `ao notify-user --waiting`.
+// An orchestrator has one such card of its own; ao stand set cannot use these ids.
+const StandQuestionIDPrefix = "waiting."
+
+// StandQuestionID is the id of the orchestrator's question card.
+func StandQuestionID(orchestrator SessionID) string {
+	return StandQuestionIDPrefix + string(orchestrator)
+}
+
+// IsStandQuestionID reports whether the id names a question card.
+func IsStandQuestionID(id string) bool { return strings.HasPrefix(id, StandQuestionIDPrefix) }
 
 // StandOption is one answer the owner can pick with a button.
 type StandOption struct {

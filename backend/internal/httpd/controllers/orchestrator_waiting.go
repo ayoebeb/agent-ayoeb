@@ -15,7 +15,7 @@ import (
 // OrchestratorWaitingService is the controller-facing contract for the
 // "orchestrator is waiting for the user" state.
 type OrchestratorWaitingService interface {
-	DeclareAbout(ctx context.Context, id domain.SessionID, question, itemID string) (orchestratorwait.Outcome, error)
+	Declare(ctx context.Context, id domain.SessionID, question string) (orchestratorwait.Outcome, error)
 	Clear(ctx context.Context, id domain.SessionID) (bool, error)
 	List(ctx context.Context) ([]orchestratorwait.Waiting, error)
 }
@@ -67,7 +67,7 @@ func (c *OrchestratorWaitingController) declare(w http.ResponseWriter, r *http.R
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	outcome, err := c.Svc.DeclareAbout(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.Question, req.Item)
+	outcome, err := c.Svc.Declare(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.Question)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

@@ -7413,8 +7413,6 @@ export interface components {
             updatedAt: string;
         };
         DeclareOrchestratorWaitingRequest: {
-            /** @description The Stand item the question is about. That item is then the question's card and no second one is added. */
-            item?: string;
             /** @description One line, at most 240 characters, saying what the user must decide or answer. */
             question: string;
         };
@@ -9459,7 +9457,7 @@ export interface components {
              * @enum {string}
              */
             group: "you" | "others";
-            /** @description The orchestrator's slug, unique per project. "waiting" is the question of ao notify-user --waiting. */
+            /** @description The orchestrator's slug, unique per project. Ids starting with "waiting." are the questions of ao notify-user --waiting, one per orchestrator. */
             id: string;
             /** @description An http, https or ao:// address, or empty. */
             link: string;

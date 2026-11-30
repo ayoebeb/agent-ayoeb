@@ -26,7 +26,6 @@ const autopilotWaitGuidance = "Autopilot is on, so do not wait for the user. Cho
 
 type notifyUserOptions struct {
 	waiting string
-	item    string
 	clear   bool
 }
 
@@ -34,7 +33,6 @@ type notifyUserOptions struct {
 // DeclareOrchestratorWaitingRequest and DeclareOrchestratorWaitingResponse.
 type notifyUserDeclareRequest struct {
 	Question string `json:"question"`
-	Item     string `json:"item,omitempty"`
 }
 
 type notifyUserDeclareResponse struct {
@@ -57,14 +55,12 @@ user gets a clear notification (desktop toast with sound, phone push, a badge an
 a marker in the sidebar) that names the project and shows your one-line question.
 The notification stays open until the user replies in your chat or you clear it;
 an answer on the Stand only sends you a message. Run --clear once you have your
-answer. AO reminds them once if it is still
-unanswered after a delay they chose. Declaring the same question again while it
-is open does nothing, so it is safe to run at the end of every turn that needs
-the user.
+answer. AO reminds them once if it is still unanswered after a delay they chose.
+Declaring the same question again while it is open does nothing, so it is safe to
+run at the end of every turn that needs the user.
 
-The question also shows on the Stand under "Waiting on you". When you already put it
-there with "ao stand set", pass --item <id> so it is not listed twice.
-
+The question also shows on the Stand under "Waiting on you", as a card of its own.
+The same words again change nothing on it; new words open it again.
 Only a project orchestrator can use it: a worker asks its orchestrator with
 "ao report --needs-input". The session is taken from AO_SESSION_ID.
 
@@ -76,7 +72,6 @@ Only a project orchestrator can use it: a worker asks its orchestrator with
 		},
 	}
 	cmd.Flags().StringVar(&opts.waiting, "waiting", "", "One-line question the user must answer, at most 240 characters")
-	cmd.Flags().StringVar(&opts.item, "item", "", "Id of the Stand item the question is about (see ao stand set)")
 	cmd.Flags().BoolVar(&opts.clear, "clear", false, "Withdraw the open question, for example because you found the answer yourself")
 	return cmd
 }
@@ -85,9 +80,6 @@ func (c *commandContext) notifyUser(ctx context.Context, opts notifyUserOptions)
 	question := strings.TrimSpace(opts.waiting)
 	if opts.clear && opts.waiting != "" {
 		return usageError{errors.New("usage: --waiting and --clear cannot be combined")}
-	}
-	if opts.clear && opts.item != "" {
-		return usageError{errors.New("usage: --item belongs to --waiting")}
 	}
 	if !opts.clear && question == "" {
 		return usageError{errors.New(`usage: --waiting "<one-line question>" or --clear is required`)}
@@ -115,7 +107,7 @@ func (c *commandContext) notifyUser(ctx context.Context, opts notifyUserOptions)
 	}
 
 	var out notifyUserDeclareResponse
-	if err := c.postJSON(ctx, path, notifyUserDeclareRequest{Question: question, Item: strings.TrimSpace(opts.item)}, &out); err != nil {
+	if err := c.postJSON(ctx, path, notifyUserDeclareRequest{Question: question}, &out); err != nil {
 		return err
 	}
 	switch out.Outcome {

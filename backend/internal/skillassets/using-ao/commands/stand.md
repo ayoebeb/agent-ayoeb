@@ -79,9 +79,13 @@ means sending did not return successfully; the answer is not sent again.
 
 ## Together with notify-user
 
-`ao stand set` does not notify the user. When your turn ends needing them, also
-run `ao notify-user --waiting "<question>" --item <slug>`: that item is then the
-question's card. Without `--item`, or when the item cannot be answered, the
-question gets its own card. Asking the same words again after an answer was sent
-makes a new open card; while the answer is on its way or not confirmed, the card
-is kept as it is.
+`ao stand set` does not notify the user. When your turn ends needing them, run
+`ao notify-user --waiting "<question>"`. That question is a card of its own, one
+per orchestrator, which the user answers in words:
+
+- No item covers it and it covers no item, so do not `ao stand set` the same
+  question as well. When items already hold the decisions, make it a short
+  pointer to them ("Two decisions are on the Stand").
+- The same words again change nothing, also while an answer is on its way. New
+  words open it again.
+- `ao notify-user --clear` removes it.

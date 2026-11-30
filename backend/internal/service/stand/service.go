@@ -74,7 +74,6 @@ type Store interface {
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
-	CoverStandQuestion(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error)
 	AcceptStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) (bool, error)
 	ReleaseStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) error
@@ -165,12 +164,12 @@ func (s *Service) Set(ctx context.Context, sessionID domain.SessionID, in SetInp
 	if err != nil {
 		return domain.StandItem{}, "", err
 	}
+	if domain.IsStandQuestionID(in.ID) {
+		return domain.StandItem{}, "", apierr.Invalid("STAND_ID_RESERVED",
+			`Ids starting with "waiting." belong to ao notify-user --waiting; choose another`, nil)
+	}
 	if err := validateID(in.ID); err != nil {
 		return domain.StandItem{}, "", err
-	}
-	if in.ID == domain.StandWaitingItemID {
-		return domain.StandItem{}, "", apierr.Invalid("STAND_ID_RESERVED",
-			`The id "waiting" belongs to the question of ao notify-user --waiting; choose another`, nil)
 	}
 	item, err := normalize(in)
 	if err != nil {
@@ -196,9 +195,9 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		}
 		return existing, SetUnchanged, nil
 	}
-	// The question card is not counted or refused: a full Stand must not swallow
+	// A question card is not counted or refused: a full Stand must not swallow
 	// the orchestrator's question.
-	if !found && item.ID != domain.StandWaitingItemID {
+	if !found && !domain.IsStandQuestionID(item.ID) {
 		count, err := s.reclaim(ctx, item.ProjectID, now)
 		if err != nil {
 			return domain.StandItem{}, "", err
@@ -243,7 +242,7 @@ func (s *Service) reclaim(ctx context.Context, project domain.ProjectID, now tim
 				continue
 			}
 		}
-		if item.ID != domain.StandWaitingItemID {
+		if !domain.IsStandQuestionID(item.ID) {
 			count++
 		}
 	}
@@ -257,8 +256,11 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 	if err != nil {
 		return false, err
 	}
-	if err := validateID(id); err != nil {
-		return false, err
+	// A question card's id carries a session id, which an item slug may not.
+	if !domain.IsStandQuestionID(id) {
+		if err := validateID(id); err != nil {
+			return false, err
+		}
 	}
 	// Compare-and-delete: should the item be written meanwhile, read it again.
 	for range 3 {
@@ -277,66 +279,26 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 	return false, apierr.Conflict("STAND_ITEM_CHANGED", "This item is changing; try again", nil)
 }
 
-// WaitDeclared puts the question of `ao notify-user --waiting` on the Stand. When
-// the orchestrator names the item the question is about, or an item already has
-// the question as its title, that item is the question's card and no second one
-// is made. Only an unanswered item that waits on the user can be that card; one
-// answered while the question is being declared leaves it a card of its own.
-func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error {
-	item, found, err := s.covering(ctx, rec.ProjectID, question, itemID)
-	if err != nil {
-		return err
-	}
-	if found {
-		covered, err := s.store.CoverStandQuestion(ctx, rec.ProjectID, item.ID, item.Revision)
-		if err != nil || covered {
-			return err
-		}
-	}
-	existing, found, err := s.store.GetStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID)
-	if err != nil {
-		return err
-	}
-	// Asking again after a sent answer, even in the same words, is a new card.
-	// While an answer is on its way or not confirmed, identical words keep the
-	// card, so the owner is not offered a second send.
-	if found && existing.Answered() && !existing.Unconfirmed {
-		if _, err := s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID, existing.Revision); err != nil {
-			return err
-		}
-	}
-	_, _, err = s.upsert(ctx, domain.StandItem{
-		ProjectID: rec.ProjectID, ID: domain.StandWaitingItemID, SessionID: rec.ID,
+// WaitDeclared puts the question of `ao notify-user --waiting` on its own card,
+// one per orchestrator. New words are a new, open version; the same words change
+// nothing, whether that version is open, being answered or answered.
+func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error {
+	_, _, err := s.upsert(ctx, domain.StandItem{
+		ProjectID: rec.ProjectID, ID: domain.StandQuestionID(rec.ID), SessionID: rec.ID,
 		Group: domain.StandGroupYou, Title: question,
 	})
 	return err
 }
 
-// covering is the item that can be the question's card, if any.
-func (s *Service) covering(ctx context.Context, project domain.ProjectID, question, itemID string) (domain.StandItem, bool, error) {
-	items, err := s.store.ListStandItems(ctx)
-	if err != nil {
-		return domain.StandItem{}, false, err
-	}
-	i := slices.IndexFunc(items, func(i domain.StandItem) bool {
-		return i.ProjectID == project && i.ID != domain.StandWaitingItemID &&
-			i.Group == domain.StandGroupYou && !i.Answered() &&
-			(i.ID == itemID || strings.EqualFold(i.Title, question))
-	})
-	if i < 0 {
-		return domain.StandItem{}, false, nil
-	}
-	return items[i], true, nil
-}
-
-// WaitWithdrawn removes the question card because the orchestrator took the
-// question back. An item that covered the question stays.
+// WaitWithdrawn removes the orchestrator's question card because it took the
+// question back.
 func (s *Service) WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error) {
-	item, found, err := s.store.GetStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID)
-	if err != nil || !found || item.SessionID != rec.ID {
+	id := domain.StandQuestionID(rec.ID)
+	item, found, err := s.store.GetStandItem(ctx, rec.ProjectID, id)
+	if err != nil || !found {
 		return false, err
 	}
-	return s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID, item.Revision)
+	return s.store.DeleteStandItem(ctx, rec.ProjectID, id, item.Revision)
 }
 
 // AnswerKind says which control the owner used.
@@ -577,7 +539,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	auto, err := s.listAuto(ctx, filter.ProjectID, names, items)
+	auto, err := s.listAuto(ctx, filter.ProjectID, names)
 	if err != nil {
 		return View{}, err
 	}
@@ -634,8 +596,7 @@ func (s *Service) orchestrator(ctx context.Context, id domain.SessionID) (domain
 	return rec, nil
 }
 
-// expired hides an answered item after a while. One whose delivery is not known
-// stays until its orchestrator updates or removes it, so it is not lost unseen.
+// expired hides an answered item after a while.
 func expired(item domain.StandItem, now time.Time) bool {
 	return item.Answered() && now.Sub(item.AnsweredAt) >= AnsweredFor
 }

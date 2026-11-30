@@ -77,7 +77,7 @@ type Autopilot interface {
 // Cards keeps the question on the Stand screen while it is open.
 // *stand.Service satisfies it.
 type Cards interface {
-	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error
+	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error
 	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
 }
 
@@ -146,12 +146,6 @@ const (
 // a no-op, so an orchestrator that declares at the end of every turn does not
 // re-notify. A different question replaces the old one.
 func (s *Service) Declare(ctx context.Context, id domain.SessionID, question string) (Outcome, error) {
-	return s.DeclareAbout(ctx, id, question, "")
-}
-
-// DeclareAbout is Declare for a question about an item already on the Stand:
-// that item is then the question's card.
-func (s *Service) DeclareAbout(ctx context.Context, id domain.SessionID, question, itemID string) (Outcome, error) {
 	question = NormalizeQuestion(question)
 	if question == "" {
 		return "", apierr.Invalid("WAITING_QUESTION_REQUIRED", "A one-line question for the user is required", nil)
@@ -178,7 +172,7 @@ func (s *Service) DeclareAbout(ctx context.Context, id domain.SessionID, questio
 	// The Stand shows the question even with the notification switched off. It is
 	// written after announce, which closes the question this one replaces.
 	if s.cards != nil {
-		if err := s.cards.WaitDeclared(ctx, rec, question, itemID); err != nil {
+		if err := s.cards.WaitDeclared(ctx, rec, question); err != nil {
 			return "", fmt.Errorf("orchestrator waiting: put the question on the stand: %w", err)
 		}
 	}

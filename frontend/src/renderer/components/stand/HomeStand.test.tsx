@@ -73,18 +73,19 @@ describe("HomeStand", () => {
 		expect(screen.queryByTestId("home-stand-empty")).toBeNull();
 	});
 
-	it("keeps the waiting line only for a wait without a card", () => {
-		mocks.stand.items = [card("Merge it?")];
+	it("keeps the waiting line only for a wait without its own question card", () => {
+		// The decision card of venus's orchestrator is not its question.
+		mocks.stand.items = [card("waiting.o-1"), card("Merge it?", { sessionId: "o-2", hostId: "box" })];
 		mocks.waiting = [wait("mer", "o-1"), wait("venus", "o-2", "box")];
 		render(<HomeStand showEmpty />);
 		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
 	});
 
 	// The wait stays open until its orchestrator closes it; the answered question
-	// card must not bring the line back, an unrelated answered card does not hide it.
+	// card must not bring the line back.
 	it("does not announce a wait again right after its question card was answered", () => {
 		const answered = { answeredAt: "2026-11-30T11:58:00Z", unconfirmed: false };
-		mocks.stand.items = [card("waiting", answered), card("Merge it?", { ...answered, sessionId: "o-2", hostId: "box" })];
+		mocks.stand.items = [card("waiting.o-1", answered), card("Merge it?", { ...answered, sessionId: "o-2", hostId: "box" })];
 		mocks.waiting = [wait("mer", "o-1"), wait("venus", "o-2", "box")];
 		render(<HomeStand showEmpty />);
 		expect(screen.getAllByTestId("card")).toHaveLength(2);

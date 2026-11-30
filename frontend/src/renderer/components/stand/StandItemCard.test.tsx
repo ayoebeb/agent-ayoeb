@@ -229,7 +229,7 @@ describe("StandItemCard", () => {
 	});
 
 	it("offers no Done button on the notify-user question, which wants an answer", () => {
-		renderCard(item({ id: "waiting", options: [] }));
+		renderCard(item({ id: "waiting.mer-1", options: [] }));
 		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Reply" })).toBeInTheDocument();
 	});

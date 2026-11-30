@@ -13,8 +13,8 @@ type fakeCards struct {
 	card  bool
 }
 
-func (c *fakeCards) WaitDeclared(_ context.Context, rec domain.SessionRecord, question, itemID string) error {
-	c.calls = append(c.calls, "declared "+string(rec.ID)+" "+question+" "+itemID)
+func (c *fakeCards) WaitDeclared(_ context.Context, rec domain.SessionRecord, question string) error {
+	c.calls = append(c.calls, "declared "+string(rec.ID)+" "+question)
 	c.card = true
 	return nil
 }
@@ -32,7 +32,7 @@ func TestCards_FollowTheQuestion(t *testing.T) {
 	svc := New(Deps{Store: w, Notifier: w, Settings: w, Cards: cards})
 	id := domain.SessionID("mer-orchestrator-1")
 
-	if _, err := svc.DeclareAbout(ctx, id, "Ship it?", "release"); err != nil {
+	if _, err := svc.Declare(ctx, id, "Ship it?"); err != nil {
 		t.Fatalf("declare: %v", err)
 	}
 	// The user replying closes the notification, never the card.
@@ -40,7 +40,7 @@ func TestCards_FollowTheQuestion(t *testing.T) {
 	if _, err := svc.Clear(ctx, id); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	want := []string{"declared mer-orchestrator-1 Ship it? release", "withdrawn"}
+	want := []string{"declared mer-orchestrator-1 Ship it?", "withdrawn"}
 	if !slices.Equal(cards.calls, want) {
 		t.Fatalf("calls = %q, want %q", cards.calls, want)
 	}

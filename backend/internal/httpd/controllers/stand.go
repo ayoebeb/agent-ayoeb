@@ -242,7 +242,7 @@ type StandItemResponse struct {
 	ProjectID   string                `json:"projectId"`
 	ProjectName string                `json:"projectName"`
 	SessionID   string                `json:"sessionId" description:"The orchestrator an answer goes to."`
-	ID          string                `json:"id" description:"The orchestrator's slug, unique per project. \"waiting\" is the question of ao notify-user --waiting."`
+	ID          string                `json:"id" description:"The orchestrator's slug, unique per project. Ids starting with \"waiting.\" are the questions of ao notify-user --waiting, one per orchestrator."`
 	Group       string                `json:"group" enum:"you,others" description:"you: waits on the user. others: runs, or waits on someone else."`
 	Title       string                `json:"title"`
 	Detail      string                `json:"detail"`

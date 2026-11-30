@@ -12,7 +12,7 @@ import (
 
 // listAuto derives the automatic items from the facts AO already holds. Nothing
 // here is stored: an item is gone as soon as its fact is.
-func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names map[domain.ProjectID]string, items []Item) ([]AutoItem, error) {
+func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names map[domain.ProjectID]string) ([]AutoItem, error) {
 	sessions := s.bound()
 	out := []AutoItem{}
 	// A project that was removed has no name here and shows nothing; a session
@@ -25,7 +25,7 @@ func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names 
 		out = append(out, AutoItem{StandAutoItem: item, ProjectName: name})
 	}
 	if sessions != nil {
-		if err := s.autoSessions(ctx, sessions, project, items, add); err != nil {
+		if err := s.autoSessions(ctx, sessions, project, add); err != nil {
 			return nil, err
 		}
 	}
@@ -41,7 +41,7 @@ func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names 
 
 // autoSessions adds one item per live worker, carrying its pull request and
 // reviewer, and one for an orchestrator that waits on an approval or input.
-func (s *Service) autoSessions(ctx context.Context, sessions Sessions, project domain.ProjectID, items []Item, add func(domain.StandAutoItem)) error {
+func (s *Service) autoSessions(ctx context.Context, sessions Sessions, project domain.ProjectID, add func(domain.StandAutoItem)) error {
 	active := true
 	views, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: project, Active: &active})
 	if err != nil {
@@ -50,13 +50,6 @@ func (s *Service) autoSessions(ctx context.Context, sessions Sessions, project d
 	reviews, err := s.reviewStates(ctx)
 	if err != nil {
 		return err
-	}
-	// An orchestrator whose question already has a card is not listed twice.
-	asked := map[domain.SessionID]bool{}
-	for _, item := range items {
-		if item.ID == domain.StandWaitingItemID && !item.Answered() {
-			asked[item.SessionID] = true
-		}
 	}
 	for _, view := range views {
 		if view.IsTerminated {
@@ -71,7 +64,7 @@ func (s *Service) autoSessions(ctx context.Context, sessions Sessions, project d
 			fact.Group = domain.StandGroupYou
 		}
 		if view.Kind == domain.KindOrchestrator {
-			if view.Status == domain.StatusNeedsInput && !asked[view.ID] {
+			if view.Status == domain.StatusNeedsInput {
 				fact.Kind = domain.StandAutoOrchestratorInput
 				add(fact)
 			}

@@ -54,7 +54,7 @@ func TestDeclaredQuestionOutlivesAPauseEndedByAO(t *testing.T) {
 			if got := openQuestions(t, f); !slices.Equal(got, want) {
 				t.Fatalf("open = %q, want %q", got, want)
 			}
-			if card := f.card(domain.StandWaitingItemID); card.Answered() {
+			if card := f.card(f.questionID()); card.Answered() {
 				t.Fatalf("card = %+v, want it untouched", card)
 			}
 		})

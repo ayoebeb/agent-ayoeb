@@ -200,7 +200,7 @@ the user's own language). It closes when the human replies (a worker's message d
 the orchestrator runs `ao notify-user --clear`, or when the session ends; it is
 announced once more after the delay set in Settings (10 minutes by default) and
 never again. Declaring the same question while it is open is a no-op. The question
-also becomes a card on the Stand, or points at an existing item with `--item`.
+also becomes a card on the Stand: one per orchestrator, never merged with an item.
 
 `ao stand set|rm|ls` is how a project orchestrator keeps the Stand screen current
 (what waits on the human, and what runs or waits on someone else). Items are
@@ -225,8 +225,9 @@ cannot. An answer is sent once: a named refusal reopens the card, and a send tha
 fails any other way leaves it answered and marked `unconfirmed`. A
 `notify-user` question is closed by `ao notify-user --clear`, a new question, or
 the human replying in the chat; a pause ending for any other reason leaves it
-open. Declaring the same question again keeps a question card whose answer is on
-its way or unconfirmed. The question card does not count towards the 50-item limit. On the LAN
+open. A question card belongs to its orchestrator alone: no item covers it,
+declaring the same words changes nothing (also while an answer is on its way), and
+new words are a new, open revision. A question card does not count towards the 50-item limit. On the LAN
 listener, only reading, answering and dismissing are reachable, with email
 addresses masked.
 

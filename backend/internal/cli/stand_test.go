@@ -28,7 +28,6 @@ func TestStandValidation(t *testing.T) {
 		{"rm without id", "mer-orchestrator-1", []string{"stand", "rm"}},
 		{"rm without session", "", []string{"stand", "rm", "--id", "x"}},
 		{"positional text", "mer-orchestrator-1", []string{"stand", "ls", "extra"}},
-		{"item with clear", "mer-orchestrator-1", []string{"notify-user", "--clear", "--item", "x"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -23,11 +23,18 @@ import (
 //  3. A card is replaced or removed only by its orchestrator, by the owner's
 //     Dismiss of that version, or by expiring.
 //  4. A new version is open.
+//  5. Whatever is done to one card, a question card included, changes no other.
 
 type cardState struct {
 	revision, answer, title string
 	group                   domain.StandGroup
 	unconfirmed             bool
+	// answeredAt is in Unix nanoseconds; zero while open.
+	answeredAt int64
+}
+
+func (c cardState) expired(now time.Time) bool {
+	return c.answeredAt != 0 && now.Sub(time.Unix(0, c.answeredAt)) >= stand.AnsweredFor
 }
 
 func snapshot(t *testing.T, f *fixture) map[string]cardState {
@@ -39,6 +46,11 @@ func snapshot(t *testing.T, f *fixture) map[string]cardState {
 	out := map[string]cardState{}
 	for _, i := range items {
 		out[i.ID] = cardState{revision: i.Revision, answer: i.Answer, title: i.Title, group: i.Group, unconfirmed: i.Unconfirmed}
+		if i.Answered() {
+			card := out[i.ID]
+			card.answeredAt = i.AnsweredAt.UnixNano()
+			out[i.ID] = card
+		}
 	}
 	return out
 }
@@ -85,6 +97,8 @@ func (w *walk) orchestratorStep() {
 	ctx := context.Background()
 	before := snapshot(w.t, w.f)
 	var err error
+	// target is the one card the step is about.
+	var target string
 	switch w.r.IntN(5) {
 	case 0, 1:
 		in := stand.SetInput{ID: w.pick("a", "b", "c"), Group: domain.StandGroupYou, Title: w.pick("Merge?", "Ship?"), Detail: w.pick("", "Again")}
@@ -92,27 +106,37 @@ func (w *walk) orchestratorStep() {
 			in.Group = domain.StandGroupOthers
 		}
 		w.note("set %s %s %q %q", in.ID, in.Group, in.Title, in.Detail)
+		target = in.ID
 		_, _, err = w.f.svc.Set(ctx, w.f.orch.ID, in)
 	case 2:
-		id := w.pick("a", "b", "c", domain.StandWaitingItemID)
-		w.note("remove %s", id)
-		_, err = w.f.svc.Remove(ctx, w.f.orch.ID, id)
+		target = w.pick("a", "b", "c", w.f.questionID())
+		w.note("remove %s", target)
+		_, err = w.f.svc.Remove(ctx, w.f.orch.ID, target)
 	case 3:
-		question, item := w.pick("Merge?", "Ship?", "And now?"), w.pick("", "a", "b")
-		w.note("declare %q about %q", question, item)
-		_, err = w.waits.DeclareAbout(ctx, w.f.orch.ID, question, item)
-		old := before[domain.StandWaitingItemID]
-		if card, ok := snapshot(w.t, w.f)[domain.StandWaitingItemID]; ok && old.unconfirmed && old.title == question && card != old {
-			w.fail("asking again replaced a card whose answer is on its way: %+v -> %+v", old, card)
+		question := w.pick("Merge?", "Ship?", "And now?")
+		w.note("declare %q", question)
+		target = w.f.questionID()
+		_, err = w.waits.Declare(ctx, w.f.orch.ID, question)
+		old, had := before[target]
+		if had && old.title == question && !old.expired(w.f.now) && snapshot(w.t, w.f)[target] != old {
+			w.fail("the same words changed the question card: %+v -> %+v", old, snapshot(w.t, w.f)[target])
 		}
 	case 4:
 		w.note("clear the question")
+		target = w.f.questionID()
 		_, err = w.waits.Clear(ctx, w.f.orch.ID)
 	}
 	if err != nil {
 		w.fail("orchestrator step: %v", err)
 	}
-	for id, card := range snapshot(w.t, w.f) {
+	after := snapshot(w.t, w.f)
+	for id, card := range before {
+		// Setting a new item may clean up expired ones.
+		if id != target && after[id] != card && !card.expired(w.f.now) {
+			w.fail("the step on %s changed %s: %+v -> %+v", target, id, card, after[id])
+		}
+	}
+	for id, card := range after {
 		if old, ok := before[id]; ok && old.revision == card.revision {
 			if card != old {
 				w.fail("the orchestrator's step changed %s without a new version: %+v -> %+v", id, old, card)
@@ -176,7 +200,7 @@ func (w *walk) seenRevision(id string, before map[string]cardState) string {
 // dismissStep is the owner removing the version they see.
 func (w *walk) dismissStep() {
 	before, open := snapshot(w.t, w.f), openQuestions(w.t, w.f)
-	id := w.pick("a", "b", "c", domain.StandWaitingItemID)
+	id := w.pick("a", "b", "c", w.f.questionID())
 	revision := w.seenRevision(id, before)
 	if revision == "" {
 		return
@@ -202,7 +226,7 @@ func (w *walk) dismissStep() {
 func (w *walk) answerStep() {
 	t := w.t
 	before := snapshot(t, w.f)
-	id := w.pick("a", "b", "c", domain.StandWaitingItemID)
+	id := w.pick("a", "b", "c", w.f.questionID())
 	revision := w.seenRevision(id, before)
 	if revision == "" {
 		return
@@ -254,7 +278,7 @@ func (w *walk) answerStep() {
 		case "accepted":
 			claimed.answer, claimed.unconfirmed = stand.DoneAnswer, false
 		case "refused":
-			claimed.answer, claimed.unconfirmed = "", false
+			claimed.answer, claimed.unconfirmed, claimed.answeredAt = "", false, 0
 		default:
 			claimed.answer, claimed.unconfirmed = stand.DoneAnswer, true
 		}

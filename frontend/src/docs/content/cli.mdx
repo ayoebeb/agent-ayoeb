@@ -198,7 +198,7 @@ ao notify-user --waiting "Merge PR 42 now, or wait for the second review?"
 ao notify-user --clear
 ```
 
-It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`. The question also appears on the Stand; `--item &lt;id&gt;` points it at an item that is already there.
+It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`. The question also appears on the Stand, as a card of its own: one per orchestrator, never merged with an item.
 
 ### `ao stand`
 

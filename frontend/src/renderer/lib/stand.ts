@@ -16,8 +16,11 @@ export type StandAutoItem = components["schemas"]["StandAutoItemResponse"] & { h
 export type StandData = { items: StandItem[]; auto: StandAutoItem[] };
 export type StandAnswer = { kind: "option"; option: number } | { kind: "done" } | { kind: "text"; text: string };
 
-/** The id of the card of `ao notify-user --waiting`. */
-export const STAND_WAITING_ITEM_ID = "waiting";
+const STAND_QUESTION_ID_PREFIX = "waiting.";
+
+/** The id of the card of `ao notify-user --waiting`, one per orchestrator. */
+export const standQuestionId = (sessionId: string) => `${STAND_QUESTION_ID_PREFIX}${sessionId}`;
+export const isStandQuestion = (item: { id: string }) => item.id.startsWith(STAND_QUESTION_ID_PREFIX);
 
 export const allStandQueryKey = ["stand"] as const;
 export const standQueryKey = (hostId: HostId, projectId?: string) => ["stand", hostId, projectId ?? ""] as const;

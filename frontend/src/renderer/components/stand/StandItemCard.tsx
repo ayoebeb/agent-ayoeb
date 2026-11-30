@@ -7,7 +7,7 @@ import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { answerStandItem, dismissStandItem, refreshStand, STAND_WAITING_ITEM_ID, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
+import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -159,7 +159,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						</Button>
 					))}
 					{/* The question of notify-user is answered in words: "done" would not answer it. */}
-					{item.id !== STAND_WAITING_ITEM_ID ? (
+					{!isStandQuestion(item) ? (
 						<Button disabled={sending} onClick={() => pick({ kind: "done" }, t("stand.done"))} size="xs" variant="ghost">
 							{t("stand.done")}
 						</Button>

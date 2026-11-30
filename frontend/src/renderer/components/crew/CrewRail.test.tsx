@@ -214,7 +214,7 @@ describe("CrewRail", () => {
 		const data = {
 			items: [
 				{ ...base, id: "merge", group: "you", title: "Merge the export?" },
-				{ ...base, id: "waiting", group: "you", title: "Ship today?" },
+				{ ...base, id: "waiting.p-orchestrator", group: "you", title: "Ship today?" },
 				{ ...base, id: "done", group: "you", title: "Answered already", answer: "Yes", answeredAt: ago(MIN) },
 				{ ...base, id: "store", group: "others", title: "Store review" },
 			],
