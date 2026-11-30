@@ -77,16 +77,14 @@ type Autopilot interface {
 // Cards keeps the question on the Stand screen while it is open.
 // *stand.Service satisfies it.
 type Cards interface {
-	// WaitDeclared writes the question's card. A card written anew takes
-	// revision, when given, so it shares the identity of this ask.
-	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, revision string) error
+	WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error
 	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
 }
 
 // AnswerRecorder hears the owner's answer to a question an orchestrator was
-// waiting on, so Autopilot can learn how they decide. It must be quick.
+// waiting on, so Autopilot can learn how they decide. It must not block.
 type AnswerRecorder interface {
-	RecordAnswer(ctx context.Context, project, session, question, answer, declaration string, asked time.Time)
+	RecordAnswer(ctx context.Context, project, session, question, answer string)
 }
 
 // Service declares, clears and reminds about orchestrator waits.
@@ -167,14 +165,14 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 			return OutcomeAutopilot, nil
 		}
 	}
-	outcome, declaration, err := s.announce(ctx, rec, question)
+	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
 	}
 	// The Stand shows the question even with the notification switched off. It is
 	// written after announce, which closes the question this one replaces.
 	if s.cards != nil {
-		if err := s.cards.WaitDeclared(ctx, rec, question, declaration); err != nil {
+		if err := s.cards.WaitDeclared(ctx, rec, question); err != nil {
 			return "", fmt.Errorf("orchestrator waiting: put the question on the stand: %w", err)
 		}
 	}
@@ -183,53 +181,42 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 
 // announce notifies the user of the question, unless it is already open or the
 // notification is switched off.
-func (s *Service) announce(ctx context.Context, rec domain.SessionRecord, question string) (Outcome, string, error) {
+func (s *Service) announce(ctx context.Context, rec domain.SessionRecord, question string) (Outcome, error) {
 	id := rec.ID
 	enabled, _, err := s.settings.OrchestratorWaiting(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("orchestrator waiting: read settings: %w", err)
+		return "", fmt.Errorf("orchestrator waiting: read settings: %w", err)
 	}
 	if !enabled {
-		return OutcomeDisabled, "", nil
+		return OutcomeDisabled, nil
 	}
 	open, err := s.open(ctx, id)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if len(open) > 0 && open[0].Body == question {
-		return OutcomeUnchanged, "", nil
+		return OutcomeUnchanged, nil
 	}
 	if len(open) > 0 {
 		// The orchestrator is asking something else now: the old question is moot.
 		if err := s.notifier.Resolve(ctx, ports.NotificationResolution{
 			Type: domain.NotificationOrchestratorWaiting, SessionID: id, ResolvedAt: s.clock(),
 		}); err != nil {
-			return "", "", fmt.Errorf("orchestrator waiting: replace previous question: %w", err)
+			return "", fmt.Errorf("orchestrator waiting: replace previous question: %w", err)
 		}
 	}
-	key := s.newKey()
 	if err := s.notifier.Notify(ctx, ports.NotificationIntent{
 		Type:               domain.NotificationOrchestratorWaiting,
 		SessionID:          id,
 		ProjectID:          rec.ProjectID,
 		SessionDisplayName: rec.DisplayName,
 		Detail:             question,
-		SourceKey:          key,
+		SourceKey:          s.newKey(),
 		CreatedAt:          s.clock(),
 	}); err != nil {
-		return "", "", fmt.Errorf("orchestrator waiting: notify: %w", err)
+		return "", fmt.Errorf("orchestrator waiting: notify: %w", err)
 	}
-	return OutcomeNotified, declarationID(key), nil
-}
-
-// declarationID is the id of one ask, taken from its notification's source key;
-// empty for a wait that was not declared.
-func declarationID(sourceKey string) string {
-	id, ok := strings.CutPrefix(sourceKey, domain.DeclaredWaitingSourceKeyPrefix)
-	if !ok {
-		return ""
-	}
-	return id
+	return OutcomeNotified, nil
 }
 
 // Clear withdraws an open wait, for example because the orchestrator found the
@@ -264,22 +251,17 @@ func (s *Service) Clear(ctx context.Context, id domain.SessionID) (bool, error) 
 func (s *Service) SetAnswerRecorder(r AnswerRecorder) { s.recorder = r }
 
 // UserRepliedText is UserReplied with what the owner wrote: when a question was
-// open, the question and the answer are handed to the recorder.
+// open, the question and the answer are handed to the recorder first.
 func (s *Service) UserRepliedText(ctx context.Context, id domain.SessionID, text string) {
 	if s == nil {
 		return
 	}
-	var open []domain.NotificationRecord
 	if s.recorder != nil {
-		open, _ = s.open(ctx, id)
+		if open, err := s.open(ctx, id); err == nil && len(open) > 0 && strings.TrimSpace(open[0].Body) != "" {
+			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text)
+		}
 	}
-	// Close first: recording takes a while, and a question asked meanwhile was
-	// not answered by this reply.
 	s.UserReplied(ctx, id)
-	if len(open) > 0 && strings.TrimSpace(open[0].Body) != "" {
-		wait := open[0]
-		s.recorder.RecordAnswer(ctx, string(wait.ProjectID), string(id), wait.Body, text, declarationID(wait.SourceKey), wait.CreatedAt)
-	}
 }
 
 // UserReplied closes the wait because the human answered the orchestrator. It is

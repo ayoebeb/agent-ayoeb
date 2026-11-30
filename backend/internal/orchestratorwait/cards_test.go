@@ -13,7 +13,7 @@ type fakeCards struct {
 	card  bool
 }
 
-func (c *fakeCards) WaitDeclared(_ context.Context, rec domain.SessionRecord, question, _ string) error {
+func (c *fakeCards) WaitDeclared(_ context.Context, rec domain.SessionRecord, question string) error {
 	c.calls = append(c.calls, "declared "+string(rec.ID)+" "+question)
 	c.card = true
 	return nil

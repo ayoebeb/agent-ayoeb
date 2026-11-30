@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // adviceSimilar is how many past decisions Autopilot is shown for one question.
@@ -20,29 +18,28 @@ type Service struct {
 	learner *Learner
 	// roots returns the transcript folders the import reads.
 	roots func() []string
-	// agentText returns the orchestrator's message in the turn that was running
-	// at asked, where a question's options and recommendation are taken from.
-	// Optional.
-	agentText  func(ctx context.Context, session string, asked time.Time) string
-	background func(func())
-	clock      func() time.Time
+	// lastAgentText returns the orchestrator's latest message, where a question's
+	// options and recommendation are taken from. Optional.
+	lastAgentText func(ctx context.Context, session string) string
+	background    func(func())
+	clock         func() time.Time
 
 	importMu sync.Mutex
 }
 
 // ServiceDeps configures a Service.
 type ServiceDeps struct {
-	Store      *Store
-	Learner    *Learner
-	Roots      func() []string
-	AgentText  func(ctx context.Context, session string, asked time.Time) string
-	Background func(func())
-	Clock      func() time.Time
+	Store         *Store
+	Learner       *Learner
+	Roots         func() []string
+	LastAgentText func(ctx context.Context, session string) string
+	Background    func(func())
+	Clock         func() time.Time
 }
 
 // NewService builds the service.
 func NewService(d ServiceDeps) *Service {
-	s := &Service{store: d.Store, learner: d.Learner, roots: d.Roots, agentText: d.AgentText, background: d.Background, clock: d.Clock}
+	s := &Service{store: d.Store, learner: d.Learner, roots: d.Roots, lastAgentText: d.LastAgentText, background: d.Background, clock: d.Clock}
 	if s.background == nil {
 		s.background = func(f func()) { go f() }
 	}
@@ -52,73 +49,57 @@ func NewService(d ServiceDeps) *Service {
 	return s
 }
 
-// CardIdentity names one version of a Stand card: one question, decided once.
-func CardIdentity(project, item, revision string) string {
-	return project + "\n" + item + "\n" + revision
-}
-
 // RecordAnswer stores a decision the owner made in normal mode: the question an
-// orchestrator declared (`ao notify-user --waiting`) at asked and the owner's
-// reply in the chat. declaration is the id of that ask, which is also the
-// revision of the Stand card written for it; empty when unknown. It reads only
-// local data and never fails the caller.
-func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer, declaration string, asked time.Time) {
+// orchestrator declared (`ao notify-user --waiting`) and the owner's reply. The
+// options and the recommendation are read from the orchestrator's latest message.
+// It never blocks the caller and never fails it.
+func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string) {
 	if s == nil {
 		return
 	}
-	identity := ""
-	if declaration != "" {
-		identity = CardIdentity(project, domain.StandQuestionID(domain.SessionID(session)), declaration)
+	if _, ok := humanTextOf(answer); !ok {
+		return
 	}
-	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, identity, session, asked)
+	at := s.clock()
+	s.background(func() {
+		p := Pair{Project: project, Session: session, At: at, Source: SourceLive, Question: question, Answer: answer}
+		if s.lastAgentText != nil {
+			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			p.Context = s.lastAgentText(bg, session)
+			p.Options, p.Recommendation = ExtractOptions(p.Context)
+		}
+		if n, err := s.store.AddPairs([]Pair{p}); err == nil && n > 0 {
+			s.learner.Poke()
+		}
+	})
 }
 
-// CardAnswer is the owner's answer to a Stand card, once it is sent.
+// CardAnswer is the owner's sent answer to one version of a Stand card.
 type CardAnswer struct {
 	Project, Session       string
-	Identity               string
+	Item, Revision         string
 	Title, Detail          string
 	Options                []string
 	Recommendation, Answer string
 	// At is when it was answered.
 	At time.Time
-	// Declarer is set for the card of `ao notify-user --waiting`: the session
-	// that asked, at Asked. Such a card carries no options of its own.
-	Declarer string
-	Asked    time.Time
 }
 
-// RecordCard stores the decision the owner made on a Stand card.
-func (s *Service) RecordCard(ctx context.Context, c CardAnswer) {
+// RecordCard stores the decision the owner made on a Stand card, once per card
+// version. Chat replies are recorded on their own, by RecordAnswer.
+func (s *Service) RecordCard(c CardAnswer) {
 	if s == nil {
 		return
 	}
-	s.record(ctx, Pair{
-		Project: c.Project, Session: c.Session, At: c.At,
-		Question: c.Title, Context: c.Detail, Options: c.Options,
-		Recommendation: c.Recommendation, Answer: c.Answer,
-	}, c.Identity, c.Declarer, c.Asked)
-}
-
-// record is the one way a live decision enters the store: inserted once, before
-// it returns. A second answer with the same identity changes nothing. declarer
-// is the session that declared the question, empty for any other card.
-func (s *Service) record(ctx context.Context, p Pair, identity, declarer string, asked time.Time) {
-	if _, ok := humanTextOf(p.Answer); !ok {
+	if _, ok := humanTextOf(c.Answer); !ok {
 		return
 	}
-	p.Source = SourceLive
-	if p.At.IsZero() {
-		p.At = s.clock()
-	}
-	if identity != "" {
-		p.ID = PairID("card", identity, "")
-	}
-	if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
-		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		p.Context = s.agentText(bg, declarer, asked)
-		p.Options, p.Recommendation = ExtractOptions(p.Context)
+	p := Pair{
+		ID:      PairID(c.Project, c.Item, c.Revision),
+		Project: c.Project, Session: c.Session, At: c.At, Source: SourceLive,
+		Question: c.Title, Context: c.Detail, Options: c.Options,
+		Recommendation: c.Recommendation, Answer: c.Answer,
 	}
 	if n, err := s.store.AddPairs([]Pair{p}); err == nil && n > 0 {
 		s.learner.Poke()

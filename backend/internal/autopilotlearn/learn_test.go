@@ -242,13 +242,11 @@ func TestCaptureRecordsQuestionOptionsAndAnswer(t *testing.T) {
 	st := newStore(t)
 	svc := NewService(ServiceDeps{
 		Store: st, Learner: NewLearner(st, nil, nil), Background: func(f func()) { f() }, Clock: func() time.Time { return t0 },
-		AgentText: func(context.Context, string, time.Time) string {
-			return "Patch or refactor?\n1. Patch (Recommended)\n2. Refactor"
-		},
+		LastAgentText: func(context.Context, string) string { return "Patch or refactor?\n1. Patch (Recommended)\n2. Refactor" },
 	})
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch", "", t0)
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x", "", t0)
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ", "", t0)
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch")
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x")
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ")
 	got := st.Pairs()
 	if len(got) != 1 {
 		t.Fatalf("want 1 pair, got %+v", got)
@@ -418,21 +416,5 @@ func TestEditAndDeleteRules(t *testing.T) {
 	}
 	if _, err := st.AddRule(ScopeGlobal, "  ", ""); err == nil {
 		t.Fatal("empty rule must be refused")
-	}
-}
-
-func TestOnlyAnImportIsMatchedByWords(t *testing.T) {
-	st := newStore(t)
-	svc := NewService(ServiceDeps{Store: st, Learner: NewLearner(st, nil, nil), Clock: func() time.Time { return t0 }})
-	ctx := context.Background()
-	svc.RecordCard(ctx, CardAnswer{Project: "p", Identity: CardIdentity("p", "item", "r1"), Title: "Approve?", Answer: "Yes"})
-	// A chat reply with no known card, in the same words.
-	svc.RecordAnswer(ctx, "p", "orch", "Approve?", "Yes", "", t0)
-	if got := len(st.Pairs()); got != 2 {
-		t.Fatalf("pairs = %d, want both decisions", got)
-	}
-	n, err := st.AddPairs([]Pair{{Project: "p", Source: SourceImport, Question: "Approve?", Answer: "Yes"}})
-	if err != nil || n != 0 {
-		t.Fatalf("import added %d (%v), want 0", n, err)
 	}
 }

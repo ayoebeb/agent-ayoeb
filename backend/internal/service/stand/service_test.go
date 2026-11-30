@@ -865,7 +865,7 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 
 	// The orchestrator's question card does not hide that it also waits on a
 	// prompt, which is a different thing.
-	if err := f.svc.WaitDeclared(ctx, f.orch, "Allow it?", ""); err != nil {
+	if err := f.svc.WaitDeclared(ctx, f.orch, "Allow it?"); err != nil {
 		t.Fatalf("declare: %v", err)
 	}
 	view, err = f.svc.List(ctx, stand.ListFilter{SessionID: f.orch.ID})
