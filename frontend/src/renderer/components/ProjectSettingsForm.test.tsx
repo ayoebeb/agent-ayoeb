@@ -1878,6 +1878,29 @@ describe("ProjectSettingsForm", () => {
 		expect(options.map((option) => option.textContent)).toContain("Agy");
 	});
 
+	it.each([
+		{ saved: false, expected: true },
+		{ saved: true, expected: undefined },
+	])("saves the server toggle of a scratch project (was $saved)", async ({ saved, expected }) => {
+		mockProject({
+			id: "scratch",
+			name: "Scratch",
+			kind: "scratch",
+			path: "/home/me/.ao/scratch/default",
+			repo: "",
+			defaultBranch: "",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, workersMayStartServers: saved },
+		});
+
+		renderSettings("scratch", undefined, "general");
+
+		await userEvent.click(await screen.findByRole("switch", { name: "Workers may start servers themselves" }));
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.workersMayStartServers).toBe(expected);
+	});
+
 	it("shows scratch identity and saves only scratch-supported settings", async () => {
 		mockProject({
 			id: "scratch",

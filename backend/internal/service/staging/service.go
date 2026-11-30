@@ -66,9 +66,13 @@ type Managed interface {
 type Deps struct {
 	Project func(ctx context.Context, id domain.ProjectID) (Project, error)
 	Worker  func(ctx context.Context, project domain.ProjectID, id domain.SessionID) (Worker, error)
-	// Bases resolves and refreshes a repository's default branch.
-	Bases   ports.WorkspaceDefaultBranchRefresher
-	Managed Managed
+	// Bases resolves and refreshes a repository's default branch. It may
+	// contact the remote, so only a sync uses it.
+	Bases ports.WorkspaceDefaultBranchRefresher
+	// LocalBase names the default branch's ref from local data only, so a
+	// status read never waits on the remote or moves refs.
+	LocalBase func(ctx context.Context, dir, configured string) (string, error)
+	Managed   Managed
 	// SetPreview points a session's Browser preview at url ("" clears it).
 	SetPreview func(ctx context.Context, id domain.SessionID, url string) error
 	// PreviewURL reads a session's current Browser preview URL.
@@ -202,10 +206,7 @@ func (s *Service) Sync(ctx context.Context, id domain.ProjectID, req SyncRequest
 	}
 	for i := range plans {
 		if err := s.apply(ctx, &plans[i]); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				s.undo(context.WithoutCancel(ctx), plans[j])
-			}
-			return SyncResult{}, apierr.Conflict("STAGING_APPLY_FAILED", "Could not switch the orchestrator worktree to the new staging commit; staging was left unchanged: "+err.Error(), nil)
+			return SyncResult{}, s.rollBack(context.WithoutCancel(ctx), plans[:i+1], err)
 		}
 		out.Repos = append(out.Repos, plans[i].result)
 	}
@@ -328,28 +329,84 @@ func (s *Service) apply(ctx context.Context, p *repoPlan) error {
 	if p.prevBranch == s.deps.Branch && p.prevHead == p.head {
 		return nil
 	}
-	// switch refuses to overwrite local files, and moves the branch only after
-	// the working tree could be updated.
-	_, err := git(ctx, p.dir, "switch", "--no-guess", "-C", s.deps.Branch, p.head)
+	return s.switchTo(ctx, p.dir, "-C", s.deps.Branch, p.head)
+}
+
+// switchTo runs git switch without letting it replace ignored local files,
+// which it otherwise overwrites silently.
+func (s *Service) switchTo(ctx context.Context, dir string, args ...string) error {
+	_, err := git(ctx, dir, append([]string{"switch", "--no-guess", "--no-overwrite-ignore"}, args...)...)
 	return err
 }
 
-// undo restores a repository that was switched before a later one failed.
-func (s *Service) undo(ctx context.Context, p repoPlan) {
+// rollBack restores every repository a failed sync reached, including the one
+// that failed: git can report an error (a post-checkout hook) after it already
+// moved HEAD and the working tree. What could not be restored is reported.
+func (s *Service) rollBack(ctx context.Context, plans []repoPlan, cause error) error {
+	var stuck []string
+	for i := len(plans) - 1; i >= 0; i-- {
+		if problem := s.restore(ctx, plans[i]); problem != "" {
+			stuck = append(stuck, problem)
+		}
+	}
+	const prefix = "Could not switch the orchestrator worktree to the new staging commit"
+	if len(stuck) == 0 {
+		return apierr.Conflict("STAGING_APPLY_FAILED", prefix+"; staging was left unchanged: "+cause.Error(), nil)
+	}
+	return apierr.Conflict("STAGING_RESTORE_FAILED",
+		prefix+", and the previous state could not be fully restored. Check the orchestrator worktree: "+strings.Join(stuck, "; ")+". Cause: "+cause.Error(),
+		map[string]any{"unrestored": stuck})
+}
+
+// restore puts one repository back and returns what still differs, "" when it
+// is as it was. Git's own exit status is not trusted here: the same hook that
+// failed the sync fails the switch back after it succeeded.
+func (s *Service) restore(ctx context.Context, p repoPlan) string {
+	if s.difference(ctx, p) == "" {
+		return ""
+	}
 	switch {
 	case p.prevBranch == s.deps.Branch:
-		_, _ = git(ctx, p.dir, "switch", "--no-guess", "-C", s.deps.Branch, p.prevHead)
-		return
+		_ = s.switchTo(ctx, p.dir, "-C", s.deps.Branch, p.prevHead)
 	case p.prevBranch != "":
-		_, _ = git(ctx, p.dir, "switch", "--no-guess", p.prevBranch)
+		_ = s.switchTo(ctx, p.dir, p.prevBranch)
 	case p.prevHead != "":
-		_, _ = git(ctx, p.dir, "switch", "--detach", p.prevHead)
+		_ = s.switchTo(ctx, p.dir, "--detach", p.prevHead)
 	}
-	if p.prevTip != "" {
-		_, _ = git(ctx, p.dir, "branch", "-f", s.deps.Branch, p.prevTip)
-	} else {
-		_, _ = git(ctx, p.dir, "branch", "-D", s.deps.Branch)
+	if p.prevBranch != s.deps.Branch {
+		if p.prevTip != "" {
+			_, _ = git(ctx, p.dir, "branch", "-f", s.deps.Branch, p.prevTip)
+		} else if _, err := commitOf(ctx, p.dir, "refs/heads/"+s.deps.Branch); err == nil {
+			_, _ = git(ctx, p.dir, "branch", "-D", s.deps.Branch)
+		}
 	}
+	return s.difference(ctx, p)
+}
+
+// difference describes how a repository differs from how the sync found it.
+func (s *Service) difference(ctx context.Context, p repoPlan) string {
+	name := p.result.Path
+	if name == "" {
+		name = "."
+	}
+	branch, _ := git(ctx, p.dir, "branch", "--show-current")
+	head, _ := commitOf(ctx, p.dir, "HEAD")
+	tip, _ := commitOf(ctx, p.dir, "refs/heads/"+s.deps.Branch)
+	var problems []string
+	if branch != p.prevBranch || head != p.prevHead {
+		problems = append(problems, fmt.Sprintf("it is on %q at %.9s instead of %q at %.9s", branch, head, p.prevBranch, p.prevHead))
+	}
+	if tip != p.prevTip {
+		problems = append(problems, fmt.Sprintf("%s is at %.9q instead of %.9q", s.deps.Branch, tip, p.prevTip))
+	}
+	// The worktree had no tracked changes when the sync began.
+	if changes, err := git(ctx, p.dir, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"); err != nil || changes != "" {
+		problems = append(problems, "it has local changes to tracked files")
+	}
+	if len(problems) == 0 {
+		return ""
+	}
+	return name + ": " + strings.Join(problems, ", ")
 }
 
 // workerSource is the commit a worker's checkout is on, or its recorded branch
@@ -431,19 +488,34 @@ func (s *Service) Status(ctx context.Context, id domain.ProjectID) (Status, erro
 		state := RepoStatus{Path: repo.Path}
 		state.CurrentBranch, _ = git(ctx, dir, "branch", "--show-current")
 		state.Head, _ = commitOf(ctx, dir, "refs/heads/"+s.deps.Branch)
-		if target, err := s.deps.Bases.ResolveDefaultBranch(ctx, dir, repo.ConfiguredBase); err == nil && state.Head != "" {
-			log, err := git(ctx, dir, "log", "--first-parent", "--merges", "--format=%s", target.BaseRef+".."+state.Head)
-			if err == nil {
-				for _, subject := range strings.Split(log, "\n") {
-					if label, ok := strings.CutPrefix(subject, mergeSubjectPrefix); ok && !strings.HasPrefix(label, "default branch ") {
-						state.Includes = append(state.Includes, label)
-					}
-				}
-			}
-		}
+		state.Includes = s.includes(ctx, dir, repo.ConfiguredBase, state.Head)
 		out.Repos = append(out.Repos, state)
 	}
 	return out, nil
+}
+
+// includes lists the work merged into staging on top of the default branch.
+func (s *Service) includes(ctx context.Context, dir, configuredBase, head string) []string {
+	if head == "" {
+		return nil
+	}
+	revisions := head
+	// Without a locally known default branch the whole first-parent line is
+	// read; only AO's own merge subjects are listed either way.
+	if base, err := s.deps.LocalBase(ctx, dir, configuredBase); err == nil && base != "" {
+		revisions = base + ".." + head
+	}
+	log, err := git(ctx, dir, "log", "--first-parent", "--merges", "--format=%s", revisions)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, subject := range strings.Split(log, "\n") {
+		if label, ok := strings.CutPrefix(subject, mergeSubjectPrefix); ok && !strings.HasPrefix(label, "default branch ") {
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 // Start runs a .ao/launch.json configuration from the staging checkout. It is

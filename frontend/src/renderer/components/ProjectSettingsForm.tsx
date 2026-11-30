@@ -229,6 +229,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const next: ProjectConfig = isScratchProject
 			? {
 					...scratchSupportedConfig(config),
+					workersMayStartServers: values.workersMayStartServers || undefined,
 					worker: {
 						...config.worker,
 						agent: values.workerAgent,

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -60,8 +62,8 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 		Long: "Staging is the project orchestrator's worktree on a local staging branch that is\n" +
 			"never pushed. All work comes together there, its servers run there, and it is\n" +
 			"where a person tests before anything counts as done.\n\n" +
-			"Only the orchestrator and the person use these commands; workers report done\n" +
-			"and ask for testing.",
+			"Only the orchestrator and the person change staging; the person does so from a\n" +
+			"terminal tab in Orchestrator. Workers report done and ask for testing.",
 		Example: `  ao staging sync --worker my-project-7
   ao staging sync --pr 42
   ao staging start web
@@ -96,7 +98,7 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 			}
 			var out stagingSyncDTO
 			// Fetching a large repository can outlast the ordinary call budget.
-			if err := ctx.postSetupJSON(cmd.Context(), path+"/sync", stagingSyncRequest{Workers: workers, PRs: prs, Fresh: fresh}, &out); err != nil {
+			if err := ctx.postStaging(cmd.Context(), path+"/sync", stagingSyncRequest{Workers: workers, PRs: prs, Fresh: fresh}, &out, 0); err != nil {
 				return err
 			}
 			if jsonOutput {
@@ -123,7 +125,7 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 				in.Configuration = args[0]
 			}
 			var out previewServerStatusDTO
-			if err := ctx.postSetupJSON(cmd.Context(), path+"/start", in, &out); err != nil {
+			if err := ctx.postStaging(cmd.Context(), path+"/start", in, &out, 0); err != nil {
 				return err
 			}
 			return writePreviewServerStatus(cmd.OutOrStdout(), out, jsonOutput)
@@ -139,7 +141,7 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			var out previewServerStatusDTO
-			if err := ctx.postJSON(cmd.Context(), path+"/stop", struct{}{}, &out); err != nil {
+			if err := ctx.postStaging(cmd.Context(), path+"/stop", struct{}{}, &out, commandTimeout); err != nil {
 				return err
 			}
 			return writePreviewServerStatus(cmd.OutOrStdout(), out, jsonOutput)
@@ -166,6 +168,16 @@ func newStagingCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(sync, start, stop, status)
 	return cmd
+}
+
+// postStaging sends a staging write with this shell's credential: an agent
+// session's, or that of a terminal tab the person opened. Without either the
+// daemon refuses and says where to run it. A zero timeout lets a fetch or a
+// slow server start finish.
+func (c *commandContext) postStaging(ctx context.Context, path string, body, out any, timeout time.Duration) error {
+	// No credential is not a local error: the daemon's refusal explains it.
+	headers, _ := previewServerHeaders()
+	return c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/"+path, body, out, headers, timeout)
 }
 
 func (c *commandContext) stagingPath(ctx context.Context, explicit string) (string, error) {

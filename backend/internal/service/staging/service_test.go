@@ -21,9 +21,15 @@ const (
 	orchestrator = domain.SessionID("p-1")
 )
 
-type fakeBases struct{ remote string }
+type fakeBases struct {
+	remote   string
+	resolved *int
+}
 
 func (f fakeBases) ResolveDefaultBranch(context.Context, string, string) (ports.WorkspaceDefaultBranch, error) {
+	if f.resolved != nil {
+		*f.resolved++
+	}
 	return ports.WorkspaceDefaultBranch{Remote: f.remote, Branch: "main", BaseRef: "refs/heads/main"}, nil
 }
 
@@ -58,6 +64,8 @@ type fixture struct {
 	managed *fakeManaged
 	preview string
 	remote  string
+	// resolved counts default-branch resolutions that may contact the remote.
+	resolved int
 }
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -112,8 +120,9 @@ func (f *fixture) service() *Service {
 		Worker: func(_ context.Context, _ domain.ProjectID, id domain.SessionID) (Worker, error) {
 			return f.workers[id], nil
 		},
-		Bases:   fakeBases{remote: f.remote},
-		Managed: f.managed,
+		Bases:     fakeBases{remote: f.remote, resolved: &f.resolved},
+		LocalBase: func(context.Context, string, string) (string, error) { return "refs/heads/main", nil },
+		Managed:   f.managed,
 		SetPreview: func(_ context.Context, _ domain.SessionID, url string) error {
 			f.preview = url
 			return nil
@@ -167,9 +176,13 @@ func TestSyncMergesWorkersIntoStaging(t *testing.T) {
 	if got, want := strings.Join(results, ","), "already included,merged,already included"; got != want {
 		t.Fatalf("results = %s, want %s", got, want)
 	}
+	resolved := f.resolved
 	status, err := svc.Status(context.Background(), "p")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.resolved != resolved {
+		t.Fatal("status must not resolve the default branch through the remote")
 	}
 	includes := strings.Join(status.Repos[0].Includes, "|")
 	if !strings.Contains(includes, "worker w1 (ao/w1/root)") || !strings.Contains(includes, "worker w2 (ao/w2/root)") {
@@ -293,5 +306,76 @@ func TestStartRunsTheOrchestratorWorktree(t *testing.T) {
 	}
 	if f.preview != "" {
 		t.Fatalf("preview not cleared: %q", f.preview)
+	}
+}
+
+func TestSyncPreservesIgnoredFiles(t *testing.T) {
+	f := newFixture(t)
+	// The worker's branch tracks a path that staging holds as an ignored local file.
+	id := f.worker("w1", "local.env", "tracked\n")
+	exclude := run(t, f.orch, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("local.env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(f.orch, "local.env")
+	if err := os.WriteFile(local, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := f.state()
+
+	_, err := f.service().Sync(context.Background(), "p", SyncRequest{Workers: []domain.SessionID{id}})
+	if code(err) != "STAGING_APPLY_FAILED" {
+		t.Fatalf("err = %v, want apply failure", err)
+	}
+	if content, err := os.ReadFile(local); err != nil || string(content) != "secret\n" {
+		t.Fatalf("ignored file was replaced: %q %v", content, err)
+	}
+	if f.state() != before || run(t, f.orch, "branch", "--list", branch) != "" {
+		t.Fatalf("staging changed: %s -> %s", before, f.state())
+	}
+}
+
+// postCheckoutHook makes every checkout in the repository run script.
+func (f *fixture) postCheckoutHook(script string) {
+	hooks := filepath.Join(f.root, "hooks")
+	if err := os.MkdirAll(hooks, 0o750); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	run(f.t, f.main, "config", "core.hooksPath", filepath.ToSlash(hooks))
+}
+
+func TestSyncRestoresACheckoutThatFailedAfterGitMovedIt(t *testing.T) {
+	f := newFixture(t)
+	id := f.worker("w1", "one.txt", "1\n")
+	f.postCheckoutHook("exit 1")
+	before := f.state()
+
+	_, err := f.service().Sync(context.Background(), "p", SyncRequest{Workers: []domain.SessionID{id}})
+	if code(err) != "STAGING_APPLY_FAILED" || !strings.Contains(err.Error(), "left unchanged") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.state() != before || f.exists("one.txt") || run(t, f.orch, "branch", "--list", branch) != "" {
+		t.Fatalf("staging changed: %s -> %s", before, f.state())
+	}
+}
+
+func TestSyncReportsWhatItCouldNotRestore(t *testing.T) {
+	f := newFixture(t)
+	id := f.worker("w1", "one.txt", "1\n")
+	// A hook that also edits a tracked file leaves something to clean up.
+	f.postCheckoutHook("echo hooked >> shared.txt; exit 1")
+
+	_, err := f.service().Sync(context.Background(), "p", SyncRequest{Workers: []domain.SessionID{id}})
+	if code(err) != "STAGING_RESTORE_FAILED" || !strings.Contains(err.Error(), "local changes to tracked files") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "left unchanged") {
+		t.Fatalf("must not claim staging was left unchanged: %v", err)
 	}
 }

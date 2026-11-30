@@ -3,8 +3,12 @@
 Staging is the project orchestrator's worktree on a local `ao/staging` branch
 that is never pushed. All work comes together there, servers run there, and the
 person tests there before anything counts as done. Only the orchestrator and the
-person run these commands (`status` is open to everyone); a worker reports done
-and asks for testing instead of starting a server.
+person change it (`status` is open to everyone); a worker reports done and asks
+for testing instead of starting a server.
+
+`sync`, `start` and `stop` need a credential: the orchestrator session's own, or
+the one a terminal tab in Orchestrator holds, for any session of the project.
+From a terminal outside Orchestrator they are refused.
 
 | Command | What it does |
 |---|---|
@@ -19,7 +23,8 @@ All of them take `-p / --project` and `--json`.
 - A conflict leaves staging unchanged and names the worker or PR and the files.
   It is never resolved automatically: ask the owning worker to merge the default
   branch and resolve it, then sync again.
-- Only committed work is merged.
+- Only committed work is merged. Ignored files in the staging worktree are never
+  overwritten; a sync that would overwrite one is refused.
 - `start` needs a synced staging branch. The server shows in Live, labelled
   Staging, with a terminal and Stop/Restart; an app target also opens in the
   orchestrator's Browser. One staging server runs per project.

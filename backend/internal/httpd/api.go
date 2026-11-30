@@ -264,7 +264,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		cues:          &controllers.CuesController{Svc: deps.Cues},
 		liveServers:   &controllers.LiveServersController{Svc: deps.LiveServers, UserClientGate: liveServerGate(cfg.AllowedOrigins, deps.CommandRunKey)},
-		staging:       &controllers.StagingController{Svc: deps.Staging, Sessions: deps.Sessions},
+		staging:       &controllers.StagingController{Svc: deps.Staging, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities, Shells: deps.ShellPreviewCapabilities},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, Autopilot: autopilotSettings(deps.Autopilot)},
 		dev:           &controllers.DevController{Import: deps.DevImport},

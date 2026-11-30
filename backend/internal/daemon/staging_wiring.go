@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -43,7 +44,17 @@ func newStagingService(dataDir string, managed *previewserver.Manager, sessions 
 			}
 			return stagingsvc.Worker{Workspace: sess.Metadata.WorkspacePath, Branch: sess.Metadata.Branch}, nil
 		},
-		Bases:   git,
+		Bases: git,
+		LocalBase: func(ctx context.Context, dir, configured string) (string, error) {
+			// A configured branch resolves from local refs alone; auto would
+			// ask the remote, so it reads the cached default instead.
+			if configured != "" {
+				target, err := git.ResolveDefaultBranch(ctx, dir, configured)
+				return target.BaseRef, err
+			}
+			resolution, err := gitdefault.New("", nil).Inspect(ctx, dir)
+			return resolution.Ref, err
+		},
 		Managed: managed,
 		SetPreview: func(ctx context.Context, id domain.SessionID, url string) error {
 			_, err := sessions.SetPreview(ctx, id, url)

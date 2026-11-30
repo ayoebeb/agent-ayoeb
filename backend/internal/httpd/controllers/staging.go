@@ -7,11 +7,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/staging"
 )
 
@@ -23,15 +23,20 @@ type StagingService interface {
 	Stop(ctx context.Context, project domain.ProjectID) (previewserver.Status, error)
 }
 
-// StagingCallerSessions reads the session whose shell issued a request.
-type StagingCallerSessions interface {
-	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
+// StagingSessions lists a project's sessions, whose credentials a staging
+// write is verified against.
+type StagingSessions interface {
+	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
 }
 
 // StagingController owns the /projects/{projectId}/staging routes.
 type StagingController struct {
 	Svc      StagingService
-	Sessions StagingCallerSessions
+	Sessions StagingSessions
+	// Capabilities verifies an agent session's credential, and Shells the one
+	// held by a terminal tab the person opened.
+	Capabilities SessionCapabilityValidator
+	Shells       ShellPreviewCapabilityValidator
 }
 
 // Register mounts the staging routes.
@@ -46,23 +51,47 @@ func stagingProject(r *http.Request) domain.ProjectID {
 	return domain.ProjectID(chi.URLParam(r, "projectId"))
 }
 
-// admit refuses a change asked for by a worker's shell: staging belongs to the
-// orchestrator and the person.
+// admit lets only a verified caller change staging: the project's orchestrator,
+// by its agent credential, or the person, by the credential of a terminal tab
+// they opened in one of the project's sessions. The same two capabilities guard
+// the preview server routes. The caller header is not evidence of either.
 func (c *StagingController) admit(w http.ResponseWriter, r *http.Request, method, route string) bool {
-	if c.Svc == nil {
+	if c.Svc == nil || c.Sessions == nil || c.Capabilities == nil {
 		apispec.NotImplemented(w, r, method, "/api/v1/projects/{projectId}/"+route)
 		return false
 	}
-	id := caller.From(r.Context())
-	if id == "" || c.Sessions == nil {
-		return true
+	agent := strings.TrimSpace(r.Header.Get(browserCapabilityHeader))
+	shell := strings.TrimSpace(r.Header.Get("X-AO-Preview-Capability"))
+	if agent != "" || shell != "" {
+		sessions, err := c.Sessions.List(r.Context(), sessionsvc.ListFilter{ProjectID: stagingProject(r)})
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return false
+		}
+		for _, sess := range sessions {
+			if sess.IsTerminated {
+				continue
+			}
+			if agent != "" && sess.Kind == domain.KindOrchestrator &&
+				c.Capabilities.Valid(sess.ID, agent, sess.Metadata.BrowserCapabilityVerifier) {
+				return true
+			}
+			if shell != "" && c.Shells != nil {
+				valid, err := c.Shells.ValidPreviewCapability(r.Context(), sess.ID, shell)
+				if err != nil {
+					envelope.WriteError(w, r, err)
+					return false
+				}
+				if valid {
+					return true
+				}
+			}
+		}
 	}
-	if sess, err := c.Sessions.Get(r.Context(), domain.SessionID(id)); err == nil && sess.Kind == domain.KindWorker {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "STAGING_ORCHESTRATOR_ONLY",
-			"Staging is run by the orchestrator. Report your work as done and ask for it to be tested.", nil)
-		return false
-	}
-	return true
+	envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "STAGING_CAPABILITY_REQUIRED",
+		"Staging can only be changed by this project's orchestrator, or by you from a terminal tab of one of its sessions in Orchestrator. "+
+			"A worker reports its work as done and asks for testing.", nil)
+	return false
 }
 
 func (c *StagingController) status(w http.ResponseWriter, r *http.Request) {

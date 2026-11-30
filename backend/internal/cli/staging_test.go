@@ -11,9 +11,14 @@ import (
 func TestStagingCommandsCallTheProjectRoutes(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
-	var calls []string
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	t.Setenv("AO_PREVIEW_CAPABILITY", "shell-token")
+	var calls, credentials []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/staging/") {
+			credentials = append(credentials, r.Header.Get(browserCapabilityHeader)+"|"+r.Header.Get(previewCapabilityHeader))
+		}
 		calls = append(calls, r.Method+" "+r.URL.Path+" "+strings.TrimSpace(string(body)))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -50,6 +55,13 @@ func TestStagingCommandsCallTheProjectRoutes(t *testing.T) {
 	}
 	if _, _, err = executeCLI(t, deps, "staging", "status", "-p", "web"); err == nil || !strings.Contains(err.Error(), "start the orchestrator first") {
 		t.Fatalf("status error = %v", err)
+	}
+	if got := strings.Join(credentials, ","); got != "|shell-token,|shell-token" {
+		t.Fatalf("writes must carry this shell's credential: %v", got)
+	}
+	t.Setenv("AO_BROWSER_CAPABILITY", "agent-token")
+	if _, _, err = executeCLI(t, deps, "staging", "start", "-p", "web"); err != nil || credentials[len(credentials)-1] != "agent-token|" {
+		t.Fatalf("an agent sends its own credential: %v %v", err, credentials)
 	}
 	if _, _, err = executeCLI(t, deps, "staging", "sync", "-p", "web", "--pr", "0"); ExitCode(err) != 2 {
 		t.Fatalf("bad PR number should be a usage error, got %v", err)
