@@ -81,6 +81,14 @@ type racingStore struct {
 	*sqlite.Store
 	beforeClaim   func()
 	beforeReclaim func()
+	beforeCover   func()
+}
+
+func (s *racingStore) CoverStandQuestion(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
+	if s.beforeCover != nil {
+		s.beforeCover()
+	}
+	return s.Store.CoverStandQuestion(ctx, project, id, revision)
 }
 
 func (s *racingStore) DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
@@ -591,6 +599,83 @@ func TestAskingAgainAfterAnAnswerIsANewCard(t *testing.T) {
 	}
 	if got := f.card(domain.StandWaitingItemID); got.Answered() || got.Revision == first.Revision {
 		t.Fatalf("card = %+v, want a new open version", got)
+	}
+}
+
+// Declaring the same words again while the reply is on its way, or when it is not
+// confirmed, must not offer a second send.
+func TestAskingAgainWhileTheReplyIsOnItsWayKeepsTheCard(t *testing.T) {
+	for name, inside := range map[string]bool{"from inside the send": true, "after an unconfirmed send": false} {
+		t.Run(name, func(t *testing.T) {
+			f, waits := waitFixture(t)
+			declare := func() error {
+				_, err := waits.Declare(context.Background(), f.orch.ID, "Ship today?")
+				return err
+			}
+			if err := declare(); err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			first := f.card(domain.StandWaitingItemID)
+			if inside {
+				f.sessions.onSend = declare
+			} else {
+				f.sessions.sendErr = apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "written, no turn started", nil)
+			}
+			if _, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			if !inside {
+				if err := declare(); err != nil {
+					t.Fatalf("declare again: %v", err)
+				}
+			}
+			got := f.card(domain.StandWaitingItemID)
+			if got.Revision != first.Revision || !got.Answered() || got.Unconfirmed == inside {
+				t.Fatalf("card = %+v, want the answered version %s kept", got, first.Revision)
+			}
+			_, err := f.answer("mer", domain.StandWaitingItemID, stand.AnswerInput{Kind: stand.AnswerDone})
+			wantCode(t, err, "STAND_ITEM_ANSWERED")
+			if f.sessions.attempts != 1 {
+				t.Fatalf("attempts = %d, want one send", f.sessions.attempts)
+			}
+		})
+	}
+}
+
+// An item answered while a question is being declared about it cannot be the
+// question's card, so the question keeps one of its own.
+func TestAQuestionKeepsACardWhenItsItemIsAnsweredMeanwhile(t *testing.T) {
+	for name, settings := range map[string]orchestratorwait.Settings{"notified": waitOn{}, "notifications off": waitOff{}} {
+		for _, standalone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, earlier card %v", name, standalone), func(t *testing.T) {
+				ctx := context.Background()
+				f := newFixture(t)
+				racing := &racingStore{Store: f.store}
+				f.svc = stand.New(stand.Deps{Store: racing, Sessions: f.sessions, Clock: func() time.Time { return f.now }})
+				_, waits := bindWaits(f, settings)
+				if standalone {
+					if _, err := waits.Declare(ctx, f.orch.ID, "Ship today?"); err != nil {
+						t.Fatalf("declare: %v", err)
+					}
+				}
+				item, _ := f.set(merge())
+				racing.beforeCover = func() {
+					racing.beforeCover = nil
+					if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone}); err != nil {
+						t.Fatalf("answer: %v", err)
+					}
+				}
+				if _, err := waits.DeclareAbout(ctx, f.orch.ID, "Ship today?", "merge-42"); err != nil {
+					t.Fatalf("declare: %v", err)
+				}
+				if got := f.card("merge-42"); got.Revision != item.Revision || !got.Answered() {
+					t.Fatalf("item = %+v, want its answer kept", got)
+				}
+				if got := f.card(domain.StandWaitingItemID); got.Answered() || got.Title != "Ship today?" {
+					t.Fatalf("card = %+v, want one to answer the question on", got)
+				}
+			})
+		}
 	}
 }
 

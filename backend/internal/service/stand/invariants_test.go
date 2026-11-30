@@ -101,6 +101,10 @@ func (w *walk) orchestratorStep() {
 		question, item := w.pick("Merge?", "Ship?", "And now?"), w.pick("", "a", "b")
 		w.note("declare %q about %q", question, item)
 		_, err = w.waits.DeclareAbout(ctx, w.f.orch.ID, question, item)
+		old := before[domain.StandWaitingItemID]
+		if card, ok := snapshot(w.t, w.f)[domain.StandWaitingItemID]; ok && old.unconfirmed && old.title == question && card != old {
+			w.fail("asking again replaced a card whose answer is on its way: %+v -> %+v", old, card)
+		}
 	case 4:
 		w.note("clear the question")
 		_, err = w.waits.Clear(ctx, w.f.orch.ID)

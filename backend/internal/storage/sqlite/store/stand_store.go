@@ -103,6 +103,42 @@ func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, i
 	return n > 0, nil
 }
 
+// CoverStandQuestion removes the project's own question card because the item at
+// that revision is the question's card. It reports false, and removes nothing,
+// when that version is gone, answered or no longer waits on the user. It is one
+// transaction, so no answer can claim the version in between.
+func (s *Store) CoverStandQuestion(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	covered := false
+	err := s.inTx(ctx, "cover stand question", func(q *gen.Queries) error {
+		item, err := q.GetStandItem(ctx, gen.GetStandItemParams{ProjectID: string(project), ItemID: id})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if item.Revision != revision || item.Grp != string(domain.StandGroupYou) || item.AnsweredAt.Valid {
+			return nil
+		}
+		covered = true
+		card, err := q.GetStandItem(ctx, gen.GetStandItemParams{ProjectID: string(project), ItemID: domain.StandWaitingItemID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = q.DeleteStandItem(ctx, gen.DeleteStandItemParams{ProjectID: string(project), ItemID: card.ItemID, Revision: card.Revision})
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("cover stand question with %s/%s: %w", project, id, err)
+	}
+	return covered, nil
+}
+
 // ClaimStandItem takes one unanswered version of an item for the send that
 // holds token, and returns the item as claimed. False means that version was
 // already claimed, was replaced, or is gone.

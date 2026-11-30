@@ -82,4 +82,6 @@ means sending did not return successfully; the answer is not sent again.
 `ao stand set` does not notify the user. When your turn ends needing them, also
 run `ao notify-user --waiting "<question>" --item <slug>`: that item is then the
 question's card. Without `--item`, or when the item cannot be answered, the
-question gets its own card.
+question gets its own card. Asking the same words again after an answer was sent
+makes a new open card; while the answer is on its way or not confirmed, the card
+is kept as it is.

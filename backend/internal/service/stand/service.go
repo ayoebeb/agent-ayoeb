@@ -74,6 +74,7 @@ type Store interface {
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
+	CoverStandQuestion(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error)
 	AcceptStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) (bool, error)
 	ReleaseStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) error
@@ -276,35 +277,30 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 	return false, apierr.Conflict("STAND_ITEM_CHANGED", "This item is changing; try again", nil)
 }
 
-// deleteCard removes the version of a card that was just read, if the orchestrator
-// declaring or withdrawing a question replaces it.
-func (s *Service) deleteCard(ctx context.Context, project domain.ProjectID, id string) error {
-	item, found, err := s.store.GetStandItem(ctx, project, id)
-	if err != nil || !found {
-		return err
-	}
-	_, err = s.store.DeleteStandItem(ctx, project, id, item.Revision)
-	return err
-}
-
 // WaitDeclared puts the question of `ao notify-user --waiting` on the Stand. When
 // the orchestrator names the item the question is about, or an item already has
 // the question as its title, that item is the question's card and no second one
-// is made. Only an unanswered item that waits on the user can be that card.
+// is made. Only an unanswered item that waits on the user can be that card; one
+// answered while the question is being declared leaves it a card of its own.
 func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error {
-	covered, err := s.covered(ctx, rec.ProjectID, question, itemID)
+	item, found, err := s.covering(ctx, rec.ProjectID, question, itemID)
 	if err != nil {
 		return err
 	}
-	if covered {
-		return s.deleteCard(ctx, rec.ProjectID, domain.StandWaitingItemID)
+	if found {
+		covered, err := s.store.CoverStandQuestion(ctx, rec.ProjectID, item.ID, item.Revision)
+		if err != nil || covered {
+			return err
+		}
 	}
 	existing, found, err := s.store.GetStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID)
 	if err != nil {
 		return err
 	}
-	// Asking again after an answer, even in the same words, is a new card.
-	if found && existing.Answered() {
+	// Asking again after a sent answer, even in the same words, is a new card.
+	// While an answer is on its way or not confirmed, identical words keep the
+	// card, so the owner is not offered a second send.
+	if found && existing.Answered() && !existing.Unconfirmed {
 		if _, err := s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID, existing.Revision); err != nil {
 			return err
 		}
@@ -316,17 +312,21 @@ func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, qu
 	return err
 }
 
-// covered reports whether an item already is the question's card.
-func (s *Service) covered(ctx context.Context, project domain.ProjectID, question, itemID string) (bool, error) {
+// covering is the item that can be the question's card, if any.
+func (s *Service) covering(ctx context.Context, project domain.ProjectID, question, itemID string) (domain.StandItem, bool, error) {
 	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
-		return false, err
+		return domain.StandItem{}, false, err
 	}
-	return slices.ContainsFunc(items, func(i domain.StandItem) bool {
+	i := slices.IndexFunc(items, func(i domain.StandItem) bool {
 		return i.ProjectID == project && i.ID != domain.StandWaitingItemID &&
 			i.Group == domain.StandGroupYou && !i.Answered() &&
 			(i.ID == itemID || strings.EqualFold(i.Title, question))
-	}), nil
+	})
+	if i < 0 {
+		return domain.StandItem{}, false, nil
+	}
+	return items[i], true, nil
 }
 
 // WaitWithdrawn removes the question card because the orchestrator took the
