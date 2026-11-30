@@ -4705,6 +4705,7 @@
 	"crew.quiet.failed": "Orchestrator nicht erreichbar",
 	"crew.approval.allowOnce": "Einmal erlauben",
 	"crew.approval.deny": "Ablehnen",
+	"crew.approval.always": "Immer erlauben",
 	"crew.approval.openChat": "Chat öffnen",
 	"crew.approval.answerInChat": "Im Chat antworten",
 	"crew.approval.sending": "Wird gesendet …",

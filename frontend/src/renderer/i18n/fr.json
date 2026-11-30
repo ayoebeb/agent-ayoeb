@@ -4820,6 +4820,7 @@
 	"crew.quiet.failed": "Impossible de joindre l’orchestrateur",
 	"crew.approval.allowOnce": "Autoriser une fois",
 	"crew.approval.deny": "Refuser",
+	"crew.approval.always": "Toujours autoriser",
 	"crew.approval.openChat": "Ouvrir le chat",
 	"crew.approval.answerInChat": "Répondre dans le chat",
 	"crew.approval.sending": "Envoi…",

@@ -39,6 +39,7 @@ vi.mock("../../hooks/useCrew", () => ({
 		return conversations[session.id];
 	},
 	crewConversationQueryKey: (id: string) => ["crew-conversation", id],
+	usePendingRequest: (id: string) => conversations[id],
 }));
 vi.mock("../../lib/host-clients", () => ({
 	clientForSessionHost: (hostId?: string) => hostClient(hostId),
@@ -350,7 +351,7 @@ describe("CrewRail", () => {
 		expect(screen.queryByTestId("crew-quiet")).toBeNull();
 	});
 
-	it("answers an approval in place with only what the provider offers, never Always allow", async () => {
+	it("answers an approval in place with only what the provider offers, Always included", async () => {
 		setCrew([worker({ id: "asks", title: "Permission fix", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } })]);
 		conversations.asks = {
 			approval: {
@@ -366,13 +367,31 @@ describe("CrewRail", () => {
 		renderRail();
 		const prompt = within(row("asks")).getByTestId("crew-approval");
 		expect(within(row("asks")).getByTestId("crew-line")).toHaveTextContent("Run npm test -- permissions");
-		expect(within(prompt).queryByRole("button", { name: "Always allow" })).toBeNull();
+		expect(within(prompt).getByRole("button", { name: "Always allow" })).toBeEnabled();
+		expect(resolve).not.toHaveBeenCalled();
 
 		await userEvent.click(within(prompt).getByRole("button", { name: "Allow once" }));
 
 		expect(resolve).toHaveBeenCalledWith("acp-request:h:2", "allow");
 		expect(within(prompt).getByRole("status")).toHaveTextContent("Sending…");
 		expect(within(prompt).getByRole("button", { name: "Allow once" })).toBeDisabled();
+	});
+
+	it("sends Always as the narrowest standing grant offered and says what it grants", async () => {
+		setCrew([worker({ id: "asks", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: ago(MIN) } })]);
+		conversations.asks = {
+			approval: {
+				...approvalFor("r5"),
+				decisions: [
+					{ id: "allow_always_class", label: "Always allow every git command", kind: "allow_always" },
+					{ id: "allow_always", label: "Always allow git add *", kind: "allow_always" },
+				],
+			} as ConversationActivity,
+		};
+		renderRail();
+		expect(screen.getByText("Always allow git add *")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Always allow" }));
+		expect(resolve).toHaveBeenCalledWith("r5", "allow_always");
 	});
 
 	const approvalFor = (requestId: string): ConversationActivity => ({

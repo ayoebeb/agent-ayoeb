@@ -111,10 +111,17 @@ export type CrewConversation = {
  * falls back to its derived status.
  */
 export function useCrewConversation(session: WorkspaceSession, enabled: boolean): CrewConversation | undefined {
-	const hostId = session.hostId;
-	const watch = enabled && session.mode === "chat" && sessionIsActive(session) && !session.cloud && !session.needsResume;
+	return usePendingRequest(
+		session.id,
+		session.hostId,
+		enabled && session.mode === "chat" && sessionIsActive(session) && !session.cloud && !session.needsResume,
+	);
+}
+
+/** The same small read by session id, for a row that holds no session record. */
+export function usePendingRequest(sessionId: string, hostId: string | undefined, watch: boolean): CrewConversation | undefined {
 	const query = useQuery({
-		queryKey: crewConversationQueryKey(session.id, hostId),
+		queryKey: crewConversationQueryKey(sessionId, hostId),
 		enabled: watch,
 		staleTime: 10_000,
 		refetchInterval: CONVERSATION_POLL_MS,
@@ -122,7 +129,7 @@ export function useCrewConversation(session: WorkspaceSession, enabled: boolean)
 		queryFn: async (): Promise<CrewConversation> => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
 				params: {
-					path: { sessionId: session.id },
+					path: { sessionId },
 					query: { limit: CREW_CONVERSATION_LIMIT, outputLimit: CREW_CONVERSATION_OUTPUT_LIMIT },
 				},
 			});

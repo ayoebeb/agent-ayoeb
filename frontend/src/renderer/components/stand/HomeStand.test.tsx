@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,15 @@ const mocks = vi.hoisted(() => ({
 	stand: { items: [] as unknown[], auto: [] as unknown[], isPending: false, isError: false },
 	scopes: [] as unknown[],
 	waiting: [] as unknown[],
+	pending: {} as Record<string, unknown>,
+	resolve: vi.fn(),
 }));
+
+vi.mock("../../hooks/useCrew", () => ({
+	crewConversationQueryKey: (id: string) => ["crew-conversation", id],
+	usePendingRequest: (id: string) => mocks.pending[id],
+}));
+vi.mock("../../hooks/useConversation", () => ({ useConversationCommands: () => ({ resolveAsync: mocks.resolve }) }));
 
 vi.mock("../../hooks/useStand", () => ({
 	useStand: (scope: unknown) => {
@@ -46,6 +55,8 @@ describe("HomeStand", () => {
 		mocks.stand = { items: [], auto: [], isPending: false, isError: false };
 		mocks.scopes.length = 0;
 		mocks.waiting = [];
+		mocks.pending = {};
+		mocks.resolve.mockReset().mockResolvedValue(undefined);
 	});
 
 	it("reads every project and computer and says when nothing waits", () => {
@@ -91,6 +102,33 @@ describe("HomeStand", () => {
 		expect(screen.getAllByTestId("card")).toHaveLength(2);
 		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
 		expect(screen.getByTestId("home-waiting-line")).not.toHaveTextContent("2 orchestrators");
+	});
+
+	it("answers a waiting worker's request only when the user clicks", async () => {
+		const row = { hostId: "local", kind: "worker", group: "you", projectId: "mer", projectName: "Mercury", detail: "", who: "", status: "needs_input", review: "" };
+		mocks.stand.auto = [
+			{ ...row, key: "asks", sessionId: "asks", title: "Permission fix" },
+			{ ...row, key: "tui", sessionId: "tui", title: "Terminal worker" },
+		];
+		mocks.pending = {
+			asks: {
+				approval: {
+					requestId: "r1",
+					summary: "Edit notes.md",
+					decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }, { id: "reject", label: "Reject", kind: "reject_once" }],
+				},
+			},
+		};
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HomeStand showEmpty />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Edit notes.md")).toBeInTheDocument();
+		expect(screen.getAllByTestId("crew-approval")).toHaveLength(1);
+		expect(mocks.resolve).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+		expect(mocks.resolve).toHaveBeenCalledWith("r1", "reject");
 	});
 
 	it("folds a long list", async () => {

@@ -4928,6 +4928,7 @@
 	"crew.quiet.failed": "Не удалось связаться с оркестратором",
 	"crew.approval.allowOnce": "Разрешить один раз",
 	"crew.approval.deny": "Отклонить",
+	"crew.approval.always": "Всегда разрешать",
 	"crew.approval.openChat": "Открыть чат",
 	"crew.approval.answerInChat": "Ответить в чате",
 	"crew.approval.sending": "Отправка…",

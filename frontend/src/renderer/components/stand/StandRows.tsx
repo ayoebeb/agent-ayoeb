@@ -11,6 +11,7 @@ import { cn } from "../../lib/utils";
 import { toSessionStatus } from "../../types/workspace";
 import { Badge } from "../ui/badge";
 import { Pressable } from "../ui/pressable";
+import { WaitingWorkerRequest } from "./PendingRequest";
 import { ItemLink } from "./StandItemCard";
 
 type RowProps = {
@@ -123,15 +124,20 @@ export function StandAutoRow({ item, now, showProject, hostLabel }: RowProps & {
 		}
 	}
 	const sessionId = item.sessionId;
+	const open = sessionId ? () => void navigate(sessionNavigateTarget(item.projectId, sessionId, item.hostId)) : undefined;
 	return (
 		<Row
 			dot={dot}
 			line={parts.filter(Boolean).join(" · ") || undefined}
 			meta={<Meta hostLabel={hostLabel} now={now} projectName={showProject ? item.projectName : undefined} since={item.since ?? undefined} who={item.who} />}
-			onOpen={sessionId ? () => void navigate(sessionNavigateTarget(item.projectId, sessionId, item.hostId)) : undefined}
+			onOpen={open}
 			testId="stand-auto-row"
 			title={title}
-		/>
+		>
+			{item.kind === "worker" && item.status === "needs_input" && sessionId && open ? (
+				<WaitingWorkerRequest hostId={item.hostId === LOCAL_HOST ? undefined : item.hostId} onOpenChat={open} sessionId={sessionId} />
+			) : null}
+		</Row>
 	);
 }
 
