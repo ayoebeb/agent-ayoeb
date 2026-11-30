@@ -381,6 +381,12 @@ type TurnObserver interface {
 	SessionTurnIdle(rec domain.SessionRecord, event, finalMessage string)
 }
 
+// promptObserver is a TurnObserver that also hears what a permission prompt asks
+// about.
+type promptObserver interface {
+	SessionPrompted(id domain.SessionID, tool, target string, at time.Time)
+}
+
 // SetTurnObserver wires the optional observer of message and turn boundaries.
 func (m *Manager) SetTurnObserver(o TurnObserver) {
 	m.turnObserverMu.Lock()
@@ -797,6 +803,11 @@ retryProjection:
 	if !terminalTurnRecorded && mode == domain.SessionModeTUI {
 		terminalTurnRecorded = true
 		m.recordTerminalTurn(ctx, rec, s, now)
+	}
+	if s.State.NeedsInput() && s.ToolName != "" {
+		if o, ok := m.currentTurnObserver().(promptObserver); ok {
+			o.SessionPrompted(id, s.ToolName, s.ToolTarget, timeOr(s.Timestamp, now))
+		}
 	}
 	if isMessageStart(s) {
 		if o := m.currentTurnObserver(); o != nil {

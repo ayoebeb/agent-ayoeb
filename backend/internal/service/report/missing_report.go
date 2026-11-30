@@ -105,6 +105,8 @@ type MissingReportFallback struct {
 	lastMsg map[domain.SessionID]time.Time
 	// gen is the newest idle check per session; an older check gives up.
 	gen map[domain.SessionID]uint64
+	// prompts is the newest permission prompt each session's hook described.
+	prompts map[domain.SessionID]terminalPrompt
 	// fileMu serializes the final check and filing so two checks cannot both file.
 	fileMu sync.Mutex
 }
@@ -278,7 +280,7 @@ func (f *MissingReportFallback) fileOnce(ctx context.Context, rec domain.Session
 		return err
 	}
 	for _, r := range existing {
-		if !r.CreatedAt.Before(since) {
+		if !r.CreatedAt.Before(since) && !strings.HasPrefix(r.Note, waitingReportPrefix) {
 			return nil
 		}
 	}
