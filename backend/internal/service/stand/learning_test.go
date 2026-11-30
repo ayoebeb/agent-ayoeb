@@ -140,3 +140,15 @@ func TestTheClaimedCardVersionIsTheIdentity(t *testing.T) {
 	}
 	wantAnswers(t, store, "Merge now", "Yes", "Yes")
 }
+
+// A card answer is the owner's by construction, whatever it starts with.
+func TestAReplyStartingLikeAutomationIsLearned(t *testing.T) {
+	f := newFixture(t)
+	store := learning(t, f)
+	f.set(merge())
+	in := stand.AnswerInput{Kind: stand.AnswerText, Text: "Caveat: only on staging"}
+	if _, err := f.answer("mer", "merge-42", in); err != nil {
+		t.Fatal(err)
+	}
+	wantAnswers(t, store, "Caveat: only on staging")
+}

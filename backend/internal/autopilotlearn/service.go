@@ -87,12 +87,10 @@ type CardAnswer struct {
 }
 
 // RecordCard stores the decision the owner made on a Stand card, once per card
-// version. Chat replies are recorded on their own, by RecordAnswer.
+// version. Chat replies are recorded on their own, by RecordAnswer. There is no
+// automation-prefix filter: only the owner can answer a card.
 func (s *Service) RecordCard(c CardAnswer) {
 	if s == nil {
-		return
-	}
-	if _, ok := humanTextOf(c.Answer); !ok {
 		return
 	}
 	p := Pair{
