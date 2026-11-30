@@ -31,7 +31,7 @@ func TestDeclaredQuestionOutlivesAPauseEndedByAO(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			f := newFixture(t)
-			notifier, waits := bindWaits(f)
+			notifier, waits := bindWaits(f, waitOn{})
 			life := lifecycle.New(f.store, nil, lifecycle.WithNotificationSink(notifier))
 
 			if _, err := waits.Declare(ctx, f.orch.ID, "Ship today?"); err != nil {
@@ -54,12 +54,8 @@ func TestDeclaredQuestionOutlivesAPauseEndedByAO(t *testing.T) {
 			if got := openQuestions(t, f); !slices.Equal(got, want) {
 				t.Fatalf("open = %q, want %q", got, want)
 			}
-			card, found, err := f.store.GetStandItem(ctx, "mer", domain.StandWaitingItemID)
-			if err != nil || !found || card.Answered() {
-				t.Fatalf("card = %+v %v %v, want it open", card, found, err)
-			}
-			if linked := card.AskedBy == f.orch.ID; linked != tc.open {
-				t.Fatalf("card linked = %v, want %v", linked, tc.open)
+			if card := f.card(domain.StandWaitingItemID); card.Answered() {
+				t.Fatalf("card = %+v, want it untouched", card)
 			}
 		})
 	}

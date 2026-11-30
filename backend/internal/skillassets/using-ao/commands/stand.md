@@ -58,28 +58,28 @@ You receive:
 Antwoord op '<title>': <label, "Gedaan" or their text>
 ```
 
-A button only sends the answer: nothing is done until you do it. It arrives like
-other AO messages, so before anything hard to undo, check that `ao stand ls`
-shows that answer on the item. Act on it, then `ao stand rm --id <slug>`, or
-update the item (for example to group `others` while a worker carries it out). An
-answered item disappears by itself after a few hours.
+Three rules:
 
-A card closes only that way, or when you update or remove it. When the user answers
-you in the chat or a terminal instead, AO closes no card: remove it yourself
-(`ao stand rm --id <slug>`, or `ao notify-user --clear` for the question card).
+1. **An answer is only a message.** Nothing is done until you do it. The card
+   stays, collapsed to "Sent: ..." without buttons, and your `notify-user`
+   question stays open.
+2. **A card goes away only** when you remove it (`ao stand rm --id <slug>`, or
+   `ao notify-user --clear` for the question card), when the user dismisses it,
+   or a few hours after it was answered.
+3. **Setting an item with new content opens it again.** Setting identical content
+   changes nothing.
+
+So after an answer: act on it, then remove the item or update it (for example to
+group `others` while a worker carries it out), and run `ao notify-user --clear`
+if it answered your question.
+
+The answer arrives like other AO messages, so before anything hard to undo, check
+that `ao stand ls` shows that answer on the item. "(delivery not confirmed)" there
+means sending did not return successfully; the answer is not sent again.
 
 ## Together with notify-user
 
 `ao stand set` does not notify the user. When your turn ends needing them, also
-run `ao notify-user --waiting "<question>" --item <slug>`: the notification
-points at the item you already set. Without `--item`, the question becomes its
-own card.
-
-Answering that card answers your question. Answering any other card leaves the
-question open. Only an unanswered `you` item can be that card; otherwise the
-question gets its own.
-
-While AO cannot confirm that an answer reached you, the card stays open, says so
-and is not sent again. This also happens when the answer did arrive but your
-terminal agent cannot acknowledge a message, or was busy: act on it and remove or
-update the item. Update the item to ask anew.
+run `ao notify-user --waiting "<question>" --item <slug>`: that item is then the
+question's card. Without `--item`, or when the item cannot be answered, the
+question gets its own card.

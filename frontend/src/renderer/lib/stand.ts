@@ -58,6 +58,20 @@ export async function answerStandItem(item: StandItem, answer: StandAnswer): Pro
 	if (error) throw apiErrorException(error);
 }
 
+/**
+ * Removes the version of an item the user saw. Nothing is sent to the
+ * orchestrator.
+ */
+export async function dismissStandItem(item: StandItem): Promise<void> {
+	const headers = await userClientHeaders(item.hostId).catch(() => ({}));
+	const { error } = await clientFor(item.hostId).POST("/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss", {
+		params: { path: { projectId: item.projectId, itemId: item.id } },
+		headers,
+		body: { revision: item.revision },
+	});
+	if (error) throw apiErrorException(error);
+}
+
 export function refreshStand(queryClient: QueryClient): Promise<void> {
 	return queryClient.invalidateQueries({ queryKey: allStandQueryKey });
 }

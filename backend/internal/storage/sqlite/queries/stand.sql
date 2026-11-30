@@ -1,8 +1,6 @@
--- A card closes in two ways only: the user's answer, claimed for one exact
--- revision and accepted by the send path, or its orchestrator updating or
--- removing it. Every statement below that changes or removes a card names the
--- revision it acts on.
-
+-- Answering marks one revision answered and removes nothing. A card is removed
+-- by its orchestrator, by the owner's Dismiss, or once its answer expired. Every
+-- statement below that changes or removes a card names the revision it acts on.
 -- name: GetStandItem :one
 SELECT * FROM stand_items WHERE project_id = ? AND item_id = ?;
 
@@ -42,8 +40,8 @@ UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND r
 -- name: DeleteStandItem :execrows
 DELETE FROM stand_items WHERE project_id = ? AND item_id = ? AND revision = ?;
 
--- Claims one unanswered version for one send. The claim is unconfirmed until the
--- send path accepts it, and only its token can accept or release it.
+-- Marks one unanswered version answered for one send. It stays unconfirmed until
+-- the send returns, and only its token can confirm or release it.
 -- name: ClaimStandItem :one
 UPDATE stand_items
 SET answer = sqlc.arg(answer), answered_at = sqlc.arg(answered_at),
@@ -54,7 +52,7 @@ WHERE project_id = sqlc.arg(project_id)
   AND answered_at IS NULL
 RETURNING *;
 
--- The send path accepted the answer: the card is closed.
+-- The send succeeded.
 -- name: AcceptStandClaim :execrows
 UPDATE stand_items SET unconfirmed = 0
 WHERE project_id = sqlc.arg(project_id)
@@ -69,36 +67,12 @@ WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision)
   AND claim_token = sqlc.arg(claim_token);
-
--- Removes one version that was answered and accepted long ago.
+-- Removes one version that was answered long ago.
 -- name: DeleteExpiredStandItem :execrows
 DELETE FROM stand_items
 WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision)
-  AND answered_at IS NOT NULL
-  AND unconfirmed = 0;
-
--- A question is linked only to the version that was checked, and only while the
--- owner can still answer it: never onto a claimed or replaced card.
--- name: LinkStandItemQuestion :execrows
-UPDATE stand_items
-SET asked_by = sqlc.arg(asked_by), asked_id = sqlc.arg(asked_id), asked_question = sqlc.arg(asked_question),
-    revision = sqlc.arg(revision)
-WHERE project_id = sqlc.arg(project_id)
-  AND item_id = sqlc.arg(item_id)
-  AND revision = sqlc.arg(expected_revision)
-  AND grp = 'you'
-  AND answered_at IS NULL;
-
--- name: UnlinkStandItemQuestion :exec
-UPDATE stand_items
-SET asked_by = '', asked_id = '', asked_question = ''
-WHERE project_id = sqlc.arg(project_id) AND item_id = sqlc.arg(item_id) AND revision = sqlc.arg(revision);
-
--- The session's question closed: its card stays, no longer carrying it.
--- name: ClearStandItemsAskedBy :exec
-UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?;
-
+  AND answered_at IS NOT NULL;
 -- name: ListStandItems :many
 SELECT * FROM stand_items ORDER BY created_at, project_id, item_id;

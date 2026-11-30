@@ -15,22 +15,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
 )
 
-// The rules a Stand card follows, whatever happens in whatever order:
+// The rules of the Stand, whatever happens in whatever order:
 //
-//  1. It closes only when the owner's answer was claimed for that exact revision
-//     and the agent acknowledged it, or its orchestrator updates or removes it.
-//  2. Anything else, including a reply in the chat and time passing, changes no
-//     card.
-//  3. A send that fails or is not acknowledged leaves the card open.
-//  4. Only an accepted answer closes the question its card carried.
+//  1. An answer is only a message. It marks the one version it was given to as
+//     answered, removes nothing and touches no notify-user wait.
+//  2. A refused send leaves that version open.
+//  3. A card is replaced or removed only by its orchestrator, by the owner's
+//     Dismiss of that version, or by expiring.
+//  4. A new version is open.
 
 type cardState struct {
 	revision, answer, title string
 	group                   domain.StandGroup
 	unconfirmed             bool
 }
-
-func (c cardState) closed() bool { return c.answer != "" && !c.unconfirmed }
 
 func snapshot(t *testing.T, f *fixture) map[string]cardState {
 	t.Helper()
@@ -111,45 +109,97 @@ func (w *walk) orchestratorStep() {
 		w.fail("orchestrator step: %v", err)
 	}
 	for id, card := range snapshot(w.t, w.f) {
-		if card.answer != "" && (before[id].revision != card.revision || before[id] != card) {
-			w.fail("the orchestrator's step answered or accepted %s: %+v -> %+v", id, before[id], card)
+		if old, ok := before[id]; ok && old.revision == card.revision {
+			if card != old {
+				w.fail("the orchestrator's step changed %s without a new version: %+v -> %+v", id, old, card)
+			}
+		} else if card.answer != "" {
+			w.fail("the orchestrator's step made an answered version of %s: %+v", id, card)
 		}
 	}
 }
 
-// unrelatedStep is anything that is neither an answer nor the orchestrator.
+// unrelatedStep is a reply in the chat or time passing. Neither changes a card;
+// time only stops showing an answered one after a while.
 func (w *walk) unrelatedStep() {
+	ctx := context.Background()
 	before := snapshot(w.t, w.f)
 	if w.r.IntN(2) == 0 {
 		w.note("reply in the chat")
-		w.waits.UserReplied(context.Background(), w.f.orch.ID)
+		w.waits.UserReplied(ctx, w.f.orch.ID)
 	} else {
 		step := time.Duration(w.r.IntN(300)) * time.Minute
 		w.note("%s passes", step)
 		w.f.now = w.f.now.Add(step)
-		if _, err := w.f.svc.List(context.Background(), stand.ListFilter{}); err != nil {
-			w.fail("list: %v", err)
-		}
 	}
 	if after := snapshot(w.t, w.f); !same(before, after) {
-		w.fail("cards changed without an answer or the orchestrator: %+v -> %+v", before, after)
+		w.fail("cards changed without an answer, a dismissal or the orchestrator: %+v -> %+v", before, after)
+	}
+	items, err := w.f.store.ListStandItems(ctx)
+	if err != nil {
+		w.fail("list: %v", err)
+	}
+	want := []string{}
+	for _, item := range items {
+		if !item.Answered() || w.f.now.Sub(item.AnsweredAt) < stand.AnsweredFor {
+			want = append(want, item.ID)
+		}
+	}
+	got := ids(w.f.items())
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		w.fail("shown = %v, want %v", got, want)
 	}
 }
 
-func (w *walk) answerStep() {
-	t := w.t
-	before := snapshot(t, w.f)
-	for id, card := range before {
-		if !slices.Contains(w.seen[id], card.revision) {
-			w.seen[id] = append(w.seen[id], card.revision)
+// seenRevision is a version a client may be showing of the item, usually the
+// current one; empty when it never saw one.
+func (w *walk) seenRevision(id string, before map[string]cardState) string {
+	for card, state := range before {
+		if !slices.Contains(w.seen[card], state.revision) {
+			w.seen[card] = append(w.seen[card], state.revision)
 		}
 	}
-	id := w.pick("a", "b", "c", domain.StandWaitingItemID)
 	revision := before[id].revision
-	// A client can be behind: answer a version it saw earlier.
+	// A client can be behind: use a version it saw earlier.
 	if old := w.seen[id]; len(old) > 0 && (revision == "" || w.r.IntN(4) == 0) {
 		revision = old[w.r.IntN(len(old))]
 	}
+	return revision
+}
+
+// dismissStep is the owner removing the version they see.
+func (w *walk) dismissStep() {
+	before, open := snapshot(w.t, w.f), openQuestions(w.t, w.f)
+	id := w.pick("a", "b", "c", domain.StandWaitingItemID)
+	revision := w.seenRevision(id, before)
+	if revision == "" {
+		return
+	}
+	w.note("dismiss %s at %.8s", id, revision)
+	err := w.f.svc.Dismiss(context.Background(), "mer", id, revision)
+	want := map[string]cardState{}
+	for card, state := range before {
+		if card != id || state.revision != revision {
+			want[card] = state
+		}
+	}
+	if (err == nil) != (len(want) < len(before)) {
+		w.fail("dismiss: err = %v, cards %+v", err, before)
+	}
+	if after := snapshot(w.t, w.f); !same(want, after) {
+		w.fail("after dismiss: cards = %+v, want %+v", after, want)
+	}
+	if got := openQuestions(w.t, w.f); !slices.Equal(got, open) {
+		w.fail("dismiss changed the open questions: %v -> %v", open, got)
+	}
+}
+func (w *walk) answerStep() {
+	t := w.t
+	before := snapshot(t, w.f)
+	id := w.pick("a", "b", "c", domain.StandWaitingItemID)
+	revision := w.seenRevision(id, before)
 	if revision == "" {
 		return
 	}
@@ -161,7 +211,6 @@ func (w *walk) answerStep() {
 		{"refused", apierr.Conflict("SESSION_COMPOSER_BUSY", "draft", nil)},
 		{"unconfirmed", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED", "no turn", nil)},
 		{"unknown", errors.New("pane write failed")},
-		{"unacknowledged", nil},
 	}
 	outcome := outcomes[w.r.IntN(len(outcomes))]
 	meanwhile := w.r.IntN(3) == 0
@@ -170,23 +219,15 @@ func (w *walk) answerStep() {
 	// The state the send's outcome is applied to: after anything the
 	// orchestrator did while the message was on its way.
 	baseline, open := before, openQuestions(t, w.f)
-	var carried bool
 	attempts := w.f.sessions.attempts
 	w.f.sessions.onSend = func() error {
 		if meanwhile {
 			w.orchestratorStep()
 		}
 		baseline, open = snapshot(t, w.f), openQuestions(t, w.f)
-		item, found, err := w.f.store.GetStandItem(context.Background(), "mer", id)
-		if err != nil {
-			return err
-		}
-		carried = found && item.Revision == revision && item.AskedBy == w.f.orch.ID
 		return outcome.err
 	}
-	w.f.sessions.unacknowledged = outcome.name == "unacknowledged"
-	defer func() { w.f.sessions.onSend, w.f.sessions.unacknowledged = nil, false }()
-
+	defer func() { w.f.sessions.onSend = nil }()
 	_, err := w.f.answer("mer", id, stand.AnswerInput{Kind: stand.AnswerDone, Revision: revision})
 	after := snapshot(t, w.f)
 	if w.f.sessions.attempts == attempts {
@@ -218,19 +259,10 @@ func (w *walk) answerStep() {
 	if !same(want, after) {
 		w.fail("after %s: cards = %+v, want %+v", outcome.name, after, want)
 	}
-	if after[id].closed() && after[id].revision == revision && outcome.name != "accepted" {
-		w.fail("%s closed without an accepted send", id)
-	}
-
-	wantOpen := open
-	if outcome.name == "accepted" && carried {
-		wantOpen = []string{}
-	}
-	if got := openQuestions(t, w.f); !slices.Equal(got, wantOpen) {
-		w.fail("after %s: open questions = %v, want %v", outcome.name, got, wantOpen)
+	if got := openQuestions(t, w.f); !slices.Equal(got, open) {
+		w.fail("the answer changed the open questions: %v -> %v", open, got)
 	}
 }
-
 func TestStandCardInvariantsHoldInAnyOrder(t *testing.T) {
 	for seed := range uint64(40) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -238,11 +270,13 @@ func TestStandCardInvariantsHoldInAnyOrder(t *testing.T) {
 			f, waits := waitFixture(t)
 			w := &walk{t: t, f: f, waits: waits, r: rand.New(rand.NewPCG(seed, 65)), seen: map[string][]string{}}
 			for range 60 {
-				switch w.r.IntN(5) {
+				switch w.r.IntN(6) {
 				case 0, 1:
 					w.orchestratorStep()
 				case 2:
 					w.unrelatedStep()
+				case 3:
+					w.dismissStep()
 				default:
 					w.answerStep()
 				}

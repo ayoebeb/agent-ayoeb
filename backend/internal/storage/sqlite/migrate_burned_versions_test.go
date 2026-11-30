@@ -269,6 +269,7 @@ var shippedMigrations = map[int64]string{
 	20261130151015939: "20261130151015939_stand_item_revisions.sql",
 	20261130153619688: "20261130153619688_stand_question_ids.sql",
 	20261130171336844: "20261130171336844_stand_claim_token.sql",
+	20261130181506588: "20261130181506588_stand_drop_question_links.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

@@ -55,8 +55,9 @@ func newNotifyUserCommand(ctx *commandContext) *cobra.Command {
 Run it as the last step of any turn that ends by asking the user something. The
 user gets a clear notification (desktop toast with sound, phone push, a badge and
 a marker in the sidebar) that names the project and shows your one-line question.
-The notification stays open until the user replies; the card on the Stand stays
-until you remove it or they answer it there. AO reminds them once if it is still
+The notification stays open until the user replies in your chat or you clear it;
+an answer on the Stand only sends you a message. Run --clear once you have your
+answer. AO reminds them once if it is still
 unanswered after a delay they chose. Declaring the same question again while it
 is open does nothing, so it is safe to run at the end of every turn that needs
 the user.

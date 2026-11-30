@@ -26,33 +26,6 @@ func (c *fakeCards) WaitWithdrawn(context.Context, domain.SessionRecord) (bool, 
 	return was, nil
 }
 
-func (c *fakeCards) WaitClosed(_ context.Context, id domain.SessionID) {
-	c.calls = append(c.calls, "closed "+string(id))
-}
-
-func (c *fakeCards) QuestionOpen(_ context.Context, _ domain.SessionID, questionID string) (bool, error) {
-	return c.card && questionID == "open", nil
-}
-
-// An answer to an earlier question closes nothing.
-func TestAnswerQuestion_ResolvesOnlyTheOpenOne(t *testing.T) {
-	ctx := context.Background()
-	w, cards := newWorld(), &fakeCards{}
-	svc := New(Deps{Store: w, Notifier: w, Settings: w, Cards: cards})
-	id := domain.SessionID("mer-orchestrator-1")
-	if _, err := svc.Declare(ctx, id, "Ship it?"); err != nil {
-		t.Fatalf("declare: %v", err)
-	}
-	svc.AnswerQuestion(ctx, id, "earlier", "yes")
-	if len(w.open()) != 1 {
-		t.Fatalf("open = %+v, want the question untouched", w.open())
-	}
-	svc.AnswerQuestion(ctx, id, "open", "yes")
-	if len(w.open()) != 0 {
-		t.Fatalf("open = %+v, want it answered", w.open())
-	}
-}
-
 func TestCards_FollowTheQuestion(t *testing.T) {
 	ctx := context.Background()
 	w, cards := newWorld(), &fakeCards{}
@@ -62,11 +35,12 @@ func TestCards_FollowTheQuestion(t *testing.T) {
 	if _, err := svc.DeclareAbout(ctx, id, "Ship it?", "release"); err != nil {
 		t.Fatalf("declare: %v", err)
 	}
+	// The user replying closes the notification, never the card.
 	svc.UserReplied(ctx, id)
 	if _, err := svc.Clear(ctx, id); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	want := []string{"declared mer-orchestrator-1 Ship it? release", "closed mer-orchestrator-1", "withdrawn"}
+	want := []string{"declared mer-orchestrator-1 Ship it? release", "withdrawn"}
 	if !slices.Equal(cards.calls, want) {
 		t.Fatalf("calls = %q, want %q", cards.calls, want)
 	}

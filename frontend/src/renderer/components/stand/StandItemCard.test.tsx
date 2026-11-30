@@ -58,7 +58,6 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 	updatedAt: "2026-11-30T11:55:00Z",
 	revision: "rev-1",
 	unconfirmed: false,
-	question: "",
 	...over,
 });
 
@@ -163,17 +162,24 @@ describe("StandItemCard", () => {
 		await waitFor(() => expect(mocks.post.mock.calls).toEqual([answerRequest({ kind: "text", text: "No" }, "rev-2")]));
 	});
 	it("says why an answer was not sent and keeps the buttons", async () => {
-		mocks.post.mockResolvedValue({ error: { code: "STAND_ITEM_CHANGED", message: "This item changed; read it again before you answer" } });
+		mocks.post.mockResolvedValue({ error: { code: "STAND_ITEM_CHANGED", message: "This item changed; read it again first" } });
 		renderCard(item());
 		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("This item changed");
 		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
 	});
 
-	it("shows what was answered instead of the buttons", () => {
-		renderCard(item({ answer: "Merge now", answeredAt: "2026-11-30T11:58:00Z" }));
-		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Answered: Merge now");
+	it("collapses an answered card to what was sent, without answer buttons", () => {
+		const answered = item({ answer: "Merge now", answeredAt: "2026-11-30T11:58:00Z", command: "gh auth login" });
+		renderCard(answered);
+		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Sent: Merge now");
+		expect(screen.getByTestId("stand-item")).toHaveTextContent("Merge the invoice export?");
+		expect(screen.getByTestId("stand-item")).not.toHaveTextContent("CI is green.");
+		expect(screen.queryByTestId("stand-command")).toBeNull();
 		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" })).toBeEnabled();
+		expect(standWaitingCount({ items: [answered], auto: [] })).toBe(0);
 	});
 
 	// The daemon keeps an unconfirmed answer, so the card offers no second send.
@@ -182,22 +188,29 @@ describe("StandItemCard", () => {
 		renderCard(unconfirmed);
 		expect(screen.getByTestId("stand-answered")).toHaveTextContent("Delivery not confirmed. Check the chat before sending it again.");
 		expect(screen.queryByRole("button", { name: "Wait" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
 		expect(standWaitingCount({ items: [unconfirmed], auto: [] })).toBe(1);
-		expect(standWaitingCount({ items: [{ ...unconfirmed, unconfirmed: false }], auto: [] })).toBe(0);
 	});
 
-	// A card that takes over another question arrives as a new revision that says so.
-	it("shows the question a card carries, and drops a choice made before it", async () => {
-		const { rerender } = renderCard(item({ confirm: true }));
-		expect(screen.queryByTestId("stand-question")).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
-		rerender(item({ confirm: true, revision: "rev-2", question: "And delete the branch too?" }));
-		expect(screen.getByTestId("stand-question")).toHaveTextContent("Question: And delete the branch too?");
-		expect(screen.queryByTestId("stand-confirm")).toBeNull();
-		expect(mocks.post).not.toHaveBeenCalled();
+	it("dismisses the version shown, open or answered, without answering", async () => {
+		const { rerender } = renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
+		rerender(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z", revision: "rev-2" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
+		const request = (revision: string) => [
+			"/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss",
+			{ params: { path: { projectId: "mer", itemId: "merge-42" } }, headers: { "X-AO-Command-Run-Key": "desktop-key" }, body: { revision } },
+		];
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([request("rev-1"), request("rev-2")]));
 	});
 
+	// A new revision is a new open card.
+	it("drops a choice made before the item was replaced", async () => {
+		const { rerender } = renderCard(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z" }));
+		rerender(item({ revision: "rev-2" }));
+		expect(screen.queryByTestId("stand-answered")).toBeNull();
+		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
+	});
 	it("copies the command and opens a web link without running anything", async () => {
 		renderCard(item({ command: "gh auth login", link: "https://github.com/o/r/pull/42" }));
 		await userEvent.click(screen.getByRole("button", { name: "Copy command" }));

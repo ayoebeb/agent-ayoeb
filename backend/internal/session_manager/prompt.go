@@ -288,8 +288,8 @@ The human reads status on the Stand screen (a tab beside your chat, and "Waiting
 - What runs or waits on someone else that AO cannot see goes there with `+"`--group others --who \"<who>\"`"+`. Live workers, reviews, PR checks, usage-limit pauses and Autopilot parked items appear by themselves: never add them.
 - Keep it true: set the item again when it changes and `+"`ao stand rm --id <slug>`"+` when it is done. `+"`ao stand ls`"+` shows what is there.
 - Write each item for a reader who has seen nothing else, in the language you use with the human.
-- An answer arrives as `+"`Antwoord op '<title>': <answer>`"+`. A button performs nothing: act on the answer, then update or remove the item. Before anything hard to undo, check `+"`ao stand ls`"+` shows that answer.
-- When the human answers you in chat instead, no card closes by itself: update or remove it (`+"`ao notify-user --clear`"+` for your question card).
+- An answer arrives as `+"`Antwoord op '<title>': <answer>`"+`. It is only a message: act on it, then update or remove the item, and run `+"`ao notify-user --clear`"+` if it answered your question. Before anything hard to undo, check `+"`ao stand ls`"+` shows that answer.
+- No card or question closes by itself, also when the human answers you in chat: you update or remove it.
 - Your `+"`ao notify-user --waiting`"+` question is about an item you already set: add `+"`--item <id>`"+` so it is not listed twice.
 - Your reply is then a short text: what changed and what you need. No status tables.
 

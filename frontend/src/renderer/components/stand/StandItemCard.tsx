@@ -7,8 +7,7 @@ import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { answerStandItem, refreshStand, STAND_WAITING_ITEM_ID, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
-import { refreshOrchestratorWaiting } from "../../lib/orchestrator-waiting";
+import { answerStandItem, dismissStandItem, refreshStand, STAND_WAITING_ITEM_ID, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -18,8 +17,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 type Pending = { answer: StandAnswer; label: string; revision: string };
 
 /**
- * One thing that waits on the user. Every button only sends the answer to the
- * orchestrator that asked; nothing the item describes is performed here.
+ * One thing that waits on the user. An answer button only sends the answer to the
+ * orchestrator that asked; nothing the item describes is performed here. An
+ * answered card stays, collapsed, until its orchestrator updates or removes it,
+ * the user dismisses it, or it expires.
  */
 export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	item: StandItem;
@@ -50,21 +51,26 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	const recommendedFirst = item.options.map((option, index) => ({ ...option, index }));
 
-	const send = async (answer: StandAnswer, revision: string) => {
+	const run = async (action: () => Promise<void>) => {
 		setSending(true);
 		setError(undefined);
 		try {
-			await answerStandItem({ ...item, revision }, answer);
+			await action();
 			setConfirming(undefined);
 			setDraft(undefined);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			await refreshStand(queryClient);
-			refreshOrchestratorWaiting(queryClient, item.hostId);
 			setSending(false);
 		}
 	};
+	const send = (answer: StandAnswer, revision: string) => run(() => answerStandItem({ ...item, revision }, answer));
+	const dismiss = (
+		<Button aria-label={t("stand.dismissItem", { title: item.title })} disabled={sending} onClick={() => void run(() => dismissStandItem(item))} size="xs" variant="quiet">
+			{t("stand.dismiss")}
+		</Button>
+	);
 	// --confirm items show what will be sent before a button sends it. Words the
 	// user typed and sent themselves need no second step.
 	const pick = (answer: StandAnswer, label: string) => {
@@ -103,13 +109,13 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 				{item.who ? <span className="min-w-0 truncate">{item.who}</span> : null}
 				<span className="tabular-nums">{t(`crew.age.${age.unit}`, { count: age.count })}</span>
 			</div>
-			{item.detail ? <p className="whitespace-pre-line break-words pl-4 text-sm text-muted-foreground">{item.detail}</p> : null}
-			{/* The orchestrator's open question, when this card carries it in other words than its title. */}
-			{item.question && item.question !== item.title ? (
-				<p className="break-words pl-4 text-sm font-medium text-foreground" data-testid="stand-question">{t("stand.question", { question: item.question })}</p>
-			) : null}
-			{item.command ? <CopyableCommand command={item.command} /> : null}
-			{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
+			{answered ? null : (
+				<>
+					{item.detail ? <p className="whitespace-pre-line break-words pl-4 text-sm text-muted-foreground">{item.detail}</p> : null}
+					{item.command ? <CopyableCommand command={item.command} /> : null}
+					{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
+				</>
+			)}
 
 			{answered ? (
 				<div className="flex flex-col gap-1 pl-4" data-testid="stand-answered" role="status">
@@ -122,6 +128,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						<span className="min-w-0 break-words">{t("stand.answered", { answer: item.answer })}</span>
 					</p>
 					{item.unconfirmed ? <p className="break-words text-caption text-muted-foreground">{t("stand.unconfirmed")}</p> : null}
+					<div>{dismiss}</div>
 				</div>
 			) : pending ? (
 				<div className="flex flex-col gap-1.5 pl-4" data-testid="stand-confirm">
@@ -160,6 +167,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					<Button aria-expanded={writing} disabled={sending} onClick={() => setDraft(writing ? undefined : { revision: item.revision, text: "" })} size="xs" variant="ghost">
 						{t("stand.reply")}
 					</Button>
+					{dismiss}
 					{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
 				</div>
 			)}

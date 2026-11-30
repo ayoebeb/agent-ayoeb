@@ -80,6 +80,18 @@ describe("HomeStand", () => {
 		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
 	});
 
+	// The wait stays open until its orchestrator closes it; the answered question
+	// card must not bring the line back, an unrelated answered card does not hide it.
+	it("does not announce a wait again right after its question card was answered", () => {
+		const answered = { answeredAt: "2026-11-30T11:58:00Z", unconfirmed: false };
+		mocks.stand.items = [card("waiting", answered), card("Merge it?", { ...answered, sessionId: "o-2", hostId: "box" })];
+		mocks.waiting = [wait("mer", "o-1"), wait("venus", "o-2", "box")];
+		render(<HomeStand showEmpty />);
+		expect(screen.getAllByTestId("card")).toHaveLength(2);
+		expect(screen.getByTestId("home-waiting-line")).toHaveTextContent("venus: orchestrator is waiting for you");
+		expect(screen.getByTestId("home-waiting-line")).not.toHaveTextContent("2 orchestrators");
+	});
+
 	it("folds a long list", async () => {
 		mocks.stand.items = ["a", "b", "c", "d", "e", "f"].map((id) => card(id));
 		render(<HomeStand showEmpty />);

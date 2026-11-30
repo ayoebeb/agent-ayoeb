@@ -26,7 +26,7 @@ type AcceptStandClaimParams struct {
 	ClaimToken string
 }
 
-// The send path accepted the answer: the card is closed.
+// The send succeeded.
 func (q *Queries) AcceptStandClaim(ctx context.Context, arg AcceptStandClaimParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, acceptStandClaim,
 		arg.ProjectID,
@@ -48,7 +48,7 @@ WHERE project_id = ?4
   AND item_id = ?5
   AND revision = ?6
   AND answered_at IS NULL
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token
 `
 
 type ClaimStandItemParams struct {
@@ -60,8 +60,8 @@ type ClaimStandItemParams struct {
 	Revision   string
 }
 
-// Claims one unanswered version for one send. The claim is unconfirmed until the
-// send path accepts it, and only its token can accept or release it.
+// Marks one unanswered version answered for one send. It stays unconfirmed until
+// the send returns, and only its token can confirm or release it.
 func (q *Queries) ClaimStandItem(ctx context.Context, arg ClaimStandItemParams) (StandItem, error) {
 	row := q.db.QueryRowContext(ctx, claimStandItem,
 		arg.Answer,
@@ -89,23 +89,10 @@ func (q *Queries) ClaimStandItem(ctx context.Context, arg ClaimStandItemParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Revision,
-		&i.AskedBy,
-		&i.AskedID,
-		&i.AskedQuestion,
 		&i.Unconfirmed,
 		&i.ClaimToken,
 	)
 	return i, err
-}
-
-const clearStandItemsAskedBy = `-- name: ClearStandItemsAskedBy :exec
-UPDATE stand_items SET asked_by = '', asked_id = '', asked_question = '' WHERE asked_by = ?
-`
-
-// The session's question closed: its card stays, no longer carrying it.
-func (q *Queries) ClearStandItemsAskedBy(ctx context.Context, askedBy string) error {
-	_, err := q.db.ExecContext(ctx, clearStandItemsAskedBy, askedBy)
-	return err
 }
 
 const deleteExpiredStandItem = `-- name: DeleteExpiredStandItem :execrows
@@ -114,7 +101,6 @@ WHERE project_id = ?1
   AND item_id = ?2
   AND revision = ?3
   AND answered_at IS NOT NULL
-  AND unconfirmed = 0
 `
 
 type DeleteExpiredStandItemParams struct {
@@ -123,7 +109,7 @@ type DeleteExpiredStandItemParams struct {
 	Revision  string
 }
 
-// Removes one version that was answered and accepted long ago.
+// Removes one version that was answered long ago.
 func (q *Queries) DeleteExpiredStandItem(ctx context.Context, arg DeleteExpiredStandItemParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteExpiredStandItem, arg.ProjectID, arg.ItemID, arg.Revision)
 	if err != nil {
@@ -151,8 +137,7 @@ func (q *Queries) DeleteStandItem(ctx context.Context, arg DeleteStandItemParams
 }
 
 const getStandItem = `-- name: GetStandItem :one
-
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token FROM stand_items WHERE project_id = ? AND item_id = ?
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token FROM stand_items WHERE project_id = ? AND item_id = ?
 `
 
 type GetStandItemParams struct {
@@ -160,10 +145,9 @@ type GetStandItemParams struct {
 	ItemID    string
 }
 
-// A card closes in two ways only: the user's answer, claimed for one exact
-// revision and accepted by the send path, or its orchestrator updating or
-// removing it. Every statement below that changes or removes a card names the
-// revision it acts on.
+// Answering marks one revision answered and removes nothing. A card is removed
+// by its orchestrator, by the owner's Dismiss, or once its answer expired. Every
+// statement below that changes or removes a card names the revision it acts on.
 func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (StandItem, error) {
 	row := q.db.QueryRowContext(ctx, getStandItem, arg.ProjectID, arg.ItemID)
 	var i StandItem
@@ -184,56 +168,14 @@ func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (Sta
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Revision,
-		&i.AskedBy,
-		&i.AskedID,
-		&i.AskedQuestion,
 		&i.Unconfirmed,
 		&i.ClaimToken,
 	)
 	return i, err
 }
 
-const linkStandItemQuestion = `-- name: LinkStandItemQuestion :execrows
-UPDATE stand_items
-SET asked_by = ?1, asked_id = ?2, asked_question = ?3,
-    revision = ?4
-WHERE project_id = ?5
-  AND item_id = ?6
-  AND revision = ?7
-  AND grp = 'you'
-  AND answered_at IS NULL
-`
-
-type LinkStandItemQuestionParams struct {
-	AskedBy          string
-	AskedID          string
-	AskedQuestion    string
-	Revision         string
-	ProjectID        string
-	ItemID           string
-	ExpectedRevision string
-}
-
-// A question is linked only to the version that was checked, and only while the
-// owner can still answer it: never onto a claimed or replaced card.
-func (q *Queries) LinkStandItemQuestion(ctx context.Context, arg LinkStandItemQuestionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, linkStandItemQuestion,
-		arg.AskedBy,
-		arg.AskedID,
-		arg.AskedQuestion,
-		arg.Revision,
-		arg.ProjectID,
-		arg.ItemID,
-		arg.ExpectedRevision,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const listStandItems = `-- name: ListStandItems :many
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token FROM stand_items ORDER BY created_at, project_id, item_id
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token FROM stand_items ORDER BY created_at, project_id, item_id
 `
 
 func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
@@ -262,9 +204,6 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Revision,
-			&i.AskedBy,
-			&i.AskedID,
-			&i.AskedQuestion,
 			&i.Unconfirmed,
 			&i.ClaimToken,
 		); err != nil {
@@ -328,23 +267,6 @@ func (q *Queries) SetStandItemOwner(ctx context.Context, arg SetStandItemOwnerPa
 	return err
 }
 
-const unlinkStandItemQuestion = `-- name: UnlinkStandItemQuestion :exec
-UPDATE stand_items
-SET asked_by = '', asked_id = '', asked_question = ''
-WHERE project_id = ?1 AND item_id = ?2 AND revision = ?3
-`
-
-type UnlinkStandItemQuestionParams struct {
-	ProjectID string
-	ItemID    string
-	Revision  string
-}
-
-func (q *Queries) UnlinkStandItemQuestion(ctx context.Context, arg UnlinkStandItemQuestionParams) error {
-	_, err := q.db.ExecContext(ctx, unlinkStandItemQuestion, arg.ProjectID, arg.ItemID, arg.Revision)
-	return err
-}
-
 const upsertStandItem = `-- name: UpsertStandItem :one
 INSERT INTO stand_items (
     project_id, item_id, session_id, grp, title, detail, who, link,
@@ -371,7 +293,7 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     claim_token = '',
     updated_at = excluded.updated_at,
     revision = excluded.revision
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, asked_by, asked_id, asked_question, unconfirmed, claim_token
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token
 `
 
 type UpsertStandItemParams struct {
@@ -428,9 +350,6 @@ func (q *Queries) UpsertStandItem(ctx context.Context, arg UpsertStandItemParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Revision,
-		&i.AskedBy,
-		&i.AskedID,
-		&i.AskedQuestion,
 		&i.Unconfirmed,
 		&i.ClaimToken,
 	)

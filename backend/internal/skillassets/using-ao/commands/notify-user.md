@@ -39,11 +39,13 @@ twice.
 
 ## What happens next
 
-- Its card on the Stand stays until you remove it (or the user answers it there):
-  a chat reply does not close it, so run `ao notify-user --clear` once you have
-  your answer.
-- The notification stays open until the human replies in your chat, answers your approval, or
-  you run `ao notify-user --clear`. A message from a worker does not close it.
+- Its card on the Stand stays until you update or remove it, or the user dismisses
+  it. An answer on a Stand card only sends you a message: it closes neither the
+  card nor your question, so run `ao notify-user --clear` once you have your
+  answer.
+- The notification stays open until you run `ao notify-user --clear` or ask
+  something else, or the human replies in your chat or answers your approval. A
+  message from AO or a worker, a Stand answer included, does not close it.
 - If it is still open after the delay the human chose (10 minutes by default),
   AO announces it once more, and never again.
 - Declaring the same question again while it is open does nothing, so it is safe

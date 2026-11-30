@@ -15,8 +15,8 @@ import (
 )
 
 // TestLANStandRoutesAllowlist pins which /api/v1/stand routes the LAN listener
-// answers: reading the Stand and answering one item. Setting and removing items
-// stays on this computer.
+// answers: reading the Stand, and answering or dismissing one item as the user.
+// Setting and removing items stays on this computer.
 func TestLANStandRoutesAllowlist(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
@@ -25,6 +25,8 @@ func TestLANStandRoutesAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/stand", false},
 		{http.MethodGet, "/api/v1/stand/", false},
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/merge-42/answer", false},
+		{http.MethodPost, "/api/v1/stand/projects/mer/items/merge-42/dismiss", false},
+		{http.MethodDelete, "/api/v1/stand/projects/mer/items/merge-42/dismiss", true},
 
 		{http.MethodPost, "/api/v1/stand", true},
 		{http.MethodDelete, "/api/v1/stand", true},
@@ -44,7 +46,7 @@ func TestLANStandRoutesAllowlist(t *testing.T) {
 	}
 }
 
-type remoteStand struct{ lists, answers int }
+type remoteStand struct{ lists, answers, dismissals int }
 
 func (s *remoteStand) List(context.Context, standsvc.ListFilter) (standsvc.View, error) {
 	s.lists++
@@ -73,10 +75,16 @@ func (s *remoteStand) Answer(context.Context, domain.ProjectID, string, standsvc
 	return domain.StandItem{ID: "mail", Title: "Reply to owner.name@example.com"}, nil
 }
 
+func (s *remoteStand) Dismiss(context.Context, domain.ProjectID, string, string) error {
+	s.dismissals++
+	return nil
+}
+
 func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/stand", ""},
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/answer", `{"kind":"done","revision":"r1"}`},
+		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/dismiss", `{"revision":"r1"}`},
 	}
 	asLAN := func(r *http.Request) *http.Request {
 		return r.WithContext(requestscope.WithLAN(r.Context()))
@@ -122,7 +130,7 @@ func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 					t.Fatalf("%s %s = %d %s, want refused", route.method, route.path, rec.Code, rec.Body)
 				}
 			}
-			if !tc.allowed && svc.lists+svc.answers != 0 {
+			if !tc.allowed && svc.lists+svc.answers+svc.dismissals != 0 {
 				t.Fatalf("the service was reached: %+v", svc)
 			}
 		})

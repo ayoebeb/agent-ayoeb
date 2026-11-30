@@ -5220,6 +5220,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a Stand item on the user's behalf */
+        post: operations["dismissStandItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stand/sessions/{sessionId}/items/{itemId}": {
         parameters: {
             query?: never;
@@ -7472,6 +7489,13 @@ export interface components {
         DevImportProjectsResponse: {
             report: components["schemas"]["DevImportProjectsReport"];
         };
+        DismissStandItemRequest: {
+            /** @description The revision of the item the user saw; a replaced item is refused. */
+            revision: string;
+        };
+        DismissStandItemResponse: {
+            dismissed: boolean;
+        };
         DomainActivity: {
             /** Format: date-time */
             lastActivityAt: string;
@@ -9442,14 +9466,12 @@ export interface components {
             options: components["schemas"]["StandOptionResponse"][];
             projectId: string;
             projectName: string;
-            /** @description The orchestrator's open notify-user question this item is the card of; empty otherwise. */
-            question: string;
-            /** @description This version of the item; send it back with an answer. */
+            /** @description This version of the item; send it back with an answer or a dismissal. */
             revision: string;
             /** @description The orchestrator an answer goes to. */
             sessionId: string;
             title: string;
-            /** @description The answer may or may not have reached the orchestrator; it is not sent again. */
+            /** @description Sending the answer did not return successfully, so it may not have arrived; it is not sent again. */
             unconfirmed: boolean;
             /** Format: date-time */
             updatedAt: string;
@@ -30053,6 +30075,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswerStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissStandItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DismissStandItemResponse"];
                 };
             };
             /** @description Bad Request */

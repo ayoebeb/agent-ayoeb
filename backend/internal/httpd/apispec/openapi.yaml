@@ -16028,6 +16028,72 @@ paths:
       summary: Send the user's answer to the orchestrator that owns a Stand item
       tags:
       - notifications
+  /api/v1/stand/projects/{projectId}/items/{itemId}/dismiss:
+    post:
+      operationId: dismissStandItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DismissStandItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DismissStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a Stand item on the user's behalf
+      tags:
+      - notifications
   /api/v1/stand/sessions/{sessionId}/items/{itemId}:
     delete:
       operationId: removeStandItem
@@ -21855,6 +21921,21 @@ components:
       required:
       - report
       type: object
+    DismissStandItemRequest:
+      properties:
+        revision:
+          description: The revision of the item the user saw; a replaced item is refused.
+          type: string
+      required:
+      - revision
+      type: object
+    DismissStandItemResponse:
+      properties:
+        dismissed:
+          type: boolean
+      required:
+      - dismissed
+      type: object
     DomainActivity:
       properties:
         lastActivityAt:
@@ -26821,12 +26902,9 @@ components:
           type: string
         projectName:
           type: string
-        question:
-          description: The orchestrator's open notify-user question this item is the
-            card of; empty otherwise.
-          type: string
         revision:
-          description: This version of the item; send it back with an answer.
+          description: This version of the item; send it back with an answer or a
+            dismissal.
           type: string
         sessionId:
           description: The orchestrator an answer goes to.
@@ -26834,8 +26912,8 @@ components:
         title:
           type: string
         unconfirmed:
-          description: The answer may or may not have reached the orchestrator; it
-            is not sent again.
+          description: Sending the answer did not return successfully, so it may not
+            have arrived; it is not sent again.
           type: boolean
         updatedAt:
           format: date-time
@@ -26860,7 +26938,6 @@ components:
       - updatedAt
       - revision
       - unconfirmed
-      - question
       type: object
     StandOptionResponse:
       properties:

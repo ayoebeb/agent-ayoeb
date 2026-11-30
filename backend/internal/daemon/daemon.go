@@ -343,12 +343,11 @@ func Run(buildVersion string) error {
 	// Autopilot is built after the chat and session services it drives. Until then
 	// nothing is suppressed, so no notification is ever lost to a half-started daemon.
 	var autopilotRef atomic.Pointer[autopilot.Service]
-	// The Stand screen: what waits on the user. It hears here that a question an
-	// orchestrator declared closed; its session side is bound once that exists.
+	// The Stand screen: what waits on the user. Its session side is bound once
+	// that exists.
 	standSvc := standsvc.New(standsvc.Deps{Store: store})
 	notificationWriter := notify.New(notify.Deps{
 		Store: store, Publisher: notificationHub, Barrier: notificationBarrier,
-		WaitClosed: standSvc.WaitClosed,
 		// Autopilot answers the permission requests of the Chat sessions it covers
 		// by policy, so a "needs your input" notification for them would only flash.
 		Suppress: func(ctx context.Context, intent ports.NotificationIntent) bool {
@@ -688,7 +687,7 @@ func Run(buildVersion string) error {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
-	standSvc.Bind(sessionSvc, orchestratorWaiting)
+	standSvc.Bind(sessionSvc)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {

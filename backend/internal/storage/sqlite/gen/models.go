@@ -979,27 +979,24 @@ type ShellTerminal struct {
 }
 
 type StandItem struct {
-	ProjectID     string
-	ItemID        string
-	SessionID     string
-	Grp           string
-	Title         string
-	Detail        string
-	Who           string
-	Link          string
-	Options       string
-	Command       string
-	Confirm       int64
-	Answer        string
-	AnsweredAt    sql.NullTime
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Revision      string
-	AskedBy       string
-	AskedID       string
-	AskedQuestion string
-	Unconfirmed   int64
-	ClaimToken    string
+	ProjectID   string
+	ItemID      string
+	SessionID   string
+	Grp         string
+	Title       string
+	Detail      string
+	Who         string
+	Link        string
+	Options     string
+	Command     string
+	Confirm     int64
+	Answer      string
+	AnsweredAt  sql.NullTime
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Revision    string
+	Unconfirmed int64
+	ClaimToken  string
 }
 
 type TelemetryEvent struct {

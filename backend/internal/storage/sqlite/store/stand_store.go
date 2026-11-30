@@ -157,45 +157,6 @@ func (s *Store) DeleteExpiredStandItem(ctx context.Context, project domain.Proje
 	return n > 0, nil
 }
 
-// LinkStandItemQuestion makes the version of an item the card of the session's
-// open question, named by askedID, at the given new revision. It reports false
-// when that version is gone, answered or no longer waits on the user.
-func (s *Store) LinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, expected string, session domain.SessionID, askedID, question, revision string) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.LinkStandItemQuestion(ctx, gen.LinkStandItemQuestionParams{
-		AskedBy: string(session), AskedID: askedID, AskedQuestion: question, Revision: revision,
-		ProjectID: string(project), ItemID: id, ExpectedRevision: expected,
-	})
-	if err != nil {
-		return false, fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
-	}
-	return n > 0, nil
-}
-
-// UnlinkStandItemQuestion records that this version of an item carries no
-// question.
-func (s *Store) UnlinkStandItemQuestion(ctx context.Context, project domain.ProjectID, id, revision string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.UnlinkStandItemQuestion(ctx, gen.UnlinkStandItemQuestionParams{
-		ProjectID: string(project), ItemID: id, Revision: revision,
-	}); err != nil {
-		return fmt.Errorf("unlink stand item %s/%s: %w", project, id, err)
-	}
-	return nil
-}
-
-// ClearStandItemsAskedBy records that the session's question is no longer open.
-func (s *Store) ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.ClearStandItemsAskedBy(ctx, string(session)); err != nil {
-		return fmt.Errorf("unlink stand items of %s: %w", session, err)
-	}
-	return nil
-}
-
 // ListAllOpenParkedAutopilotEvents returns every Autopilot parked item nobody
 // handled yet, with the project of its run (empty for a projectless run).
 func (s *Store) ListAllOpenParkedAutopilotEvents(ctx context.Context) ([]domain.AutopilotEvent, []domain.ProjectID, error) {
@@ -234,25 +195,22 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		return domain.StandItem{}, fmt.Errorf("decode stand options of %s/%s: %w", row.ProjectID, row.ItemID, err)
 	}
 	return domain.StandItem{
-		ProjectID:     domain.ProjectID(row.ProjectID),
-		ID:            row.ItemID,
-		SessionID:     domain.SessionID(row.SessionID),
-		Group:         domain.StandGroup(row.Grp),
-		Title:         row.Title,
-		Detail:        row.Detail,
-		Who:           row.Who,
-		Link:          row.Link,
-		Options:       options,
-		Command:       row.Command,
-		Confirm:       row.Confirm != 0,
-		Answer:        row.Answer,
-		AnsweredAt:    timeFromNull(row.AnsweredAt),
-		CreatedAt:     row.CreatedAt,
-		UpdatedAt:     row.UpdatedAt,
-		Revision:      row.Revision,
-		AskedBy:       domain.SessionID(row.AskedBy),
-		AskedID:       row.AskedID,
-		AskedQuestion: row.AskedQuestion,
-		Unconfirmed:   row.Unconfirmed != 0,
+		ProjectID:   domain.ProjectID(row.ProjectID),
+		ID:          row.ItemID,
+		SessionID:   domain.SessionID(row.SessionID),
+		Group:       domain.StandGroup(row.Grp),
+		Title:       row.Title,
+		Detail:      row.Detail,
+		Who:         row.Who,
+		Link:        row.Link,
+		Options:     options,
+		Command:     row.Command,
+		Confirm:     row.Confirm != 0,
+		Answer:      row.Answer,
+		AnsweredAt:  timeFromNull(row.AnsweredAt),
+		CreatedAt:   row.CreatedAt,
+		UpdatedAt:   row.UpdatedAt,
+		Revision:    row.Revision,
+		Unconfirmed: row.Unconfirmed != 0,
 	}, nil
 }

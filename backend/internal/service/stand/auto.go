@@ -13,7 +13,7 @@ import (
 // listAuto derives the automatic items from the facts AO already holds. Nothing
 // here is stored: an item is gone as soon as its fact is.
 func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names map[domain.ProjectID]string, items []Item) ([]AutoItem, error) {
-	sessions, _ := s.bound()
+	sessions := s.bound()
 	out := []AutoItem{}
 	// A project that was removed has no name here and shows nothing; a session
 	// outside any project has an empty id and is kept.

@@ -58,13 +58,7 @@ type StandItem struct {
 	// Revision names this version of the item. Every replacement gets a new one,
 	// and an answer names the version it answers.
 	Revision string
-	// AskedBy is the orchestrator whose open notify-user question this item is
-	// the card of; empty otherwise. AskedID names that one question, so an
-	// answer never resolves a later one, and AskedQuestion is its text.
-	AskedBy       SessionID
-	AskedID       string
-	AskedQuestion string
-	// Unconfirmed marks a claimed answer the agent has not acknowledged: it is
+	// Unconfirmed marks an answer whose send did not return successfully: it is
 	// being sent, or may or may not have arrived. Such a card is not closed.
 	Unconfirmed bool
 }

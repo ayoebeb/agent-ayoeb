@@ -181,8 +181,8 @@ func isLANControlBlocked(method, path string) bool {
 }
 
 // isLANStandRouteAllowed reports the only /api/v1/stand routes a phone or a
-// desktop on another computer may reach: reading the Stand, and answering one
-// item. The controller additionally admits only a person's client and masks
+// desktop on another computer may reach: reading the Stand, and answering or
+// dismissing one item. The controller additionally admits only a person's client and masks
 // email addresses there.
 func isLANStandRouteAllowed(method, path string) bool {
 	trimmed := strings.TrimSuffix(path, "/")
@@ -194,7 +194,7 @@ func isLANStandRouteAllowed(method, path string) bool {
 		return false
 	}
 	parts := strings.Split(rest, "/")
-	if len(parts) != 4 || parts[1] != "items" || parts[3] != "answer" {
+	if len(parts) != 4 || parts[1] != "items" || (parts[3] != "answer" && parts[3] != "dismiss") {
 		return false
 	}
 	for _, id := range []string{parts[0], parts[2]} {
