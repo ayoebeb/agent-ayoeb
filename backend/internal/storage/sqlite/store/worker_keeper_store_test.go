@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestAgentStopMarkKeepsTheNewestStop(t *testing.T) {
 	}
 }
 
-func TestListWatchedWorkerIDsReturnsLiveExitedAndIdleWorkers(t *testing.T) {
+func TestListWatchedWorkerIDsReturnsLiveStoppedAndWaitingWorkers(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
@@ -48,6 +49,8 @@ func TestListWatchedWorkerIDsReturnsLiveExitedAndIdleWorkers(t *testing.T) {
 	}
 	exited := create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityExited })
 	idle := create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityIdle })
+	waiting := create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityWaitingInput })
+	blocked := create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityBlocked })
 	create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityActive })
 	create(func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityExited; r.IsTerminated = true })
 	create(func(r *domain.SessionRecord) {
@@ -59,11 +62,38 @@ func TestListWatchedWorkerIDsReturnsLiveExitedAndIdleWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("watched = %v, want the exited and the idle worker only", got)
+	want := []domain.SessionID{exited, idle, waiting, blocked}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("watched = %v, want %v", got, want)
 	}
-	seen := map[domain.SessionID]bool{got[0]: true, got[1]: true}
-	if !seen[exited] || !seen[idle] {
-		t.Fatalf("watched = %v, want %s and %s", got, exited, idle)
+}
+
+func TestListPendingPromptsReturnsOnlyOpenRequests(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	add := func(id, requestID string, kind domain.ActivityKind, status domain.ActivityStatus, detail string) {
+		t.Helper()
+		if err := s.UpsertActivity(ctx, conversation, "", domain.ConversationActivity{
+			ID: id, Kind: kind, Status: status, Summary: id, RequestID: requestID,
+			ProviderItemID: id, Detail: []byte(detail),
+		}, histClock); err != nil {
+			t.Fatalf("upsert %s: %v", id, err)
+		}
+	}
+	add("open", "req-1", domain.ActivityKindApproval, domain.ActivityStatusPending,
+		`{"toolName":"Bash","input":{"command":"node -e 1"},"decisions":[{"id":"allow"}]}`)
+	add("answered", "req-2", domain.ActivityKindApproval, domain.ActivityStatusResolved, `{}`)
+	add("question", "req-3", domain.ActivityKindUserInput, domain.ActivityStatusPending, `{"url":"https://example.com"}`)
+
+	got, err := s.ListPendingPrompts(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].RequestID != "req-1" || got[0].Tool != "Bash" || got[0].Target != "node -e 1" ||
+		!slices.Equal(got[0].Decisions, []string{"allow"}) || !got[0].Since.Equal(histClock) ||
+		got[1].RequestID != "req-3" || !got[1].Question || got[1].Target != "https://example.com" {
+		t.Fatalf("pending = %+v", got)
 	}
 }

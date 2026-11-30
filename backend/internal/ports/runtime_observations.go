@@ -48,8 +48,11 @@ type ActivitySignal struct {
 	ExpectedHarness domain.AgentHarness
 	Event           string
 	ToolName        string
-	ToolUseID       string
-	SubagentID      string
+	// ToolTarget is the file, command or URL a permission prompt asks about. It is
+	// agent text: untrusted, and never persisted.
+	ToolTarget string
+	ToolUseID  string
+	SubagentID string
 	// RunningSubagentIDs is Claude's authoritative parent task snapshot.
 	// Codex provides child start/stop events instead and leaves this nil.
 	RunningSubagentIDs *[]string

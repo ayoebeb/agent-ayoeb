@@ -8971,6 +8971,8 @@ export interface components {
             submissionId?: string;
             /** @description Native tool name, for tool-use hook events. */
             toolName?: string;
+            /** @description File, command or URL a permission-request hook asks about. */
+            toolTarget?: string;
             /** @description Native tool-use id, for tool-use hook events. */
             toolUseId?: string;
             /** @description Read-only provider-native transcript path exposed by the hook. */

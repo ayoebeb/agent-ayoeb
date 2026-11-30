@@ -3,6 +3,8 @@ package workerkeeper
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,12 @@ type fakeStore struct {
 	recs  map[domain.SessionID]domain.SessionRecord
 	marks map[domain.SessionID]time.Time
 	stops []domain.UsageLimitStop
+	// prompts is each Chat session's still-open requests.
+	prompts map[domain.SessionID][]domain.PendingPrompt
+}
+
+func (s *fakeStore) ListPendingPrompts(_ context.Context, id domain.SessionID) ([]domain.PendingPrompt, error) {
+	return s.prompts[id], nil
 }
 
 func (s *fakeStore) ListWatchedWorkerIDs(context.Context) ([]domain.SessionID, error) {
@@ -24,7 +32,7 @@ func (s *fakeStore) ListWatchedWorkerIDs(context.Context) ([]domain.SessionID, e
 	defer s.mu.Unlock()
 	var ids []domain.SessionID
 	for id, r := range s.recs {
-		if r.Activity.State == domain.ActivityExited || r.Activity.State == domain.ActivityIdle {
+		if r.Activity.State != domain.ActivityActive {
 			ids = append(ids, id)
 		}
 	}
@@ -61,6 +69,12 @@ type fakeReports struct {
 	finished map[domain.SessionID]bool
 	stopped  []string
 	stalled  []string
+	waiting  []string
+}
+
+func (r *fakeReports) FileWaiting(_ context.Context, rec domain.SessionRecord, p domain.PendingPrompt, waited time.Duration) error {
+	r.waiting = append(r.waiting, fmt.Sprintf("%s %q %s", rec.ID, p.RequestID, waited))
+	return nil
 }
 
 func (r *fakeReports) Unfinished(_ context.Context, rec domain.SessionRecord) (bool, error) {
@@ -299,5 +313,43 @@ func TestWatchdogReportsAnExitedWorkerTheKeeperCouldNotMove(t *testing.T) {
 
 	if len(h.reports.stopped) != 1 || len(h.reports.stalled) != 1 || h.reports.stalled[0] != "w-1 exited" {
 		t.Fatalf("stopped %v, stalled %v", h.reports.stopped, h.reports.stalled)
+	}
+}
+
+func TestPromptsOpenForTwoMinutesAreReported(t *testing.T) {
+	h := newHarness(t)
+	h.add("chat", domain.ActivityWaitingInput, t0)
+	h.add("tui", domain.ActivityBlocked, t0)
+	// A standalone worker has no project, so there is nobody to report to.
+	h.add("alone", domain.ActivityBlocked, t0)
+	for _, id := range []domain.SessionID{"chat", "tui"} {
+		rec := h.store.recs[id]
+		rec.ProjectID = "web"
+		h.store.recs[id] = rec
+	}
+	chat := h.store.recs["chat"]
+	chat.Mode = domain.SessionModeChat
+	h.store.recs["chat"] = chat
+	h.store.prompts = map[domain.SessionID][]domain.PendingPrompt{"chat": {{RequestID: "req-1", Since: t0}}}
+
+	h.sweep(t, false, PromptAfter-time.Second)
+	if len(h.reports.waiting) != 0 {
+		t.Fatalf("reported before the delay: %v", h.reports.waiting)
+	}
+	h.sweep(t, false, time.Second)
+	slices.Sort(h.reports.waiting)
+	want := []string{`chat "req-1" 2m0s`, `tui "" 2m0s`}
+	if !slices.Equal(h.reports.waiting, want) {
+		t.Fatalf("waiting = %v, want %v", h.reports.waiting, want)
+	}
+
+	// An answered prompt leaves the session active, so nothing more is filed.
+	h.reports.waiting = nil
+	h.store.prompts = nil
+	h.store.set("chat", domain.ActivityActive, h.now)
+	h.store.set("tui", domain.ActivityActive, h.now)
+	h.sweep(t, false, 5*time.Minute)
+	if len(h.reports.waiting) != 0 || len(h.resumed) != 0 {
+		t.Fatalf("answered prompts were acted on: %v resumed=%v", h.reports.waiting, h.resumed)
 	}
 }

@@ -2,7 +2,9 @@
 // exited without anyone stopping it (Ayo restarted under it, or the agent
 // crashed) is resumed once, and the orchestrator is told when that fails or does
 // not hold. A worker that sits idle or exited with unfinished work and no report
-// for too long gets one automatic report, through the missing-report fallback.
+// for too long gets one automatic report, and so does a worker whose approval or
+// question stays unanswered, both through the missing-report fallback. The keeper
+// never answers a prompt.
 package workerkeeper
 
 import (
@@ -34,6 +36,9 @@ const (
 	// StallAfter is how long a worker may sit exited or idle with unfinished work
 	// and no report before the watchdog reports it.
 	StallAfter = 20 * time.Minute
+	// PromptAfter is how long an approval or question may stay open before the
+	// orchestrator is told.
+	PromptAfter = 2 * time.Minute
 	// MaxAge bounds how old a worker's last activity can be for the keeper to
 	// act on it. Older sessions were left alone on purpose or long ago finished.
 	MaxAge = 24 * time.Hour
@@ -45,6 +50,7 @@ type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	AgentStopMark(context.Context, domain.SessionID) (time.Time, bool, error)
 	ListPendingUsageLimitStops(context.Context) ([]domain.UsageLimitStop, error)
+	ListPendingPrompts(context.Context, domain.SessionID) ([]domain.PendingPrompt, error)
 }
 
 // Reports is the missing-report fallback: it decides whether work is unfinished
@@ -53,6 +59,7 @@ type Reports interface {
 	Unfinished(context.Context, domain.SessionRecord) (bool, error)
 	FileStopped(ctx context.Context, rec domain.SessionRecord, reason string) error
 	FileStalled(ctx context.Context, rec domain.SessionRecord, state string, idleFor time.Duration) error
+	FileWaiting(ctx context.Context, rec domain.SessionRecord, prompt domain.PendingPrompt, waited time.Duration) error
 }
 
 // Busy reports whether the provider still has background work for a session.
@@ -186,6 +193,9 @@ func (k *Keeper) Sweep(ctx context.Context, boot bool) error {
 				k.stalled(ctx, rec, "idle")
 			}
 			k.markAlive(id)
+		case domain.ActivityWaitingInput, domain.ActivityBlocked:
+			k.waiting(ctx, rec)
+			k.markAlive(id)
 		default:
 			k.markAlive(id)
 		}
@@ -310,6 +320,37 @@ func (k *Keeper) reportStopped(ctx context.Context, rec domain.SessionRecord, s 
 	s.stopReported = true
 	if err := k.d.Reports.FileStopped(ctx, rec, reason); err != nil {
 		k.log.Warn("worker keeper: stopped-worker report failed", "session", rec.ID, "error", err)
+	}
+}
+
+// waiting tells the orchestrator about each approval or question the worker has
+// had open for PromptAfter. A Chat session lists its requests; any other prompt
+// is the one stretch the session has been waiting.
+func (k *Keeper) waiting(ctx context.Context, rec domain.SessionRecord) {
+	// A standalone worker has no project, so no orchestrator to report to.
+	if rec.ProjectID == "" {
+		return
+	}
+	var prompts []domain.PendingPrompt
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		var err error
+		if prompts, err = k.d.Store.ListPendingPrompts(ctx, rec.ID); err != nil {
+			k.log.Warn("worker keeper: list pending prompts", "session", rec.ID, "error", err)
+			return
+		}
+	}
+	if len(prompts) == 0 {
+		prompts = []domain.PendingPrompt{{Since: rec.Activity.LastActivityAt}}
+	}
+	now := k.d.Now()
+	for _, prompt := range prompts {
+		waited := now.Sub(prompt.Since)
+		if prompt.Since.IsZero() || waited < PromptAfter || waited > MaxAge {
+			continue
+		}
+		if err := k.d.Reports.FileWaiting(ctx, rec, prompt, waited); err != nil {
+			k.log.Warn("worker keeper: waiting-worker report failed", "session", rec.ID, "error", err)
+		}
 	}
 }
 

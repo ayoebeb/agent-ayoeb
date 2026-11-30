@@ -15,6 +15,8 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -451,7 +453,7 @@ func pendingRequestsFrom(id, project string, snap conversationSnapshotWire) []pe
 		}
 		if kind == "approval" {
 			req.Kind = pendingKindApproval
-			req.Tool = clip(approvalToolName(detail), approvalFieldMaxChars)
+			req.Tool = clip(domain.ApprovalToolName(detail), approvalFieldMaxChars)
 			req.Decisions = approvalDecisions(detail, clip)
 			req.Input = clip(approvalInputText(detail), approvalInputMaxChars)
 		} else {
@@ -468,17 +470,6 @@ func pendingRequestsFrom(id, project string, snap conversationSnapshotWire) []pe
 	}
 	sort.SliceStable(pending, func(i, j int) bool { return pending[i].Sequence < pending[j].Sequence })
 	return pending
-}
-
-// approvalToolName names what is asking. Claude reports its own tool name; the
-// other drivers report a tool kind or the protocol method.
-func approvalToolName(detail map[string]any) string {
-	for _, key := range []string{"toolName", "providerToolName", "toolKind", "method"} {
-		if name := stringField(detail, key); strings.TrimSpace(name) != "" {
-			return name
-		}
-	}
-	return ""
 }
 
 // approvalDecisions reads the answers an approval offers. Each id, label and kind

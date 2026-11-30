@@ -40,15 +40,42 @@ func (s *Store) AgentStopMark(ctx context.Context, id domain.SessionID) (time.Ti
 	return at, true, nil
 }
 
+// ListPendingPrompts returns the approvals and input requests the session's
+// conversation still waits on, oldest first.
+func (s *Store) ListPendingPrompts(ctx context.Context, id domain.SessionID) ([]domain.PendingPrompt, error) {
+	rows, err := s.readDB.QueryContext(ctx,
+		`SELECT request_id, kind, summary, detail_json, created_at FROM conversation_activities
+		 WHERE conversation_id = (
+		         SELECT id FROM conversations WHERE current_session_id = ?
+		         ORDER BY scope = 'project' DESC, created_at DESC, id DESC LIMIT 1)
+		   AND kind IN ('approval', 'user_input') AND status = 'pending' AND request_id <> ''
+		 ORDER BY sequence`, string(id))
+	if err != nil {
+		return nil, fmt.Errorf("list pending prompts of %s: %w", id, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var prompts []domain.PendingPrompt
+	for rows.Next() {
+		var requestID, kind, summary, detail string
+		var at time.Time
+		if err := rows.Scan(&requestID, &kind, &summary, &detail, &at); err != nil {
+			return nil, fmt.Errorf("scan pending prompt of %s: %w", id, err)
+		}
+		prompts = append(prompts, domain.ChatPendingPrompt(requestID, domain.ActivityKind(kind), summary, []byte(detail), at))
+	}
+	return prompts, rows.Err()
+}
+
 // ListWatchedWorkerIDs returns the live, awake worker sessions whose agent is
-// exited or idle: the only ones the worker keeper resumes or watches. It reads
-// the id column only, so a sweep does not decode every session.
+// exited, idle or waiting for an answer: the only ones the worker keeper resumes
+// or watches. It reads the id column only, so a sweep does not decode every
+// session.
 func (s *Store) ListWatchedWorkerIDs(ctx context.Context) ([]domain.SessionID, error) {
 	rows, err := s.readDB.QueryContext(ctx,
 		`SELECT id FROM sessions
 		 WHERE kind = 'worker' AND is_terminated = 0 AND is_task_preparation = 0
 		   AND provision_state IN ('', 'ready') AND hibernated_at IS NULL
-		   AND activity_state IN ('exited', 'idle')
+		   AND activity_state IN ('exited', 'idle', 'waiting_input', 'blocked')
 		 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list watched workers: %w", err)
