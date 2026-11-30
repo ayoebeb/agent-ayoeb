@@ -75,6 +75,35 @@ func (s *Service) RecordAnswer(ctx context.Context, project, session, question, 
 	})
 }
 
+// CardAnswer is the owner's sent answer to one version of a Stand card.
+type CardAnswer struct {
+	Project, Session       string
+	Item, Revision         string
+	Title, Detail          string
+	Options                []string
+	Recommendation, Answer string
+	// At is when it was answered.
+	At time.Time
+}
+
+// RecordCard stores the decision the owner made on a Stand card, once per card
+// version. Chat replies are recorded on their own, by RecordAnswer. There is no
+// automation-prefix filter: only the owner can answer a card.
+func (s *Service) RecordCard(c CardAnswer) {
+	if s == nil {
+		return
+	}
+	p := Pair{
+		ID:      PairID(c.Project, c.Item, c.Revision),
+		Project: c.Project, Session: c.Session, At: c.At, Source: SourceLive,
+		Question: c.Title, Context: c.Detail, Options: c.Options,
+		Recommendation: c.Recommendation, Answer: c.Answer,
+	}
+	if n, err := s.store.AddPairs([]Pair{p}); err == nil && n > 0 {
+		s.learner.Poke()
+	}
+}
+
 // RecordCorrection stores that the owner undid a choice Autopilot made: a strong
 // signal against that choice. It is folded into the profile soon after.
 func (s *Service) RecordCorrection(_ context.Context, project, session, question, choice string) {

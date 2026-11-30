@@ -32,6 +32,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/autopilotlearn"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -92,6 +93,12 @@ type Sessions interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// Learner hears the owner's decisions on cards, so Autopilot can learn from
+// them. It must be quick. *autopilotlearn.Service satisfies it.
+type Learner interface {
+	RecordCard(answer autopilotlearn.CardAnswer)
+}
+
 // Service stores, derives and answers Stand items.
 type Service struct {
 	store Store
@@ -99,6 +106,7 @@ type Service struct {
 
 	mu       sync.RWMutex
 	sessions Sessions
+	learner  Learner
 }
 
 // Deps configures a Service.
@@ -122,6 +130,35 @@ func (s *Service) Bind(sessions Sessions) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions = sessions
+}
+
+// SetLearner binds who learns from the owner's answers. Optional.
+func (s *Service) SetLearner(learner Learner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.learner = learner
+}
+
+// learn records a sent answer that decided something: a picked option or the
+// owner's own words. "Done" decides nothing. item is the version the claim took.
+func (s *Service) learn(item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) {
+	s.mu.RLock()
+	learner := s.learner
+	s.mu.RUnlock()
+	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
+		return
+	}
+	card := autopilotlearn.CardAnswer{
+		Project: string(item.ProjectID), Session: string(owner), Item: item.ID, Revision: item.Revision,
+		Title: item.Title, Detail: item.Detail, Answer: answer, At: item.AnsweredAt,
+	}
+	for _, option := range item.Options {
+		card.Options = append(card.Options, option.Label)
+		if option.Recommended {
+			card.Recommendation = option.Label
+		}
+	}
+	learner.RecordCard(card)
 }
 
 func (s *Service) bound() Sessions {
@@ -405,6 +442,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		slog.Default().Warn("stand: record sent answer", "project", project, "item", id, "err", err)
 		return item, nil
 	}
+	// Only a sent answer is learned. The card may have been replaced meanwhile:
+	// item is still the version that was answered.
+	s.learn(item, owner, in.Kind, answer)
 	item.Unconfirmed = false
 	if owner != item.SessionID {
 		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {
