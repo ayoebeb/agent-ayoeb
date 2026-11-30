@@ -57,15 +57,27 @@ func TestWaitingReportIsFiledOncePerRequest(t *testing.T) {
 	if f.count() != 2 {
 		t.Fatalf("reports = %d, want 2", f.count())
 	}
-	wantNote(t, f.reports[1].Note, "on a question", "--action accept|decline|cancel")
+	wantNote(t, f.reports[1].Note, "on a question",
+		"resolve w-1 acp-request:ab:2 --action accept --content '<JSON>'", "keyed by the form fields",
+		"the owner's answers", "--action decline|cancel` without --content")
+
+	// Consent to a URL has no form to fill in.
+	consent := domain.ChatPendingPrompt("acp-request:ab:3", domain.ActivityKindUserInput, "Sign in",
+		[]byte(`{"inputMode":"url","url":"https://example.com/auth?token=x"}`), t0)
+	fileWaiting(t, fb, domain.SessionModeChat, consent)
+	wantNote(t, f.reports[2].Note, "acp-request:ab:3 --action accept` (consent to the URL, no --content)",
+		"File or command: https://example.com/auth")
+	if strings.Contains(f.reports[2].Note, "--content '") {
+		t.Fatalf("URL consent must not ask for form content:\n%s", f.reports[2].Note)
+	}
 
 	// A reused id that is newer than the earlier report is a new request.
 	reused := first
 	reused.Since = f.now.Add(time.Hour)
 	f.now = f.now.Add(time.Hour)
 	fileWaiting(t, fb, domain.SessionModeChat, reused)
-	if f.count() != 3 {
-		t.Fatalf("reports = %d, want 3", f.count())
+	if f.count() != 4 {
+		t.Fatalf("reports = %d, want 4", f.count())
 	}
 }
 

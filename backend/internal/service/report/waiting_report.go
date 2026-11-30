@@ -112,13 +112,19 @@ func waitingNote(rec domain.SessionRecord, p domain.PendingPrompt, waited time.D
 	chat := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	switch {
 	case p.RequestID != "":
-		flag := "--decision <id>"
-		if p.Question {
-			flag = "--action accept|decline|cancel"
+		resolve := fmt.Sprintf("`ao session approvals resolve %s %s", rec.ID, p.RequestID)
+		switch {
+		case !p.Question:
+			resolve += " --decision <id>`."
+		case p.URLConsent:
+			resolve += " --action accept` (consent to the URL, no --content), or `--action decline|cancel`."
+		default:
+			resolve += " --action accept --content '<JSON>'`, where <JSON> is an object keyed by the form fields " +
+				"`ls` shows, filled with the owner's answers; or `--action decline|cancel` without --content."
 		}
 		fmt.Fprintf(&b, "How to answer: ask the owner; only their decision counts. They can use the buttons in the worker's chat (%s). "+
-			"Or relay it: `ao session approvals ls %s`, then `ao session approvals resolve %s %s %s`. Do not use `ao send`.",
-			link, rec.ID, rec.ID, p.RequestID, flag)
+			"Or relay it: `ao session approvals ls %s`, then %s Do not use `ao send`.",
+			link, rec.ID, resolve)
 	case chat:
 		fmt.Fprintf(&b, "How to answer: AO lists no request for it (check `ao session approvals ls %s`; the account may need a new sign-in). Ask the owner to open %s.", rec.ID, link)
 	default:

@@ -16,8 +16,11 @@ type PendingPrompt struct {
 	RequestID string
 	// Question marks a request for input rather than a permission.
 	Question bool
-	Tool     string
-	Summary  string
+	// URLConsent marks a question that only asks to open a URL; any other
+	// question is a form whose accepted answer carries the fields.
+	URLConsent bool
+	Tool       string
+	Summary    string
 	// Target is the file, command or URL the prompt is about.
 	Target    string
 	Decisions []string
@@ -31,6 +34,7 @@ func ChatPendingPrompt(requestID string, kind ActivityKind, summary string, deta
 	_ = json.Unmarshal(detail, &d)
 	p := PendingPrompt{RequestID: requestID, Question: kind == ActivityKindUserInput, Summary: summary, Since: since}
 	if p.Question {
+		p.URLConsent = d["inputMode"] == "url"
 		link, _ := d["url"].(string)
 		p.Target = promptURL(link)
 		return p
