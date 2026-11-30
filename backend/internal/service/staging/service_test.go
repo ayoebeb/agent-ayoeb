@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -453,5 +454,52 @@ func TestStartRefusesAChildRepositoryOffStaging(t *testing.T) {
 	}
 	if _, err := svc.Start(context.Background(), "p", "web"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Live's Restart must not launch while a sync is changing the checkout.
+func TestRestartWaitsForARunningSync(t *testing.T) {
+	f := newFixture(t)
+	id := f.worker("w1", "one.txt", "1\n")
+	svc := f.service()
+	if _, err := svc.Sync(context.Background(), "p", SyncRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	inSync, release := make(chan struct{}), make(chan struct{})
+	lookup := svc.deps.Worker
+	svc.deps.Worker = func(ctx context.Context, project domain.ProjectID, session domain.SessionID) (Worker, error) {
+		close(inSync)
+		<-release
+		return lookup(ctx, project, session)
+	}
+	synced := make(chan error, 1)
+	go func() {
+		_, err := svc.Sync(context.Background(), "p", SyncRequest{Workers: []domain.SessionID{id}})
+		synced <- err
+	}()
+	<-inSync
+
+	restarted := make(chan error, 1)
+	go func() {
+		_, err := svc.Restart(context.Background(), "p", orchestrator, "web")
+		restarted <- err
+	}()
+	select {
+	case err := <-restarted:
+		t.Fatalf("restart ran during a sync: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-restarted; err != nil {
+		t.Fatal(err)
+	}
+	if len(f.managed.started) != 1 || !f.exists("one.txt") {
+		t.Fatalf("started = %v", f.managed.started)
+	}
+	if _, err := svc.Restart(context.Background(), "p", "p-old", "web"); code(err) != "STAGING_NOT_SYNCED" || len(f.managed.started) != 1 {
+		t.Fatalf("another session's server: %v", err)
 	}
 }

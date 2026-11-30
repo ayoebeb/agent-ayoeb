@@ -1059,7 +1059,7 @@ func Run(buildVersion string) error {
 	if err != nil {
 		return err
 	}
-	liveServers := newLiveServerService(liveServerDeps{dataDir: cfg.DataDir, managed: managedPreview, sessions: sessionSvc, projects: projectSvc, runtime: runtimeAdapter, stagingCheck: staging.Eligible})
+	liveServers := newLiveServerService(liveServerDeps{dataDir: cfg.DataDir, managed: managedPreview, sessions: sessionSvc, projects: projectSvc, runtime: runtimeAdapter, stagingCheck: staging.Eligible, stagingRestart: staging.Restart})
 	// Agents started by hand in a shell give its tab their logo and status.
 	if rt, ok := runtimeAdapter.(shellagent.Runtime); ok {
 		shellAgents := shellagent.NewManager(ctx, rt, agents, log)

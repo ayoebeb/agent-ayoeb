@@ -128,6 +128,10 @@ type Deps struct {
 	// StagingCheck says why the orchestrator session's checkout does not count
 	// as staging (nil error when it does); the rule `ao staging start` applies.
 	StagingCheck func(ctx context.Context, project domain.ProjectID, id domain.SessionID) error
+	// StagingRestart restarts the orchestrator session's server as a staging
+	// operation: checked and launched without a sync running in between, with
+	// the Browser preview kept in step.
+	StagingRestart func(ctx context.Context, project domain.ProjectID, id domain.SessionID, configuration string) (previewserver.Status, error)
 	// ProjectEnv is the project's configured environment for a restart.
 	ProjectEnv func(ctx context.Context, project domain.ProjectID) map[string]string
 	// Listeners lists every listening TCP socket on this computer.
@@ -493,11 +497,12 @@ func (s *Service) Restart(ctx context.Context, project domain.ProjectID, key str
 			continue
 		}
 		workspace = sess.WorkspacePath
-		// Checked before Start, which stops the running server first.
-		if sess.Orchestrator && s.deps.StagingCheck != nil {
-			if err := s.deps.StagingCheck(ctx, project, sess.ID); err != nil {
+		if sess.Orchestrator && s.deps.StagingRestart != nil {
+			status, err := s.deps.StagingRestart(ctx, project, sess.ID, sv.Name)
+			if err != nil {
 				return Server{}, err
 			}
+			return restarted(sv, status), nil
 		}
 	}
 	var env map[string]string
@@ -515,7 +520,12 @@ func (s *Service) Restart(ctx context.Context, project domain.ProjectID, key str
 			return Server{}, err
 		}
 	}
-	return Server{Key: sv.Key, Source: SourceManaged, Name: status.Configuration, URL: status.URL, Port: status.Port, SessionID: sv.SessionID, State: string(status.State)}, nil
+	return restarted(sv, status), nil
+}
+
+// restarted is the server as its new run reports it.
+func restarted(sv Server, status previewserver.Status) Server {
+	return Server{Key: sv.Key, Source: SourceManaged, Name: status.Configuration, URL: status.URL, Port: status.Port, SessionID: sv.SessionID, State: string(status.State)}
 }
 
 func (s *Service) find(ctx context.Context, project domain.ProjectID, key string) (Server, error) {

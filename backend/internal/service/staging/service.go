@@ -553,6 +553,27 @@ func (s *Service) Start(ctx context.Context, id domain.ProjectID, configuration 
 	if err != nil {
 		return previewserver.Status{}, err
 	}
+	return s.start(ctx, project, configuration)
+}
+
+// Restart is Start for the server session already runs (Live's Restart). It
+// holds the project lock from the checkout check to the launch, so a sync
+// cannot change the files in between.
+func (s *Service) Restart(ctx context.Context, id domain.ProjectID, session domain.SessionID, configuration string) (previewserver.Status, error) {
+	defer s.lock(id)()
+	project, err := s.deps.Project(ctx, id)
+	if err != nil {
+		return previewserver.Status{}, err
+	}
+	if err := current(project, session); err != nil {
+		return previewserver.Status{}, err
+	}
+	return s.start(ctx, project, configuration)
+}
+
+// start launches a configuration from a checked staging checkout. The caller
+// holds the project lock.
+func (s *Service) start(ctx context.Context, project Project, configuration string) (previewserver.Status, error) {
 	if err := s.requireStaging(ctx, project); err != nil {
 		return previewserver.Status{}, err
 	}
@@ -583,10 +604,18 @@ func (s *Service) Eligible(ctx context.Context, id domain.ProjectID, session dom
 	if err != nil {
 		return err
 	}
+	if err := current(project, session); err != nil {
+		return err
+	}
+	return s.requireStaging(ctx, project)
+}
+
+// current requires session to be the one whose worktree is staging.
+func current(project Project, session domain.SessionID) error {
 	if project.Orchestrator != session {
 		return apierr.Conflict("STAGING_NOT_SYNCED", "This server does not run from the project's current staging checkout.", nil)
 	}
-	return s.requireStaging(ctx, project)
+	return nil
 }
 
 func (s *Service) requireStaging(ctx context.Context, project Project) error {

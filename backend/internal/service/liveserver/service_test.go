@@ -453,6 +453,14 @@ func TestOrchestratorServerOffStagingIsNeitherLabelledNorRestarted(t *testing.T)
 	h.managed.statuses = []previewserver.Status{{SessionID: "o1", State: previewserver.StateReady, Configuration: "web", Port: 4100, URL: "http://127.0.0.1:4100/"}}
 	offStaging := errors.New("not on ao/staging")
 	h.svc.deps.StagingCheck = func(context.Context, domain.ProjectID, domain.SessionID) error { return offStaging }
+	var restarts []string
+	h.svc.deps.StagingRestart = func(_ context.Context, _ domain.ProjectID, id domain.SessionID, configuration string) (previewserver.Status, error) {
+		if offStaging != nil {
+			return previewserver.Status{}, offStaging
+		}
+		restarts = append(restarts, string(id)+"|"+configuration)
+		return previewserver.Status{SessionID: id, State: previewserver.StateReady, Configuration: configuration}, nil
+	}
 
 	got, err := h.svc.List(context.Background(), "p1")
 	if err != nil || len(got) != 1 || got[0].Staging {
@@ -467,7 +475,8 @@ func TestOrchestratorServerOffStagingIsNeitherLabelledNorRestarted(t *testing.T)
 	if err != nil || !got[0].Staging {
 		t.Fatalf("list = %+v, %v; want staging", got, err)
 	}
-	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); err != nil || len(h.managed.started) != 1 {
-		t.Fatalf("restart = %v, started = %v", err, h.managed.started)
+	// The launch goes through staging, never around its lock.
+	if _, err := h.svc.Restart(context.Background(), "p1", "managed:o1"); err != nil || len(h.managed.started) != 0 || len(restarts) != 1 || restarts[0] != "o1|web" {
+		t.Fatalf("restart = %v, started = %v, staging restarts = %v", err, h.managed.started, restarts)
 	}
 }
