@@ -4686,6 +4686,8 @@
 	"crew.quiet.failed": "Could not reach the orchestrator",
 	"crew.approval.allowOnce": "Allow once",
 	"crew.approval.deny": "Deny",
+	"crew.approval.always": "Always allow",
+	"crew.approval.allowSession": "Allow for session",
 	"crew.approval.openChat": "Open chat",
 	"crew.approval.answerInChat": "Answer in chat",
 	"crew.approval.sending": "Sending…",

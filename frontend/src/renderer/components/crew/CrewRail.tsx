@@ -1,5 +1,4 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,10 +10,9 @@ import {
 	MessageSquare,
 } from "@/components/app-icons";
 import { useControlRoom } from "../../hooks/useControlRoom";
-import { useConversationCommands } from "../../hooks/useConversation";
 import { useStand } from "../../hooks/useStand";
 import { useStandAllProjects } from "../../hooks/useStandAllProjects";
-import { crewConversationQueryKey, useCrew, useCrewConversation } from "../../hooks/useCrew";
+import { useCrew, useCrewConversation } from "../../hooks/useCrew";
 import { clientForSessionHost, labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import {
@@ -32,10 +30,10 @@ import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
-import type { ConversationActivity } from "../../types/conversation";
 import { primaryPR, type WorkspaceSession } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
 import { StandItemCard } from "../stand/StandItemCard";
+import { ApprovalPrompt, QuestionPrompt } from "../stand/PendingRequest";
 import { StandAutoRow, StandOthersRow } from "../stand/StandRows";
 import { StandSection } from "../stand/StandSection";
 import { Button } from "../ui/button";
@@ -264,9 +262,9 @@ function CrewRowView({ active, now, orchestrator, reviewPaused, room, row }: Cre
 				</p>
 				{row.quietMs !== undefined ? <QuietNudge orchestrator={orchestrator} row={row} /> : null}
 				{conversation?.approval ? (
-					<ApprovalPrompt approval={conversation.approval} onOpenChat={openChat} session={session} />
+					<ApprovalPrompt approval={conversation.approval} harness={session.provider} hostId={session.hostId} onOpenChat={openChat} sessionId={session.id} />
 				) : conversation?.question ? (
-					<QuestionPrompt onOpenChat={openChat} question={conversation.question} />
+					<QuestionPrompt onOpenChat={openChat} />
 				) : null}
 				{row.group === "needsYou" && !pending && session.mode !== "chat" ? (
 					<div className="mt-1.5">
@@ -364,72 +362,6 @@ function QuietNudge({ orchestrator, row }: { orchestrator: WorkspaceSession; row
 				</Button>
 			)}
 			{state === "failed" ? <span className="text-caption text-destructive" role="alert">{t("crew.quiet.failed")}</span> : null}
-		</div>
-	);
-}
-
-/**
- * A command or edit a chat worker waits on, answered where it is read. Only what
- * the provider offers is shown, by its meaning (allow once, deny) in our own words
- * and sentence case, sending the provider's own decision id. "Always allow" stays
- * in the chat: it is a standing permission, and the rail answers one request at a time.
- */
-function ApprovalPrompt({ approval, onOpenChat, session }: { approval: ConversationActivity; onOpenChat: () => void; session: WorkspaceSession }) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const commands = useConversationCommands(session.id, session.hostId);
-	// Tied to the request it answers: once the daemon moves on to another request the
-	// old outcome no longer applies, so a failed answer never disables the next one.
-	const [outcome, setOutcome] = useState<{ requestId: string; status: "sending" | "failed" }>();
-	const decisions = approval.decisions ?? [];
-	const allow = decisions.find((decision) => decision.kind === "allow_once");
-	const deny = decisions.find((decision) => decision.kind === "reject_once");
-	const requestId = approval.requestId;
-	const current = outcome && outcome.requestId === requestId ? outcome.status : undefined;
-	const sending = current === "sending";
-	const answer = async (decisionId: string) => {
-		if (!requestId) return;
-		setOutcome({ requestId, status: "sending" });
-		try {
-			await commands.resolveAsync(requestId, decisionId);
-		} catch {
-			// The daemon refused or could not be reached: show it and offer the same request again.
-			setOutcome({ requestId, status: "failed" });
-			return;
-		}
-		window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: crewConversationQueryKey(session.id, session.hostId) }), 800);
-	};
-	return (
-		<div className="mt-1.5 flex flex-col gap-1.5 rounded-md bg-interactive-hover px-2 py-1.5" data-testid="crew-approval">
-			<div className="flex flex-wrap items-center gap-1.5">
-				{requestId && allow ? (
-					<Button disabled={sending} onClick={() => void answer(allow.id)} size="xs" variant="secondary">
-						{t("crew.approval.allowOnce")}
-					</Button>
-				) : null}
-				{requestId && deny ? (
-					<Button disabled={sending} onClick={() => void answer(deny.id)} size="xs" variant="destructive-ghost">
-						{t("crew.approval.deny")}
-					</Button>
-				) : null}
-				<Button onClick={onOpenChat} size="xs" variant="quiet">
-					{t("crew.approval.openChat")}
-				</Button>
-				{sending ? <span className="text-caption text-passive" role="status">{t("crew.approval.sending")}</span> : null}
-				{current === "failed" ? <span className="text-caption text-destructive" role="alert">{t("crew.approval.failed")}</span> : null}
-			</div>
-		</div>
-	);
-}
-
-/** A structured question is answered in the worker's chat, where its form lives. */
-function QuestionPrompt({ onOpenChat }: { onOpenChat: () => void; question: ConversationActivity }) {
-	const { t } = useTranslation();
-	return (
-		<div className="mt-1.5" data-testid="crew-question">
-			<Button onClick={onOpenChat} size="xs" variant="secondary">
-				{t("crew.approval.answerInChat")}
-			</Button>
 		</div>
 	);
 }
