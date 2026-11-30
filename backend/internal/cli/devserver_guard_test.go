@@ -51,6 +51,13 @@ func TestStartsDevServer(t *testing.T) {
 		"node server.js &",
 		"node serve.mjs &",
 		"command npm start",
+		"ao preview start",
+		"ao preview start web",
+		"rtk ao preview start --json web",
+		"cd frontend && ao preview start",
+		"/c/Users/me/.ao/bin/ao.exe preview start",
+		"timeout 30 ao preview start",
+		"bash -c 'ao preview start web'",
 		"git status\nnpm run dev",
 		"cat > a <<'EOF'\ntext\nEOF\nnpm run dev",
 	}
@@ -60,8 +67,14 @@ func TestStartsDevServer(t *testing.T) {
 		}
 	}
 	allowed := []string{
-		"ao preview start web",
-		"ao staging start",
+		"ao staging start web",
+		"ao preview",
+		"ao preview docs/report.html",
+		"ao preview ./start.html",
+		"ao preview start --help",
+		"ao preview status",
+		"ao preview stop",
+		"ao preview clear",
 		"ao preview http://localhost:5173",
 		"npm test",
 		"npm run test:e2e",
@@ -119,6 +132,8 @@ func TestStartsDevServerPowerShellAndBackgroundCalls(t *testing.T) {
 		`.\node_modules\.bin\vite.cmd`,
 		`$env:PORT='1'; npm run dev`,
 		`Start-Job { npm run dev }`,
+		`ao preview start web`,
+		`Start-Process ao -ArgumentList "preview","start"`,
 	}
 	for _, command := range blocked {
 		if !startsDevServer(command, true, false) {
@@ -131,6 +146,7 @@ func TestStartsDevServerPowerShellAndBackgroundCalls(t *testing.T) {
 		"git commit -m @'\nnpm run dev\n'@",
 		`Write-Output "vite"`,
 		`ao staging status`,
+		`ao preview README.md`,
 	}
 	for _, command := range allowed {
 		if startsDevServer(command, true, false) {

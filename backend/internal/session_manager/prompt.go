@@ -495,7 +495,7 @@ Start long-running dev servers through ` + "`ao preview`" + ` (with a ` + "`.ao/
 func workerStagingPrompt() string {
 	return `## Dev Servers And Testing
 
-Never start a dev server or another long-running server yourself: no ` + "`npm run dev`" + `, ` + "`vite`" + `, ` + "`ao preview start`" + ` or background server processes. Servers run only from the orchestrator's staging worktree, and that is where the user tests. Tests, builds, lint and one-shot commands are fine.
+Never start a dev server or another long-running server yourself: no ` + "`npm run dev`" + `, ` + "`vite`" + `, ` + "`ao preview start`" + ` or background server processes. Servers run only from the orchestrator's staging worktree, and that is where the user tests. Tests, builds, lint and one-shot commands are fine, and so is ` + "`ao preview <file or url>`" + ` to show a static file or open a page.
 
 When your work needs to be tried by hand, commit it, report it done and ask for testing: name what to check and the ` + "`.ao/launch.json`" + ` configuration to run. The orchestrator then runs ` + "`ao staging sync`" + ` and ` + "`ao staging start`" + `. With no orchestrator, ask the user to start one.`
 }

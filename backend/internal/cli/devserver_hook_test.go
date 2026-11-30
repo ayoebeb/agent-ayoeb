@@ -10,6 +10,7 @@ import (
 
 func TestHooks_RefusesOnlyWorkerDevServers(t *testing.T) {
 	const devServer = `{"tool_name":"Bash","tool_input":{"command":"npm run dev"}}`
+	const previewStart = `{"tool_name":"Bash","tool_input":{"command":"ao preview start web"}}`
 	cases := []struct {
 		name    string
 		agent   string
@@ -23,6 +24,11 @@ func TestHooks_RefusesOnlyWorkerDevServers(t *testing.T) {
 		{name: "worker without config", agent: "claude-code", kind: "worker", config: `null`, payload: devServer, denied: true},
 		{name: "worker powershell", agent: "claude-code", kind: "worker", config: `{}`, denied: true,
 			payload: `{"tool_name":"PowerShell","tool_input":{"command":"Start-Process npm -ArgumentList 'run','dev'"}}`},
+		{name: "worker preview start", agent: "claude-code", kind: "worker", config: `{}`, payload: previewStart, denied: true},
+		{name: "orchestrator preview start", agent: "claude-code", kind: "orchestrator", config: `{}`, payload: previewStart},
+		{name: "preview start allowed by project", agent: "claude-code", kind: "worker", config: `{"workersMayStartServers":true}`, payload: previewStart},
+		{name: "static preview", agent: "claude-code", kind: "worker", config: `{}`,
+			payload: `{"tool_name":"Bash","tool_input":{"command":"ao preview README.md"}}`},
 		{name: "orchestrator", agent: "claude-code", kind: "orchestrator", config: `{}`, payload: devServer},
 		{name: "project allows it", agent: "claude-code", kind: "worker", config: `{"workersMayStartServers":true}`, payload: devServer},
 		{name: "one-shot command", agent: "claude-code", kind: "worker", config: `{}`,

@@ -22,7 +22,7 @@ func TestBuildSystemPrompt_StagingRules(t *testing.T) {
 	}
 
 	worker := build(sessionPromptRoleWorker, false)
-	assertContains(worker, "## Dev Servers And Testing", "Never start a dev server", "report it done and ask for testing", "`ao staging sync`")
+	assertContains(worker, "## Dev Servers And Testing", "Never start a dev server", "`ao preview start`", "`ao preview <file or url>`", "report it done and ask for testing", "`ao staging sync`")
 	if strings.Contains(worker, "## Staging\n") || strings.Contains(worker, "Start long-running dev servers through") {
 		t.Error("a worker must not be told to run staging or servers itself")
 	}

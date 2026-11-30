@@ -21,7 +21,7 @@ import (
 const devServerDenyReason = "Run this via the orchestrator: ao staging runs servers from the orchestrator's staging worktree, " +
 	"and workers do not start long-running servers. Commit your work, report it done and ask for testing " +
 	"(name what to check and the .ao/launch.json configuration); the orchestrator runs `ao staging sync` and `ao staging start`. " +
-	"Tests, builds and one-shot commands are fine."
+	"This includes `ao preview start`. Tests, builds, one-shot commands and `ao preview <file or url>` are fine."
 
 const devServerLookupTimeout = 5 * time.Second
 
@@ -284,12 +284,26 @@ func wordsStartDevServer(words []string, powershell, background bool, depth int)
 	return false
 }
 
+// aoStartsDevServer recognises `ao preview start`, which runs a server from the
+// caller's own worktree. Every other ao command passes, including `ao staging`
+// and `ao preview <file or url>`.
+func aoStartsDevServer(args []string) bool {
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return false
+	}
+	rest := skipFlags(args)
+	return len(rest) > 1 && rest[0] == "preview" && firstArg(rest[1:]) == "start"
+}
+
 func commandStartsDevServer(name string, args []string, powershell, background, viaRunner bool, depth int) bool {
 	switch name {
-	// A time limit makes it a one-shot, and ao's own commands are the way
-	// servers are meant to run.
-	case "timeout", "ao":
-		return false
+	case "ao":
+		return aoStartsDevServer(args)
+	case "timeout":
+		// A time limit makes a command a one-shot, except `ao preview start`:
+		// its server keeps running in the daemon after the command ends.
+		rest := skipFlags(args, "-s", "--signal", "-k", "--kill-after")
+		return len(rest) > 1 && commandName(rest[1]) == "ao" && aoStartsDevServer(rest[2:])
 	case "bash", "sh", "zsh":
 		for i, arg := range args {
 			if oneOf(arg, "-c", "-lc", "-ic") && i+1 < len(args) {
