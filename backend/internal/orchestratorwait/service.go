@@ -81,10 +81,11 @@ type Cards interface {
 	WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error)
 }
 
-// AnswerRecorder hears the owner's answer to a question an orchestrator was
-// waiting on, so Autopilot can learn how they decide. It must not block.
+// AnswerRecorder hears each question an orchestrator asks and the owner's
+// answer to it, so Autopilot can learn how they decide. It must not block.
 type AnswerRecorder interface {
-	RecordAnswer(ctx context.Context, project, session, question, answer string, asked time.Time)
+	QuestionDeclared(session, question string)
+	RecordAnswer(ctx context.Context, project, session, question, answer string)
 }
 
 // Service declares, clears and reminds about orchestrator waits.
@@ -168,6 +169,10 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
+	}
+	// The same open question declared again is still the same declaration.
+	if s.recorder != nil && outcome != OutcomeUnchanged {
+		s.recorder.QuestionDeclared(string(id), question)
 	}
 	// The Stand shows the question even with the notification switched off. It is
 	// written after announce, which closes the question this one replaces.
@@ -258,7 +263,7 @@ func (s *Service) UserRepliedText(ctx context.Context, id domain.SessionID, text
 	}
 	if s.recorder != nil {
 		if open, err := s.open(ctx, id); err == nil && len(open) > 0 && strings.TrimSpace(open[0].Body) != "" {
-			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text, open[0].CreatedAt)
+			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text)
 		}
 	}
 	s.UserReplied(ctx, id)

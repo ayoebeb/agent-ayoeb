@@ -35,7 +35,7 @@ func newAutopilotLearning(dataDir string, st *store.Store, log *slog.Logger) *au
 		Store:   ls,
 		Learner: learner,
 		Roots:   func() []string { return autopilotlearn.DefaultRoots(home, dataDir) },
-		LastAgentText: func(ctx context.Context, session string) string {
+		AgentText: func(ctx context.Context, session string, asked time.Time) string {
 			conv, err := st.ConversationForSession(ctx, domain.SessionID(session))
 			if err != nil {
 				return ""
@@ -44,14 +44,44 @@ func newAutopilotLearning(dataDir string, st *store.Store, log *slog.Logger) *au
 			if err != nil {
 				return ""
 			}
-			for i := len(msgs) - 1; i >= 0; i-- {
-				if msgs[i].Role == domain.MessageRoleAssistant && msgs[i].Text != "" {
-					return msgs[i].Text
+			return askingTurnText(msgs, func(turn string) time.Time {
+				t, err := st.TurnByID(ctx, turn)
+				if err != nil || t.StartedAt == nil {
+					return time.Time{}
 				}
-			}
-			return ""
+				return *t.StartedAt
+			}, asked)
 		},
 	})
+}
+
+// askingTurnText is the agent's last message in the turn that was running at
+// asked: the latest turn started by then. A later turn may offer other options.
+// started returns the zero time for a turn that never started.
+func askingTurnText(msgs []domain.ConversationMessage, started func(turn string) time.Time, asked time.Time) string {
+	starts := map[string]time.Time{}
+	turn, latest := "", time.Time{}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		id := msgs[i].TurnID
+		if _, seen := starts[id]; id == "" || seen {
+			continue
+		}
+		at := started(id)
+		starts[id] = at
+		if !at.IsZero() && !at.After(asked) {
+			turn, latest = id, at
+			break
+		}
+	}
+	if latest.IsZero() {
+		return ""
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].TurnID == turn && msgs[i].Role == domain.MessageRoleAssistant && msgs[i].Text != "" {
+			return msgs[i].Text
+		}
+	}
+	return ""
 }
 
 // autopilotAdvisor lets Autopilot read the learned profile and learn from undos.

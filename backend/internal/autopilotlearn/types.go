@@ -74,6 +74,9 @@ type Pair struct {
 	At      time.Time `json:"at"`
 	Source  string    `json:"source"`
 	Via     string    `json:"via,omitempty"`
+	// Declaration is the id of the declared question this answers, shared by
+	// the chat reply and the question's Stand card.
+	Declaration string `json:"declaration,omitempty"`
 	// Question is the one-line question (the `ao notify-user --waiting` text).
 	Question string `json:"question"`
 	// Context is the orchestrator's message the question came from, clipped. The
@@ -86,6 +89,16 @@ type Pair struct {
 	// Folded reports that the profile already took this pair into account.
 	Folded bool `json:"folded,omitempty"`
 }
+
+// Declaration is one time an orchestrator asked the owner a question.
+type Declaration struct {
+	ID       string    `json:"id"`
+	Question string    `json:"question"`
+	At       time.Time `json:"at"`
+}
+
+// maxDeclarations bounds the questions remembered, one per orchestrator.
+const maxDeclarations = 200
 
 // Rule is one line of the decision profile.
 type Rule struct {

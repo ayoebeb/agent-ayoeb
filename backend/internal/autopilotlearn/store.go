@@ -28,6 +28,8 @@ type fileData struct {
 	Profile Profile `json:"profile"`
 	// Imported records the one-time history import.
 	ImportedAt time.Time `json:"importedAt,omitempty"`
+	// Declared is the latest question each orchestrator session declared.
+	Declared map[string]Declaration `json:"declared,omitempty"`
 }
 
 // Store keeps the pairs and the profile in one small JSON file under the data
@@ -88,17 +90,50 @@ func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	return s.addLocked(pairs)
 }
 
-// addLive stores a live pair, unless the other way of answering (chat or Stand)
-// already recorded the same question since it was asked.
-func (s *Store) addLive(p Pair, asked time.Time) (int, error) {
+// declare remembers that a session asked a question now, as a new declaration.
+func (s *Store) declare(session, question string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	question := questionKey(p.Question)
-	for _, old := range s.data.Pairs {
-		if old.Source == SourceLive && old.Via != p.Via && old.Project == p.Project &&
-			!asked.IsZero() && !old.At.Before(asked) && questionKey(old.Question) == question {
+	if s.data.Declared == nil {
+		s.data.Declared = map[string]Declaration{}
+	}
+	s.data.Declared[session] = Declaration{ID: uuid.NewString(), Question: questionKey(question), At: s.clock()}
+	for len(s.data.Declared) > maxDeclarations {
+		oldest := ""
+		for id, d := range s.data.Declared {
+			if oldest == "" || d.At.Before(s.data.Declared[oldest].At) {
+				oldest = id
+			}
+		}
+		delete(s.data.Declared, oldest)
+	}
+	return s.saveLocked()
+}
+
+// declaration is the session's latest declaration, if it asked these words.
+func (s *Store) declaration(session, question string) Declaration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d := s.data.Declared[session]; d.Question == questionKey(question) {
+		return d
+	}
+	return Declaration{}
+}
+
+// addLive stores a live pair. A declared question answered both in the chat and
+// on the Stand keeps the answer given first, whichever is stored first.
+func (s *Store) addLive(p Pair) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, old := range s.data.Pairs {
+		if p.Declaration == "" || old.Declaration != p.Declaration || old.Via == p.Via {
+			continue
+		}
+		if !p.At.Before(old.At) {
 			return 0, nil
 		}
+		s.data.Pairs = append(s.data.Pairs[:i:i], s.data.Pairs[i+1:]...)
+		break
 	}
 	return s.addLocked([]Pair{p})
 }

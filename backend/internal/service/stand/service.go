@@ -145,13 +145,15 @@ func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain
 	s.mu.RLock()
 	learner := s.learner
 	s.mu.RUnlock()
-	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou || strings.EqualFold(answer, DoneAnswer) {
+	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
 		return
 	}
 	card := autopilotlearn.CardAnswer{
 		Project: string(item.ProjectID), Session: string(owner), Title: item.Title, Detail: item.Detail,
-		Answer: answer, Asked: item.UpdatedAt, At: item.AnsweredAt,
-		Question: domain.IsStandQuestionID(item.ID),
+		Answer: answer, At: item.AnsweredAt,
+	}
+	if domain.IsStandQuestionID(item.ID) {
+		card.Declarer = strings.TrimPrefix(item.ID, domain.StandQuestionIDPrefix)
 	}
 	for _, option := range item.Options {
 		card.Options = append(card.Options, option.Label)

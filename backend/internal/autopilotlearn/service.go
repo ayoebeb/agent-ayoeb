@@ -3,6 +3,7 @@ package autopilotlearn
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -18,28 +19,29 @@ type Service struct {
 	learner *Learner
 	// roots returns the transcript folders the import reads.
 	roots func() []string
-	// lastAgentText returns the orchestrator's latest message, where a question's
-	// options and recommendation are taken from. Optional.
-	lastAgentText func(ctx context.Context, session string) string
-	background    func(func())
-	clock         func() time.Time
+	// agentText returns the orchestrator's message in the turn that was running
+	// at asked, where a question's options and recommendation are taken from.
+	// Optional.
+	agentText  func(ctx context.Context, session string, asked time.Time) string
+	background func(func())
+	clock      func() time.Time
 
 	importMu sync.Mutex
 }
 
 // ServiceDeps configures a Service.
 type ServiceDeps struct {
-	Store         *Store
-	Learner       *Learner
-	Roots         func() []string
-	LastAgentText func(ctx context.Context, session string) string
-	Background    func(func())
-	Clock         func() time.Time
+	Store      *Store
+	Learner    *Learner
+	Roots      func() []string
+	AgentText  func(ctx context.Context, session string, asked time.Time) string
+	Background func(func())
+	Clock      func() time.Time
 }
 
 // NewService builds the service.
 func NewService(d ServiceDeps) *Service {
-	s := &Service{store: d.Store, learner: d.Learner, roots: d.Roots, lastAgentText: d.LastAgentText, background: d.Background, clock: d.Clock}
+	s := &Service{store: d.Store, learner: d.Learner, roots: d.Roots, agentText: d.AgentText, background: d.Background, clock: d.Clock}
 	if s.background == nil {
 		s.background = func(f func()) { go f() }
 	}
@@ -49,12 +51,23 @@ func NewService(d ServiceDeps) *Service {
 	return s
 }
 
+// QuestionDeclared remembers that an orchestrator asked the owner a question
+// now. A failure only costs the deduplication and the options' turn.
+func (s *Service) QuestionDeclared(session, question string) {
+	if s == nil {
+		return
+	}
+	if err := s.store.declare(session, question); err != nil {
+		slog.Default().Warn("autopilot learning: remember declared question", "session", session, "err", err)
+	}
+}
+
 // RecordAnswer stores a decision the owner made in normal mode: the question an
-// orchestrator declared (`ao notify-user --waiting`) at asked and the owner's
-// reply in the chat. The options and the recommendation are read from the
-// orchestrator's latest message. It never blocks the caller and never fails it.
-func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string, asked time.Time) {
-	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, asked, true)
+// orchestrator declared (`ao notify-user --waiting`) and the owner's reply in
+// the chat. The options and the recommendation are read from the message of the
+// turn that asked. It never blocks the caller and never fails it.
+func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string) {
+	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, session)
 }
 
 // CardAnswer is the owner's answer to a Stand card.
@@ -63,11 +76,11 @@ type CardAnswer struct {
 	Title, Detail          string
 	Options                []string
 	Recommendation, Answer string
-	// Asked is when this version of the card was set, At when it was answered.
-	Asked, At time.Time
-	// Question marks the card of `ao notify-user --waiting`, which carries no
-	// options of its own: they are read as for a chat reply.
-	Question bool
+	// At is when it was answered.
+	At time.Time
+	// Declarer is set for the card of `ao notify-user --waiting`: the session
+	// that asked. Such a card carries no options of its own.
+	Declarer string
 }
 
 // RecordCard stores the decision the owner made on a Stand card, like
@@ -77,11 +90,12 @@ func (s *Service) RecordCard(ctx context.Context, c CardAnswer) {
 		Project: c.Project, Session: c.Session, At: c.At, Via: ViaStand,
 		Question: c.Title, Context: c.Detail, Options: c.Options,
 		Recommendation: c.Recommendation, Answer: c.Answer,
-	}, c.Asked, c.Question)
+	}, c.Declarer)
 }
 
-// record is the one way a live decision enters the store.
-func (s *Service) record(ctx context.Context, p Pair, asked time.Time, readAgentText bool) {
+// record is the one way a live decision enters the store. declarer is the
+// session that declared the question, empty for a card that is no declaration.
+func (s *Service) record(ctx context.Context, p Pair, declarer string) {
 	if s == nil {
 		return
 	}
@@ -92,14 +106,24 @@ func (s *Service) record(ctx context.Context, p Pair, asked time.Time, readAgent
 	if p.At.IsZero() {
 		p.At = s.clock()
 	}
+	// Read now: the session's next question replaces this one.
+	var declared Declaration
+	if declarer != "" {
+		declared = s.store.declaration(declarer, p.Question)
+		p.Declaration = declared.ID
+	}
 	s.background(func() {
-		if readAgentText && s.lastAgentText != nil && p.Context == "" && len(p.Options) == 0 {
+		if declarer != "" && s.agentText != nil && p.Context == "" && len(p.Options) == 0 {
+			asked := declared.At
+			if asked.IsZero() {
+				asked = p.At
+			}
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			p.Context = s.lastAgentText(bg, p.Session)
+			p.Context = s.agentText(bg, declarer, asked)
 			p.Options, p.Recommendation = ExtractOptions(p.Context)
 		}
-		if n, err := s.store.addLive(p, asked); err == nil && n > 0 {
+		if n, err := s.store.addLive(p); err == nil && n > 0 {
 			s.learner.Poke()
 		}
 	})

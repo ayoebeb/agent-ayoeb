@@ -242,11 +242,13 @@ func TestCaptureRecordsQuestionOptionsAndAnswer(t *testing.T) {
 	st := newStore(t)
 	svc := NewService(ServiceDeps{
 		Store: st, Learner: NewLearner(st, nil, nil), Background: func(f func()) { f() }, Clock: func() time.Time { return t0 },
-		LastAgentText: func(context.Context, string) string { return "Patch or refactor?\n1. Patch (Recommended)\n2. Refactor" },
+		AgentText: func(context.Context, string, time.Time) string {
+			return "Patch or refactor?\n1. Patch (Recommended)\n2. Refactor"
+		},
 	})
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch", time.Time{})
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x", time.Time{})
-	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ", time.Time{})
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Patch or refactor?", "patch")
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "Reports since your previous turn: x")
+	svc.RecordAnswer(context.Background(), "proj", "orch-1", "Q?", "   ")
 	got := st.Pairs()
 	if len(got) != 1 {
 		t.Fatalf("want 1 pair, got %+v", got)
