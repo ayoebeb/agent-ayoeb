@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
@@ -2527,5 +2529,40 @@ func TestListCommandTerminalsForCurrentAppRunReturnsOnlyThisLaunchesTrustedTermi
 	}
 	if len(got) != 1 || got[0].HandleID != "auth-current" || got[0].Title != "Log in to Codex" {
 		t.Fatalf("command terminals = %+v, want only this launch's trusted terminal", got)
+	}
+}
+
+func TestOnlyDesktopOpenedShellsSpeakForTheOwner(t *testing.T) {
+	const secret = "desktop-secret-desktop-secret-desktop-secret"
+	desktop := requestscope.WithDesktopCredential(context.Background(), secret)
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want bool
+	}{
+		"desktop app":            {desktop, true},
+		"plain loopback request": {context.Background(), false},
+		"wrong secret":           {requestscope.WithDesktopCredential(context.Background(), "guess"), false},
+		"names an agent session": {caller.With(desktop, "portfolio-4"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projects := &fakeProjectRootLocator{roots: map[domain.ProjectID]string{"portfolio": "/repos/portfolio"}}
+			sessions := &fakeSessionWorkspaceLocator{sessions: map[domain.SessionID]fakeSessionWorkspace{"portfolio-3": {projectID: "portfolio"}}}
+			rt := newFakeShellRuntime()
+			svc := newTestServiceWithSessions(rt, &fakeShellTerminalStore{}, projects, sessions)
+			svc.SetDesktopElevationSecret(secret)
+			var token string
+			rt.onCreate = func(cfg ports.RuntimeConfig) { token = cfg.Env["AO_PREVIEW_CAPABILITY"] }
+			if _, err := svc.OpenShellTerminal(tc.ctx, OpenShellTerminalInput{SessionID: "portfolio-3"}); err != nil {
+				t.Fatal(err)
+			}
+			// The shell may still drive the preview server either way.
+			if valid, err := svc.ValidPreviewCapability(context.Background(), "portfolio-3", token); err != nil || !valid {
+				t.Fatalf("preview capability = %v, %v", valid, err)
+			}
+			valid, err := svc.ValidOwnerCapability(context.Background(), "portfolio-3", token)
+			if err != nil || valid != tc.want {
+				t.Fatalf("owner capability = %v, %v; want %v", valid, err, tc.want)
+			}
+		})
 	}
 }

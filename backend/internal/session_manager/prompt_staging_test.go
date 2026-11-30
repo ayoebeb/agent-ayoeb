@@ -1,8 +1,12 @@
 package sessionmanager
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestBuildSystemPrompt_StagingRules(t *testing.T) {
@@ -37,4 +41,23 @@ func TestBuildSystemPrompt_StagingRules(t *testing.T) {
 	assertContains(orchestrator, "## Staging", "ao staging sync --worker <session-id>", "ao staging start [config]",
 		"tell the user what to test and the URL", "after merges", "never resolve it yourself", "Workers never start servers; you do.")
 	assertContains(build(sessionPromptRoleOrchestrator, true), "testing before done still happens in staging")
+}
+
+func TestSpawn_WorkspaceOrchestratorKeepsItsStagingCheckout(t *testing.T) {
+	for kind, want := range map[domain.SessionKind]string{domain.KindOrchestrator: "ao/staging", domain.KindWorker: ""} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: filepath.Join(string(filepath.Separator), "repo", "mer"), Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
+		ws := &fakeWorkspace{path: filepath.Join(string(filepath.Separator), "managed", string(kind))}
+		m := New(Deps{
+			Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: ws, Store: st,
+			Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+			LookPath: func(string) (string, error) { return "/bin/true", nil },
+		})
+		if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: kind}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if got := ws.lastProjectCfg.KeptBranch; got != want {
+			t.Errorf("%s kept branch = %q, want %q", kind, got, want)
+		}
+	}
 }

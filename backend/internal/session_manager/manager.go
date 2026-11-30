@@ -2156,7 +2156,13 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			BaseRef:    baseRefs[filepath.Clean(repoPath)],
 		})
 	}
+	keptBranch := ""
+	if cfg.Kind == domain.KindOrchestrator {
+		// `ao staging sync` leaves the orchestrator's worktrees on staging.
+		keptBranch = StagingBranch(m.dataDir)
+	}
 	info, err := workspaceProject.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+		KeptBranch:       keptBranch,
 		ProjectID:        cfg.ProjectID,
 		SessionID:        id,
 		Kind:             cfg.Kind,

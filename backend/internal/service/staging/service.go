@@ -79,6 +79,8 @@ type Deps struct {
 	PreviewURL func(ctx context.Context, id domain.SessionID) string
 	// Branch is the local staging branch name.
 	Branch string
+	// GitVersion reads `git version`; nil asks the installed Git.
+	GitVersion func(ctx context.Context) (string, error)
 }
 
 // Service syncs and runs a project's staging checkout.
@@ -180,6 +182,9 @@ func (s *Service) Sync(ctx context.Context, id domain.ProjectID, req SyncRequest
 	if project.Kind == domain.ProjectKindScratch {
 		return SyncResult{}, apierr.Invalid("STAGING_NO_GIT", "This project has no Git repository, so there are no branches to merge. Use `ao staging start` to run it from the orchestrator's folder.", nil)
 	}
+	if err := s.requireMergeTree(ctx, project.Workspace); err != nil {
+		return SyncResult{}, err
+	}
 	if len(req.PRs) > 0 && len(project.Repos) > 1 {
 		return SyncResult{}, apierr.Invalid("STAGING_PR_AMBIGUOUS", "A PR number does not say which repository of this workspace project it belongs to; merge the worker with --worker instead.", nil)
 	}
@@ -211,6 +216,27 @@ func (s *Service) Sync(ctx context.Context, id domain.ProjectID, req SyncRequest
 		out.Repos = append(out.Repos, plans[i].result)
 	}
 	return out, nil
+}
+
+// requireMergeTree refuses a sync on a Git without `merge-tree --write-tree`
+// (added in 2.38), which merges without touching the worktree. AO itself runs
+// on older Git, so this requirement is staging's own.
+func (s *Service) requireMergeTree(ctx context.Context, dir string) error {
+	read := s.deps.GitVersion
+	if read == nil {
+		read = func(ctx context.Context) (string, error) { return git(ctx, dir, "version") }
+	}
+	out, err := read(ctx)
+	if err != nil {
+		return err
+	}
+	var major, minor int
+	// An unrecognised version string is left to Git itself to refuse.
+	parsed, _ := fmt.Sscanf(out, "git version %d.%d", &major, &minor)
+	if parsed != 2 || major > 2 || (major == 2 && minor >= 38) {
+		return nil
+	}
+	return apierr.Invalid("STAGING_GIT_TOO_OLD", fmt.Sprintf("ao staging sync needs Git 2.38 or newer; this computer has %d.%d. Update Git and sync again.", major, minor), nil)
 }
 
 // plan computes the new staging commit of one repository without touching its

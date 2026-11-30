@@ -59,10 +59,10 @@ func (fakeStagingCapabilities) Valid(_ domain.SessionID, token, verifier string)
 	return token != "" && token == verifier
 }
 
-// fakeStagingShells holds the preview token of the person's shell per session.
+// fakeStagingShells holds the token of the person's own shell per session.
 type fakeStagingShells map[domain.SessionID]string
 
-func (f fakeStagingShells) ValidPreviewCapability(_ context.Context, id domain.SessionID, token string) (bool, error) {
+func (f fakeStagingShells) ValidOwnerCapability(_ context.Context, id domain.SessionID, token string) (bool, error) {
 	return token != "" && f[id] == token, nil
 }
 

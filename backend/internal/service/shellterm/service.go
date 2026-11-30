@@ -69,6 +69,9 @@ type Service struct {
 	previewCapabilities *browser.Authority
 	pendingPreviewMu    sync.Mutex
 	pendingPreview      map[domain.SessionID]string
+	// ownerPreview holds the preview verifiers of shells the desktop app
+	// opened during this daemon's life; guarded by pendingPreviewMu.
+	ownerPreview map[string]bool
 
 	// now and newHandleID are injectable so tests can assert on exact ids and
 	// timestamps without a clock or entropy dependency.
@@ -257,6 +260,7 @@ func NewService(shellRuntime ShellRuntime, store Store, projects ProjectRootLoca
 		log:                 log,
 		previewCapabilities: browser.NewAuthority(),
 		pendingPreview:      make(map[domain.SessionID]string),
+		ownerPreview:        make(map[string]bool),
 		now:                 time.Now,
 		newHandleID:         newShellTerminalHandleID,
 		executable:          agentlaunch.Executable,
@@ -287,6 +291,21 @@ func (s *Service) pinnedEnv(projectEnv map[string]string) map[string]string {
 // ValidPreviewCapability accepts a shell's preview-only bearer while its
 // launch is in flight or its durable row still belongs to the target session.
 func (s *Service) ValidPreviewCapability(ctx context.Context, sessionID domain.SessionID, token string) (bool, error) {
+	return s.validShellCapability(ctx, sessionID, token, func(string) bool { return true })
+}
+
+// ValidOwnerCapability is ValidPreviewCapability for a shell the person opened
+// from the desktop app on this computer. The mark lives in memory, so a tab
+// opened before the daemon last started no longer counts.
+func (s *Service) ValidOwnerCapability(ctx context.Context, sessionID domain.SessionID, token string) (bool, error) {
+	return s.validShellCapability(ctx, sessionID, token, func(verifier string) bool {
+		s.pendingPreviewMu.Lock()
+		defer s.pendingPreviewMu.Unlock()
+		return s.ownerPreview[verifier]
+	})
+}
+
+func (s *Service) validShellCapability(ctx context.Context, sessionID domain.SessionID, token string, accept func(verifier string) bool) (bool, error) {
 	if sessionID == "" || token == "" {
 		return false, nil
 	}
@@ -294,7 +313,7 @@ func (s *Service) ValidPreviewCapability(ctx context.Context, sessionID domain.S
 	pending := s.pendingPreview[sessionID]
 	s.pendingPreviewMu.Unlock()
 	if s.previewCapabilities.Valid(sessionID, token, pending) {
-		return true, nil
+		return accept(pending), nil
 	}
 	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
 	if err != nil {
@@ -302,6 +321,9 @@ func (s *Service) ValidPreviewCapability(ctx context.Context, sessionID domain.S
 	}
 	for _, rec := range recs {
 		if s.previewCapabilities.Valid(sessionID, token, rec.PreviewCapabilityVerifier) {
+			if !accept(rec.PreviewCapabilityVerifier) {
+				return false, nil
+			}
 			alive, err := s.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: rec.HandleID})
 			if err != nil {
 				return false, fmt.Errorf("probe shell preview owner %s: %w", rec.HandleID, err)
@@ -450,6 +472,11 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 		// and its durable row is inserted. Admit it only during this launch gap.
 		s.pendingPreviewMu.Lock()
 		s.pendingPreview[in.SessionID] = verifier
+		// Any loopback caller can open a session shell and so hold a preview
+		// token; only the desktop app's own request marks it as the person's.
+		if s.fromDesktop(ctx) {
+			s.ownerPreview[verifier] = true
+		}
 		s.pendingPreviewMu.Unlock()
 		defer func() {
 			s.pendingPreviewMu.Lock()

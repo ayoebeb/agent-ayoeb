@@ -66,6 +66,8 @@ type fixture struct {
 	remote  string
 	// resolved counts default-branch resolutions that may contact the remote.
 	resolved int
+	// gitVersion, when set, replaces the installed Git's version string.
+	gitVersion string
 }
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -129,6 +131,12 @@ func (f *fixture) service() *Service {
 		},
 		PreviewURL: func(context.Context, domain.SessionID) string { return f.preview },
 		Branch:     branch,
+		GitVersion: func(context.Context) (string, error) {
+			if f.gitVersion != "" {
+				return f.gitVersion, nil
+			}
+			return "git version 2.49.0.windows.1", nil
+		},
 	})
 }
 
@@ -377,5 +385,22 @@ func TestSyncReportsWhatItCouldNotRestore(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "left unchanged") {
 		t.Fatalf("must not claim staging was left unchanged: %v", err)
+	}
+}
+
+func TestSyncNamesTheGitItNeeds(t *testing.T) {
+	f := newFixture(t)
+	f.gitVersion = "git version 2.34.1"
+	before := f.state()
+	_, err := f.service().Sync(context.Background(), "p", SyncRequest{})
+	if code(err) != "STAGING_GIT_TOO_OLD" || !strings.Contains(err.Error(), "Git 2.38") || !strings.Contains(err.Error(), "2.34") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.state() != before {
+		t.Fatalf("staging changed: %s", f.state())
+	}
+	f.gitVersion = "git version 3.0.0"
+	if _, err := f.service().Sync(context.Background(), "p", SyncRequest{}); err != nil {
+		t.Fatal(err)
 	}
 }

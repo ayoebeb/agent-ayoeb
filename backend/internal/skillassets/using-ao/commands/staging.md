@@ -7,8 +7,10 @@ person change it (`status` is open to everyone); a worker reports done and asks
 for testing instead of starting a server.
 
 `sync`, `start` and `stop` need a credential: the orchestrator session's own, or
-the one a terminal tab in Orchestrator holds, for any session of the project.
-From a terminal outside Orchestrator they are refused.
+the one held by a terminal tab you opened in the Orchestrator desktop app on this
+computer, for any session of the project. Everything else is refused, including a
+terminal outside Orchestrator and a tab opened before the daemon last started.
+`sync` needs Git 2.38 or newer.
 
 | Command | What it does |
 |---|---|
