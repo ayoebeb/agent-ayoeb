@@ -84,7 +84,7 @@ type Cards interface {
 // AnswerRecorder hears the owner's answer to a question an orchestrator was
 // waiting on, so Autopilot can learn how they decide. It must not block.
 type AnswerRecorder interface {
-	RecordAnswer(ctx context.Context, project, session, question, answer string)
+	RecordAnswer(ctx context.Context, project, session, question, answer string, asked time.Time)
 }
 
 // Service declares, clears and reminds about orchestrator waits.
@@ -258,7 +258,7 @@ func (s *Service) UserRepliedText(ctx context.Context, id domain.SessionID, text
 	}
 	if s.recorder != nil {
 		if open, err := s.open(ctx, id); err == nil && len(open) > 0 && strings.TrimSpace(open[0].Body) != "" {
-			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text)
+			s.recorder.RecordAnswer(ctx, string(open[0].ProjectID), string(id), open[0].Body, text, open[0].CreatedAt)
 		}
 	}
 	s.UserReplied(ctx, id)

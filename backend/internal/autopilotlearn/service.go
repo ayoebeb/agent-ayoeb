@@ -50,26 +50,56 @@ func NewService(d ServiceDeps) *Service {
 }
 
 // RecordAnswer stores a decision the owner made in normal mode: the question an
-// orchestrator declared (`ao notify-user --waiting`) and the owner's reply. The
-// options and the recommendation are read from the orchestrator's latest message.
-// It never blocks the caller and never fails it.
-func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string) {
+// orchestrator declared (`ao notify-user --waiting`) at asked and the owner's
+// reply in the chat. The options and the recommendation are read from the
+// orchestrator's latest message. It never blocks the caller and never fails it.
+func (s *Service) RecordAnswer(ctx context.Context, project, session, question, answer string, asked time.Time) {
+	s.record(ctx, Pair{Project: project, Session: session, Question: question, Answer: answer}, asked, true)
+}
+
+// CardAnswer is the owner's answer to a Stand card.
+type CardAnswer struct {
+	Project, Session       string
+	Title, Detail          string
+	Options                []string
+	Recommendation, Answer string
+	// Asked is when this version of the card was set, At when it was answered.
+	Asked, At time.Time
+	// Question marks the card of `ao notify-user --waiting`, which carries no
+	// options of its own: they are read as for a chat reply.
+	Question bool
+}
+
+// RecordCard stores the decision the owner made on a Stand card, like
+// RecordAnswer does for a chat reply.
+func (s *Service) RecordCard(ctx context.Context, c CardAnswer) {
+	s.record(ctx, Pair{
+		Project: c.Project, Session: c.Session, At: c.At, Via: ViaStand,
+		Question: c.Title, Context: c.Detail, Options: c.Options,
+		Recommendation: c.Recommendation, Answer: c.Answer,
+	}, c.Asked, c.Question)
+}
+
+// record is the one way a live decision enters the store.
+func (s *Service) record(ctx context.Context, p Pair, asked time.Time, readAgentText bool) {
 	if s == nil {
 		return
 	}
-	if _, ok := humanTextOf(answer); !ok {
+	if _, ok := humanTextOf(p.Answer); !ok {
 		return
 	}
-	at := s.clock()
+	p.Source = SourceLive
+	if p.At.IsZero() {
+		p.At = s.clock()
+	}
 	s.background(func() {
-		p := Pair{Project: project, Session: session, At: at, Source: SourceLive, Question: question, Answer: answer}
-		if s.lastAgentText != nil {
+		if readAgentText && s.lastAgentText != nil && p.Context == "" && len(p.Options) == 0 {
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			p.Context = s.lastAgentText(bg, session)
+			p.Context = s.lastAgentText(bg, p.Session)
 			p.Options, p.Recommendation = ExtractOptions(p.Context)
 		}
-		if n, err := s.store.AddPairs([]Pair{p}); err == nil && n > 0 {
+		if n, err := s.store.addLive(p, asked); err == nil && n > 0 {
 			s.learner.Poke()
 		}
 	})

@@ -921,6 +921,7 @@ func Run(buildVersion string) error {
 		autopilotAdvice = autopilotAdvisor{svc: autopilotLearning}
 		autopilotLearningAPI = autopilotLearning
 		orchestratorWaiting.SetAnswerRecorder(autopilotLearning)
+		standSvc.SetLearner(autopilotLearning)
 	}
 	autopilotSvc := autopilot.New(autopilot.Deps{
 		Advisor:         autopilotAdvice,

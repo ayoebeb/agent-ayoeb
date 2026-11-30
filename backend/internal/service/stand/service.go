@@ -32,6 +32,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/autopilotlearn"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -92,6 +93,12 @@ type Sessions interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// Learner hears the owner's decisions on cards, so Autopilot can learn from
+// them. It must not block. *autopilotlearn.Service satisfies it.
+type Learner interface {
+	RecordCard(ctx context.Context, answer autopilotlearn.CardAnswer)
+}
+
 // Service stores, derives and answers Stand items.
 type Service struct {
 	store Store
@@ -99,6 +106,7 @@ type Service struct {
 
 	mu       sync.RWMutex
 	sessions Sessions
+	learner  Learner
 }
 
 // Deps configures a Service.
@@ -122,6 +130,36 @@ func (s *Service) Bind(sessions Sessions) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions = sessions
+}
+
+// SetLearner binds who learns from the owner's answers. Optional.
+func (s *Service) SetLearner(learner Learner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.learner = learner
+}
+
+// learn records an answer that decided something: a picked option or the
+// owner's own words. "Done" decides nothing.
+func (s *Service) learn(ctx context.Context, item domain.StandItem, owner domain.SessionID, kind AnswerKind, answer string) {
+	s.mu.RLock()
+	learner := s.learner
+	s.mu.RUnlock()
+	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou || strings.EqualFold(answer, DoneAnswer) {
+		return
+	}
+	card := autopilotlearn.CardAnswer{
+		Project: string(item.ProjectID), Session: string(owner), Title: item.Title, Detail: item.Detail,
+		Answer: answer, Asked: item.UpdatedAt, At: item.AnsweredAt,
+		Question: domain.IsStandQuestionID(item.ID),
+	}
+	for _, option := range item.Options {
+		card.Options = append(card.Options, option.Label)
+		if option.Recommended {
+			card.Recommendation = option.Label
+		}
+	}
+	learner.RecordCard(ctx, card)
 }
 
 func (s *Service) bound() Sessions {
@@ -391,14 +429,17 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
-	if err := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{}); err != nil {
-		if notDelivered(err) {
-			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
-				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
-			}
-			return domain.StandItem{}, err
+	sendErr := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{})
+	if sendErr != nil && notDelivered(sendErr) {
+		if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
+			slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
 		}
-		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", err)
+		return domain.StandItem{}, sendErr
+	}
+	// The owner decided, whether or not the delivery is confirmed.
+	s.learn(ctx, item, owner, in.Kind, answer)
+	if sendErr != nil {
+		slog.Default().Warn("stand: answer delivery unconfirmed", "project", project, "item", id, "err", sendErr)
 		return item, nil
 	}
 	if _, err := s.store.AcceptStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); err != nil {

@@ -85,6 +85,29 @@ func (s *Store) saveLocked() error {
 func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.addLocked(pairs)
+}
+
+// addLive stores a live pair, unless the other way of answering (chat or Stand)
+// already recorded the same question since it was asked.
+func (s *Store) addLive(p Pair, asked time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	question := questionKey(p.Question)
+	for _, old := range s.data.Pairs {
+		if old.Source == SourceLive && old.Via != p.Via && old.Project == p.Project &&
+			!asked.IsZero() && !old.At.Before(asked) && questionKey(old.Question) == question {
+			return 0, nil
+		}
+	}
+	return s.addLocked([]Pair{p})
+}
+
+func questionKey(question string) string {
+	return strings.ToLower(strings.Join(strings.Fields(clip(question, MaxQuestionRunes)), " "))
+}
+
+func (s *Store) addLocked(pairs []Pair) (int, error) {
 	seen := make(map[string]bool, len(s.data.Pairs))
 	for _, p := range s.data.Pairs {
 		seen[p.ID] = true

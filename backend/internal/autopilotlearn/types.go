@@ -30,6 +30,9 @@ const (
 	SourceCorrection = "correction"
 )
 
+// ViaStand marks a live pair answered on a Stand card; a chat reply has none.
+const ViaStand = "stand"
+
 // Where a profile rule came from.
 const (
 	OriginLearned    = "learned"
@@ -70,6 +73,7 @@ type Pair struct {
 	Session string    `json:"session,omitempty"`
 	At      time.Time `json:"at"`
 	Source  string    `json:"source"`
+	Via     string    `json:"via,omitempty"`
 	// Question is the one-line question (the `ao notify-user --waiting` text).
 	Question string `json:"question"`
 	// Context is the orchestrator's message the question came from, clipped. The

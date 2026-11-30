@@ -1,0 +1,144 @@
+package stand_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/autopilotlearn"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
+	"github.com/aoagents/agent-orchestrator/backend/internal/orchestratorwait"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
+)
+
+// learning binds the real learning store to the fixture's Stand.
+func learning(t *testing.T, f *fixture) (*autopilotlearn.Store, *autopilotlearn.Service) {
+	t.Helper()
+	store, err := autopilotlearn.Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("open learning store: %v", err)
+	}
+	svc := autopilotlearn.NewService(autopilotlearn.ServiceDeps{
+		Store: store, Learner: autopilotlearn.NewLearner(store, nil, nil),
+		Background: func(run func()) { run() }, Clock: func() time.Time { return f.now },
+		LastAgentText: func(context.Context, string) string { return "Ship it?\n1. Ship (Recommended)\n2. Hold" },
+	})
+	f.svc.SetLearner(svc)
+	f.svc.Bind(f.sessions)
+	return store, svc
+}
+
+func TestAnsweredCardIsLearnedOnce(t *testing.T) {
+	f := newFixture(t)
+	store, _ := learning(t, f)
+	f.set(merge())
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption, Option: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption})
+	wantCode(t, err, "STAND_ITEM_ANSWERED")
+
+	pairs := store.Pairs()
+	if len(pairs) != 1 {
+		t.Fatalf("pairs = %+v, want one", pairs)
+	}
+	p := pairs[0]
+	if p.Project != "mer" || p.Session != string(f.orch.ID) || p.Source != autopilotlearn.SourceLive ||
+		p.Question != "Merge the invoice export?" || p.Context != "CI is green." || p.Answer != "Wait" ||
+		p.Recommendation != "Merge now" || !slices.Equal(p.Options, []string{"Merge now", "Wait"}) || !p.At.Equal(f.now) {
+		t.Fatalf("pair = %+v", p)
+	}
+}
+
+func TestNothingIsLearnedWithoutADecision(t *testing.T) {
+	for name, act := range map[string]func(f *fixture){
+		"done": func(f *fixture) {
+			_, _ = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerDone})
+		},
+		"dismiss": func(f *fixture) {
+			_ = f.svc.Dismiss(context.Background(), "mer", "merge-42", f.card("merge-42").Revision)
+		},
+		"stale revision": func(f *fixture) {
+			_, _ = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption, Revision: "old"})
+		},
+		"empty text": func(f *fixture) {
+			_, _ = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerText, Text: "  "})
+		},
+		"refused send": func(f *fixture) {
+			f.sessions.sendErr = refused()
+			_, _ = f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerOption})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			store, _ := learning(t, f)
+			f.set(merge())
+			act(f)
+			if pairs := store.Pairs(); len(pairs) != 0 {
+				t.Fatalf("pairs = %+v, want none", pairs)
+			}
+		})
+	}
+}
+
+func TestUnconfirmedAnswerIsStillADecision(t *testing.T) {
+	f := newFixture(t)
+	store, _ := learning(t, f)
+	f.set(merge())
+	f.sessions.sendErr = errors.New("pane write: broken pipe")
+	if _, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerText, Text: "tomorrow"}); err != nil {
+		t.Fatal(err)
+	}
+	if pairs := store.Pairs(); len(pairs) != 1 || pairs[0].Answer != "tomorrow" {
+		t.Fatalf("pairs = %+v", pairs)
+	}
+}
+
+// One declared question answered on the Stand and in the chat is one decision,
+// whichever comes first; asked again, it is a new one.
+func TestStandAndChatAnswerToOneQuestionGiveOnePair(t *testing.T) {
+	for _, standFirst := range []bool{true, false} {
+		f := newFixture(t)
+		store, svc := learning(t, f)
+		ctx := context.Background()
+		waits := orchestratorwait.New(orchestratorwait.Deps{
+			Store: f.store, Notifier: notify.New(notify.Deps{Store: f.store, Publisher: notify.NewHub()}),
+			Settings: waitOn{}, Cards: f.svc, Clock: func() time.Time { return f.now },
+		})
+		waits.SetAnswerRecorder(svc)
+		if _, err := waits.Declare(ctx, f.orch.ID, "Ship it?"); err != nil {
+			t.Fatal(err)
+		}
+		onStand := func() {
+			if _, err := f.answer("mer", f.questionID(), stand.AnswerInput{Kind: stand.AnswerText, Text: "Ship"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		inChat := func() { waits.UserRepliedText(ctx, f.orch.ID, "yes, ship it") }
+		if standFirst {
+			onStand()
+			inChat()
+		} else {
+			inChat()
+			onStand()
+		}
+		pairs := store.Pairs()
+		if len(pairs) != 1 {
+			t.Fatalf("standFirst = %v: pairs = %+v, want one", standFirst, pairs)
+		}
+		if len(pairs[0].Options) != 2 || pairs[0].Recommendation != "Ship" {
+			t.Fatalf("pair = %+v, want the options of the question", pairs[0])
+		}
+
+		f.now = f.now.Add(time.Hour)
+		if _, err := waits.Declare(ctx, f.orch.ID, "Ship it?"); err != nil {
+			t.Fatal(err)
+		}
+		waits.UserRepliedText(ctx, f.orch.ID, "no, hold it")
+		if got := len(store.Pairs()); got != 2 {
+			t.Fatalf("standFirst = %v: pairs after asking again = %d, want 2", standFirst, got)
+		}
+	}
+}
