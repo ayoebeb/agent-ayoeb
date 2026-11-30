@@ -207,9 +207,13 @@ also becomes a card on the Stand, or points at an existing item with `--item`.
 stored per project and upserted by `--id`; live workers, reviews, PR state,
 usage-limit pauses and Autopilot parked items are derived by the daemon on every
 read and never stored. The human answers in the app or on a paired device; the
-answer is only sent to the orchestrator as `Antwoord op '<title>': <label>`, and
-an agent session cannot give it. On the LAN listener, only reading and answering
-are reachable, behind the user-client gate, with email addresses masked.
+answer is only sent to the orchestrator as `Antwoord op '<title>': <label>`. On
+both listeners an answer passes the user-client gate (the desktop renderer with
+its key, or a paired device), so the CLI, agents and other local processes cannot
+give it. An answer names the item's `revision` and claims only that version, and
+closes the declared question only when the item is that question's card. On the
+LAN listener, only reading and answering are reachable, with email addresses
+masked.
 
 `ao autopilot` runs one task to completion without the human. The human starts
 it (`ao autopilot start "<task>" --session <id>`, or the Autopilot control in the

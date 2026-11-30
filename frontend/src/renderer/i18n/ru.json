@@ -4882,6 +4882,7 @@
 	"stand.reply": "Ответить",
 	"stand.replyLabel": "Ваш ответ: {{title}}",
 	"stand.replyPlaceholder": "Напишите ответ",
+	"stand.draftDropped": "Пункт изменился, поэтому ответ не отправлен. Проверьте его и ответьте снова.",
 	"stand.send": "Отправить",
 	"stand.sending": "Отправка…",
 	"stand.failed": "Не удалось отправить ответ: {{error}}",

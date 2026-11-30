@@ -76,7 +76,7 @@ func (s *remoteStand) Answer(context.Context, domain.ProjectID, string, standsvc
 func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/stand", ""},
-		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/answer", `{"kind":"done"}`},
+		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/answer", `{"kind":"done","revision":"r1"}`},
 	}
 	asLAN := func(r *http.Request) *http.Request {
 		return r.WithContext(requestscope.WithLAN(r.Context()))
@@ -129,16 +129,45 @@ func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 	}
 }
 
-// An agent on this computer may read the Stand but never answers for the owner.
-func TestAgentsCannotAnswerTheStand(t *testing.T) {
-	svc := &remoteStand{}
-	router := NewRouterWithControl(config.Config{}, nil, nil, APIDeps{Stand: svc}, ControlDeps{})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/stand/projects/mer/items/mail/answer", strings.NewReader(`{"kind":"done"}`))
-	req.Host = "127.0.0.1:3001"
-	req.Header.Set(caller.Header, "mer-1")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden || svc.answers != 0 || !strings.Contains(rec.Body.String(), "STAND_ANSWER_IS_THE_OWNERS") {
-		t.Fatalf("status = %d answers = %d body = %s", rec.Code, svc.answers, rec.Body)
+// An answer reaches an orchestrator as the user's own words, so on this computer
+// too only the desktop app may give it: it presents its renderer Origin and the
+// command-run key. Reading stays open to the CLI and agents.
+func TestStandAnswersOnThisComputerNeedTheDesktopApp(t *testing.T) {
+	key := DeriveCommandRunKey("runtime-token")
+	const path = "/api/v1/stand/projects/mer/items/mail/answer"
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		allowed bool
+	}{
+		{name: "a bare local process"},
+		{name: "an agent's CLI naming its session", headers: map[string]string{caller.Header: "mer-1"}},
+		{name: "the renderer Origin without the key", headers: map[string]string{"Origin": testRendererOrigin}},
+		{name: "the key without the renderer Origin", headers: map[string]string{CommandRunKeyHeader: key}},
+		{name: "a wrong key", headers: map[string]string{"Origin": testRendererOrigin, CommandRunKeyHeader: key + "x"}},
+		{name: "an agent holding the key", headers: map[string]string{"Origin": testRendererOrigin, CommandRunKeyHeader: key, caller.Header: "mer-1"}},
+		{name: "the desktop app", headers: map[string]string{"Origin": testRendererOrigin, CommandRunKeyHeader: key}, allowed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &remoteStand{}
+			router := NewRouterWithControl(config.Config{AllowedOrigins: []string{testRendererOrigin}}, discardLogger(), nil,
+				APIDeps{Stand: svc, CommandRunKey: key}, ControlDeps{})
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"kind":"done","revision":"r1"}`))
+			req.Host = "127.0.0.1:3001"
+			for name, value := range tc.headers {
+				req.Header.Set(name, value)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if tc.allowed {
+				if rec.Code != http.StatusOK || svc.answers != 1 {
+					t.Fatalf("status = %d answers = %d body = %s, want admitted", rec.Code, svc.answers, rec.Body)
+				}
+				return
+			}
+			if rec.Code != http.StatusForbidden || svc.answers != 0 {
+				t.Fatalf("status = %d answers = %d body = %s, want refused before the service", rec.Code, svc.answers, rec.Body)
+			}
+		})
 	}
 }

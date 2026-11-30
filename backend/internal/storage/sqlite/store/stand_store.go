@@ -81,6 +81,7 @@ func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (dom
 		Confirm:   confirm,
 		CreatedAt: item.CreatedAt,
 		UpdatedAt: item.UpdatedAt,
+		Revision:  item.Revision,
 	})
 	if err != nil {
 		return domain.StandItem{}, fmt.Errorf("upsert stand item %s/%s: %w", item.ProjectID, item.ID, err)
@@ -88,12 +89,12 @@ func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (dom
 	return standItemFromGen(row)
 }
 
-// SetStandItemOwner moves an item to another orchestrator session without
-// reopening it.
-func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error {
+// SetStandItemOwner moves a version of an item to another orchestrator session
+// without reopening it.
+func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetStandItemOwner(ctx, gen.SetStandItemOwnerParams{SessionID: string(session), ProjectID: string(project), ItemID: id}); err != nil {
+	if err := s.qw.SetStandItemOwner(ctx, gen.SetStandItemOwnerParams{SessionID: string(session), ProjectID: string(project), ItemID: id, Revision: revision}); err != nil {
 		return fmt.Errorf("move stand item %s/%s: %w", project, id, err)
 	}
 	return nil
@@ -122,26 +123,52 @@ func (s *Store) DeleteUnansweredStandItemOfSession(ctx context.Context, session 
 	return n > 0, nil
 }
 
-// AnswerStandItem records the owner's answer on an unanswered item. False means
-// it was already answered, or is gone.
-func (s *Store) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, answer string, at time.Time) (bool, error) {
+// AnswerStandItem records the owner's answer on one unanswered version of an
+// item and returns the item as claimed. False means that version was already
+// answered, was replaced, or is gone.
+func (s *Store) AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.AnswerStandItem(ctx, gen.AnswerStandItemParams{
-		Answer: answer, AnsweredAt: sql.NullTime{Time: at, Valid: true}, ProjectID: string(project), ItemID: id,
+	row, err := s.qw.AnswerStandItem(ctx, gen.AnswerStandItemParams{
+		Answer: answer, AnsweredAt: sql.NullTime{Time: at, Valid: true}, ProjectID: string(project), ItemID: id, Revision: revision,
 	})
-	if err != nil {
-		return false, fmt.Errorf("answer stand item %s/%s: %w", project, id, err)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.StandItem{}, false, nil
 	}
-	return n > 0, nil
+	if err != nil {
+		return domain.StandItem{}, false, fmt.Errorf("answer stand item %s/%s: %w", project, id, err)
+	}
+	item, err := standItemFromGen(row)
+	return item, err == nil, err
 }
 
-// ReopenStandItem takes back an answer that could not be delivered.
-func (s *Store) ReopenStandItem(ctx context.Context, project domain.ProjectID, id string) error {
+// ReopenStandItem takes back an answer that could not be delivered. It touches
+// only that answer on that version, never a replacement's.
+func (s *Store) ReopenStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.ReopenStandItem(ctx, gen.ReopenStandItemParams{ProjectID: string(project), ItemID: id}); err != nil {
+	if err := s.qw.ReopenStandItem(ctx, gen.ReopenStandItemParams{ProjectID: string(project), ItemID: id, Revision: revision, Answer: answer}); err != nil {
 		return fmt.Errorf("reopen stand item %s/%s: %w", project, id, err)
+	}
+	return nil
+}
+
+// SetStandItemAskedBy makes an item the card of the session's open question.
+func (s *Store) SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStandItemAskedBy(ctx, gen.SetStandItemAskedByParams{AskedBy: string(session), ProjectID: string(project), ItemID: id}); err != nil {
+		return fmt.Errorf("link stand item %s/%s to its question: %w", project, id, err)
+	}
+	return nil
+}
+
+// ClearStandItemsAskedBy records that the session's question is no longer open.
+func (s *Store) ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.ClearStandItemsAskedBy(ctx, string(session)); err != nil {
+		return fmt.Errorf("unlink stand items of %s: %w", session, err)
 	}
 	return nil
 }
@@ -199,5 +226,7 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		AnsweredAt: timeFromNull(row.AnsweredAt),
 		CreatedAt:  row.CreatedAt,
 		UpdatedAt:  row.UpdatedAt,
+		Revision:   row.Revision,
+		AskedBy:    domain.SessionID(row.AskedBy),
 	}, nil
 }

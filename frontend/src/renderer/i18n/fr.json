@@ -4774,6 +4774,7 @@
 	"stand.reply": "Répondre",
 	"stand.replyLabel": "Votre réponse à {{title}}",
 	"stand.replyPlaceholder": "Écrivez votre réponse",
+	"stand.draftDropped": "Cet élément a changé, votre réponse n’a pas été envoyée. Vérifiez-le puis répondez à nouveau.",
 	"stand.send": "Envoyer",
 	"stand.sending": "Envoi…",
 	"stand.failed": "Impossible d’envoyer votre réponse : {{error}}",

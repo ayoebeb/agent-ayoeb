@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	writeText: vi.fn(),
 	openExternal: vi.fn(),
 	openSessionLink: vi.fn(),
+	key: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -31,7 +32,7 @@ vi.mock("../../lib/bridge", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../lib/bridge")>();
 	return {
 		...original,
-		aoBridge: { ...original.aoBridge, clipboard: { writeText: mocks.writeText }, app: { ...original.aoBridge.app, openExternal: mocks.openExternal } },
+		aoBridge: { ...original.aoBridge, clipboard: { writeText: mocks.writeText }, app: { ...original.aoBridge.app, openExternal: mocks.openExternal }, commandRuns: { key: mocks.key } },
 	};
 });
 vi.mock("../../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => mocks.openSessionLink }));
@@ -55,6 +56,7 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 	answer: "",
 	createdAt: "2026-11-30T11:00:00Z",
 	updatedAt: "2026-11-30T11:55:00Z",
+	revision: "rev-1",
 	...over,
 });
 
@@ -73,9 +75,9 @@ function renderCard(value: StandItem, props: { showProject?: boolean } = {}) {
 	return { rerender: (next: StandItem) => result.rerender(view(next)) };
 }
 
-const answerRequest = (body: object) => [
+const answerRequest = (body: object, revision = "rev-1", headers: object = { "X-AO-Command-Run-Key": "desktop-key" }) => [
 	"/api/v1/stand/projects/{projectId}/items/{itemId}/answer",
-	{ params: { path: { projectId: "mer", itemId: "merge-42" } }, body: { ...body, updatedAt: "2026-11-30T11:55:00Z" } },
+	{ params: { path: { projectId: "mer", itemId: "merge-42" } }, headers, body: { ...body, revision } },
 ];
 
 describe("StandItemCard", () => {
@@ -84,6 +86,7 @@ describe("StandItemCard", () => {
 		mocks.post.mockResolvedValue({ error: undefined });
 		mocks.hostPost.mockResolvedValue({ error: undefined });
 		mocks.writeText.mockResolvedValue(undefined);
+		mocks.key.mockResolvedValue("desktop-key");
 	});
 
 	it("shows the project, age, detail and marks the recommended option", () => {
@@ -111,10 +114,12 @@ describe("StandItemCard", () => {
 		expect(mocks.hostPost).not.toHaveBeenCalled();
 	});
 
-	it("answers on the computer the item came from", async () => {
+	// This computer's desktop key must never travel to another host, which knows
+	// this one by its pairing.
+	it("answers on the computer the item came from, without the local key", async () => {
 		renderCard(item({ hostId: "box" }));
 		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
-		await waitFor(() => expect(mocks.hostPost).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(mocks.hostPost.mock.calls).toEqual([answerRequest({ kind: "option", option: 1 }, "rev-1", {})]));
 		expect(mocks.post).not.toHaveBeenCalled();
 	});
 
@@ -130,14 +135,31 @@ describe("StandItemCard", () => {
 		await waitFor(() => expect(mocks.post.mock.calls).toEqual([answerRequest({ kind: "option", option: 0 })]));
 	});
 
-	it("drops a pending confirmation when the item changes", async () => {
+	it("drops a pending confirmation when the item is replaced", async () => {
 		const { rerender } = renderCard(item({ confirm: true }));
 		await userEvent.click(screen.getByRole("button", { name: /Merge now/ }));
-		rerender(item({ confirm: true, updatedAt: "2026-11-30T11:59:00Z", options: [{ label: "Delete it", recommended: false }] }));
+		rerender(item({ confirm: true, revision: "rev-2", options: [{ label: "Delete it", recommended: false }] }));
 		expect(screen.queryByTestId("stand-confirm")).toBeNull();
 		expect(mocks.post).not.toHaveBeenCalled();
 	});
 
+	it("never sends a reply written for the question an item had before", async () => {
+		const { rerender } = renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "Yes, do it");
+		rerender(item({ title: "Delete the production data?", revision: "rev-2" }));
+		expect(screen.queryByRole("textbox")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+		expect(screen.getByRole("alert")).toHaveTextContent("your reply was not sent");
+		expect(mocks.post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		expect(screen.getByRole("textbox")).toHaveValue("");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await userEvent.type(screen.getByRole("textbox"), "No");
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([answerRequest({ kind: "text", text: "No" }, "rev-2")]));
+	});
 	it("says why an answer was not sent and keeps the buttons", async () => {
 		mocks.post.mockResolvedValue({ error: { code: "STAND_ITEM_CHANGED", message: "This item changed; read it again before you answer" } });
 		renderCard(item());

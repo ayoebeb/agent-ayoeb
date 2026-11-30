@@ -15,7 +15,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
-type Pending = { answer: StandAnswer; label: string };
+type Pending = { answer: StandAnswer; label: string; revision: string };
 
 /**
  * One thing that waits on the user. Every button only sends the answer to the
@@ -34,30 +34,29 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const queryClient = useQueryClient();
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
+	// What the user started belongs to the version of the item they started it on:
+	// a replacement under the same id is a new question, which neither a half-made
+	// confirmation nor a half-written reply may reach.
 	const [confirming, setConfirming] = useState<Pending>();
-	const [writing, setWriting] = useState(false);
-	const [text, setText] = useState("");
+	const [draft, setDraft] = useState<{ revision: string; text: string }>();
 	const textId = useId();
 	const answered = Boolean(item.answeredAt);
 	const age = compactAge(now - Date.parse(item.updatedAt));
 	const remoteHost = item.hostId === LOCAL_HOST ? undefined : item.hostId;
+	const pending = confirming?.revision === item.revision ? confirming : undefined;
+	const writing = draft !== undefined && draft.revision === item.revision;
+	const text = writing ? draft.text : "";
+	// Say why the reply box closed, so typed words do not just vanish.
+	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	const recommendedFirst = item.options.map((option, index) => ({ ...option, index }));
 
-	// A changed item is a new question: a half-finished answer to the old one
-	// must not be sent to it.
-	useEffect(() => {
-		setConfirming(undefined);
-		setError(undefined);
-	}, [item.updatedAt]);
-
-	const send = async (answer: StandAnswer) => {
+	const send = async (answer: StandAnswer, revision: string) => {
 		setSending(true);
 		setError(undefined);
 		try {
-			await answerStandItem(item, answer);
+			await answerStandItem({ ...item, revision }, answer);
 			setConfirming(undefined);
-			setWriting(false);
-			setText("");
+			setDraft(undefined);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
@@ -68,9 +67,10 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	};
 	// --confirm items show what will be sent before a button sends it. Words the
 	// user typed and sent themselves need no second step.
-	const pick = (pending: Pending) => {
-		if (item.confirm) setConfirming(pending);
-		else void send(pending.answer);
+	const pick = (answer: StandAnswer, label: string) => {
+		setDraft(undefined);
+		if (item.confirm) setConfirming({ answer, label, revision: item.revision });
+		else void send(answer, item.revision);
 	};
 
 	return (
@@ -112,11 +112,11 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					<Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-success" />
 					<span className="min-w-0 break-words">{t("stand.answered", { answer: item.answer })}</span>
 				</p>
-			) : confirming ? (
+			) : pending ? (
 				<div className="flex flex-col gap-1.5 pl-4" data-testid="stand-confirm">
-					<p className="break-words text-sm font-medium text-foreground">{t("stand.confirmQuestion", { answer: confirming.label })}</p>
+					<p className="break-words text-sm font-medium text-foreground">{t("stand.confirmQuestion", { answer: pending.label })}</p>
 					<div className="flex flex-wrap gap-1.5">
-						<Button disabled={sending} onClick={() => void send(confirming.answer)} size="xs" variant="accent">
+						<Button disabled={sending} onClick={() => void send(pending.answer, pending.revision)} size="xs" variant="accent">
 							{t("stand.confirmSend")}
 						</Button>
 						<Button disabled={sending} onClick={() => setConfirming(undefined)} size="xs" variant="quiet">
@@ -132,7 +132,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 							data-recommended={option.recommended || undefined}
 							disabled={sending}
 							key={option.index}
-							onClick={() => pick({ answer: { kind: "option", option: option.index }, label: option.label })}
+							onClick={() => pick({ kind: "option", option: option.index }, option.label)}
 							size="xs"
 							variant={option.recommended ? "accent" : "secondary"}
 						>
@@ -142,23 +142,24 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					))}
 					{/* The question of notify-user is answered in words: "done" would not answer it. */}
 					{item.id !== STAND_WAITING_ITEM_ID ? (
-						<Button disabled={sending} onClick={() => pick({ answer: { kind: "done" }, label: t("stand.done") })} size="xs" variant="ghost">
+						<Button disabled={sending} onClick={() => pick({ kind: "done" }, t("stand.done"))} size="xs" variant="ghost">
 							{t("stand.done")}
 						</Button>
 					) : null}
-					<Button aria-expanded={writing} disabled={sending} onClick={() => setWriting((open) => !open)} size="xs" variant="ghost">
+					<Button aria-expanded={writing} disabled={sending} onClick={() => setDraft(writing ? undefined : { revision: item.revision, text: "" })} size="xs" variant="ghost">
 						{t("stand.reply")}
 					</Button>
 					{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
 				</div>
 			)}
 
-			{writing && !answered && !confirming ? (
+			{droppedDraft && !answered ? <p className="pl-4 text-caption text-destructive" role="alert">{t("stand.draftDropped")}</p> : null}
+			{writing && !answered && !pending ? (
 				<form
 					className="flex flex-col gap-1.5 pl-4"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (text.trim()) void send({ kind: "text", text: text.trim() });
+						if (text.trim()) void send({ kind: "text", text: text.trim() }, draft.revision);
 					}}
 				>
 					<label className="sr-only" htmlFor={textId}>{t("stand.replyLabel", { title: item.title })}</label>
@@ -167,7 +168,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
 						id={textId}
 						maxLength={2000}
-						onChange={(event) => setText(event.target.value)}
+						onChange={(event) => setDraft({ revision: draft.revision, text: event.target.value })}
 						onKeyDown={(event) => {
 							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 								event.preventDefault();

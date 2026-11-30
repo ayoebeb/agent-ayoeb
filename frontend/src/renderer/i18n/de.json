@@ -4659,6 +4659,7 @@
 	"stand.reply": "Antworten",
 	"stand.replyLabel": "Ihre Antwort zu {{title}}",
 	"stand.replyPlaceholder": "Antwort schreiben",
+	"stand.draftDropped": "Dieser Eintrag hat sich geändert, Ihre Antwort wurde nicht gesendet. Bitte prüfen und erneut antworten.",
 	"stand.send": "Senden",
 	"stand.sending": "Wird gesendet …",
 	"stand.failed": "Antwort konnte nicht gesendet werden: {{error}}",

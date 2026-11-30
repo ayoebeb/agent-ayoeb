@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiErrorException } from "./api-error-exception";
 import { apiClient } from "./api-client";
+import { userClientHeaders } from "./command-runs";
 import { clientForHost } from "./host-clients";
 import { LOCAL_HOST, type HostId } from "./hosts";
 
@@ -43,11 +44,16 @@ export async function fetchStand(hostId: HostId, projectId?: string): Promise<St
  * Sends the user's answer to the orchestrator that owns the item. It names the
  * version the user saw, so an item that changed meanwhile is refused instead of
  * answered blind. Nothing the item describes is performed here.
+ *
+ * The daemon takes an answer only from the app window, which proves itself with
+ * its key, or from a paired device; anything else it refuses in its own words.
  */
 export async function answerStandItem(item: StandItem, answer: StandAnswer): Promise<void> {
+	const headers = await userClientHeaders(item.hostId).catch(() => ({}));
 	const { error } = await clientFor(item.hostId).POST("/api/v1/stand/projects/{projectId}/items/{itemId}/answer", {
 		params: { path: { projectId: item.projectId, itemId: item.id } },
-		body: { ...answer, updatedAt: item.updatedAt },
+		headers,
+		body: { ...answer, revision: item.revision },
 	});
 	if (error) throw apiErrorException(error);
 }

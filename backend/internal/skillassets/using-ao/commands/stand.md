@@ -69,3 +69,6 @@ hours.
 run `ao notify-user --waiting "<question>" --item <slug>`: the notification
 points at the item you already set. Without `--item`, the question becomes its
 own card.
+
+Answering that card answers your question. Answering any other card leaves the
+question open.

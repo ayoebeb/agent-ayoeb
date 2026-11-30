@@ -4659,6 +4659,7 @@
 	"stand.reply": "返信",
 	"stand.replyLabel": "{{title}} への回答",
 	"stand.replyPlaceholder": "回答を入力",
+	"stand.draftDropped": "項目が変更されたため、返信は送信されていません。内容を確認して返信し直してください。",
 	"stand.send": "送信",
 	"stand.sending": "送信中…",
 	"stand.failed": "回答を送信できませんでした: {{error}}",

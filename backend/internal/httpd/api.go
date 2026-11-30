@@ -250,7 +250,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:           &controllers.ReviewsController{Svc: deps.Reviews},
 		notifications:     &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		orchWaiting:       &controllers.OrchestratorWaitingController{Svc: deps.OrchestratorWaiting},
-		stand:             &controllers.StandController{Svc: deps.Stand, LANUserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		stand:             &controllers.StandController{Svc: deps.Stand, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},

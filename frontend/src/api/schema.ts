@@ -5791,13 +5791,10 @@ export interface components {
             kind: "option" | "done" | "text";
             /** @description Index of the picked option, for kind option. */
             option?: number;
+            /** @description The revision of the item the user saw; a replaced item is refused. */
+            revision: string;
             /** @description The answer, for kind text. */
             text?: string;
-            /**
-             * Format: date-time
-             * @description The updatedAt of the item the user saw; a changed item is refused.
-             */
-            updatedAt?: null | string;
         };
         AnswerStandItemResponse: {
             item: components["schemas"]["StandItemResponse"];
@@ -9329,13 +9326,12 @@ export interface components {
             options: components["schemas"]["StandOptionResponse"][];
             projectId: string;
             projectName: string;
+            /** @description This version of the item; send it back with an answer. */
+            revision: string;
             /** @description The orchestrator an answer goes to. */
             sessionId: string;
             title: string;
-            /**
-             * Format: date-time
-             * @description Send it back with an answer to say which version was answered.
-             */
+            /** Format: date-time */
             updatedAt: string;
             who: string;
         };

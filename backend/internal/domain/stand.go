@@ -55,6 +55,12 @@ type StandItem struct {
 	AnsweredAt time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// Revision names this version of the item. Every replacement gets a new one,
+	// and an answer names the version it answers.
+	Revision string
+	// AskedBy is the orchestrator whose open notify-user question this item is
+	// the card of; empty otherwise.
+	AskedBy SessionID
 }
 
 // Answered reports whether the owner answered the item since it was last set.

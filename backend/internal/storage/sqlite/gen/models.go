@@ -994,6 +994,8 @@ type StandItem struct {
 	AnsweredAt sql.NullTime
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	Revision   string
+	AskedBy    string
 }
 
 type TelemetryEvent struct {

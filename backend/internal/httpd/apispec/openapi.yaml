@@ -17347,17 +17347,15 @@ components:
         option:
           description: Index of the picked option, for kind option.
           type: integer
+        revision:
+          description: The revision of the item the user saw; a replaced item is refused.
+          type: string
         text:
           description: The answer, for kind text.
           type: string
-        updatedAt:
-          description: The updatedAt of the item the user saw; a changed item is refused.
-          format: date-time
-          type:
-          - "null"
-          - string
       required:
       - kind
+      - revision
       type: object
     AnswerStandItemResponse:
       properties:
@@ -26433,13 +26431,15 @@ components:
           type: string
         projectName:
           type: string
+        revision:
+          description: This version of the item; send it back with an answer.
+          type: string
         sessionId:
           description: The orchestrator an answer goes to.
           type: string
         title:
           type: string
         updatedAt:
-          description: Send it back with an answer to say which version was answered.
           format: date-time
           type: string
         who:
@@ -26460,6 +26460,7 @@ components:
       - answer
       - createdAt
       - updatedAt
+      - revision
       type: object
     StandOptionResponse:
       properties:

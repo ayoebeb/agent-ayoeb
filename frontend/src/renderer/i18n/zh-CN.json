@@ -4641,6 +4641,7 @@
 	"stand.reply": "回复",
 	"stand.replyLabel": "你对“{{title}}”的回复",
 	"stand.replyPlaceholder": "输入你的回复",
+	"stand.draftDropped": "此项已更改，你的回复未发送。请查看后重新回复。",
 	"stand.send": "发送",
 	"stand.sending": "正在发送…",
 	"stand.failed": "无法发送回复：{{error}}",

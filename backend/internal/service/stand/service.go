@@ -24,6 +24,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -64,11 +66,13 @@ type Store interface {
 	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
 	CountStandItems(ctx context.Context, project domain.ProjectID) (int, error)
 	UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error)
-	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error
+	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id string) (bool, error)
 	DeleteUnansweredStandItemOfSession(ctx context.Context, session domain.SessionID, id string) (bool, error)
-	AnswerStandItem(ctx context.Context, project domain.ProjectID, id, answer string, at time.Time) (bool, error)
-	ReopenStandItem(ctx context.Context, project domain.ProjectID, id string) error
+	AnswerStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string, at time.Time) (domain.StandItem, bool, error)
+	ReopenStandItem(ctx context.Context, project domain.ProjectID, id, revision, answer string) error
+	SetStandItemAskedBy(ctx context.Context, project domain.ProjectID, id string, session domain.SessionID) error
+	ClearStandItemsAskedBy(ctx context.Context, session domain.SessionID) error
 
 	ListRunningReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
 	ListPausedReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
@@ -84,10 +88,9 @@ type Sessions interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
-// Replies hears that the owner answered an orchestrator, which closes the
-// question it declared. *orchestratorwait.Service satisfies it.
+// Replies hears that the owner answered the question an orchestrator declared,
+// which closes it. *orchestratorwait.Service satisfies it.
 type Replies interface {
-	UserReplied(ctx context.Context, id domain.SessionID)
 	UserRepliedText(ctx context.Context, id domain.SessionID, text string)
 }
 
@@ -132,8 +135,7 @@ func (s *Service) bound() (Sessions, Replies) {
 	return s.sessions, s.replies
 }
 
-// now is truncated to milliseconds: UpdatedAt round-trips through clients, which
-// send it back to say which version of an item they answered.
+// now is truncated to milliseconds, the precision clients show.
 func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
 
 // SetInput is what `ao stand set` passes.
@@ -191,7 +193,7 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	if found && sameContent(existing, item) && !expired(existing, now) {
 		// Re-stating an item must not reopen one the owner already answered.
 		if existing.SessionID != item.SessionID {
-			if err := s.store.SetStandItemOwner(ctx, item.ProjectID, item.ID, item.SessionID); err != nil {
+			if err := s.store.SetStandItemOwner(ctx, item.ProjectID, item.ID, existing.Revision, item.SessionID); err != nil {
 				return domain.StandItem{}, "", err
 			}
 			existing.SessionID = item.SessionID
@@ -209,6 +211,8 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		}
 	}
 	item.CreatedAt, item.UpdatedAt = now, now
+	// Never reused, so an item removed and set again is a new version too.
+	item.Revision = uuid.NewString()
 	stored, err := s.store.UpsertStandItem(ctx, item)
 	if err != nil {
 		return domain.StandItem{}, "", err
@@ -232,45 +236,64 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 	return s.store.DeleteStandItem(ctx, rec.ProjectID, id)
 }
 
-// WaitDeclared puts the question of `ao notify-user --waiting` on the Stand.
-// When the orchestrator names the item the question is about, or an item already
-// has the question as its title, that item is the card and no second one is made.
+// WaitDeclared puts the question of `ao notify-user --waiting` on the Stand and
+// records which card carries it, so that answering that card answers it. When
+// the orchestrator names the item the question is about, or an item already has
+// the question as its title, that item is the card and no second one is made.
 func (s *Service) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question, itemID string) error {
-	covered, err := s.coveredBy(ctx, rec.ProjectID, question, itemID)
+	if err := s.store.ClearStandItemsAskedBy(ctx, rec.ID); err != nil {
+		return err
+	}
+	card, err := s.coveredBy(ctx, rec.ProjectID, question, itemID)
 	if err != nil {
 		return err
 	}
-	if covered {
-		_, err := s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID)
-		return err
+	if card != "" {
+		if _, err := s.store.DeleteStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID); err != nil {
+			return err
+		}
+	} else {
+		card = domain.StandWaitingItemID
+		if _, _, err := s.upsert(ctx, domain.StandItem{
+			ProjectID: rec.ProjectID, ID: card, SessionID: rec.ID,
+			Group: domain.StandGroupYou, Title: question,
+		}); err != nil {
+			return err
+		}
 	}
-	_, _, err = s.upsert(ctx, domain.StandItem{
-		ProjectID: rec.ProjectID, ID: domain.StandWaitingItemID, SessionID: rec.ID,
-		Group: domain.StandGroupYou, Title: question,
-	})
-	return err
+	return s.store.SetStandItemAskedBy(ctx, rec.ProjectID, card, rec.ID)
 }
 
-func (s *Service) coveredBy(ctx context.Context, project domain.ProjectID, question, itemID string) (bool, error) {
+// coveredBy is the item that already is the question's card, or empty.
+func (s *Service) coveredBy(ctx context.Context, project domain.ProjectID, question, itemID string) (string, error) {
 	if itemID != "" && itemID != domain.StandWaitingItemID {
 		_, found, err := s.store.GetStandItem(ctx, project, itemID)
-		if err != nil || found {
-			return found, err
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return itemID, nil
 		}
 	}
 	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return slices.ContainsFunc(items, func(i domain.StandItem) bool {
-		return i.ProjectID == project && i.ID != domain.StandWaitingItemID && i.Group == domain.StandGroupYou &&
-			!i.Answered() && strings.EqualFold(i.Title, question)
-	}), nil
+	for _, i := range items {
+		if i.ProjectID == project && i.ID != domain.StandWaitingItemID && i.Group == domain.StandGroupYou &&
+			!i.Answered() && strings.EqualFold(i.Title, question) {
+			return i.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // WaitWithdrawn removes the question card because the orchestrator took the
-// question back.
+// question back. An item that carried the question stays, as an ordinary item.
 func (s *Service) WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	if err := s.store.ClearStandItemsAskedBy(ctx, rec.ID); err != nil {
+		return false, err
+	}
 	item, found, err := s.store.GetStandItem(ctx, rec.ProjectID, domain.StandWaitingItemID)
 	if err != nil || !found || item.SessionID != rec.ID {
 		return false, err
@@ -287,6 +310,9 @@ func (s *Service) WaitClosed(ctx context.Context, sessionID domain.SessionID) {
 	}
 	if _, err := s.store.DeleteUnansweredStandItemOfSession(ctx, sessionID, domain.StandWaitingItemID); err != nil {
 		slog.Default().Warn("stand: close waiting card", "session", sessionID, "err", err)
+	}
+	if err := s.store.ClearStandItemsAskedBy(ctx, sessionID); err != nil {
+		slog.Default().Warn("stand: unlink closed question", "session", sessionID, "err", err)
 	}
 }
 
@@ -306,9 +332,9 @@ type AnswerInput struct {
 	// Option is the index of the picked option.
 	Option int
 	Text   string
-	// SeenUpdatedAt is the version of the item the owner saw; zero skips the
-	// check.
-	SeenUpdatedAt time.Time
+	// Revision is the version of the item the owner saw. Only that version is
+	// answered.
+	Revision string
 }
 
 // Message is the line an answer reaches the orchestrator as.
@@ -316,82 +342,111 @@ func Message(title, answer string) string {
 	return fmt.Sprintf("Antwoord op '%s': %s", title, answer)
 }
 
+func changedItem() error {
+	return apierr.Conflict("STAND_ITEM_CHANGED", "This item changed; read it again before you answer", nil)
+}
+
+func answeredItem() error {
+	return apierr.Conflict("STAND_ITEM_ANSWERED", "This item was already answered", nil)
+}
+
 // Answer sends the owner's answer to the item's orchestrator and marks the item
 // answered. It only sends the words; it never performs what they describe.
+//
+// The answer is bound to one version of the item: it claims exactly that
+// version, and takes back only its own claim when delivery fails. It answers the
+// orchestrator's open notify-user question only when this item is that
+// question's card.
 func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id string, in AnswerInput) (domain.StandItem, error) {
 	sessions, replies := s.bound()
 	if sessions == nil {
 		return domain.StandItem{}, apierr.Conflict("STAND_NOT_READY", "AO is still starting; try again in a moment", nil)
 	}
-	item, found, err := s.store.GetStandItem(ctx, project, id)
+	if in.Revision == "" {
+		return domain.StandItem{}, apierr.Invalid("STAND_REVISION_REQUIRED", "Say which version of the item is answered", nil)
+	}
+	seen, found, err := s.store.GetStandItem(ctx, project, id)
 	if err != nil {
 		return domain.StandItem{}, err
 	}
 	now := s.now()
-	if !found || expired(item, now) {
+	if !found || expired(seen, now) {
 		return domain.StandItem{}, apierr.NotFound("STAND_ITEM_NOT_FOUND", "This item is no longer on the Stand")
 	}
-	if !in.SeenUpdatedAt.IsZero() && !item.UpdatedAt.Equal(in.SeenUpdatedAt) {
-		return domain.StandItem{}, apierr.Conflict("STAND_ITEM_CHANGED", "This item changed; read it again before you answer", nil)
+	if seen.Revision != in.Revision {
+		return domain.StandItem{}, changedItem()
 	}
-	if item.Answered() {
-		return domain.StandItem{}, apierr.Conflict("STAND_ITEM_ANSWERED", "This item was already answered", nil)
+	if seen.Answered() {
+		return domain.StandItem{}, answeredItem()
 	}
-	answer, err := answerText(item, in)
+	answer, err := answerText(seen, in)
 	if err != nil {
 		return domain.StandItem{}, err
 	}
-	owner, err := s.liveOwner(ctx, item)
+	owner, err := s.liveOwner(ctx, seen)
 	if err != nil {
 		return domain.StandItem{}, err
 	}
-	claimed, err := s.store.AnswerStandItem(ctx, project, id, answer, now)
+	item, claimed, err := s.store.AnswerStandItem(ctx, project, id, in.Revision, answer, now)
 	if err != nil {
 		return domain.StandItem{}, err
 	}
 	if !claimed {
-		return domain.StandItem{}, apierr.Conflict("STAND_ITEM_ANSWERED", "This item was already answered", nil)
-	}
-	message := Message(item.Title, answer)
-	if err := sessions.SendWithOptions(ctx, owner, message, nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
-		// The orchestrator never got it, so the item is still waiting.
-		if reopenErr := s.store.ReopenStandItem(context.WithoutCancel(ctx), project, id); reopenErr != nil {
-			slog.Default().Warn("stand: reopen undelivered answer", "project", project, "item", id, "err", reopenErr)
+		// Replaced, removed or answered between the read and the claim.
+		current, found, err := s.store.GetStandItem(ctx, project, id)
+		if err != nil {
+			return domain.StandItem{}, err
 		}
+		if found && current.Revision == in.Revision {
+			return domain.StandItem{}, answeredItem()
+		}
+		return domain.StandItem{}, changedItem()
+	}
+
+	reply := item.ID == domain.StandWaitingItemID || item.AskedBy == owner
+	otherQuestion := false
+	if !reply {
+		if otherQuestion, err = s.asking(ctx, owner); err != nil {
+			s.reopen(ctx, project, id, in.Revision, answer)
+			return domain.StandItem{}, err
+		}
+	}
+	// A terminal agent's prompt hook takes any message the owner typed as the
+	// reply to its open question. While another question is open, this answer is
+	// therefore delivered like `ao send`, which leaves that question open.
+	options := ports.MessageDeliveryOptions{AuthoredByUser: !otherQuestion}
+	if err := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, options); err != nil {
+		// The orchestrator never got it, so the item is still waiting.
+		s.reopen(ctx, project, id, in.Revision, answer)
 		return domain.StandItem{}, err
 	}
 	if owner != item.SessionID {
-		if err := s.store.SetStandItemOwner(ctx, project, id, owner); err != nil {
+		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {
 			slog.Default().Warn("stand: record answering owner", "project", project, "item", id, "err", err)
 		}
+		item.SessionID = owner
 	}
-	item.SessionID, item.Answer, item.AnsweredAt = owner, answer, now
-	if replies != nil {
-		s.tellReplied(ctx, replies, item, answer)
+	if reply && replies != nil {
+		replies.UserRepliedText(ctx, owner, answer)
 	}
 	return item, nil
 }
 
-// tellReplied closes the orchestrator's declared question when this answer is
-// the reply it waits for: the question card itself, or the last open item that
-// waited on the owner. Answering one of several items leaves the question open.
-func (s *Service) tellReplied(ctx context.Context, replies Replies, item domain.StandItem, answer string) {
-	if item.ID == domain.StandWaitingItemID {
-		replies.UserRepliedText(ctx, item.SessionID, answer)
-		return
+func (s *Service) reopen(ctx context.Context, project domain.ProjectID, id, revision, answer string) {
+	if err := s.store.ReopenStandItem(context.WithoutCancel(ctx), project, id, revision, answer); err != nil {
+		slog.Default().Warn("stand: reopen undelivered answer", "project", project, "item", id, "err", err)
 	}
+}
+
+// asking reports whether the orchestrator has a question open on some card.
+func (s *Service) asking(ctx context.Context, session domain.SessionID) (bool, error) {
 	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
-		slog.Default().Warn("stand: read items after answer", "err", err)
-		return
+		return false, err
 	}
-	stillWaiting := slices.ContainsFunc(items, func(i domain.StandItem) bool {
-		return i.ProjectID == item.ProjectID && i.ID != domain.StandWaitingItemID &&
-			i.Group == domain.StandGroupYou && !i.Answered()
-	})
-	if !stillWaiting {
-		replies.UserReplied(ctx, item.SessionID)
-	}
+	return slices.ContainsFunc(items, func(i domain.StandItem) bool {
+		return i.AskedBy == session && !i.Answered()
+	}), nil
 }
 
 // liveOwner is the orchestrator an answer goes to: the one that set the item,
