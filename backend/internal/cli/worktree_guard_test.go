@@ -112,6 +112,13 @@ func TestWorktreeGuardRules(t *testing.T) {
 		{temp: windows, powershell: true, command: `git worktree add "$env:TEMP\ao-lab"`},
 		{temp: windows, powershell: true, command: `git worktree add %TEMP%\ao-lab`},
 
+		// A word that can move the destination elsewhere.
+		{temp: posix, command: `git worktree add --lock --reason x\ /tmp/lab ../lab`},
+		{temp: posix, command: `git worktree add -b x\ /tmp/lab ../lab`},
+		{temp: posix, command: `git worktree add /tmp/lab main\`},
+		{temp: windows, powershell: true, command: `git worktree add --reason @none C:\Users\a\AppData\Local\Temp\lab ..\lab`},
+		{temp: windows, command: `git -C "C:\repo\" worktree add /tmp/lab`},
+
 		// Rule 2: anything beside the one line, or another shape of it.
 		{temp: posix, command: "TMPDIR=/home/a git worktree add /tmp/lab"},
 		{temp: posix, command: "cd /tmp && git worktree add lab"},
@@ -203,6 +210,12 @@ func TestWorktreeTempFollowsLinks(t *testing.T) {
 	folders := currentTempFolders("p-1")
 	folders.roots = []string{temp}
 	slash := filepath.ToSlash
+	// A differently cased sibling is another directory outside Windows.
+	cased := currentTempFolders("p-1")
+	cased.roots = []string{filepath.Join(temp, "lab-root")}
+	if got, want := cased.contains(slash(temp)+"/LAB-ROOT/lab"), runtime.GOOS == "windows"; got != want {
+		t.Errorf("case-distinct sibling: contains = %v, want %v", got, want)
+	}
 	for _, tc := range []struct {
 		target string
 		want   bool

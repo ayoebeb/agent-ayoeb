@@ -53,7 +53,9 @@ var (
 		const special = "\\r\\n\"'$`();&|<>*?\\[\\]{}~"
 		var (
 			path = `("[^` + special + `]+"|'[^` + special + `]+'|[^ \t` + special + `]+)`
-			ref  = `[^- \t` + special + `][^ \t` + special + `]*`
+			// No escapes, and no PowerShell splat: either can move the target to
+			// another word than the one checked.
+			ref  = `[^-@ \t\\` + special + `][^ \t\\` + special + `]*`
 			flag = `(?:(?:-b|-B|--reason)[ \t]+` + ref + `|--detach|-d|--force|-f|--lock|--no-checkout|--checkout|` +
 				`--quiet|-q|--guess-remote|--no-guess-remote|--track|--no-track|--orphan)`
 		)
@@ -121,7 +123,8 @@ type tempFolders struct {
 	// windows reads backslashes as separators, and in Bash /tmp and /c/... as
 	// Git Bash does: the temp folder and the C: drive.
 	windows bool
-	// foldCase compares paths without regard to case, as the filesystem does.
+	// foldCase compares paths without regard to case. Only on Windows: on macOS
+	// it depends on the volume, so a path must be spelled as the root is.
 	foldCase bool
 	// shellTemp is what Git Bash mounts at /tmp.
 	shellTemp string
@@ -147,7 +150,7 @@ func currentTempFolders(sessionID string) tempFolders {
 		roots = append(roots, filepath.Join(cfg.DataDir, "temp", sessionID))
 	}
 	return tempFolders{
-		windows: windows, foldCase: windows || runtime.GOOS == "darwin",
+		windows: windows, foldCase: windows,
 		shellTemp: os.TempDir(), roots: roots, physical: physicalPath,
 	}
 }
@@ -163,6 +166,10 @@ func (t tempFolders) slashed(p string) string {
 // slashed, and reports whether it is absolute and has no `..` segment.
 func (t tempFolders) literalPath(word string, powershell bool) (string, bool) {
 	if word[0] == '"' || word[0] == '\'' {
+		// In Bash a `\"` does not close the quote.
+		if !powershell && strings.HasSuffix(word, `\"`) {
+			return "", false
+		}
 		word = word[1 : len(word)-1]
 	} else if !powershell && strings.Contains(word, `\`) {
 		return "", false // Bash eats it, so the path is not the one written
