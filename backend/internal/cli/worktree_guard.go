@@ -201,7 +201,7 @@ func (t tempFolders) contains(target string) bool {
 		}
 		return p
 	}
-	var roots []string
+	roots := make([]string, 0, 2*len(t.roots))
 	for _, root := range t.roots {
 		root = t.slashed(root)
 		roots = append(roots, normal(root), normal(follow(root)))
