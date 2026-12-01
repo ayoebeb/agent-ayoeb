@@ -73,11 +73,50 @@ func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (dom
 		CreatedAt: item.CreatedAt,
 		UpdatedAt: item.UpdatedAt,
 		Revision:  item.Revision,
+
+		SourceSessionID: string(item.SourceSessionID),
+		SourceTurnID:    item.SourceTurnID,
 	})
 	if err != nil {
 		return domain.StandItem{}, fmt.Errorf("upsert stand item %s/%s: %w", item.ProjectID, item.ID, err)
 	}
 	return standItemFromGen(row)
+}
+
+// RunningConversationTurnID is the turn running in a session's chat, or empty:
+// a terminal session has none.
+func (s *Store) RunningConversationTurnID(ctx context.Context, session domain.SessionID) (string, error) {
+	conversation, err := s.ConversationForSession(ctx, session)
+	if errors.Is(err, ErrConversationNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	id, err := s.qr.SelectRunningConversationTurnID(ctx, conversation.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("select running turn of %s: %w", session, err)
+	}
+	return id, nil
+}
+
+// SessionHoldingConversationTurn is the session whose chat holds the turn now,
+// or empty when the turn is gone.
+func (s *Store) SessionHoldingConversationTurn(ctx context.Context, turnID string) (domain.SessionID, error) {
+	session, err := s.qr.SelectSessionHoldingConversationTurn(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("select session of turn %s: %w", turnID, err)
+	}
+	if session == nil {
+		return "", nil
+	}
+	return *session, nil
 }
 
 // SetStandItemOwner moves a version of an item to another orchestrator session
@@ -195,22 +234,24 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		return domain.StandItem{}, fmt.Errorf("decode stand options of %s/%s: %w", row.ProjectID, row.ItemID, err)
 	}
 	return domain.StandItem{
-		ProjectID:   domain.ProjectID(row.ProjectID),
-		ID:          row.ItemID,
-		SessionID:   domain.SessionID(row.SessionID),
-		Group:       domain.StandGroup(row.Grp),
-		Title:       row.Title,
-		Detail:      row.Detail,
-		Who:         row.Who,
-		Link:        row.Link,
-		Options:     options,
-		Command:     row.Command,
-		Confirm:     row.Confirm != 0,
-		Answer:      row.Answer,
-		AnsweredAt:  timeFromNull(row.AnsweredAt),
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
-		Revision:    row.Revision,
-		Unconfirmed: row.Unconfirmed != 0,
+		ProjectID:       domain.ProjectID(row.ProjectID),
+		ID:              row.ItemID,
+		SessionID:       domain.SessionID(row.SessionID),
+		Group:           domain.StandGroup(row.Grp),
+		Title:           row.Title,
+		Detail:          row.Detail,
+		Who:             row.Who,
+		Link:            row.Link,
+		Options:         options,
+		Command:         row.Command,
+		Confirm:         row.Confirm != 0,
+		SourceSessionID: domain.SessionID(row.SourceSessionID),
+		SourceTurnID:    row.SourceTurnID,
+		Answer:          row.Answer,
+		AnsweredAt:      timeFromNull(row.AnsweredAt),
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
+		Revision:        row.Revision,
+		Unconfirmed:     row.Unconfirmed != 0,
 	}, nil
 }

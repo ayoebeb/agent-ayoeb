@@ -26905,6 +26905,15 @@ components:
         sessionId:
           description: The orchestrator an answer goes to.
           type: string
+        sourceSessionId:
+          description: The session whose chat explains this version of the item. updatedAt
+            is the time of that write.
+          type: string
+        sourceTurnId:
+          description: The chat turn that wrote this version; its answer explains
+            the item. Absent for a terminal session and for items set before it was
+            recorded.
+          type: string
         title:
           type: string
         unconfirmed:

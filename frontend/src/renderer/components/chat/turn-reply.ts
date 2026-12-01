@@ -5,12 +5,12 @@ export const SHORT_CLOSING_CHARS = 400;
 /** The text before a short closing line is kept only when it is a real write-up, not a "Now the tests." aside. */
 const SUBSTANTIAL_TEXT_CHARS = 200;
 
-const BOOKKEEPING_COMMAND = /^(?:(?:cd\s+\S+|pushd\s+\S+)\s*(?:&&|;)\s*)?["']?ao(?:\.exe)?["']?\s+(?:notify-user|send|report)\b/;
+const BOOKKEEPING_COMMAND = /^(?:(?:cd\s+\S+|pushd\s+\S+)\s*(?:&&|;)\s*)?["']?ao(?:\.exe)?["']?\s+(?:notify-user|send|report|stand)\b/;
 const TASK_TOOLS = new Set(["TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "TodoWrite"]);
 
 /**
  * A tool call that only reports on the work: `ao notify-user`, `ao send`, `ao report`,
- * and task or todo updates. Agents write their answer, run one of these, then add a
+ * `ao stand`, and task or todo updates. Agents write their answer, run one of these, then add a
  * short closing line, so such a call does not end the answer before it.
  */
 export function isBookkeepingCall(item: ConversationItem): boolean {

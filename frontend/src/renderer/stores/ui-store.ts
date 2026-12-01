@@ -165,6 +165,14 @@ export type WorkspaceFileOpenRequest = {
 export type ChatAnchorRequest = { sessionId: string; anchor: string; nonce: number; at: number };
 
 /** Asks a local session's chat to scroll to one message, e.g. a palette chat hit. */
+/** The chat turn to open: where a Stand card was last written. */
+export type ChatTurnFocus = {
+	/** Absent for a card from a terminal session or from before turns were recorded. */
+	turnId?: string;
+	/** When it was written; the closest place when the turn is not found. */
+	at: string;
+};
+
 export type ChatMessageFocusRequest = {
 	sessionId: string;
 	messageId: string;
@@ -172,6 +180,10 @@ export type ChatMessageFocusRequest = {
 	text: string;
 	/** Set when the message is in the session's reviewer chat for this review. */
 	reviewId?: string;
+	/** Set to open a turn's answer instead of one message; messageId is then empty. */
+	turn?: ChatTurnFocus;
+	/** When a turn was asked for, so a chat that never opens does not take it later. */
+	requestedAt?: number;
 	nonce: number;
 };
 
@@ -351,6 +363,7 @@ export type UiState = {
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
 	clearWorkspaceFileOpenRequest: (nonce: number) => void;
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
+	requestChatTurnFocus: (sessionId: string, turn: ChatTurnFocus) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestChatAnchor: (sessionId: string, anchor: string) => void;
 	clearChatAnchorRequest: (nonce: number) => void;
@@ -963,6 +976,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 				messageId,
 				text,
 				...(reviewId ? { reviewId } : {}),
+				nonce: (state.chatMessageFocusRequest?.nonce ?? 0) + 1,
+			},
+		})),
+	requestChatTurnFocus: (sessionId, turn) =>
+		set((state) => ({
+			chatMessageFocusRequest: {
+				sessionId,
+				messageId: "",
+				text: "",
+				turn,
+				requestedAt: Date.now(),
 				nonce: (state.chatMessageFocusRequest?.nonce ?? 0) + 1,
 			},
 		})),

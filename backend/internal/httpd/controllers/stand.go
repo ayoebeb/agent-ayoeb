@@ -200,6 +200,7 @@ func standItemResponse(item domain.StandItem, projectName string, remote bool) S
 		Link: standText(item.Link, remote), Command: standText(item.Command, remote), Confirm: item.Confirm,
 		Options: make([]StandOptionResponse, 0, len(item.Options)),
 		Answer:  standText(item.Answer, remote), CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, Revision: item.Revision, Unconfirmed: item.Unconfirmed,
+		SourceSessionID: string(item.SourceSessionID), SourceTurnID: item.SourceTurnID,
 	}
 	for _, option := range item.Options {
 		out.Options = append(out.Options, StandOptionResponse{Label: standText(option.Label, remote), Recommended: option.Recommended})
@@ -257,6 +258,9 @@ type StandItemResponse struct {
 	UpdatedAt   time.Time             `json:"updatedAt"`
 	Revision    string                `json:"revision" description:"This version of the item; send it back with an answer or a dismissal."`
 	Unconfirmed bool                  `json:"unconfirmed" description:"Sending the answer did not return successfully, so it may not have arrived; it is not sent again."`
+	// Where the card is explained: the chat and turn that last wrote it.
+	SourceSessionID string `json:"sourceSessionId,omitempty" description:"The session whose chat explains this version of the item. updatedAt is the time of that write."`
+	SourceTurnID    string `json:"sourceTurnId,omitempty" description:"The chat turn that wrote this version; its answer explains the item. Absent for a terminal session and for items set before it was recorded."`
 }
 
 // StandPRResponse is the open pull request of a worker.

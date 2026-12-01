@@ -848,6 +848,27 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   ))
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid;
 
+-- The turn an agent's command is running in. A queued send is not running, so it
+-- is never taken for the current turn.
+-- NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
+-- offset, so a multi-byte character here silently corrupts later queries.
+-- name: SelectRunningConversationTurnID :one
+SELECT id FROM conversation_turns
+WHERE conversation_id = ?
+  AND state = 'running'
+  AND promoted_to_turn_id IS NULL
+  AND rolled_back_at IS NULL
+ORDER BY requested_at DESC, rowid DESC
+LIMIT 1;
+
+-- The session whose chat holds a turn now. A project conversation moves to the
+-- replacement orchestrator, turns and all.
+-- name: SelectSessionHoldingConversationTurn :one
+SELECT conversations.current_session_id FROM conversation_turns
+JOIN conversations ON conversations.id = conversation_turns.conversation_id
+WHERE conversation_turns.id = ?
+LIMIT 1;
+
 -- Overwrite the turn's changed-file summary. The provider re-sends the whole diff
 -- on every update, so the latest payload is the complete answer and there is
 -- nothing to merge with what was there before.

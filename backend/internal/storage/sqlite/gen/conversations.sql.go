@@ -4841,6 +4841,27 @@ func (q *Queries) SelectRetryableConversationPrompt(ctx context.Context, arg Sel
 	return i, err
 }
 
+const selectRunningConversationTurnID = `-- name: SelectRunningConversationTurnID :one
+SELECT id FROM conversation_turns
+WHERE conversation_id = ?
+  AND state = 'running'
+  AND promoted_to_turn_id IS NULL
+  AND rolled_back_at IS NULL
+ORDER BY requested_at DESC, rowid DESC
+LIMIT 1
+`
+
+// The turn an agent's command is running in. A queued send is not running, so it
+// is never taken for the current turn.
+// NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
+// offset, so a multi-byte character here silently corrupts later queries.
+func (q *Queries) SelectRunningConversationTurnID(ctx context.Context, conversationID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, selectRunningConversationTurnID, conversationID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const selectSessionForActivityProviderItem = `-- name: SelectSessionForActivityProviderItem :one
 SELECT current_session_id
 FROM conversations
@@ -4853,6 +4874,22 @@ LIMIT 1
 
 func (q *Queries) SelectSessionForActivityProviderItem(ctx context.Context, providerItemID string) (*domain.SessionID, error) {
 	row := q.db.QueryRowContext(ctx, selectSessionForActivityProviderItem, providerItemID)
+	var current_session_id *domain.SessionID
+	err := row.Scan(&current_session_id)
+	return current_session_id, err
+}
+
+const selectSessionHoldingConversationTurn = `-- name: SelectSessionHoldingConversationTurn :one
+SELECT conversations.current_session_id FROM conversation_turns
+JOIN conversations ON conversations.id = conversation_turns.conversation_id
+WHERE conversation_turns.id = ?
+LIMIT 1
+`
+
+// The session whose chat holds a turn now. A project conversation moves to the
+// replacement orchestrator, turns and all.
+func (q *Queries) SelectSessionHoldingConversationTurn(ctx context.Context, id string) (*domain.SessionID, error) {
+	row := q.db.QueryRowContext(ctx, selectSessionHoldingConversationTurn, id)
 	var current_session_id *domain.SessionID
 	err := row.Scan(&current_session_id)
 	return current_session_id, err

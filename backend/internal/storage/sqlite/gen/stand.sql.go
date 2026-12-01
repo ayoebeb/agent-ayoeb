@@ -48,7 +48,7 @@ WHERE project_id = ?4
   AND item_id = ?5
   AND revision = ?6
   AND answered_at IS NULL
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token, source_session_id, source_turn_id
 `
 
 type ClaimStandItemParams struct {
@@ -91,6 +91,8 @@ func (q *Queries) ClaimStandItem(ctx context.Context, arg ClaimStandItemParams) 
 		&i.Revision,
 		&i.Unconfirmed,
 		&i.ClaimToken,
+		&i.SourceSessionID,
+		&i.SourceTurnID,
 	)
 	return i, err
 }
@@ -137,7 +139,7 @@ func (q *Queries) DeleteStandItem(ctx context.Context, arg DeleteStandItemParams
 }
 
 const getStandItem = `-- name: GetStandItem :one
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token FROM stand_items WHERE project_id = ? AND item_id = ?
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token, source_session_id, source_turn_id FROM stand_items WHERE project_id = ? AND item_id = ?
 `
 
 type GetStandItemParams struct {
@@ -170,12 +172,14 @@ func (q *Queries) GetStandItem(ctx context.Context, arg GetStandItemParams) (Sta
 		&i.Revision,
 		&i.Unconfirmed,
 		&i.ClaimToken,
+		&i.SourceSessionID,
+		&i.SourceTurnID,
 	)
 	return i, err
 }
 
 const listStandItems = `-- name: ListStandItems :many
-SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token FROM stand_items ORDER BY created_at, project_id, item_id
+SELECT project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token, source_session_id, source_turn_id FROM stand_items ORDER BY created_at, project_id, item_id
 `
 
 func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
@@ -206,6 +210,8 @@ func (q *Queries) ListStandItems(ctx context.Context) ([]StandItem, error) {
 			&i.Revision,
 			&i.Unconfirmed,
 			&i.ClaimToken,
+			&i.SourceSessionID,
+			&i.SourceTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -270,12 +276,14 @@ func (q *Queries) SetStandItemOwner(ctx context.Context, arg SetStandItemOwnerPa
 const upsertStandItem = `-- name: UpsertStandItem :one
 INSERT INTO stand_items (
     project_id, item_id, session_id, grp, title, detail, who, link,
-    options, command, confirm, created_at, updated_at, revision
+    options, command, confirm, created_at, updated_at, revision,
+    source_session_id, source_turn_id
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8,
     ?9, ?10, ?11,
-    ?12, ?13, ?14
+    ?12, ?13, ?14,
+    ?15, ?16
 )
 ON CONFLICT (project_id, item_id) DO UPDATE SET
     session_id = excluded.session_id,
@@ -292,25 +300,29 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     unconfirmed = 0,
     claim_token = '',
     updated_at = excluded.updated_at,
-    revision = excluded.revision
-RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token
+    revision = excluded.revision,
+    source_session_id = excluded.source_session_id,
+    source_turn_id = excluded.source_turn_id
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token, source_session_id, source_turn_id
 `
 
 type UpsertStandItemParams struct {
-	ProjectID string
-	ItemID    string
-	SessionID string
-	Grp       string
-	Title     string
-	Detail    string
-	Who       string
-	Link      string
-	Options   string
-	Command   string
-	Confirm   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Revision  string
+	ProjectID       string
+	ItemID          string
+	SessionID       string
+	Grp             string
+	Title           string
+	Detail          string
+	Who             string
+	Link            string
+	Options         string
+	Command         string
+	Confirm         int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Revision        string
+	SourceSessionID string
+	SourceTurnID    string
 }
 
 // Setting an item again replaces it and reopens it: an updated item is a new
@@ -331,6 +343,8 @@ func (q *Queries) UpsertStandItem(ctx context.Context, arg UpsertStandItemParams
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.Revision,
+		arg.SourceSessionID,
+		arg.SourceTurnID,
 	)
 	var i StandItem
 	err := row.Scan(
@@ -352,6 +366,8 @@ func (q *Queries) UpsertStandItem(ctx context.Context, arg UpsertStandItemParams
 		&i.Revision,
 		&i.Unconfirmed,
 		&i.ClaimToken,
+		&i.SourceSessionID,
+		&i.SourceTurnID,
 	)
 	return i, err
 }

@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type ChatTurnFocus } from "../stores/ui-store";
 
-export type ChatMessageFocusTarget = { id: string; text: string; messageId: string };
+export type ChatMessageFocusTarget = { id: string; text: string; messageId: string; turn?: ChatTurnFocus };
+
+/** A turn asked for in a chat that did not open (a terminal session) lapses. */
+const TURN_REQUEST_TTL_MS = 15_000;
 
 /**
- * Hands a palette chat hit to the transcript that holds its message: the
- * session's own chat, or (with reviewId) the reviewer chat for that review.
- * The transcript's annotation navigation then scrolls to and marks it.
+ * Hands a palette chat hit, or a turn a Stand card points at, to the transcript
+ * that holds it: the session's own chat, or (with reviewId) the reviewer chat
+ * for that review. The transcript's navigation then scrolls to and marks it.
  */
 export function useChatMessageFocus(uiSessionId: string, reviewId: string | undefined, ready: boolean, focus: (target: ChatMessageFocusTarget) => void) {
 	const request = useUiStore((state) => state.chatMessageFocusRequest);
 	useEffect(() => {
 		if (!request || !ready) return;
 		if (request.sessionId !== uiSessionId || request.reviewId !== reviewId) return;
-		focus({ id: `palette:${request.nonce}`, text: request.text, messageId: request.messageId });
+		if (!request.turn || Date.now() - (request.requestedAt ?? 0) <= TURN_REQUEST_TTL_MS) {
+			focus({ id: `palette:${request.nonce}`, text: request.text, messageId: request.messageId, ...(request.turn ? { turn: request.turn } : {}) });
+		}
 		useUiStore.getState().clearChatMessageFocusRequest(request.nonce);
 	}, [focus, ready, request, reviewId, uiSessionId]);
 }

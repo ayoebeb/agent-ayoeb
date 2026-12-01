@@ -5832,6 +5832,23 @@ describe("SessionView", () => {
 			act(() => useUiStore.setState({ chatMessageFocusRequest: null }));
 		});
 
+		it("shows the transcript for a Stand card's turn, and leaves a terminal session as it is", () => {
+			workerSession("sess-orch").mode = "chat";
+			const { unmount } = render(<SessionView sessionId="sess-orch" />);
+			showChanges();
+			act(() => useUiStore.getState().requestChatTurnFocus("sess-orch", { turnId: "turn-1", at: "2026-12-01T09:00:00Z" }));
+			expectBroughtForward();
+			unmount();
+			act(() => useUiStore.setState({ chatMessageFocusRequest: null }));
+
+			workerSession("sess-orch").mode = "tui";
+			render(<SessionView sessionId="sess-orch" />);
+			showChanges();
+			act(() => useUiStore.getState().requestChatTurnFocus("sess-orch", { at: "2026-12-01T09:00:00Z" }));
+			expect(screen.getByTestId("control-room-body")).toBeInTheDocument();
+			act(() => useUiStore.setState({ chatMessageFocusRequest: null }));
+		});
+
 		it("shows the chat when a reference is sent to its composer", () => {
 			workerSession("sess-orch").mode = "chat";
 			render(<SessionView sessionId="sess-orch" />);

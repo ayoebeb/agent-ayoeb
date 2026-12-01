@@ -1,20 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
+import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
+import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 type Pending = { answer: StandAnswer; label: string; revision: string };
+type Draft = { revision: string; text: string };
+
+// A half-written reply outlives its card: opening the explanation behind an item
+// can leave the screen the card is on.
+const replyDrafts = new Map<string, Draft>();
 
 /**
  * One thing that waits on the user. An answer button only sends the answer to the
@@ -31,7 +36,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	hostLabel?: string;
 }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const openExplanation = useOpenStandExplanation();
 	const queryClient = useQueryClient();
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
@@ -39,7 +44,13 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	// a replacement under the same id is a new question, which neither a half-made
 	// confirmation nor a half-written reply may reach.
 	const [confirming, setConfirming] = useState<Pending>();
-	const [draft, setDraft] = useState<{ revision: string; text: string }>();
+	const draftKey = standItemKey(item);
+	const [draft, setDraftState] = useState(() => replyDrafts.get(draftKey));
+	const setDraft = (next: Draft | undefined) => {
+		if (next) replyDrafts.set(draftKey, next);
+		else replyDrafts.delete(draftKey);
+		setDraftState(next);
+	};
 	const textId = useId();
 	const answered = Boolean(item.answeredAt);
 	const age = compactAge(now - Date.parse(item.updatedAt));
@@ -87,20 +98,25 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		>
 			<div className="flex min-w-0 items-start gap-2">
 				<span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", stillWaits(item) ? "bg-status-needs-you" : "bg-muted-foreground")} />
-				<p className="min-w-0 flex-1 break-words text-control font-medium text-foreground">{item.title}</p>
+				<Pressable
+					className="min-w-0 flex-1 break-words text-left text-control font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+					onClick={() => openExplanation(item)}
+				>
+					{item.title}
+				</Pressable>
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={t("stand.openChat", { title: item.title })}
+							aria-label={t("stand.openExplanationFor", { title: item.title })}
 							className="-mt-0.5 shrink-0"
-							onClick={() => void navigate(sessionNavigateTarget(item.projectId, item.sessionId, item.hostId))}
+							onClick={() => openExplanation(item)}
 							size="icon-xs"
 							variant="quiet"
 						>
 							<MessageSquare />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("stand.openChat", { title: item.title })}</TooltipContent>
+					<TooltipContent side="bottom">{t("stand.openExplanation")}</TooltipContent>
 				</Tooltip>
 			</div>
 			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-4 text-caption text-passive">

@@ -50,10 +50,17 @@ type StandItem struct {
 	ID        string
 	// SessionID is the orchestrator that last set the item.
 	SessionID SessionID
-	Group     StandGroup
-	Title     string
-	Detail    string
-	Who       string
+	// SourceSessionID is the session that wrote this version of the item, and
+	// SourceTurnID the chat turn that was running then: where the item is
+	// explained. UpdatedAt is the time of that write. SessionID can move to a
+	// replacement orchestrator; the source stays. The turn is empty for a
+	// terminal session, and both are empty for an item older than this.
+	SourceSessionID SessionID
+	SourceTurnID    string
+	Group           StandGroup
+	Title           string
+	Detail          string
+	Who             string
 	// Link is an http(s) or ao:// address, or empty.
 	Link    string
 	Options []StandOption
