@@ -189,7 +189,7 @@ func (h shellHost) slashed(p string) string {
 
 var (
 	leadingShellVar = regexp.MustCompile(`^(?:\$\{([A-Za-z_]+)\}|\$([A-Za-z_]+(?::[A-Za-z_]+)?)|%([A-Za-z_]+)%|(~))(/|$)`)
-	unresolvedVar   = regexp.MustCompile("[$`]|%[A-Za-z_]+%")
+	unresolvedVar   = regexp.MustCompile("[$`\x00]|%[A-Za-z_]+%")
 	msysDrive       = regexp.MustCompile(`^/(?:cygdrive/)?([A-Za-z])(/|$)`)
 )
 
@@ -198,7 +198,7 @@ func (h shellHost) variable(kind shellKind, m []string) (string, bool) {
 	braced, plain, percent, tilde := m[1], m[2], m[3], m[4]
 	name := ""
 	switch {
-	case tilde != "":
+	case tilde != "" && kind == bashShell: // elsewhere git gets it literally
 		name = "HOME"
 	case kind == bashShell:
 		name = braced + plain // names are case-sensitive
@@ -292,11 +292,14 @@ func addsWorktreeOutsideTemp(host shellHost, kind shellKind, dir, command string
 			(kind != powerShell || before != "&&&") { // PowerShell's call operator
 			dir = ""
 		}
-		words := commandWords(segment.words)
+		// The marked words, so a quoted `$VAR` is not taken for its value.
+		words := commandWords(segment.marked)
 		if len(words) == 0 {
 			continue
 		}
 		name, args := commandName(words[0]), words[1:]
+		// The same words as written, for a nested shell to read again.
+		written := segment.words[len(segment.words)-len(words):]
 		switch name {
 		case "git":
 			if base, target, ok := gitWorktreeAddTarget(host, kind, dir, args); ok && !host.underTemp(host.resolve(kind, base, target)) {
@@ -314,7 +317,7 @@ func addsWorktreeOutsideTemp(host shellHost, kind shellKind, dir, command string
 		case "popd", "pop-location":
 			moved, dir = true, ""
 		case "bash", "sh", "zsh", "pwsh", "powershell", "cmd":
-			nested, child, ok := nestedShellCommand(name, args)
+			nested, child, ok := nestedShellCommand(name, written[1:])
 			if ok && addsWorktreeOutsideTemp(host, child, dir, nested, depth+1) {
 				return true
 			}
