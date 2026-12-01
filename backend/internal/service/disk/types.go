@@ -39,6 +39,7 @@ const (
 	RulePRNotMerged   Rule = "pr_not_merged"
 	RuleNoPR          Rule = "no_pr"
 	RulePRUnknown     Rule = "pr_unknown"
+	RuleNotInMergedPR Rule = "not_in_merged_pr"
 	RuleUnreadable    Rule = "unreadable"
 	RuleFactsUnknown  Rule = "facts_unknown"
 )
@@ -62,10 +63,13 @@ type GitState struct {
 	Locked    bool      `json:"locked"`
 	Changed   int       `json:"changed" description:"Tracked files with uncommitted changes."`
 	Untracked int       `json:"untracked"`
-	Unpushed  int       `json:"unpushed" description:"Commits on HEAD that were not found on the remote."`
-	// UnpushedUnknown is set when the remote could not be asked (offline, no
-	// remote); Unpushed is then meaningless.
+	Unpushed  int       `json:"unpushed" description:"Commits on HEAD that are in no remote-tracking ref and no merged pull request."`
+	// UnpushedUnknown is set when git could not tell; Unpushed is then
+	// meaningless.
 	UnpushedUnknown bool `json:"unpushedUnknown"`
+	// inMergedPR is set when HEAD is, or is contained in, the head of a merged
+	// pull request of the session.
+	inMergedPR bool
 }
 
 // PRStatus sums up a worktree's pull requests. Only merged lets it go.
@@ -79,11 +83,11 @@ const (
 	PRUnknown   PRStatus = "unknown"
 )
 
-// PullRequestState is one pull request of a worktree, as GitHub has it now.
+// PullRequestState is one pull request of a session, as AO last saw it.
 type PullRequestState struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
-	State  string `json:"state" enum:"merged,open,closed,unknown"`
+	State  string `json:"state" enum:"merged,open,closed"`
 }
 
 // SizePart is one kind of rebuildable directory inside a worktree.
@@ -122,11 +126,11 @@ type Worktree struct {
 	Git          GitState   `json:"git"`
 	LocalFiles   []string   `json:"localFiles" description:"Git-ignored .env, local settings and database files."`
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
-	// PullRequests are those of the session, and of the worktree's branch.
+	// PullRequests are those AO recorded for the session.
 	PullRequests []PullRequestState `json:"pullRequests"`
 	PRStatus     PRStatus           `json:"prStatus,omitempty" enum:"merged,not_merged,none,unknown"`
 	Verdict      Verdict            `json:"verdict" enum:"yes,no,unknown"`
-	Rule         Rule               `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,pr_not_merged,no_pr,local_files,unreadable,pr_unknown,facts_unknown"`
+	Rule         Rule               `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,pr_not_merged,no_pr,local_files,unreadable,pr_unknown,not_in_merged_pr,facts_unknown"`
 }
 
 // Item is a measured directory or file outside the worktrees.

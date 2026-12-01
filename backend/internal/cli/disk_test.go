@@ -25,7 +25,7 @@ func TestDiskShowsTheCachedReportAndMeasuresOnlyWhenAsked(t *testing.T) {
 		posts     int
 	}{
 		{name: "cached", args: []string{"disk"}, want: []string{"web-1-fix", "unknown to AO (probably web-1, terminated)",
-			"unknown: remote could not be asked", "no: an agent is running", "no: PR not merged (#7 open, #9 closed)", "2.00 GB", "npm"}},
+			"unknown: could not tell if it was pushed", "no: an agent is running", "no: PR not merged (#7 open, #9 closed)", "2.00 GB", "npm"}},
 		{name: "one project", args: []string{"disk", "--project", "api"}, want: []string{"api-1", "api-2", "2 worktrees"}, notWanted: []string{"web-1", "npm"}},
 		{name: "json", args: []string{"disk", "--json", "-p", "web"}, want: []string{`"name": "web-1-fix"`}, notWanted: []string{"api-1"}},
 		{name: "refresh", args: []string{"disk", "--refresh"}, want: []string{"web-1"}, posts: 1},

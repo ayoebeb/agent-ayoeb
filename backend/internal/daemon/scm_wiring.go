@@ -14,7 +14,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	disksvc "github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -68,16 +67,6 @@ func newGitHubRepoResolver(logger *slog.Logger) ports.GitHubRepositoryResolver {
 		return nil
 	}
 	return scmgithub.NewRepoResolver(gh)
-}
-
-// newDiskPullRequests lets the disk report ask GitHub with AO's auth. Without a
-// provider it returns a nil interface, and every pull request state is unknown.
-func newDiskPullRequests(logger *slog.Logger) disksvc.PullRequestSource {
-	gh, err := newGitHubSCMProvider(logger)
-	if err != nil {
-		return nil
-	}
-	return gh
 }
 
 func newGitLabSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) (*scmgitlab.Provider, error) {

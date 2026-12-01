@@ -28,6 +28,7 @@ const ruleKeys = {
 	pr_not_merged: "settings.storage.rule.pr_not_merged",
 	no_pr: "settings.storage.rule.no_pr",
 	pr_unknown: "settings.storage.rule.pr_unknown",
+	not_in_merged_pr: "settings.storage.rule.not_in_merged_pr",
 	unreadable: "settings.storage.rule.unreadable",
 	facts_unknown: "settings.storage.rule.facts_unknown",
 } as const satisfies Record<NonNullable<DiskReportWorktree["rule"]>, string>;

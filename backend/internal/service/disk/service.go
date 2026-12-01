@@ -32,17 +32,15 @@ type Deps struct {
 	Store   Store
 	DataDir string
 	Logger  *slog.Logger
-	// PullRequests asks GitHub; without it no pull request state is known.
-	PullRequests PullRequestSource
-	// TrustRemote says whether a remote address may be asked what it holds;
-	// by default only github.com ones.
-	TrustRemote func(string) (string, bool)
 
 	// The rest default to the machine's own.
 	HomeDir string
 	TempDir string
 	Getenv  func(string) string
 	Now     func() time.Time
+
+	// onGit sees the directory of every git command; tests only.
+	onGit func(dir string)
 }
 
 // Service runs the report on request, one run at a time, and keeps the last
@@ -76,9 +74,6 @@ func New(ctx context.Context, deps Deps) *Service {
 	}
 	if deps.Getenv == nil {
 		deps.Getenv = os.Getenv
-	}
-	if deps.TrustRemote == nil {
-		deps.TrustRemote = githubRemote
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now

@@ -2,6 +2,7 @@ package disk
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -23,8 +24,16 @@ type candidate struct {
 	projectID string
 	outside   bool
 	record    *gitworktree.WorktreeEntry
+	// repo is the project repository that lists record.
+	repo string
 	// nested are git worktrees inside path, measured as part of it.
-	nested []gitworktree.WorktreeEntry
+	nested []listedWorktree
+}
+
+// listedWorktree is a git worktree and the project repository that lists it.
+type listedWorktree struct {
+	gitworktree.WorktreeEntry
+	repo string
 }
 
 type sessionFacts struct {
@@ -74,11 +83,10 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 		return report, err
 	}
 	walk := newWalker()
-	git := newGitReader(s.deps.DataDir, s.deps.TrustRemote)
-	pulls := newPullReader(s.deps.PullRequests)
+	git := newGitReader(s.deps.onGit)
 	for i, c := range candidates {
 		s.step(fmt.Sprintf("worktree %d/%d: %s", i+1, len(candidates), filepath.Base(c.path)))
-		row, err := s.measureWorktree(ctx, walk, git, pulls, known, c)
+		row, err := s.measureWorktree(ctx, walk, git, known, c)
 		if err != nil {
 			return report, err
 		}
@@ -260,6 +268,12 @@ func (s *Service) findWorktrees(ctx context.Context, root string, known facts, w
 			if project.Kind.WithDefault() == domain.ProjectKindScratch {
 				continue
 			}
+			// Without its own .git, git would work in whatever repository
+			// surrounds the project's path.
+			if !hasGit(repo) {
+				warn("git worktrees of %s could not be listed: %s is not a git checkout", project.ID, repo)
+				continue
+			}
 			records, err := gitworktree.ListWorktrees(ctx, repo)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -276,17 +290,17 @@ func (s *Service) findWorktrees(ctx context.Context, root string, known facts, w
 				path := filepath.FromSlash(record.Path)
 				key := pathKey(underRoot(path, root, rootKey))
 				if existing := byPath[key]; existing != nil {
-					existing.record, existing.projectID = &record, project.ID
+					existing.record, existing.repo, existing.projectID = &record, repo, project.ID
 					continue
 				}
 				if parent := containing(candidates, key); parent != nil {
 					record.Path = path
-					parent.nested = append(parent.nested, record)
+					parent.nested = append(parent.nested, listedWorktree{WorktreeEntry: record, repo: repo})
 					continue
 				}
 				add(&candidate{
 					path: underRoot(path, root, rootKey), projectID: project.ID,
-					outside: !within(key, pathKey(root)), record: &record,
+					outside: !within(key, pathKey(root)), record: &record, repo: repo,
 				})
 			}
 		}
@@ -379,7 +393,7 @@ func isGroup(dir string, known facts) bool {
 	return worktrees
 }
 
-func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitReader, pulls *pullReader, known facts, c *candidate) (Worktree, error) {
+func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitReader, known facts, c *candidate) (Worktree, error) {
 	row := Worktree{
 		Path: c.path, Name: filepath.Base(c.path), ProjectID: c.projectID, Outside: c.outside,
 		Rebuildable: []SizePart{}, Live: []string{}, Processes: []string{}, LocalFiles: []string{},
@@ -396,30 +410,34 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 	}
 	row.Bytes, row.SizeUnknown = usage.bytes, usage.unreadable > 0
 
-	var repos []repoBranches
-	repository := func(dir, branch string) {
-		repos = append(repos, repoBranches{remote: git.remoteURL(dir), branches: []string{branch}})
-	}
 	if !missing && (hasGit(c.path) || c.record != nil) {
-		row.Git = git.state(ctx, c.path)
-		repository(c.path, row.Git.Branch)
-		localFiles := usage.localFiles
-		roots := []string{""}
+		var mergedHeads []string
+		row.PullRequests, row.PRStatus, mergedHeads = s.pullRequests(ctx, known, c)
+
+		// roots maps each repository inside the tree to whether git may run there.
+		roots := map[string]bool{}
+		read := func(rel, dir, repo string) GitState {
+			if err := listedTrust(repo, dir); err != nil {
+				git.blocked[dir] = err.Error()
+				roots[rel] = false
+				return GitState{Status: GitUnknown, UnpushedUnknown: true}
+			}
+			roots[rel] = true
+			return git.state(ctx, dir, mergedHeads)
+		}
+		row.Git = read("", c.path, c.repo)
 		for _, nested := range c.nested {
 			rel, err := filepath.Rel(c.path, resolved(nested.Path))
 			if err != nil {
 				continue
 			}
-			roots = append(roots, filepath.ToSlash(rel))
-			state := git.state(ctx, nested.Path)
-			repository(nested.Path, state.Branch)
-			row.Git = worseGit(row.Git, state)
+			row.Git = worseGit(row.Git, read(filepath.ToSlash(rel), nested.Path, nested.repo))
 			row.Git.Locked = row.Git.Locked || nested.Locked
 		}
 		if c.record != nil {
 			row.Git.Locked = row.Git.Locked || c.record.Locked
 		}
-		parts, ignoredFiles, err := git.classify(ctx, c.path, roots, usage.buckets, localFiles)
+		parts, ignoredFiles, err := git.classify(ctx, c.path, roots, usage.buckets, usage.localFiles)
 		if err != nil {
 			row.Git.Status = GitUnknown
 		}
@@ -434,45 +452,40 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 	}
 
 	s.attribute(&row, known, c, usage.newest)
-	if len(repos) > 0 {
-		s.pullRequests(ctx, &row, pulls, known, c, repos)
-		if err := ctx.Err(); err != nil {
-			return row, err
-		}
-	}
 	row.Verdict, row.Rule = verdict(row, missing, known)
 	return row, nil
 }
 
-// pullRequests fills in the pull requests of a known session, or for an unknown
-// directory those of its branch.
-func (s *Service) pullRequests(ctx context.Context, row *Worktree, pulls *pullReader, known facts, c *candidate, repos []repoBranches) {
-	var recorded []domain.PullRequest
-	unreadable := false
-	if session := known.byPath[pathKey(c.path)]; session != nil {
-		var err error
-		recorded, err = s.deps.Store.ListPRsBySession(ctx, session.record.ID)
-		unreadable = err != nil
-		// The session's own branch, even after another was checked out.
-		if branch := session.record.Metadata.Branch; branch != "" {
-			for i := range repos {
-				repos[i].branches = append(repos[i].branches, branch)
-			}
-		}
+// listedTrust is trustWorktree for a directory that no project may list at all.
+func listedTrust(repo, dir string) error {
+	if repo == "" {
+		return errors.New("no registered project lists it as a worktree")
 	}
-	row.PullRequests, row.PRStatus = pulls.check(ctx, recorded, repos)
-	if unreadable && row.PRStatus != PRNotMerged {
-		row.PRStatus = PRUnknown
+	return trustWorktree(repo, dir)
+}
+
+// pullRequests are those AO recorded for the directory's session. A directory
+// AO does not know has none, so it is never safe to remove.
+func (s *Service) pullRequests(ctx context.Context, known facts, c *candidate) ([]PullRequestState, PRStatus, []string) {
+	session := known.byPath[pathKey(c.path)]
+	if session == nil {
+		return storedPulls(nil)
 	}
+	recorded, err := s.deps.Store.ListPRsBySession(ctx, session.record.ID)
+	if err != nil {
+		return []PullRequestState{}, PRUnknown, nil
+	}
+	return storedPulls(recorded)
 }
 
 // classify returns the rebuildable sizes (git-ignored build directories) and the
 // git-ignored settings files. roots are the repositories inside the tree, ""
-// being the tree itself; each path is asked of its closest one.
-func (g *gitReader) classify(ctx context.Context, tree string, roots []string, buckets []bucket, localFiles []string) ([]SizePart, []string, error) {
+// being the tree itself, each with whether git may run there; each path is asked
+// of its closest one.
+func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]bool, buckets []bucket, localFiles []string) ([]SizePart, []string, error) {
 	closest := func(rel string) (root, inner string) {
 		inner = rel
-		for _, candidate := range roots {
+		for candidate := range roots {
 			if candidate != "" && strings.HasPrefix(rel, candidate+"/") && len(candidate) > len(root) {
 				root, inner = candidate, rel[len(candidate)+1:]
 			}
@@ -491,6 +504,9 @@ func (g *gitReader) classify(ctx context.Context, tree string, roots []string, b
 	ignored := map[string]bool{}
 	var failed error
 	for root, inner := range paths {
+		if !roots[root] {
+			continue
+		}
 		found, err := g.ignored(ctx, filepath.Join(tree, filepath.FromSlash(root)), inner)
 		if err != nil {
 			failed = err
@@ -539,6 +555,7 @@ func worseGit(a, b GitState) GitState {
 	a.Detached = a.Detached || b.Detached
 	a.Locked = a.Locked || b.Locked
 	a.UnpushedUnknown = a.UnpushedUnknown || b.UnpushedUnknown
+	a.inMergedPR = a.inMergedPR && b.inMergedPR
 	return a
 }
 
@@ -676,6 +693,8 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return unknown(RuleUnreadable)
 	case row.PRStatus != PRMerged:
 		return unknown(RulePRUnknown)
+	case !row.Git.inMergedPR:
+		return unknown(RuleNotInMergedPR)
 	case known.processesUnknown || known.factsUnknown:
 		return unknown(RuleFactsUnknown)
 	}

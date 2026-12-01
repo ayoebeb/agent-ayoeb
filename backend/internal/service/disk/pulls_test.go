@@ -1,83 +1,132 @@
 package disk
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// fakeGitHub answers for one repository, whatever the remote looks like.
-type fakeGitHub struct {
-	prs   []ports.SCMPRObservation
-	err   error
-	lists int
-}
-
-func (f *fakeGitHub) ParseRepository(string) (ports.SCMRepo, bool) {
-	return ports.SCMRepo{Host: "github.com", Owner: "o", Name: "r"}, true
-}
-
-func (f *fakeGitHub) ListAllPRsByRepo(context.Context, ports.SCMRepo) ([]ports.SCMPRObservation, error) {
-	f.lists++
-	return f.prs, f.err
-}
-
-func pull(number int, branch, state string) ports.SCMPRObservation {
-	return ports.SCMPRObservation{
-		Number: number, SourceBranch: branch, HeadRepo: "o/r",
-		Merged: state == prMerged, Closed: state == prClosed,
-		URL: fmt.Sprintf("https://github.com/o/r/pull/%d", number),
-	}
-}
-
-// A worktree may go only when every pull request of its session is merged.
-func TestReportLetsAWorktreeGoOnlyWhenEveryPullRequestIsMerged(t *testing.T) {
+// A worktree may go only when every pull request of its session is merged and
+// what it has checked out is part of a merged one.
+func TestReportLetsAWorktreeGoOnlyWhenItsWorkIsMerged(t *testing.T) {
 	const branch = "ao/proj-1/root"
-	recorded := func(number int) domain.PullRequest {
-		return domain.PullRequest{Number: number, URL: fmt.Sprintf("https://github.com/o/r/pull/%d", number)}
+	commit := func(t *testing.T, dir, name string) {
+		writeFile(t, filepath.Join(dir, name), 3)
+		gitRun(t, dir, "add", name)
+		gitRun(t, dir, "commit", "-m", name)
 	}
-	fork := pull(9, branch, prOpen)
-	fork.HeadRepo = "someone/r"
+	push := func(t *testing.T, dir string) { gitRun(t, dir, "push", "origin", branch) }
+	// merged records the pushed work as a merged pull request.
+	merged := func(t *testing.T, f *fixture, dir string) {
+		push(t, dir)
+		f.pr(t, "proj-1", 1, prMerged, dir)
+	}
 
 	for _, tc := range []struct {
 		name     string
-		prs      []ports.SCMPRObservation
-		err      error
-		recorded []domain.PullRequest
+		arrange  func(t *testing.T, f *fixture, dir string)
 		verdict  Verdict
 		rule     Rule
+		unpushed int
 		listed   []string
 	}{
-		{name: "merged", prs: []ports.SCMPRObservation{pull(1, branch, prMerged), fork}, verdict: VerdictYes, listed: []string{"1 merged"}},
-		{name: "open", prs: []ports.SCMPRObservation{pull(1, branch, prOpen)}, verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 open"}},
-		{name: "closed without merge", prs: []ports.SCMPRObservation{pull(1, branch, prClosed)}, verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 closed"}},
-		{name: "none", prs: []ports.SCMPRObservation{pull(1, "someone-else", prMerged)}, verdict: VerdictNo, rule: RuleNoPR, listed: []string{}},
 		{
-			name: "several, one still open", prs: []ports.SCMPRObservation{pull(1, branch, prMerged), pull(2, "ao/proj-1/second", prOpen)},
-			recorded: []domain.PullRequest{recorded(1), recorded(2)}, verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 merged", "2 open"},
+			name: "merged and equal to HEAD, branch deleted on the remote",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				gitRun(t, dir, "push", "origin", "--delete", branch)
+			},
+			verdict: VerdictYes, listed: []string{"1 merged"},
 		},
 		{
-			name: "several, all merged", prs: []ports.SCMPRObservation{pull(1, branch, prMerged), pull(2, "ao/proj-1/second", prMerged)},
-			recorded: []domain.PullRequest{recorded(1), recorded(2)}, verdict: VerdictYes, listed: []string{"1 merged", "2 merged"},
+			name: "HEAD behind the merged head",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				commit(t, dir, "second.txt")
+				merged(t, f, dir)
+				gitRun(t, dir, "reset", "--hard", "HEAD~1")
+			},
+			verdict: VerdictYes, listed: []string{"1 merged"},
 		},
 		{
-			name: "a recorded one GitHub does not list", prs: []ports.SCMPRObservation{pull(1, branch, prMerged)},
-			recorded: []domain.PullRequest{recorded(7)}, verdict: VerdictUnknown, rule: RulePRUnknown, listed: []string{"1 merged", "7 unknown"},
+			name: "merged with an unpushed commit on top",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				commit(t, dir, "later.txt")
+			},
+			verdict: VerdictNo, rule: RuleUnpushed, unpushed: 1, listed: []string{"1 merged"},
 		},
-		{name: "offline", err: errors.New("offline"), recorded: []domain.PullRequest{recorded(1)}, verdict: VerdictUnknown, rule: RulePRUnknown, listed: []string{"1 unknown"}},
-		{name: "offline with nothing recorded", err: errors.New("offline"), verdict: VerdictUnknown, rule: RulePRUnknown, listed: []string{}},
+		{
+			name: "merged with a pushed commit on top",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				commit(t, dir, "later.txt")
+				push(t, dir)
+			},
+			verdict: VerdictUnknown, rule: RuleNotInMergedPR, listed: []string{"1 merged"},
+		},
+		{
+			name: "merged head this clone does not have",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				push(t, dir)
+				f.prAt("proj-1", 1, prMerged, strings.Repeat("1", 40))
+			},
+			verdict: VerdictUnknown, rule: RuleNotInMergedPR, listed: []string{"1 merged"},
+		},
+		{
+			name: "open",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				push(t, dir)
+				f.pr(t, "proj-1", 1, prOpen, dir)
+			},
+			verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 open"},
+		},
+		{
+			name: "closed without merge",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				push(t, dir)
+				f.pr(t, "proj-1", 1, prClosed, dir)
+			},
+			verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 closed"},
+		},
+		{
+			name: "several, one still open",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				f.pr(t, "proj-1", 2, prOpen, dir)
+			},
+			verdict: VerdictNo, rule: RulePRNotMerged, listed: []string{"1 merged", "2 open"},
+		},
+		{
+			name: "several, all merged",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				f.prAt("proj-1", 2, prMerged, strings.Repeat("1", 40))
+			},
+			verdict: VerdictYes, listed: []string{"1 merged", "2 merged"},
+		},
+		{
+			name:    "none",
+			arrange: func(t *testing.T, _ *fixture, dir string) { push(t, dir) },
+			verdict: VerdictNo, rule: RuleNoPR, listed: []string{},
+		},
+		{
+			name: "pull requests cannot be read",
+			arrange: func(t *testing.T, f *fixture, dir string) {
+				merged(t, f, dir)
+				f.store.prErr = errors.New("database is busy")
+			},
+			verdict: VerdictUnknown, rule: RulePRUnknown, listed: []string{},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			done := f.worktree(t, f.managed("proj-1"), branch)
 			f.session("proj-1", done, true)
-			f.store.prs = map[domain.SessionID][]domain.PullRequest{"proj-1": tc.recorded}
-			f.github = &fakeGitHub{prs: tc.prs, err: tc.err}
+			commit(t, done, "work.txt")
+			tc.arrange(t, f, done)
 
 			got := row(t, f.report(t), "proj-1")
 			listed := []string{}
@@ -87,25 +136,21 @@ func TestReportLetsAWorktreeGoOnlyWhenEveryPullRequestIsMerged(t *testing.T) {
 			if got.Verdict != tc.verdict || got.Rule != tc.rule || !slices.Equal(listed, tc.listed) {
 				t.Fatalf("verdict %s/%s with %v, want %s/%s with %v", got.Verdict, got.Rule, listed, tc.verdict, tc.rule, tc.listed)
 			}
+			if got.Git.Unpushed != tc.unpushed {
+				t.Fatalf("unpushed = %d, want %d", got.Git.Unpushed, tc.unpushed)
+			}
 		})
 	}
 }
 
-func TestReportMatchesAnUnknownWorktreeByBranchAndListsARepositoryOnce(t *testing.T) {
+// A directory AO does not know has no pull requests, so it is never safe.
+func TestReportNeverLetsAnUnknownWorktreeGo(t *testing.T) {
 	f := newFixture(t)
-	f.worktree(t, f.managed("merged-extra"), "extra-merged")
-	f.worktree(t, f.managed("open-extra"), "extra-open")
-	f.github = &fakeGitHub{prs: []ports.SCMPRObservation{pull(1, "extra-merged", prMerged), pull(2, "extra-open", prOpen)}}
+	extra := f.worktree(t, f.managed("extra"), "extra")
 
-	report := f.report(t)
-	if got := row(t, report, "merged-extra"); got.Known || got.Verdict != VerdictYes {
-		t.Fatalf("merged unknown worktree = %+v", got)
-	}
-	if got := row(t, report, "open-extra"); got.Verdict != VerdictNo || got.Rule != RulePRNotMerged {
-		t.Fatalf("open unknown worktree = %+v", got)
-	}
-	if f.github.lists != 1 {
-		t.Fatalf("lists = %d, want one per repository", f.github.lists)
+	got := row(t, f.report(t), "extra")
+	if got.Known || !f.ranGit(extra) || got.Git.Status != GitClean || got.Verdict != VerdictNo || got.Rule != RuleNoPR {
+		t.Fatalf("unknown worktree = %+v", got)
 	}
 }
 
@@ -114,21 +159,10 @@ func TestReportKeepsTheOtherRulesForMergedPullRequests(t *testing.T) {
 	f := newFixture(t)
 	dirty := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
 	f.session("proj-1", dirty, true)
-	writeFile(t, dirty+"/new.txt", 3)
-	f.github = &fakeGitHub{prs: []ports.SCMPRObservation{pull(1, "ao/proj-1/root", prMerged)}}
+	f.pr(t, "proj-1", 1, prMerged, dirty)
+	writeFile(t, filepath.Join(dirty, "new.txt"), 3)
 
 	if got := row(t, f.report(t), "proj-1"); got.Verdict != VerdictNo || got.Rule != RuleUntracked {
 		t.Fatalf("dirty worktree with a merged PR = %+v", got)
-	}
-}
-
-func TestReportWithoutAGitHubClientNeverSaysYes(t *testing.T) {
-	f := newFixture(t)
-	done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
-	f.session("proj-1", done, true)
-	f.github = nil
-
-	if got := row(t, f.report(t), "proj-1"); got.Verdict != VerdictUnknown || got.Rule != RulePRUnknown {
-		t.Fatalf("no client = %+v", got)
 	}
 }

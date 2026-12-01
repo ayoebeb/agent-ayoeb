@@ -1427,7 +1427,7 @@ func Run(buildVersion string) error {
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PreviewServer:            managedPreview,
 		LiveServers:              liveServers,
-		DiskReport:               disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log, PullRequests: newDiskPullRequests(log)}),
+		DiskReport:               disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log}),
 		Staging:                  staging,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,

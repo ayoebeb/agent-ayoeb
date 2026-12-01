@@ -22066,7 +22066,8 @@ components:
           - none
           type: string
         unpushed:
-          description: Commits on HEAD that were not found on the remote.
+          description: Commits on HEAD that are in no remote-tracking ref and no merged
+            pull request.
           type: integer
         unpushedUnknown:
           type: boolean
@@ -22107,7 +22108,6 @@ components:
           - merged
           - open
           - closed
-          - unknown
           type: string
         url:
           type: string
@@ -22294,6 +22294,7 @@ components:
           - local_files
           - unreadable
           - pr_unknown
+          - not_in_merged_pr
           - facts_unknown
           type: string
         sessionId:

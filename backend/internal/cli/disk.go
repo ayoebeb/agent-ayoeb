@@ -194,13 +194,14 @@ var diskRuleText = map[disk.Rule]string{
 	disk.RuleChanged:       "uncommitted changes",
 	disk.RuleUntracked:     "untracked files",
 	disk.RuleDetached:      "detached HEAD",
-	disk.RuleRemoteUnknown: "remote could not be asked",
+	disk.RuleRemoteUnknown: "could not tell if it was pushed",
 	disk.RuleUnpushed:      "commits not on the remote",
 	disk.RuleLocalFiles:    "has .env, local settings or database files",
 	disk.RulePRNotMerged:   "PR not merged",
 	disk.RuleNoPR:          "No PR",
 	disk.RulePRUnknown:     "PR state unknown",
 	disk.RuleUnreadable:    "some files could not be read",
+	disk.RuleNotInMergedPR: "commits not in a merged PR",
 	disk.RuleFactsUnknown:  "running processes or sessions unknown",
 }
 

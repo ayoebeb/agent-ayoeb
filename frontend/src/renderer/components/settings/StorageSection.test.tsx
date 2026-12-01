@@ -137,7 +137,7 @@ describe("StorageSection", () => {
 		expect(unknown.getByText("Unknown to AO")).toBeInTheDocument();
 		expect(unknown.getByText(/Probably from Till sync/)).toBeInTheDocument();
 		expect(unknown.getByText("Unknown")).toBeInTheDocument();
-		expect(unknown.getByText("The remote could not be asked")).toBeInTheDocument();
+		expect(unknown.getByText("Could not tell whether it was pushed")).toBeInTheDocument();
 		expect(unknown.getByText("at least 1.85 GB")).toBeInTheDocument();
 		expect(within(rows[1]).getByText("The session is not terminated")).toBeInTheDocument();
 		expect(within(rows[2]).getByText("PR not merged (#1234 open, #1235 closed)")).toBeInTheDocument();

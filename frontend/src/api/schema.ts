@@ -7540,7 +7540,7 @@ export interface components {
             locked: boolean;
             /** @enum {string} */
             status: "clean" | "dirty" | "unknown" | "none";
-            /** @description Commits on HEAD that were not found on the remote. */
+            /** @description Commits on HEAD that are in no remote-tracking ref and no merged pull request. */
             unpushed: number;
             unpushedUnknown: boolean;
             untracked: number;
@@ -7555,7 +7555,7 @@ export interface components {
         DiskReportPullRequest: {
             number: number;
             /** @enum {string} */
-            state: "merged" | "open" | "closed" | "unknown";
+            state: "merged" | "open" | "closed";
             url: string;
         };
         DiskReportSizePart: {
@@ -7634,7 +7634,7 @@ export interface components {
              */
             rebuildableBytes: number;
             /** @enum {string} */
-            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "pr_not_merged" | "no_pr" | "local_files" | "unreadable" | "pr_unknown" | "facts_unknown";
+            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "pr_not_merged" | "no_pr" | "local_files" | "unreadable" | "pr_unknown" | "not_in_merged_pr" | "facts_unknown";
             sessionId?: string;
             sessionName?: string;
             /** @description Activity state of the session, hibernated or terminated. */

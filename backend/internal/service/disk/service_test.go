@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
 
@@ -21,6 +20,7 @@ type fakeStore struct {
 	sessions []domain.SessionRecord
 	projects []domain.ProjectRecord
 	prs      map[domain.SessionID][]domain.PullRequest
+	prErr    error
 }
 
 func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
@@ -48,7 +48,7 @@ func (f *fakeStore) SelectShellTerminalsBySessionID(context.Context, domain.Sess
 	return nil, nil
 }
 func (f *fakeStore) ListPRsBySession(_ context.Context, id domain.SessionID) ([]domain.PullRequest, error) {
-	return f.prs[id], nil
+	return f.prs[id], f.prErr
 }
 func (f *fakeStore) StorageUsage(context.Context) (domain.StorageUsage, error) {
 	return domain.StorageUsage{Tables: []domain.StorageTable{{Name: "events", Rows: 2, ApproxBytes: 20}}}, nil
@@ -67,8 +67,8 @@ func gitRun(t *testing.T, dir string, args ...string) {
 type fixture struct {
 	root, data, remote, repo string
 	store                    *fakeStore
-	// github is the pull requests GitHub reports; nil is no client at all.
-	github *fakeGitHub
+	// gitDirs are the directories the last report ran git in.
+	gitDirs []string
 }
 
 // newFixture builds an AO home with one project: a remote, a main checkout and a
@@ -100,8 +100,10 @@ func newFixture(t *testing.T) *fixture {
 	gitRun(t, f.repo, "commit", "-m", "start")
 	gitRun(t, f.repo, "remote", "add", "origin", f.remote)
 	gitRun(t, f.repo, "push", "origin", "main")
-	f.store = &fakeStore{projects: []domain.ProjectRecord{{ID: "proj", Path: f.repo}}}
-	f.github = &fakeGitHub{prs: []ports.SCMPRObservation{pull(1, "ao/proj-1/root", prMerged)}}
+	f.store = &fakeStore{
+		projects: []domain.ProjectRecord{{ID: "proj", Path: f.repo}},
+		prs:      map[domain.SessionID][]domain.PullRequest{},
+	}
 	return f
 }
 
@@ -128,12 +130,9 @@ func (f *fixture) report(t *testing.T) Report {
 	deps := Deps{
 		Store: f.store, DataDir: f.data, HomeDir: filepath.Join(f.root, "home"),
 		TempDir: filepath.Join(f.root, "temp"), Getenv: func(string) string { return "" },
-		// The fixture's remote is a folder.
-		TrustRemote: func(address string) (string, bool) { return address, address != "" },
+		onGit: func(dir string) { f.gitDirs = append(f.gitDirs, dir) },
 	}
-	if f.github != nil {
-		deps.PullRequests = f.github
-	}
+	f.gitDirs = nil
 	service := New(context.Background(), deps)
 	service.Start()
 	service.Wait()
@@ -142,6 +141,34 @@ func (f *fixture) report(t *testing.T) Report {
 		t.Fatalf("no report: %+v", state)
 	}
 	return *state.Report
+}
+
+// ranGit reports whether the last report ran any git command in dir.
+func (f *fixture) ranGit(dir string) bool {
+	return slices.ContainsFunc(f.gitDirs, func(ran string) bool { return samePath(ran, dir) })
+}
+
+// pr records a pull request of a session whose head is what dir has checked out.
+func (f *fixture) pr(t *testing.T, session string, number int, state, dir string) {
+	t.Helper()
+	f.prAt(session, number, state, head(t, dir))
+}
+
+func (f *fixture) prAt(session string, number int, state, sha string) {
+	id := domain.SessionID(session)
+	f.store.prs[id] = append(f.store.prs[id], domain.PullRequest{
+		Number: number, URL: fmt.Sprintf("https://github.com/o/r/pull/%d", number),
+		Merged: state == prMerged, Closed: state == prClosed, HeadSHA: sha,
+	})
+}
+
+func head(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("rev-parse in %s: %v", dir, err)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func row(t *testing.T, report Report, name string) Worktree {
@@ -213,7 +240,8 @@ func TestReportShowsKnownAndUnknownWorktreesAndChangesNothing(t *testing.T) {
 	writeFile(t, filepath.Join(f.root, "temp", "unrelated", "x"), 100)
 	writeFile(t, filepath.Join(f.data, "ao.db"), 4096)
 
-	f.github.prs = append(f.github.prs, pull(5, "ao/proj-5/root", prMerged))
+	f.pr(t, "proj-1", 1, prMerged, done)
+	f.pr(t, "proj-5", 5, prMerged, secrets)
 
 	before := snapshot(t, f.root)
 	report := f.report(t)
@@ -268,23 +296,11 @@ func TestReportShowsKnownAndUnknownWorktreesAndChangesNothing(t *testing.T) {
 	}
 }
 
-// Offline, nothing can be shown to be on the remote, so nothing is safe.
-func TestReportNeverSaysYesWhenTheRemoteCannotBeAsked(t *testing.T) {
-	f := newFixture(t)
-	done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
-	f.session("proj-1", done, true)
-	gitRun(t, f.repo, "remote", "set-url", "origin", filepath.Join(f.root, "gone.git"))
-
-	got := row(t, f.report(t), "proj-1")
-	if got.Verdict != VerdictUnknown || got.Rule != RuleRemoteUnknown || !got.Git.UnpushedUnknown {
-		t.Fatalf("offline worktree = %+v", got)
-	}
-}
-
 func TestReportNeverSaysYesForAnUnreadableFile(t *testing.T) {
 	f := newFixture(t)
 	done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
 	f.session("proj-1", done, true)
+	f.pr(t, "proj-1", 1, prMerged, done)
 	// Ignored by git, so only the walk can notice that it cannot be read.
 	locked := filepath.Join(done, "debug.log")
 	writeFile(t, locked, 5)
@@ -358,20 +374,26 @@ func TestReportDoesNotFetchIntoAPartialClone(t *testing.T) {
 	partial := filepath.Join(f.root, "partial")
 	gitRun(t, f.root, "clone", "--filter=blob:none", "file:///"+strings.TrimPrefix(filepath.ToSlash(f.remote), "/"), partial)
 	f.store.projects = []domain.ProjectRecord{{ID: "proj", Path: partial}}
-	gitRun(t, partial, "worktree", "add", "-b", "ao/proj-1/root", f.managed("proj-1"))
-	// An unpushed commit, so the remote's refs have to be looked up locally.
-	gitRun(t, f.managed("proj-1"), "commit", "--allow-empty", "-m", "local only")
-	// A commit the remote advertises and the partial clone does not have.
+	done := f.managed("proj-1")
+	gitRun(t, partial, "worktree", "add", "-b", "ao/proj-1/root", done)
+	f.session("proj-1", done, true)
+	// An unpushed commit, so the merged head has to be looked up.
+	gitRun(t, done, "commit", "--allow-empty", "-m", "local only")
+	// A merged head the partial clone does not have.
 	gitRun(t, f.repo, "checkout", "-b", "elsewhere")
 	writeFile(t, filepath.Join(f.repo, "new.txt"), 3)
 	gitRun(t, f.repo, "add", "new.txt")
 	gitRun(t, f.repo, "commit", "-m", "elsewhere")
 	gitRun(t, f.repo, "push", "origin", "elsewhere")
+	f.pr(t, "proj-1", 1, prMerged, f.repo)
 	before := snapshot(t, filepath.Join(partial, ".git", "objects"))
 
-	f.report(t)
+	got := row(t, f.report(t), "proj-1")
 	if after := snapshot(t, filepath.Join(partial, ".git", "objects")); !slices.Equal(before, after) {
 		t.Fatalf("the report fetched objects: %d entries became %d", len(before), len(after))
+	}
+	if !f.ranGit(done) || got.Verdict != VerdictNo || got.Rule != RuleUnpushed {
+		t.Fatalf("worktree of a partial clone = %+v", got)
 	}
 }
 
@@ -386,6 +408,7 @@ func TestReportFindsAnIgnoredLocalFileAfterManyTrackedOnes(t *testing.T) {
 	gitRun(t, done, "add", ".")
 	gitRun(t, done, "commit", "-m", "settings fixtures")
 	gitRun(t, done, "push", "origin", "ao/proj-1/root")
+	f.pr(t, "proj-1", 1, prMerged, done)
 	// In a folder, so the walk reaches it after every file above.
 	writeFile(t, filepath.Join(done, "z", ".env"), 5)
 
