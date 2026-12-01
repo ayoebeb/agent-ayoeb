@@ -202,7 +202,6 @@ type AppSetting struct {
 	GoCacheAutoClean                   int64
 	MinFreeDiskGb                      int64
 	SessionTempAutoClean               int64
-	DaemonLogRotation                  int64
 }
 
 type Automation struct {

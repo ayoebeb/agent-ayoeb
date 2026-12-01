@@ -28,7 +28,6 @@ SET go_cache_limit_gb = ?,
     go_cache_auto_clean = ?,
     min_free_disk_gb = ?,
     session_temp_auto_clean = ?,
-    daemon_log_rotation = ?,
     updated_at = ?
 WHERE id = 1;
 

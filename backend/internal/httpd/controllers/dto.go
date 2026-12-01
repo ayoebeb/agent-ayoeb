@@ -3980,7 +3980,6 @@ type SettingsResponse struct {
 	GoCacheAutoClean     bool `json:"goCacheAutoClean" description:"Run go clean -cache above the limit when no go process runs; off only logs it."`
 	MinFreeDiskGB        int  `json:"minFreeDiskGb" description:"Free space in GB below which no new worktree is created; 0 is off."`
 	SessionTempAutoClean bool `json:"sessionTempAutoClean" description:"Remove the temp folder of a finished session; off only logs what would be removed."`
-	DaemonLogRotation    bool `json:"daemonLogRotation" description:"Rotate daemon.log, dropping old lines past two files of 50 MB; off only notes once a day what would be dropped."`
 	// UsageLimitAutoResume continues sessions stopped on a usage limit.
 	UsageLimitAutoResume bool `json:"usageLimitAutoResume" description:"When a session stops on the provider's usage limit, AO continues it after the limit resets."`
 	// UsageLimitMaxResumes caps the continued turns running at once.
@@ -4036,7 +4035,6 @@ type UpdateStorageLimitsRequest struct {
 	GoCacheAutoClean     *bool `json:"goCacheAutoClean" description:"Clear the cache above the limit instead of only logging."`
 	MinFreeDiskGB        *int  `json:"minFreeDiskGb" description:"Free space in GB a new worktree needs; 0 is off." minimum:"0" maximum:"10000"`
 	SessionTempAutoClean *bool `json:"sessionTempAutoClean" description:"Remove a finished session's temp folder instead of only logging."`
-	DaemonLogRotation    *bool `json:"daemonLogRotation" description:"Rotate daemon.log instead of only noting what rotation would drop."`
 }
 
 // UpdateUsageLimitResumeRequest sets whether and how AO continues sessions after a usage limit resets.

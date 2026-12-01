@@ -97,17 +97,6 @@ func notifyLowDisk(ctx context.Context, store *sqlite.Store, notifications notif
 	}
 }
 
-// syncLogRotationFlag writes the daemon.log rotation setting where the desktop
-// app can read it before the daemon is up (see diskguard.LogRotationFlagPath).
-func syncLogRotationFlag(ctx context.Context, cfg config.Config, settings *settingssvc.Service, log *slog.Logger) {
-	snapshot, err := settings.Get(ctx)
-	if err != nil {
-		log.Warn("daemon.log rotation: could not read the setting; leaving the flag as it is", "error", err)
-		return
-	}
-	diskguard.WriteLogRotationFlag(cfg.DataDir, snapshot.DaemonLogRotation, log)
-}
-
 // startGoCacheLimit keeps the shared Go build cache under its limit.
 func startGoCacheLimit(ctx context.Context, cfg config.Config, settings *settingssvc.Service, log *slog.Logger) {
 	limiter := &diskguard.GoCacheLimiter{

@@ -51,9 +51,7 @@ type AppSettings struct {
 	MinFreeDiskGB int
 	// SessionTempAutoClean removes a finished session's temp folder; off only logs.
 	SessionTempAutoClean bool
-	// DaemonLogRotation lets the desktop app rotate daemon.log, dropping old lines; off only notes what it would drop.
-	DaemonLogRotation bool
-	UpdatedAt         time.Time
+	UpdatedAt            time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -82,7 +80,6 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		GoCacheAutoClean:                   row.GoCacheAutoClean != 0,
 		MinFreeDiskGB:                      int(row.MinFreeDiskGb),
 		SessionTempAutoClean:               row.SessionTempAutoClean != 0,
-		DaemonLogRotation:                  row.DaemonLogRotation != 0,
 		UpdatedAt:                          row.UpdatedAt,
 	}, nil
 }
@@ -143,7 +140,7 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 }
 
 // SetStorageLimits persists the disk limits.
-func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean, daemonLogRotation bool, now time.Time) error {
+func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	autoClean := int64(0)
@@ -154,16 +151,11 @@ func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCach
 	if sessionTempAutoClean {
 		tempClean = 1
 	}
-	logRotation := int64(0)
-	if daemonLogRotation {
-		logRotation = 1
-	}
 	if err := s.qw.SetStorageLimits(ctx, gen.SetStorageLimitsParams{
 		GoCacheLimitGb:       int64(goCacheLimitGB),
 		GoCacheAutoClean:     autoClean,
 		MinFreeDiskGb:        int64(minFreeDiskGB),
 		SessionTempAutoClean: tempClean,
-		DaemonLogRotation:    logRotation,
 		UpdatedAt:            now,
 	}); err != nil {
 		return fmt.Errorf("set storage limits: %w", err)

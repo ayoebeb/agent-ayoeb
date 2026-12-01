@@ -9306,8 +9306,6 @@ export interface components {
             cloudEnabled: boolean;
             /** @description New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents). */
             computerUse: boolean;
-            /** @description Rotate daemon.log, dropping old lines past two files of 50 MB; off only notes once a day what would be dropped. */
-            daemonLogRotation: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
             /** @description Run go clean -cache above the limit when no go process runs; off only logs it. */
@@ -10033,8 +10031,6 @@ export interface components {
             title: string;
         };
         UpdateStorageLimitsRequest: {
-            /** @description Rotate daemon.log instead of only noting what rotation would drop. */
-            daemonLogRotation: null | boolean;
             /** @description Clear the cache above the limit instead of only logging. */
             goCacheAutoClean: null | boolean;
             /** @description Go build cache limit in GB; 0 is off. */

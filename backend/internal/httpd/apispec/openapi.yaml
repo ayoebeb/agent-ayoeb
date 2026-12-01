@@ -26490,10 +26490,6 @@ components:
           description: New chat sessions get tools to drive desktop apps through Cua
             Driver (Settings, Computer use agents).
           type: boolean
-        daemonLogRotation:
-          description: Rotate daemon.log, dropping old lines past two files of 50
-            MB; off only notes once a day what would be dropped.
-          type: boolean
         defaultSessionMode:
           enum:
           - chat
@@ -26563,7 +26559,6 @@ components:
       - goCacheAutoClean
       - minFreeDiskGb
       - sessionTempAutoClean
-      - daemonLogRotation
       - usageLimitAutoResume
       - usageLimitMaxResumes
       - orchestratorWaitingEnabled
@@ -28388,12 +28383,6 @@ components:
       type: object
     UpdateStorageLimitsRequest:
       properties:
-        daemonLogRotation:
-          description: Rotate daemon.log instead of only noting what rotation would
-            drop.
-          type:
-          - "null"
-          - boolean
         goCacheAutoClean:
           description: Clear the cache above the limit instead of only logging.
           type:
@@ -28423,7 +28412,6 @@ components:
       - goCacheAutoClean
       - minFreeDiskGb
       - sessionTempAutoClean
-      - daemonLogRotation
       type: object
     UpdateUsageLimitResumeRequest:
       properties:

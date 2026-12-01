@@ -10,7 +10,7 @@ vi.mock("../../hooks/useSettings", () => ({
 
 import { StorageLimitRows } from "./StorageLimitRows";
 
-const defaults = { goCacheLimitGb: 10, goCacheAutoClean: false, minFreeDiskGb: 15, sessionTempAutoClean: false, daemonLogRotation: false };
+const defaults = { goCacheLimitGb: 10, goCacheAutoClean: false, minFreeDiskGb: 15, sessionTempAutoClean: false };
 
 describe("StorageLimitRows", () => {
 	beforeEach(() => {
@@ -43,14 +43,6 @@ describe("StorageLimitRows", () => {
 		expect(temp).not.toBeChecked();
 		await userEvent.click(temp);
 		expect(update).toHaveBeenCalledWith({ ...defaults, sessionTempAutoClean: true });
-	});
-
-	it("starts with daemon.log rotation off and switches it on by itself", async () => {
-		render(<StorageLimitRows />);
-		const rotation = screen.getByRole("switch", { name: "Rotate daemon.log when it grows too large" });
-		expect(rotation).not.toBeChecked();
-		await userEvent.click(rotation);
-		expect(update).toHaveBeenCalledWith({ ...defaults, daemonLogRotation: true });
 	});
 
 	it("cannot switch clearing on without a limit", () => {

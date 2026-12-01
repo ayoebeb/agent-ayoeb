@@ -23,7 +23,7 @@ type SettingsService interface {
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
-	SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean, daemonLogRotation bool) (settingssvc.Snapshot, error)
+	SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean bool) (settingssvc.Snapshot, error)
 	SetUsageLimitAutoResume(ctx context.Context, enabled bool, maxConcurrent int) (settingssvc.Snapshot, error)
 	SetOrchestratorWaiting(ctx context.Context, enabled bool, renotifyMinutes int) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
@@ -250,12 +250,12 @@ func (c *SettingsController) setStorageLimits(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.GoCacheLimitGB == nil || req.GoCacheAutoClean == nil || req.MinFreeDiskGB == nil || req.SessionTempAutoClean == nil || req.DaemonLogRotation == nil {
+	if req.GoCacheLimitGB == nil || req.GoCacheAutoClean == nil || req.MinFreeDiskGB == nil || req.SessionTempAutoClean == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"STORAGE_LIMITS_INVALID", "goCacheLimitGb, goCacheAutoClean, minFreeDiskGb, sessionTempAutoClean and daemonLogRotation are required", nil)
+			"STORAGE_LIMITS_INVALID", "goCacheLimitGb, goCacheAutoClean, minFreeDiskGb and sessionTempAutoClean are required", nil)
 		return
 	}
-	snapshot, err := c.Svc.SetStorageLimits(r.Context(), *req.GoCacheLimitGB, *req.GoCacheAutoClean, *req.MinFreeDiskGB, *req.SessionTempAutoClean, *req.DaemonLogRotation)
+	snapshot, err := c.Svc.SetStorageLimits(r.Context(), *req.GoCacheLimitGB, *req.GoCacheAutoClean, *req.MinFreeDiskGB, *req.SessionTempAutoClean)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -314,7 +314,6 @@ func (c *SettingsController) response(ctx context.Context, snapshot settingssvc.
 		GoCacheAutoClean:                   snapshot.GoCacheAutoClean,
 		MinFreeDiskGB:                      snapshot.MinFreeDiskGB,
 		SessionTempAutoClean:               snapshot.SessionTempAutoClean,
-		DaemonLogRotation:                  snapshot.DaemonLogRotation,
 		OrchestratorWaitingEnabled:         snapshot.OrchestratorWaitingEnabled,
 		OrchestratorWaitingRenotifyMinutes: snapshot.OrchestratorWaitingRenotifyMinutes,
 		AutopilotMaxIterations:             autopilotMax,
