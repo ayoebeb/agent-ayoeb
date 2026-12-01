@@ -102,7 +102,7 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	markSessionTemp(t, withEnv, "proj-2")
 	foreignTemp := filepath.Join(f.data, "temp", "proj-3")
 	writeFile(t, filepath.Join(foreignTemp, "f"), 5)
-	// An ended chat session: its provider host may not have stopped.
+	// An ended chat session, like any ended session: no record that it stopped.
 	chatTemp := filepath.Join(f.data, "temp", "proj-5")
 	writeFile(t, filepath.Join(chatTemp, "f"), 5)
 	markSessionTemp(t, chatTemp, "proj-5")
@@ -136,19 +136,20 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	if len(got) != 8 {
 		t.Fatalf("leftovers = %+v", report.Leftovers)
 	}
-	// What a cleanup would do: every check passes only for the scratch folder and
-	// AO's own temp folder; each other one is kept for its own reason.
+	// What a cleanup would do: every check passes only for the scratch folder; each
+	// other one is kept for its own reason, an ended session's temp folder too,
+	// for as long as nothing records that its agent stopped.
 	for path, want := range map[string]struct {
 		cleanup Cleanup
 		because string
 	}{
 		ended:                       {CleanupWouldRemove, ""},
-		leftBehind:                  {CleanupWouldRemove, ""},
+		leftBehind:                  {CleanupKept, "does not record that the session's agent stopped"},
 		cache:                       {CleanupKept, "cannot tell what still uses it"},
 		filepath.Join(temp, "ao-*"): {CleanupKept, "not checked one by one"},
 		withEnv:                     {CleanupKept, ".env"},
 		foreignTemp:                 {CleanupKept, "did not create it"},
-		chatTemp:                    {CleanupKept, "provider host may still use it"},
+		chatTemp:                    {CleanupKept, "does not record that the session's agent stopped"},
 		oldLog:                      {CleanupKept, "neither rotates nor removes"},
 	} {
 		item, ok := got[path]

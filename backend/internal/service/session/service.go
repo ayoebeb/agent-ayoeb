@@ -848,6 +848,10 @@ func (s *Service) SpawnOrchestrator(
 			if err := room.CheckRoomForWorktree(ctx, projectID); err != nil {
 				return domain.Session{}, toAPIError(err)
 			}
+			// One answer for the whole replacement: the old orchestrator is retired
+			// next, and a second check when the new worktree is created could refuse
+			// then and leave the project with no orchestrator.
+			ctx = ports.WithWorktreeAdmitted(ctx)
 		}
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.

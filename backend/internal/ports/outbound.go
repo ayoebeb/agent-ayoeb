@@ -693,6 +693,22 @@ type WorkspaceRepoInfo struct {
 	RelativePath string
 }
 
+type worktreeAdmittedKey struct{}
+
+// WithWorktreeAdmitted marks a request that already got its answer about disk
+// space for the worktree it is about to create (a clean orchestrator replacement
+// asks before it retires the old one). The workspace adapter does not ask again
+// for it: a second answer could refuse after the old orchestrator is gone.
+func WithWorktreeAdmitted(ctx context.Context) context.Context {
+	return context.WithValue(ctx, worktreeAdmittedKey{}, true)
+}
+
+// WorktreeAdmitted reports whether ctx carries WithWorktreeAdmitted.
+func WorktreeAdmitted(ctx context.Context) bool {
+	admitted, _ := ctx.Value(worktreeAdmittedKey{}).(bool)
+	return admitted
+}
+
 // LowDiskError is ErrLowDiskSpace with the numbers a user needs.
 type LowDiskError struct{ Detail string }
 

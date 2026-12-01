@@ -385,7 +385,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 }
 
 func (w *Workspace) mayCreate(ctx context.Context, project domain.ProjectID) error {
-	if w.beforeCreate == nil {
+	if w.beforeCreate == nil || ports.WorktreeAdmitted(ctx) {
 		return nil
 	}
 	return w.beforeCreate(ctx, project)

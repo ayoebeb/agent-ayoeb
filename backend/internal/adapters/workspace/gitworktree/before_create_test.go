@@ -95,6 +95,35 @@ func TestRefusedRestoreLeavesAStrayFolderAtItsPath(t *testing.T) {
 	}
 }
 
+// A request that already got its answer is not asked again: a clean
+// orchestrator replacement asks before the old one is retired.
+func TestAdmittedRequestIsNotAskedAboutDiskAgain(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	asks := 0
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo},
+		BeforeCreate: func(context.Context, domain.ProjectID) error {
+			asks++
+			return &ports.LowDiskError{Detail: "full"}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "replacement", Branch: "feature/replacement"}
+	if _, err := ws.Create(context.Background(), cfg); !errors.Is(err, ports.ErrLowDiskSpace) {
+		t.Fatalf("an unadmitted request: err = %v, want low disk", err)
+	}
+	if _, err := ws.Create(ports.WithWorktreeAdmitted(context.Background()), cfg); err != nil {
+		t.Fatalf("an admitted request was refused: %v", err)
+	}
+	if asks != 1 {
+		t.Fatalf("asked %d times, want only for the unadmitted request", asks)
+	}
+}
+
 // Restore makes one decision about disk space, before the stray folder is
 // moved. A second question after the move could be answered differently (free
 // space changes) and leave the files under .stray with the restore refused.

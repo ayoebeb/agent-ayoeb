@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // Old leftovers are only ever listed. Nothing here removes anything: each one
@@ -56,8 +55,6 @@ type Leftover struct {
 	LastChanged *time.Time   `json:"lastChanged,omitempty"`
 	SessionID   string       `json:"sessionId,omitempty"`
 	Reason      string       `json:"reason"`
-	// unconfirmed is why AO cannot tell the folder is unused; it keeps the folder.
-	unconfirmed string
 	// Cleanup is would_remove only when every check passes; otherwise it is kept
 	// and KeptBecause says which one failed.
 	Cleanup     Cleanup `json:"cleanup" enum:"would_remove,kept"`
@@ -121,14 +118,10 @@ type sessionIndex struct {
 	open  map[string]bool
 	// endedIDs are the AO ids of ended sessions.
 	endedIDs map[string]bool
-	// chatIDs are those of them that were chat sessions: a provider host runs
-	// the agent, and a failed stop is logged, not recorded, so the row does not
-	// say the host is gone.
-	chatIDs map[string]bool
 }
 
 func (s *Service) sessionIndex(ctx context.Context) (sessionIndex, error) {
-	index := sessionIndex{ended: map[string]string{}, open: map[string]bool{}, endedIDs: map[string]bool{}, chatIDs: map[string]bool{}}
+	index := sessionIndex{ended: map[string]string{}, open: map[string]bool{}, endedIDs: map[string]bool{}}
 	records, err := s.deps.Store.ListAllSessions(ctx)
 	if err != nil {
 		return index, err
@@ -136,9 +129,6 @@ func (s *Service) sessionIndex(ctx context.Context) (sessionIndex, error) {
 	for _, rec := range records {
 		if rec.IsTerminated {
 			index.endedIDs[string(rec.ID)] = true
-			if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-				index.chatIDs[string(rec.ID)] = true
-			}
 		}
 		for _, id := range []string{rec.Metadata.AgentSessionID, rec.Metadata.ProviderConversationID} {
 			switch {
@@ -213,7 +203,7 @@ func (s *Service) measureLeftovers(ctx context.Context, walk *walker, report *Re
 		changed := latest(entry.modTime, usage.newest)
 		found = append(found, Leftover{
 			Kind: LeftoverSessionTemp, Path: path, Bytes: usage.bytes, SizeUnknown: usage.unreadable > 0,
-			LastChanged: &changed, SessionID: entry.name, unconfirmed: unconfirmedStop(index, entry.name),
+			LastChanged: &changed, SessionID: entry.name,
 			Reason: "temp folder of an ended session that was not removed (it was in use, holds a git checkout, or the session ended on its own); check it for work before removing",
 		})
 	}
@@ -263,30 +253,29 @@ func (s *Service) judge(ctx context.Context, found []Leftover) {
 			l.KeptBecause = "AO neither rotates nor removes daemon.log"
 		case filepath.Base(l.Path) == "ao-*":
 			l.KeptBecause = "small folders and files summed together, not checked one by one"
-		case l.unconfirmed != "":
-			l.KeptBecause = l.unconfirmed
 		case l.Kind == LeftoverSessionTemp && !diskguard.OwnedBy(l.Path, l.SessionID):
 			l.KeptBecause = "AO did not create it for this session"
 		default:
-			if why := RemovalBlock(ctx, l.Path); why != "" {
+			switch why := RemovalBlock(ctx, l.Path); {
+			case why != "":
 				l.KeptBecause = why
-			} else {
+			case l.Kind == LeftoverSessionTemp:
+				// The row says the session ended, not that its runtime or provider
+				// host stopped: a terminal spawn that failed to destroy its runtime,
+				// or a chat provider that failed to stop, is still marked ended, and
+				// on Unix an open file does not stop a read of the folder.
+				l.KeptBecause = unconfirmedStop
+			default:
 				l.Cleanup = CleanupWouldRemove
 			}
 		}
 	}
 }
 
-// unconfirmedStop says why an ended session's folder may still be in use, "" when
-// nothing says so. A chat session is marked ended even when its provider host
-// could not be stopped, and on Unix an open file does not stop a read of the
-// folder, so the report cannot call that folder unused.
-func unconfirmedStop(index sessionIndex, id string) string {
-	if index.chatIDs[id] {
-		return "a chat session's provider host may still use it; AO does not record that it stopped"
-	}
-	return ""
-}
+// unconfirmedStop is why an ended session's temp folder is always kept for now:
+// AO does not record that the session's runtime or provider host stopped, so the
+// report cannot tell the folder is unused. A later cleanup needs that record.
+const unconfirmedStop = "AO does not record that the session's agent stopped; a runtime or provider may still use it"
 
 // subDirs lists the real directories in path; links and junctions are skipped,
 // including path itself.

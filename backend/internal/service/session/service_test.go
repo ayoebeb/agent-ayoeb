@@ -3035,6 +3035,36 @@ func TestSpawnOrchestratorCleanKeepsTheOrchestratorOnLowDisk(t *testing.T) {
 	}
 }
 
+// roomyCommander has room: it allows the preflight.
+type roomyCommander struct{ *fakeCommander }
+
+func (roomyCommander) CheckRoomForWorktree(context.Context, domain.ProjectID) error { return nil }
+
+// The replacement gets one answer about disk space, before the old orchestrator
+// is retired, and its worktree creation is told not to ask again.
+func TestSpawnOrchestratorCleanAsksAboutDiskOnceBeforeRetiring(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	svc := &Service{manager: roomyCommander{fc}, store: st}
+
+	_, _ = svc.SpawnOrchestrator(context.Background(), "mer", true, "", "")
+	if len(fc.retired) != 1 {
+		t.Fatalf("retired = %v", fc.retired)
+	}
+	if fc.spawnCtx == nil || !ports.WorktreeAdmitted(fc.spawnCtx) {
+		t.Fatal("the replacement's worktree would be checked a second time, after the old orchestrator is gone")
+	}
+	// Nothing was admitted for a spawn that retired nobody.
+	st.sessions = map[domain.SessionID]domain.SessionRecord{}
+	fc.spawnCtx = nil
+	_, _ = svc.SpawnOrchestrator(context.Background(), "mer", true, "", "")
+	if fc.spawnCtx != nil && ports.WorktreeAdmitted(fc.spawnCtx) {
+		t.Fatal("a spawn with nothing to replace skipped the disk check")
+	}
+}
+
 // A scratch project's orchestrator is a plain directory, not a git worktree, so
 // a nearly full disk does not stop its replacement.
 func TestSpawnOrchestratorCleanOfAScratchProjectIgnoresLowDisk(t *testing.T) {
