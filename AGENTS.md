@@ -54,8 +54,15 @@ For visual verification that needs the real app rather than `ao preview` or `dev
 
 This lab is the only extra worktree a worker may create. It must live under the system temp folder (AO's hook refuses a worker's `git worktree add` unless it is one plain command on its own with the full path written out: no variables, `~`, `cd` or chaining), and you must remove it with `git worktree remove` when you are done, **also when the verification failed**: AO does not track it, so nothing else ever will.
 
+Add the lab first, as its own command with nothing else on the line or around it. `<branch>` is the PR branch under review:
+
 ```bash
-git worktree add /tmp/ao-lab <branch>   # the PR branch under review; always under temp
+git worktree add /tmp/ao-lab <branch>
+```
+
+Then, as separate commands:
+
+```bash
 cd /tmp/ao-lab/frontend
 npm ci                                  # never symlink node_modules from another checkout (see below)
 npm run build:daemon -- --dev
