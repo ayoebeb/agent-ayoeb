@@ -69,6 +69,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
+	disksvc "github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -1426,6 +1427,7 @@ func Run(buildVersion string) error {
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PreviewServer:            managedPreview,
 		LiveServers:              liveServers,
+		DiskReport:               disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log}),
 		Staging:                  staging,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,

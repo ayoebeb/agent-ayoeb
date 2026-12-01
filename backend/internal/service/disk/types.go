@@ -102,7 +102,7 @@ type Worktree struct {
 	LocalFiles   []string   `json:"localFiles" description:"Git-ignored .env, local settings and database files."`
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
 	Verdict      Verdict    `json:"verdict" enum:"yes,no,unknown"`
-	Rule         Rule       `json:"rule,omitempty"`
+	Rule         Rule       `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,local_files,unreadable,facts_unknown"`
 }
 
 // Item is a measured directory or file outside the worktrees.

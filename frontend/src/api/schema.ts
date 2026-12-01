@@ -1562,6 +1562,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/disk-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the disk report: whether one is running, and the last finished one */
+        get: operations["getDiskReport"];
+        put?: never;
+        /** Measure disk use now, at low priority; reads only */
+        post: operations["startDiskReport"];
+        /** Cancel a running disk report; the previous one is kept */
+        delete: operations["cancelDiskReport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/endpoints": {
         parameters: {
             query?: never;
@@ -7488,6 +7507,133 @@ export interface components {
         };
         DevImportProjectsResponse: {
             report: components["schemas"]["DevImportProjectsReport"];
+        };
+        DiskReport: {
+            caches: components["schemas"]["DiskReportItem"][];
+            data: components["schemas"]["DiskReportItem"][];
+            database?: components["schemas"]["DiskReportDatabase"];
+            disk?: components["schemas"]["DiskReportVolume"];
+            /** Format: int64 */
+            durationMs: number;
+            /** Format: date-time */
+            generatedAt: string;
+            temp: components["schemas"]["DiskReportItem"][];
+            totals: components["schemas"]["DiskReportTotals"];
+            warnings: string[];
+            worktreeRoot: string;
+            worktrees: components["schemas"]["DiskReportWorktree"][];
+        };
+        DiskReportDatabase: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            freeBytes: number;
+            path: string;
+            tables: components["schemas"]["DiskReportTable"][];
+            unknown: boolean;
+        };
+        DiskReportGitState: {
+            branch?: string;
+            /** @description Tracked files with uncommitted changes. */
+            changed: number;
+            detached: boolean;
+            locked: boolean;
+            /** @enum {string} */
+            status: "clean" | "dirty" | "unknown" | "none";
+            /** @description Commits on HEAD that were not found on the remote. */
+            unpushed: number;
+            unpushedUnknown: boolean;
+            untracked: number;
+        };
+        DiskReportItem: {
+            /** Format: int64 */
+            bytes: number;
+            key: string;
+            path: string;
+            sizeUnknown: boolean;
+        };
+        DiskReportSizePart: {
+            /** Format: int64 */
+            bytes: number;
+            name: string;
+        };
+        DiskReportState: {
+            error?: string;
+            report?: components["schemas"]["DiskReport"];
+            running: boolean;
+            /** Format: date-time */
+            startedAt?: null | string;
+            step?: string;
+        };
+        DiskReportTable: {
+            /** Format: int64 */
+            approxBytes: number;
+            name: string;
+            /** Format: int64 */
+            rows: number;
+        };
+        DiskReportTotals: {
+            /** Format: int64 */
+            cacheBytes: number;
+            /** Format: int64 */
+            rebuildableBytes: number;
+            /**
+             * Format: int64
+             * @description Size of the worktrees whose verdict is yes.
+             */
+            removableBytes: number;
+            /** Format: int64 */
+            tempBytes: number;
+            /** Format: int64 */
+            unknownBytes: number;
+            /** @description Directories no session record points at. */
+            unknownWorktrees: number;
+            /** Format: int64 */
+            worktreeBytes: number;
+            worktrees: number;
+        };
+        DiskReportVolume: {
+            /** Format: int64 */
+            freeBytes: number;
+            /** Format: int64 */
+            totalBytes: number;
+        };
+        DiskReportWorktree: {
+            /** Format: int64 */
+            bytes: number;
+            git: components["schemas"]["DiskReportGitState"];
+            known: boolean;
+            /** Format: date-time */
+            lastActivity?: null | string;
+            /** @description What is running here: agent, reviewer, terminal, process. */
+            live: string[];
+            /** @description Git-ignored .env, local settings and database files. */
+            localFiles: string[];
+            name: string;
+            orchestrator: boolean;
+            outside: boolean;
+            ownerSessionId?: string;
+            ownerSessionName?: string;
+            ownerState?: string;
+            path: string;
+            processes: string[];
+            projectId: string;
+            rebuildable: components["schemas"]["DiskReportSizePart"][];
+            /**
+             * Format: int64
+             * @description Git-ignored node_modules, bin, obj, .next and dist.
+             */
+            rebuildableBytes: number;
+            /** @enum {string} */
+            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "local_files" | "unreadable" | "facts_unknown";
+            sessionId?: string;
+            sessionName?: string;
+            /** @description Activity state of the session, hibernated or terminated. */
+            sessionState?: string;
+            sizeUnknown: boolean;
+            /** @enum {string} */
+            verdict: "yes" | "no" | "unknown";
+            workspaceCleanup?: string;
         };
         DismissStandItemRequest: {
             /** @description The revision of the item the user saw; a replaced item is refused. */
@@ -15597,6 +15743,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getDiskReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskReportState"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startDiskReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskReportState"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelDiskReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskReportState"];
                 };
             };
             /** @description Not Implemented */
