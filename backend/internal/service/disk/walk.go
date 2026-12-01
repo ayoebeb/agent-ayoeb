@@ -1,0 +1,163 @@
+package disk
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// fileID identifies a file's data on disk, so hardlinks count once.
+type fileID struct {
+	volume uint64
+	file   uint64
+}
+
+// dirEntry is one entry of a directory listing.
+type dirEntry struct {
+	name string
+	dir  bool
+	// link marks a symlink, junction or other reparse point: never followed.
+	link    bool
+	size    int64
+	modTime time.Time
+	id      fileID
+}
+
+// rebuildableNames are the directory names that a build or install recreates.
+var rebuildableNames = []string{"node_modules", "bin", "obj", ".next", "dist"}
+
+// bucket is one outermost rebuildable-named directory.
+type bucket struct {
+	rel   string // slash-separated, relative to the walked root
+	bytes int64
+}
+
+type treeUsage struct {
+	bytes      int64
+	unreadable int
+	buckets    []bucket
+	// newest is the latest change outside the rebuildable directories.
+	newest time.Time
+	// localFiles are relative paths of settings-like files outside them.
+	localFiles []string
+}
+
+// walker measures trees. One walker serves a whole report, so a file shared by
+// hardlinks is counted where it is first seen.
+type walker struct {
+	seen map[fileID]struct{}
+}
+
+func newWalker() *walker { return &walker{seen: map[fileID]struct{}{}} }
+
+type walkOptions struct {
+	// worktree collects rebuildable directories and settings files, and checks
+	// that the other files can be opened for reading.
+	worktree bool
+}
+
+// maxLocalFiles bounds the settings files remembered per tree.
+const maxLocalFiles = 50
+
+// walk measures root without following links. Anything it cannot read is
+// counted in unreadable; only cancellation is an error.
+func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeUsage, error) {
+	var usage treeUsage
+	info, err := os.Lstat(root)
+	switch {
+	case os.IsNotExist(err):
+		return usage, nil
+	case err != nil:
+		usage.unreadable++
+		return usage, nil
+	case info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
+		return usage, nil
+	case !info.IsDir():
+		usage.bytes, usage.newest = info.Size(), info.ModTime()
+		return usage, nil
+	}
+
+	type frame struct {
+		path, rel string
+		bucket    int // index into usage.buckets, or -1
+	}
+	stack := []frame{{path: root, bucket: -1}}
+	for len(stack) > 0 {
+		if err := ctx.Err(); err != nil {
+			return usage, err
+		}
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		entries, err := listDir(current.path)
+		if err != nil {
+			usage.unreadable++
+			// Keep what was listed before the failure.
+		}
+		for _, entry := range entries {
+			if entry.link {
+				continue
+			}
+			full := filepath.Join(current.path, entry.name)
+			rel := entry.name
+			if current.rel != "" {
+				rel = current.rel + "/" + entry.name
+			}
+			if entry.dir {
+				next := frame{path: full, rel: rel, bucket: current.bucket}
+				if opts.worktree && next.bucket < 0 && slices.Contains(rebuildableNames, entry.name) {
+					usage.buckets = append(usage.buckets, bucket{rel: rel})
+					next.bucket = len(usage.buckets) - 1
+				}
+				stack = append(stack, next)
+				continue
+			}
+			size := entry.size
+			if entry.id != (fileID{}) && size > 0 {
+				if _, counted := w.seen[entry.id]; counted {
+					size = 0
+				} else {
+					w.seen[entry.id] = struct{}{}
+				}
+			}
+			usage.bytes += size
+			if current.bucket >= 0 {
+				usage.buckets[current.bucket].bytes += size
+				continue
+			}
+			if entry.modTime.After(usage.newest) {
+				usage.newest = entry.modTime
+			}
+			if !opts.worktree {
+				continue
+			}
+			if isLocalFile(entry.name) && len(usage.localFiles) < maxLocalFiles {
+				usage.localFiles = append(usage.localFiles, rel)
+			}
+			// A locked or forbidden file here would be lost or block a removal,
+			// so say it is unknown. Build output is not opened: it is large and
+			// rebuildable.
+			if probeFile(full) != nil {
+				usage.unreadable++
+			}
+		}
+	}
+	return usage, nil
+}
+
+// isLocalFile matches settings and data a checkout cannot give back.
+func isLocalFile(name string) bool {
+	name = strings.ToLower(name)
+	if name == ".env" || strings.HasPrefix(name, ".env.") {
+		return !strings.HasSuffix(name, ".example") && !strings.HasSuffix(name, ".sample") && !strings.HasSuffix(name, ".template")
+	}
+	for _, suffix := range []string{".local.json", ".db", ".sqlite", ".sqlite3"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
