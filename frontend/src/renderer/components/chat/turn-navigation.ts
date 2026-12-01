@@ -48,6 +48,34 @@ function closestGroupIndex(groups: readonly Group[], at: number): number {
 	return 0;
 }
 
+const replies = (group: Group) =>
+	group.items.filter((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "");
+
+/**
+ * The row of the turn to land in. A steer splits a turn into several rows: take
+ * the one under way when the card was written, or the next one with a reply.
+ */
+function turnRowIndex(groups: readonly Group[], turnId: string, at: number): number {
+	const rows = groups.flatMap((group, index) => (group.turnId === turnId ? [index] : []));
+	if (rows.length === 0) return -1;
+	let from = rows.length - 1;
+	while (from > 0 && startedAt(groups[rows[from]!]!) > at) from -= 1;
+	return rows.slice(from).find((index) => replies(groups[index]!).length > 0) ?? rows[from]!;
+}
+
+/**
+ * History pages are cut by sequence, so the oldest turn loaded can be only its
+ * tail. A turn is whole when its prompt is loaded, or when output from before it
+ * is: only prompts typed ahead of their turn can precede a cut.
+ */
+function startsAbovePage(groups: readonly Group[], turnId: string): boolean {
+	const items = groups.flatMap((group) => group.items);
+	const first = items.find((item) => item.turnId === turnId);
+	if (!first || (first.kind === "message" && first.role === "user" && !first.continuation)) return false;
+	return !items.some((item) =>
+		item.turnId !== turnId && item.sequence < first.sequence && !(item.kind === "message" && item.role === "user"));
+}
+
 const newSearch = () => ({ pages: 0, items: -1, stalls: 0, waits: 0, draws: 0, settles: 0 });
 
 /**
@@ -90,13 +118,15 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 			const timer = window.setTimeout(look, RETRY_MS);
 			return () => window.clearTimeout(timer);
 		};
-		let index = target.turnId ? groups.findIndex((group) => group.turnId === target.turnId) : -1;
+		const at = Date.parse(target.at);
+		let index = target.turnId ? turnRowIndex(groups, target.turnId, at) : -1;
 		const found = index >= 0;
-		if (!found) {
+		const cut = found && Boolean(hasOlder) && startsAbovePage(groups, target.turnId!);
+		if (!found || cut) {
 			if (loadingOlder) return;
-			const at = Date.parse(target.at);
 			const count = groups.reduce((total, group) => total + group.items.length, 0);
-			if (hasOlder && actions.current.onLoadOlder && startedAt(groups[0]!) > at && state.pages < TURN_MAX_OLDER_PAGES) {
+			// The turn, or the part of it above the page, is in older history.
+			if (hasOlder && actions.current.onLoadOlder && (cut || startedAt(groups[0]!) > at) && state.pages < TURN_MAX_OLDER_PAGES) {
 				if (state.items !== count) {
 					state.items = count;
 					state.pages += 1;
@@ -107,6 +137,8 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 				// The page is not in yet. One that brings nothing ends the search.
 				if (state.stalls++ < 10) return again();
 			}
+		}
+		if (!found) {
 			// History cached from before the card was written is still refreshing.
 			const newest = Math.max(...groups[groups.length - 1]!.items.map((item) => Date.parse(item.createdAt)));
 			if (target.turnId && newest < at && state.waits++ < 30) return again();
@@ -127,12 +159,17 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 			return again();
 		}
 		// The answer is what stays outside "Worked for": the closing reply and any
-		// written before a bookkeeping call such as `ao stand set`. A turn without
-		// one yet (still running) is marked whole.
-		const replies = new Set(group.items.flatMap((item) =>
-			item.kind === "message" && item.role === "assistant" && item.text.trim() ? [item.id] : []));
-		const answer = Array.from(row.querySelectorAll<HTMLElement>("[data-chat-message-id]"))
-			.filter((element) => replies.has(element.dataset.chatMessageId ?? "") && !element.closest("[data-turn-worked]"));
+		// written before a bookkeeping call such as `ao stand set`. The find marker
+		// is on every reply, also while its turn runs.
+		const written = new Map(replies(group).map((item) => [item.id, Date.parse(item.createdAt)]));
+		let answer = Array.from(row.querySelectorAll<HTMLElement>("[data-find-message-id]"))
+			.filter((element) => written.has(element.dataset.findMessageId ?? "") && !element.closest("[data-turn-worked]"));
+		if (group.live) {
+			// A running turn shows all it has said: take the reply the card was written
+			// after, or else the first one since.
+			const before = answer.filter((element) => written.get(element.dataset.findMessageId!)! <= at);
+			answer = before.length > 0 ? before.slice(-1) : answer.slice(0, 1);
+		}
 		const places = answer.length > 0 ? answer : [row];
 		const frame = requestAnimationFrame(() => {
 			actions.current.releaseFollow();

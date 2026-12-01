@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatFixtureLongHistory } from "../../lib/chat-fixture";
 import { renderChat as render } from "../../test/render-chat";
 import { useUiStore, type ChatTurnFocus } from "../../stores/ui-store";
-import type { ConversationSnapshot } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { TURN_MAX_OLDER_PAGES } from "./turn-navigation";
 
@@ -30,7 +30,7 @@ function stubGeometry() {
 				return { ...bounds.call(this), top: 20 + offset - (log?.scrollTop ?? 0), height: 600, width: 768 } as DOMRect;
 			}
 			// A message already sits where the scroll lands it.
-			if (this.hasAttribute("data-chat-message-id")) return { ...bounds.call(this), top: 96, height: 100, width: 700 } as DOMRect;
+			if (this.hasAttribute("data-find-message-id")) return { ...bounds.call(this), top: 96, height: 100, width: 700 } as DOMRect;
 			if (this.classList.contains("relative") && this.style.height) {
 				return { ...bounds.call(this), top: 20 - (log?.scrollTop ?? 0), height: Number.parseFloat(this.style.height), width: 768 } as DOMRect;
 			}
@@ -54,7 +54,7 @@ function stubGeometry() {
 const MISSING = "That explanation was not found. This is the chat from around that time.";
 const toasts = () => useUiStore.getState().globalToasts.map((toast) => toast.title);
 const marked = () => Array.from(document.querySelectorAll<HTMLElement>("[data-anchor-flash]"))
-	.map((element) => element.dataset.chatMessageId ?? element.dataset.chatTurn);
+	.map((element) => element.dataset.findMessageId ?? element.dataset.chatTurn);
 
 /** The newest turns only, with earlier ones a page away. */
 function newestOnly(snapshot: ConversationSnapshot, firstTurn: number): ConversationSnapshot {
@@ -65,6 +65,36 @@ function newestOnly(snapshot: ConversationSnapshot, firstTurn: number): Conversa
 		turns: snapshot.turns.slice(firstTurn),
 		items: snapshot.items.filter((item) => !older.has(item.turnId!)),
 	};
+}
+
+/**
+ * A long chat ending in one turn as a Stand card sees it: items a second apart,
+ * in order.
+ */
+function turnWith(parts: Array<["prompt" | "reply" | "call" | "steer", string]>, state: "completed" | "running" = "completed") {
+	const history = chatFixtureLongHistory(30);
+	const start = Date.parse(history.turns.at(-1)!.requestedAt) + 600_000;
+	const time = (second: number) => new Date(start + second * 1_000).toISOString();
+	let sequence = history.items.at(-1)!.sequence;
+	const items = parts.map(([kind, id], second): ConversationItem => {
+		const base = { id, turnId: "turn-x", sequence: (sequence += 1), revision: 0, createdAt: time(second) };
+		if (kind === "prompt" || kind === "reply") {
+			return { ...base, kind: "message", role: kind === "prompt" ? "user" : "assistant", origin: kind === "prompt" ? "human" : "provider", text: `Words of ${id}.`, streaming: false };
+		}
+		return {
+			...base, kind: "activity", activityKind: kind === "steer" ? "system" : "command", status: "completed",
+			summary: kind === "steer" ? "And the tests?" : "ao stand set --id a",
+			detail: kind === "steer" ? { event: "steer", text: "And the tests?" } : { command: "ao stand set --id a", exitCode: 0 },
+		};
+	});
+	const snapshot: ConversationSnapshot = {
+		...history,
+		turns: [...history.turns, { id: "turn-x", state, requestedAt: time(0), startedAt: time(0), ...(state === "completed" ? { completedAt: time(parts.length) } : {}) }],
+		items: [...history.items, ...items],
+	};
+	/** The time of a card written by the call with this id. */
+	const writtenAt = (id: string) => items.find((item) => item.id === id)!.createdAt;
+	return { snapshot, card: (id: string) => request({ turnId: "turn-x", at: writtenAt(id) }) };
 }
 
 /** When a card written during that turn would be stamped. */
@@ -145,6 +175,53 @@ describe("opening the turn a Stand card was written in", () => {
 		expect(toasts()).toEqual([MISSING]);
 		// The time is inside the loaded history, so older pages cannot hold it.
 		expect(onLoadOlder).not.toHaveBeenCalled();
+	});
+
+	it("lands in the part of a steered turn that wrote the card", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["reply", "x-early"], ["steer", "x-steer"], ["reply", "x-explanation"], ["call", "x-set"], ["reply", "x-done"],
+		]);
+		render(<ChatWorkspace snapshot={snapshot} annotationNavigationRequest={card("x-set")} />);
+
+		await waitForChat(() => expect(marked()).toContain("x-explanation"));
+		expect(marked()).not.toContain("x-early");
+		expect(toasts()).toEqual([]);
+	});
+
+	it("takes the answer after a steer when the part that wrote the card had none", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["call", "x-set"], ["steer", "x-steer"], ["reply", "x-explanation"],
+		]);
+		render(<ChatWorkspace snapshot={snapshot} annotationNavigationRequest={card("x-set")} />);
+
+		await waitForChat(() => expect(marked()).toEqual(["x-explanation"]));
+	});
+
+	it("keeps paging while only the turn's tail is loaded", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["reply", "x-explanation"], ["call", "x-set"], ["reply", "x-done"],
+		]);
+		const from = snapshot.items.findIndex((item) => item.id === "x-set");
+		const tail = { ...snapshot, hasMoreBefore: true, items: snapshot.items.slice(from) };
+		const onLoadOlder = vi.fn();
+		const view = render(<ChatWorkspace snapshot={tail} hasOlder onLoadOlder={onLoadOlder} annotationNavigationRequest={card("x-set")} />);
+
+		await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1));
+		expect(marked()).toEqual([]);
+		view.rerender(<ChatWorkspace snapshot={snapshot} hasOlder onLoadOlder={onLoadOlder} />);
+
+		await waitForChat(() => expect(marked()).toContain("x-explanation"));
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+		expect(toasts()).toEqual([]);
+	});
+
+	it("marks the explanation already written by a turn that is still running", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["reply", "x-looking"], ["call", "x-work"], ["reply", "x-explanation"], ["call", "x-set"], ["reply", "x-next"],
+		], "running");
+		render(<ChatWorkspace snapshot={snapshot} annotationNavigationRequest={card("x-set")} />);
+
+		await waitForChat(() => expect(marked()).toEqual(["x-explanation"]));
 	});
 
 	it("does the same for a card with no turn recorded", async () => {

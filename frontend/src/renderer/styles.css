@@ -6257,7 +6257,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 }
 
 .chat-md [data-anchor-flash],
-[data-chat-message-id][data-anchor-flash],
+[data-find-message-id][data-anchor-flash],
 [data-chat-turn][data-anchor-flash] {
 	border-radius: var(--radius-sm);
 	animation: chat-anchor-flash 1800ms ease-out forwards;
@@ -6265,7 +6265,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 
 @media (prefers-reduced-motion: reduce) {
 	.chat-md [data-anchor-flash],
-	[data-chat-message-id][data-anchor-flash],
+	[data-find-message-id][data-anchor-flash],
 	[data-chat-turn][data-anchor-flash] {
 		animation: none;
 		background-color: var(--color-accent-weak);
