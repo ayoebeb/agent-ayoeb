@@ -13,14 +13,10 @@ import (
 // goCacheReadme is what Go writes at the top of a build cache it made.
 const goCacheReadme = "This directory holds cached build artifacts from the Go build system."
 
-var (
-	// goCacheShard is a folder `go clean -cache` removes whole: Go keeps its
-	// entries in 256 folders named 00 to ff.
-	goCacheShard = regexp.MustCompile(`^[0-9a-f]{2}$`)
-	// goCacheEntry is what Go names a file in a shard: the hex SHA-256 of the
-	// entry, then -a (an action) or -d (its data).
-	goCacheEntry = regexp.MustCompile(`^[0-9a-f]{64}-[ad]$`)
-)
+// goCacheEntry is what Go names a file in a shard (one of the 256 folders 00 to
+// ff that `go clean -cache` removes whole): the hex SHA-256 of the entry, then -a
+// (an action) or -d (its data).
+var goCacheEntry = regexp.MustCompile(`^[0-9a-f]{64}-[ad]$`)
 
 // GoCacheBlock says why `go clean -cache` could not be trusted to touch only Go's
 // own files in dir, "" when it could. It is a plain folder that Go made (its
