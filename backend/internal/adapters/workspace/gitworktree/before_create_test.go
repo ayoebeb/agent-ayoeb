@@ -95,9 +95,10 @@ func TestRefusedRestoreLeavesAStrayFolderAtItsPath(t *testing.T) {
 	}
 }
 
-// A request that already got its answer is not asked again: a clean
-// orchestrator replacement asks before the old one is retired.
-func TestAdmittedRequestIsNotAskedAboutDiskAgain(t *testing.T) {
+// The guard is for workers: a project has one orchestrator and the owner needs
+// it to deal with a full disk, so creating or restoring its worktree is never
+// refused, while a worker's is.
+func TestOrchestratorWorktreeIsNeverRefusedForDiskSpace(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
 	repo := setupOriginClone(t, git, tmp)
@@ -112,15 +113,26 @@ func TestAdmittedRequestIsNotAskedAboutDiskAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "replacement", Branch: "feature/replacement"}
-	if _, err := ws.Create(context.Background(), cfg); !errors.Is(err, ports.ErrLowDiskSpace) {
-		t.Fatalf("an unadmitted request: err = %v, want low disk", err)
+	ctx := context.Background()
+	orchestrator := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-orchestrator", Kind: domain.KindOrchestrator, Branch: "ao/proj-orchestrator"}
+	info, err := ws.Create(ctx, orchestrator)
+	if err != nil {
+		t.Fatalf("create orchestrator: %v", err)
 	}
-	if _, err := ws.Create(ports.WithWorktreeAdmitted(context.Background()), cfg); err != nil {
-		t.Fatalf("an admitted request was refused: %v", err)
+	// Its directory is gone: restoring creates the worktree again, still allowed.
+	if err := os.RemoveAll(info.Path); err != nil {
+		t.Fatal(err)
 	}
-	if asks != 1 {
-		t.Fatalf("asked %d times, want only for the unadmitted request", asks)
+	if _, err := ws.Restore(ctx, orchestrator); err != nil {
+		t.Fatalf("restore orchestrator: %v", err)
+	}
+	if asks != 0 {
+		t.Fatalf("the guard was asked %d times for an orchestrator", asks)
+	}
+	// A worker, in the same state of the disk, is refused.
+	worker := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-1", Kind: domain.KindWorker, Branch: "feature/worker"}
+	if _, err := ws.Create(ctx, worker); !errors.Is(err, ports.ErrLowDiskSpace) {
+		t.Fatalf("worker create: err = %v, want low disk", err)
 	}
 }
 

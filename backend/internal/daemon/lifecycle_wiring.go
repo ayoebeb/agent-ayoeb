@@ -348,7 +348,6 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Projects: store,
 	})
 	mgr := sessionmanager.New(sessionmanager.Deps{
-		RoomForWorktree:     roomForWorktree,
 		SessionTemp:         newSessionTemp(cfg),
 		Runtime:             runtime,
 		Agents:              agents,

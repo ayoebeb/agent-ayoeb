@@ -6309,6 +6309,11 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The workspace is asked for as an orchestrator's: the low-disk guard in the
+	// workspace adapter does not apply to it (a worker's is refused).
+	if ws.lastCfg.Kind != domain.KindOrchestrator {
+		t.Fatalf("workspace kind = %q, want %q", ws.lastCfg.Kind, domain.KindOrchestrator)
+	}
 
 	// Coordinator instructions must be in the system prompt, not the user prompt.
 	systemPrompt := agent.lastLaunch.SystemPrompt

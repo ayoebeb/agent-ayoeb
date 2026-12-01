@@ -7,15 +7,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// CheckRoomForWorktree reports whether a new worktree would be refused for low
-// disk space, for a caller that has to remove something first.
-func (m *Manager) CheckRoomForWorktree(ctx context.Context, project domain.ProjectID) error {
-	if m.roomForWorktree == nil {
-		return nil
-	}
-	return m.roomForWorktree(ctx, project)
-}
-
 // SessionTempDirs owns one temp folder per worker session.
 type SessionTempDirs interface {
 	Ensure(session string) (string, error)

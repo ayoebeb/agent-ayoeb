@@ -81,12 +81,6 @@ type ListFilter struct {
 	Cursor string
 }
 
-// worktreeRoomChecker is the commander that can say up front whether a new
-// worktree would be refused.
-type worktreeRoomChecker interface {
-	CheckRoomForWorktree(ctx context.Context, project domain.ProjectID) error
-}
-
 // commander is the command-side surface Service delegates to: the
 // *sessionmanager.Manager in production, a fake in tests.
 type commander interface {
@@ -840,18 +834,6 @@ func (s *Service) SpawnOrchestrator(
 		existing, err := s.activeOrchestrators(ctx, projectID)
 		if err != nil {
 			return domain.Session{}, err
-		}
-		// Refuse before anything is torn down: a replacement that cannot get a
-		// worktree would leave the project without an orchestrator. A scratch
-		// project has no git worktree, so it has nothing to refuse.
-		if room, ok := s.manager.(worktreeRoomChecker); ok && len(existing) > 0 && project.Kind.WithDefault() != domain.ProjectKindScratch {
-			if err := room.CheckRoomForWorktree(ctx, projectID); err != nil {
-				return domain.Session{}, toAPIError(err)
-			}
-			// One answer for the whole replacement: the old orchestrator is retired
-			// next, and a second check when the new worktree is created could refuse
-			// then and leave the project with no orchestrator.
-			ctx = ports.WithWorktreeAdmitted(ctx)
 		}
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.

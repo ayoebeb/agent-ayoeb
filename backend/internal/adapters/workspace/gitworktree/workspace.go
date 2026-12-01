@@ -360,7 +360,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	baseRef, err := w.addWorktree(ctx, cfg.ProjectID, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
+	baseRef, err := w.addWorktree(ctx, cfg.ProjectID, cfg.Kind, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
 		// branch or worktree to roll back, and the rollback would misreport the
@@ -384,8 +384,11 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
 }
 
-func (w *Workspace) mayCreate(ctx context.Context, project domain.ProjectID) error {
-	if w.beforeCreate == nil || ports.WorktreeAdmitted(ctx) {
+// mayCreate asks the low-disk guard whether a worktree may be created. It does
+// not apply to an orchestrator: a project has one, and the owner needs it to
+// deal with a full disk.
+func (w *Workspace) mayCreate(ctx context.Context, project domain.ProjectID, kind domain.SessionKind) error {
+	if w.beforeCreate == nil || kind == domain.KindOrchestrator {
 		return nil
 	}
 	return w.beforeCreate(ctx, project)
@@ -603,7 +606,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 				if cfg.FreshBranch {
 					touched = append(touched, info)
 				}
-				baseSHA, err = w.createWorkspaceProjectRepo(ctx, cfg.ProjectID, repo, branch, cfg.RequireNewBranch)
+				baseSHA, err = w.createWorkspaceProjectRepo(ctx, cfg.ProjectID, cfg.Kind, repo, branch, cfg.RequireNewBranch)
 				if errors.Is(err, ports.ErrLowDiskSpace) && cfg.FreshBranch {
 					// Refused before anything was created for this repository, so
 					// its rollback must not touch what was already there (an empty
@@ -1508,7 +1511,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	}
 	// From here on Restore creates a worktree: ask before anything is moved, so a
 	// refusal leaves a stray folder at its path with its files.
-	if err := w.mayCreate(ctx, cfg.ProjectID); err != nil {
+	if err := w.mayCreate(ctx, cfg.ProjectID, cfg.Kind); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
 	if nonEmpty, err := pathExistsNonEmpty(path); err != nil {
@@ -1622,8 +1625,8 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 // gone asks the same question itself, once, before it moves anything. It refuses
 // with low disk space first, before it moves or creates anything. Reattaching an
 // existing checkout never gets here.
-func (w *Workspace) addWorktree(ctx context.Context, project domain.ProjectID, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
-	if err := w.mayCreate(ctx, project); err != nil {
+func (w *Workspace) addWorktree(ctx context.Context, project domain.ProjectID, kind domain.SessionKind, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
+	if err := w.mayCreate(ctx, project, kind); err != nil {
 		return "", err
 	}
 	return w.addAdmittedWorktree(ctx, repo, path, branch, baseBranch, baseRef, seedRef, resolveExistingBase, requireNewBranch)
@@ -1974,7 +1977,7 @@ func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, in
 	return false, nil
 }
 
-func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, project domain.ProjectID, repo workspaceProjectRepo, branch string, requireNewBranch bool) (string, error) {
+func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, project domain.ProjectID, kind domain.SessionKind, repo workspaceProjectRepo, branch string, requireNewBranch bool) (string, error) {
 	baseRef := strings.TrimSpace(repo.baseRef)
 	if baseRef == "" {
 		return "", errors.New("gitworktree: workspace repository base was not resolved before creation")
@@ -1986,7 +1989,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, project doma
 	}
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
-	if _, err := w.addWorktree(ctx, project, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
+	if _, err := w.addWorktree(ctx, project, kind, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
 		return "", fmt.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil

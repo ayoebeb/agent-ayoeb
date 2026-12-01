@@ -356,10 +356,10 @@ Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at `<data dir>/temp/<session>`
 (`GOCACHE` stays shared). That only creates a folder, marked `.ao-session-temp`,
 and a project that sets these variables keeps its own.
 
-Below 15 GB of free space AO creates no new worktree (a new session, or a restore
-that has to check the worktree out again; reattaching an existing checkout still
-works; a clean orchestrator replacement is checked once, before the old
-orchestrator is retired, and not again) and notifies you once a day; running sessions continue. This guard never
+Below 15 GB of free space AO creates no new worker worktree (a new session, or a
+restore that has to check the worktree out again; reattaching an existing
+checkout still works). Orchestrators are never refused: a project has one, and
+you need it to deal with a full disk, so starting or replacing it works and notifies you once a day; running sessions continue. This guard never
 removes anything. Set the minimum, or switch it off, in Settings, General,
 Storage.
 

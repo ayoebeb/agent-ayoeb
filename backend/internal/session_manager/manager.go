@@ -404,8 +404,6 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	// roomForWorktree is Deps.RoomForWorktree; nil allows every worktree.
-	roomForWorktree func(context.Context, domain.ProjectID) error
 	// sessionTemp is Deps.SessionTemp; nil when workers share the system temp.
 	sessionTemp SessionTempDirs
 	runtime     runtimeController
@@ -872,8 +870,6 @@ const (
 
 // Deps are the collaborators a Session Manager needs; New wires them together.
 type Deps struct {
-	// RoomForWorktree is the low disk check the workspace adapter also runs.
-	RoomForWorktree func(context.Context, domain.ProjectID) error
 	// SessionTemp gives workers their own temp folder. Nil leaves temp alone.
 	SessionTemp SessionTempDirs
 	Runtime     runtimeController
@@ -955,7 +951,6 @@ func (m *Manager) WaitAgentSwitchWorkers(ctx context.Context) error {
 func New(d Deps) *Manager {
 	m := &Manager{
 		sessionTemp:                    d.SessionTemp,
-		roomForWorktree:                d.RoomForWorktree,
 		runtime:                        d.Runtime,
 		agents:                         d.Agents,
 		workspace:                      d.Workspace,
@@ -5140,10 +5135,18 @@ func (m *Manager) upsertWorkspaceProjectRowState(ctx context.Context, row ports.
 
 func (m *Manager) restoreWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) (ports.WorkspaceRepoInfo, error) {
 	var root ports.WorkspaceRepoInfo
+	// The kind of the session decides whether the low-disk guard applies.
+	var kind domain.SessionKind
+	if len(rows) > 0 {
+		if rec, ok, err := m.store.GetSession(ctx, rows[0].SessionID); err == nil && ok {
+			kind = rec.Kind
+		}
+	}
 	for _, row := range rows {
 		restored, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID: row.ProjectID,
 			SessionID: row.SessionID,
+			Kind:      kind,
 			Branch:    row.Branch,
 			BaseRef:   row.BaseRef,
 			RepoPath:  row.RepoPath,
