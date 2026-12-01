@@ -273,15 +273,17 @@ function ReportBody({ report }: { report: DiskReport }) {
 /** What uses the disk. Read-only: there is deliberately nothing here that deletes. */
 export function StorageSection() {
 	const { t, dateTime } = useFormats();
-	const { state, loading, busy, error, measure, cancel } = useDiskReport();
+	const { state, loading, busy, actionError, loadError, measure, cancel } = useDiskReport();
 	const report = state?.report;
 	const running = state?.running ?? false;
-	const failure = error ?? (state?.error ? t("settings.storage.failed", { error: state.error }) : null);
+	const failure = actionError ?? (state?.error ? t("settings.storage.failed", { error: state.error }) : null);
 
 	let description: ReactNode = report
 		? t("settings.storage.measuredAt", { time: dateTime(report.generatedAt) })
 		: t("settings.storage.never");
 	if (running) description = t("settings.storage.measuring", { step: state?.step ?? "" });
+	// Opening the page must not announce an alert: only what was asked for does.
+	if (loadError) description = <span className="text-error">{loadError}</span>;
 	if (failure) {
 		description = (
 			<span role="alert" className="text-error">

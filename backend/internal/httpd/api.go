@@ -80,7 +80,7 @@ type APIDeps struct {
 	LiveServers   controllers.LiveServerService
 	// DiskReport is the read-only disk report; nil answers 501.
 	DiskReport controllers.DiskReportService
-	Staging       controllers.StagingService
+	Staging    controllers.StagingService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService

@@ -20,8 +20,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	jirasvc "github.com/aoagents/agent-orchestrator/backend/internal/service/jira"
@@ -667,14 +667,14 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
 	// service/disk — the read-only disk report
-	"DiskState": "DiskReportState",
-	"DiskReport": "DiskReport",
+	"DiskState":    "DiskReportState",
+	"DiskReport":   "DiskReport",
 	"DiskWorktree": "DiskReportWorktree",
-	"DiskTotals": "DiskReportTotals",
-	"DiskItem": "DiskReportItem",
+	"DiskTotals":   "DiskReportTotals",
+	"DiskItem":     "DiskReportItem",
 	"DiskDatabase": "DiskReportDatabase",
-	"DiskTable": "DiskReportTable",
-	"DiskVolume": "DiskReportVolume",
+	"DiskTable":    "DiskReportTable",
+	"DiskVolume":   "DiskReportVolume",
 	"DiskGitState": "DiskReportGitState",
 	"DiskSizePart": "DiskReportSizePart",
 	// httpd/controllers — project cue wire envelopes

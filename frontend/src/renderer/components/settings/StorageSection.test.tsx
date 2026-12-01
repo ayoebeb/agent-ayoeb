@@ -127,9 +127,14 @@ describe("StorageSection", () => {
 		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
 	});
 
-	it("says when the report cannot be loaded", async () => {
+	it("says quietly when the report cannot be loaded, and alerts when measuring fails", async () => {
 		get.mockResolvedValue({ error: { message: "boom" } });
+		post.mockResolvedValue({ error: { message: "boom" } });
 		renderSection();
+		expect(await screen.findByText("daemon unavailable")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Measure" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("daemon unavailable");
 	});
 });

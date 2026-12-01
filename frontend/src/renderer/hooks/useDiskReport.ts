@@ -33,12 +33,14 @@ export function useDiskReport() {
 		},
 		onSuccess: (state) => queryClient.setQueryData(diskReportQueryKey, state),
 	});
-	const failure = change.error ?? query.error;
 	return {
 		state: query.data,
 		loading: query.isLoading,
 		busy: change.isPending,
-		error: failure ? failure.message : null,
+		/** A measure or cancel that failed. */
+		actionError: change.error?.message ?? null,
+		/** The report could not be read, which nobody asked for just now. */
+		loadError: query.error?.message ?? null,
 		measure: () => change.mutate("measure"),
 		cancel: () => change.mutate("cancel"),
 	};
