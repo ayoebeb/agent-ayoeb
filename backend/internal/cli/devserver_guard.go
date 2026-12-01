@@ -37,10 +37,11 @@ type claudePreToolUseDenyOutput struct {
 
 // refuseWorkerDevServer writes a deny decision when a Claude worker is about to
 // start a dev server in a project that keeps servers in staging. Any lookup
-// failure allows the call: a hook must never break the agent.
-func (c *commandContext) refuseWorkerDevServer(ctx context.Context, agent, event, sessionID string, payload []byte) {
+// failure allows the call: a hook must never break the agent. It reports whether
+// it wrote a decision.
+func (c *commandContext) refuseWorkerDevServer(ctx context.Context, agent, event, sessionID string, payload []byte) bool {
 	if domain.AgentHarness(agent) != domain.HarnessClaudeCode || event != "pre-tool-use" || os.Getenv(caller.ShellTerminalEnv) != "" {
-		return
+		return false
 	}
 	var p struct {
 		ToolName  string `json:"tool_name"`
@@ -50,20 +51,20 @@ func (c *commandContext) refuseWorkerDevServer(ctx context.Context, agent, event
 		} `json:"tool_input"`
 	}
 	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil || (p.ToolName != "Bash" && p.ToolName != "PowerShell") {
-		return
+		return false
 	}
 	if !startsDevServer(p.ToolInput.Command, p.ToolName == "PowerShell", p.ToolInput.RunInBackground) {
-		return
+		return false
 	}
 	lookup, cancel := context.WithTimeout(ctx, devServerLookupTimeout)
 	defer cancel()
 	sess, err := c.fetchScopedSession(lookup, sessionID, "")
 	if err != nil || sess.Kind != string(domain.KindWorker) || sess.ProjectID == "" {
-		return
+		return false
 	}
 	project, err := c.fetchProjectDetails(lookup, sess.ProjectID)
 	if err != nil || (project.Config != nil && project.Config.WorkersMayStartServers) {
-		return
+		return false
 	}
 	var out claudePreToolUseDenyOutput
 	out.HookSpecificOutput.HookEventName = "PreToolUse"
@@ -72,12 +73,15 @@ func (c *commandContext) refuseWorkerDevServer(ctx context.Context, agent, event
 	if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
 		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("write dev server refusal: %w", err))
 	}
+	return true
 }
 
 // shellSegment is one simple command of a shell line.
 type shellSegment struct {
 	words      []string
 	background bool
+	// before is every operator and newline since the previous command.
+	before string
 }
 
 var (
@@ -131,12 +135,14 @@ func splitShellCommand(command string, powershell bool) []shellSegment {
 			inWord = false
 		}
 	}
-	endSegment := func(background bool) {
+	pending := ""
+	endSegment := func(background bool, operator string) {
 		endWord()
 		if len(words) > 0 {
-			segments = append(segments, shellSegment{words: words, background: background})
-			words = nil
+			segments = append(segments, shellSegment{words: words, background: background, before: pending})
+			words, pending = nil, ""
 		}
+		pending += operator
 	}
 	add := func(b byte) {
 		word.WriteByte(b)
@@ -169,25 +175,27 @@ func splitShellCommand(command string, powershell bool) []shellSegment {
 		case ch == ' ' || ch == '\t':
 			endWord()
 		case ch == '\n' || ch == ';' || ch == '(' || ch == ')' || ((ch == '{' || ch == '}') && !inWord):
-			endSegment(false)
+			endSegment(false, string(ch))
 		case ch == '|':
+			operator := "|"
 			if next == '|' {
+				operator = "||"
 				i++
 			}
-			endSegment(false)
+			endSegment(false, operator)
 		case ch == '&' && next == '&':
 			i++
-			endSegment(false)
+			endSegment(false, "&&")
 		case ch == '&' && (next == '>' || (i > 0 && (command[i-1] == '>' || command[i-1] == '<'))):
 			add(ch)
 		case ch == '&':
 			// PowerShell's leading & is the call operator, not a job.
-			endSegment(true)
+			endSegment(true, "&")
 		default:
 			add(ch)
 		}
 	}
-	endSegment(false)
+	endSegment(false, "")
 	return segments
 }
 

@@ -3,11 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,9 +49,11 @@ func (c *commandContext) refuseWorkerWorktree(ctx context.Context, agent, event,
 	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil || (p.ToolName != "Bash" && p.ToolName != "PowerShell") {
 		return false
 	}
-	powershell := p.ToolName == "PowerShell"
-	paths := hostShellPaths(powershell)
-	if !addsWorktreeOutsideTemp(paths.resolve("", p.CWD), p.ToolInput.Command, powershell, paths, 0) {
+	host, kind := currentShellHost(), bashShell
+	if p.ToolName == "PowerShell" {
+		kind = powerShell
+	}
+	if !addsWorktreeOutsideTemp(host, kind, host.resolve(kind, "", p.CWD), p.ToolInput.Command, 0) {
 		return false
 	}
 	lookup, cancel := context.WithTimeout(ctx, worktreeLookupTimeout)
@@ -66,102 +72,226 @@ func (c *commandContext) refuseWorkerWorktree(ctx context.Context, agent, event,
 	return true
 }
 
-// shellPaths is what the matcher knows about the shell's filesystem. Every path
-// in it, and every path it resolves, is lower-cased with forward slashes.
-type shellPaths struct {
-	tempRoots []string
-	vars      map[string]string
-	// msys reads Git Bash's /c/... as the c: drive.
-	msys bool
+// shellKind is the shell a command line is written for.
+type shellKind int
+
+const (
+	bashShell shellKind = iota
+	powerShell
+	cmdShell
+)
+
+// shellHost is what the matcher knows about the machine the shell runs on.
+type shellHost struct {
+	// windows reads backslashes as separators, and Git Bash's /tmp and /c/... as
+	// the temp folder and the C: drive.
+	windows bool
+	// foldCase compares paths without regard to case, as the filesystem does.
+	foldCase bool
+	temp     string
+	// alsoTemp are further temp folders the machine has.
+	alsoTemp []string
+	// env holds the variables a temp path may start with, by upper-case name.
+	env map[string]string
+	// physical follows the links on a path the way the filesystem would. It
+	// returns "" when it cannot, and nil leaves paths as written.
+	physical func(string) string
 }
 
-func hostShellPaths(powershell bool) shellPaths {
-	temp := os.TempDir()
+func currentShellHost() shellHost {
 	home, _ := os.UserHomeDir()
-	roots := []string{temp}
-	if resolved, err := filepath.EvalSymlinks(temp); err == nil {
-		roots = append(roots, resolved)
+	env := map[string]string{"HOME": home}
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA"} {
+		if value := os.Getenv(name); value != "" {
+			env[name] = value
+		}
 	}
-	// Git Bash's /tmp is the Windows temp folder; PowerShell's is C:\tmp.
-	if !powershell || strings.HasPrefix(temp, "/") {
-		roots = append(roots, "/tmp", "/var/tmp", "/private/tmp")
+	windows := runtime.GOOS == "windows"
+	var alsoTemp []string
+	if !windows {
+		alsoTemp = []string{"/tmp", "/var/tmp", "/private/tmp"}
 	}
-	return newShellPaths(!powershell, map[string]string{
-		"tmpdir": temp, "temp": temp, "tmp": temp,
-		"home": home, "userprofile": home,
-		"localappdata": os.Getenv("LOCALAPPDATA"),
-	}, roots...)
+	return shellHost{
+		alsoTemp: alsoTemp,
+		windows:  windows,
+		foldCase: windows || runtime.GOOS == "darwin",
+		temp:     os.TempDir(),
+		env:      env,
+		physical: physicalPath,
+	}
 }
 
-func newShellPaths(msys bool, vars map[string]string, tempRoots ...string) shellPaths {
-	p := shellPaths{vars: map[string]string{}, msys: msys}
-	for name, value := range vars {
-		if value != "" {
-			p.vars[name] = path.Clean(slashed(value))
+// physicalPath follows every symlink and junction on name in order, so a `..`
+// after a link leaves the link's destination. What does not exist yet is kept as
+// written.
+func physicalPath(name string) string {
+	separator := string(filepath.Separator)
+	split := func(p string) []string { return strings.Split(filepath.ToSlash(p), "/") }
+	name = filepath.FromSlash(name)
+	volume := filepath.VolumeName(name)
+	current, parts := volume+separator, split(name[len(volume):])
+	for hops := 0; len(parts) > 0; {
+		part := parts[0]
+		parts = parts[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+			continue
 		}
+		next := filepath.Join(current, part)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			current = next
+			continue
+		}
+		if err != nil {
+			return ""
+		}
+		// A junction is "irregular" rather than a symlink.
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			current = next
+			continue
+		}
+		target, err := os.Readlink(next)
+		hops++
+		if err != nil || hops > 40 {
+			return ""
+		}
+		if linked := filepath.VolumeName(target); filepath.IsAbs(target) {
+			current, target = linked+separator, target[len(linked):]
+		} else if strings.HasPrefix(filepath.ToSlash(target), "/") {
+			current = filepath.VolumeName(current) + separator
+		}
+		parts = append(split(target), parts...)
 	}
-	for _, root := range tempRoots {
-		if root != "" {
-			p.tempRoots = append(p.tempRoots, path.Clean(slashed(root)))
+	// Spell what exists the way the filesystem does (case, 8.3 short names).
+	existing, rest := current, ""
+	for {
+		if spelled, err := filepath.EvalSymlinks(existing); err == nil {
+			return filepath.Join(spelled, rest)
 		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return current
+		}
+		existing, rest = parent, filepath.Join(filepath.Base(existing), rest)
+	}
+}
+
+func (h shellHost) slashed(p string) string {
+	if h.windows {
+		return strings.ReplaceAll(p, `\`, "/")
 	}
 	return p
 }
 
 var (
-	leadingShellVar = regexp.MustCompile(`^(?:\$env:([a-z_]+)|\$\{([a-z_]+)\}|\$([a-z_]+)|%([a-z_]+)%|(~))(/|$)`)
-	unresolvedVar   = regexp.MustCompile("[$`]|%[a-z_]+%")
-	msysDrive       = regexp.MustCompile(`^/(?:cygdrive/)?([a-z])(/|$)`)
+	leadingShellVar = regexp.MustCompile(`^(?:\$\{([A-Za-z_]+)\}|\$([A-Za-z_]+(?::[A-Za-z_]+)?)|%([A-Za-z_]+)%|(~))(/|$)`)
+	unresolvedVar   = regexp.MustCompile("[$`]|%[A-Za-z_]+%")
+	msysDrive       = regexp.MustCompile(`^/(?:cygdrive/)?([A-Za-z])(/|$)`)
 )
 
-// resolve returns target as an absolute path from dir, or "" when it cannot tell.
-func (p shellPaths) resolve(dir, target string) string {
+// variable expands the match of leadingShellVar as the given shell would.
+func (h shellHost) variable(kind shellKind, m []string) (string, bool) {
+	braced, plain, percent, tilde := m[1], m[2], m[3], m[4]
+	name := ""
+	switch {
+	case tilde != "":
+		name = "HOME"
+	case kind == bashShell:
+		name = braced + plain // names are case-sensitive
+	case kind == powerShell && strings.EqualFold(plain, "home"):
+		name = "HOME"
+	case kind == powerShell && len(plain) > 4 && strings.EqualFold(plain[:4], "env:"):
+		name = strings.ToUpper(plain[4:])
+	case kind == cmdShell:
+		name = strings.ToUpper(percent)
+	}
+	value, ok := h.env[name]
+	return value, ok && value != ""
+}
+
+// resolve returns target as an absolute path from dir, or "" when it cannot
+// tell. `..` is left in place for underTemp to follow.
+func (h shellHost) resolve(kind shellKind, dir, target string) string {
 	if target == "" || target == "-" {
 		return ""
 	}
-	target = slashed(target)
+	target = h.slashed(target)
 	if m := leadingShellVar.FindStringSubmatch(target); m != nil {
-		name := m[1] + m[2] + m[3] + m[4]
-		if m[5] != "" {
-			name = "home"
-		}
-		value, ok := p.vars[name]
+		value, ok := h.variable(kind, m)
 		if !ok {
 			return ""
 		}
-		target = value + "/" + target[len(m[0]):]
+		target = h.slashed(value) + "/" + target[len(m[0]):]
 	}
 	if unresolvedVar.MatchString(target) {
 		return ""
 	}
-	if p.msys {
+	if h.windows && kind == bashShell {
+		if target == "/tmp" || strings.HasPrefix(target, "/tmp/") {
+			target = h.slashed(h.temp) + target[len("/tmp"):]
+		}
 		target = msysDrive.ReplaceAllString(target, "$1:$2")
 	}
 	switch {
-	case strings.HasPrefix(target, "/"), len(target) > 1 && target[1] == ':':
-		return path.Clean(target)
+	case strings.HasPrefix(target, "/"), h.windows && len(target) > 1 && target[1] == ':':
+		return target
 	case dir == "":
 		return ""
 	}
-	return path.Join(dir, target)
+	return dir + "/" + target
 }
 
-func (p shellPaths) underTemp(target string) bool {
-	for _, root := range p.tempRoots {
-		if strings.HasPrefix(target, root+"/") {
-			return true
-		}
+// underTemp reports whether an absolute path lies under temp both as written and
+// where its links lead.
+func (h shellHost) underTemp(target string) bool {
+	if target == "" {
+		return false
 	}
-	return false
+	follow := func(p string) string {
+		if h.physical == nil {
+			return p
+		}
+		return h.slashed(h.physical(p))
+	}
+	normal := func(p string) string {
+		if p == "" {
+			return ""
+		}
+		p = path.Clean(p)
+		if h.foldCase {
+			p = strings.ToLower(p)
+		}
+		return p
+	}
+	var roots []string
+	for _, temp := range append([]string{h.slashed(h.temp)}, h.alsoTemp...) {
+		roots = append(roots, normal(temp), normal(follow(temp)))
+	}
+	under := func(p string) bool {
+		return slices.ContainsFunc(roots, func(root string) bool {
+			return root != "" && strings.HasPrefix(p, root+"/")
+		})
+	}
+	return under(normal(target)) && under(normal(follow(target)))
 }
 
 // addsWorktreeOutsideTemp reports whether command runs `git worktree add` with a
-// target that is not under temp. It follows a plain `cd` along the line.
-func addsWorktreeOutsideTemp(dir, command string, powershell bool, paths shellPaths, depth int) bool {
+// target that is not under temp. A `cd` counts only along `&&`: after anything
+// else (`;`, a pipe, `||`, the end of a subshell) the directory is unknown.
+func addsWorktreeOutsideTemp(host shellHost, kind shellKind, dir, command string, depth int) bool {
 	if depth > 3 {
 		return false
 	}
-	for _, segment := range splitShellCommand(command, powershell) {
+	moved := false
+	for _, segment := range splitShellCommand(command, kind != bashShell) {
+		if before := strings.ReplaceAll(segment.before, "\n", ""); moved && before != "&&" &&
+			(kind != powerShell || before != "&&&") { // PowerShell's call operator
+			dir = ""
+		}
 		words := commandWords(segment.words)
 		if len(words) == 0 {
 			continue
@@ -169,18 +299,23 @@ func addsWorktreeOutsideTemp(dir, command string, powershell bool, paths shellPa
 		name, args := commandName(words[0]), words[1:]
 		switch name {
 		case "git":
-			if base, target, ok := gitWorktreeAddTarget(dir, args, paths); ok && !paths.underTemp(paths.resolve(base, target)) {
+			if base, target, ok := gitWorktreeAddTarget(host, kind, dir, args); ok && !host.underTemp(host.resolve(kind, base, target)) {
 				return true
 			}
 		case "cd", "pushd", "chdir", "sl", "set-location", "push-location":
-			if rest := skipFlags(args); len(rest) > 0 {
-				dir = paths.resolve(dir, rest[0])
-			} else {
+			moved = true
+			rest := skipFlags(args)
+			// A piped or conditional cd, or a negated one, may not apply.
+			if len(rest) == 0 || strings.Contains(segment.before, "|") || slices.Contains(segment.words, "!") {
 				dir = ""
+			} else {
+				dir = host.resolve(kind, dir, rest[0])
 			}
+		case "popd", "pop-location":
+			moved, dir = true, ""
 		case "bash", "sh", "zsh", "pwsh", "powershell", "cmd":
-			nested, nestedPowershell, ok := nestedShellCommand(name, args)
-			if ok && addsWorktreeOutsideTemp(dir, nested, nestedPowershell, paths, depth+1) {
+			nested, child, ok := nestedShellCommand(name, args)
+			if ok && addsWorktreeOutsideTemp(host, child, dir, nested, depth+1) {
 				return true
 			}
 		}
@@ -222,7 +357,7 @@ func commandWords(words []string) []string {
 }
 
 // nestedShellCommand is the command line a shell is asked to run.
-func nestedShellCommand(name string, args []string) (command string, powershell, ok bool) {
+func nestedShellCommand(name string, args []string) (command string, kind shellKind, ok bool) {
 	for i, arg := range args {
 		if i+1 >= len(args) {
 			break
@@ -230,29 +365,29 @@ func nestedShellCommand(name string, args []string) (command string, powershell,
 		switch flag := strings.ToLower(arg); name {
 		case "bash", "sh", "zsh":
 			if oneOf(flag, "-c", "-lc", "-ic") {
-				return args[i+1], false, true
+				return args[i+1], bashShell, true
 			}
 		case "pwsh", "powershell":
 			if oneOf(flag, "-c", "-command") {
-				return strings.Join(args[i+1:], " "), true, true
+				return strings.Join(args[i+1:], " "), powerShell, true
 			}
 		case "cmd":
 			if oneOf(flag, "/c", "/k", "//c", "//k") {
-				return strings.Join(args[i+1:], " "), true, true
+				return strings.Join(args[i+1:], " "), cmdShell, true
 			}
 		}
 	}
-	return "", false, false
+	return "", bashShell, false
 }
 
 // gitWorktreeAddTarget reads `git [-C dir] worktree add [flags] <path> [commit]`
 // and returns the directory the path is relative to, and the path.
-func gitWorktreeAddTarget(dir string, args []string, paths shellPaths) (base, target string, ok bool) {
+func gitWorktreeAddTarget(host shellHost, kind shellKind, dir string, args []string) (base, target string, ok bool) {
 	base = dir
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch {
 		case args[0] == "-C" && len(args) > 1:
-			base = paths.resolve(base, args[1])
+			base = host.resolve(kind, base, args[1])
 			args = args[2:]
 		case oneOf(args[0], "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") && len(args) > 1:
 			args = args[2:]

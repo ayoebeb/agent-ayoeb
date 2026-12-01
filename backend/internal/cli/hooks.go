@@ -705,13 +705,13 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		c.emitSessionStartContext(agent, event, sessionID)
 	}
 	// One decision per call: Claude reads a single JSON object from the hook.
-	if !c.refuseWorkerWorktree(ctx, agent, event, sessionID, payload) {
-		c.refuseWorkerDevServer(ctx, agent, event, sessionID, payload)
+	if !c.refuseWorkerWorktree(ctx, agent, event, sessionID, payload) &&
+		!c.refuseWorkerDevServer(ctx, agent, event, sessionID, payload) {
+		c.refuseWorkerMemoryWrite(ctx, agent, event, sessionID, payload)
 	}
 	if isCursorPermissionHook(agent, event) {
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
-	c.refuseWorkerMemoryWrite(ctx, agent, event, sessionID, payload)
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
