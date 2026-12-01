@@ -377,16 +377,19 @@ type restListPull struct {
 	} `json:"user"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	MergedAt  string `json:"merged_at"`
 }
 
 func restListPullToSCM(pull restListPull) ports.SCMPRObservation {
-	closed := strings.EqualFold(pull.State, "closed")
+	merged := pull.MergedAt != ""
+	closed := !merged && strings.EqualFold(pull.State, "closed")
 	return ports.SCMPRObservation{
 		ProviderID:        pull.NodeID,
 		URL:               firstNonEmpty(pull.HTMLURL, pull.URL),
 		Number:            pull.Number,
-		State:             normalizePRState(pull.Draft, false, closed),
+		State:             normalizePRState(pull.Draft, merged, closed),
 		Draft:             pull.Draft,
+		Merged:            merged,
 		Closed:            closed,
 		SourceBranch:      pull.Head.Ref,
 		HeadRepo:          pull.Head.Repo.FullName,

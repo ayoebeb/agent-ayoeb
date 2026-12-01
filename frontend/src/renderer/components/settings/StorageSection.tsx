@@ -25,6 +25,9 @@ const ruleKeys = {
 	remote_unknown: "settings.storage.rule.remote_unknown",
 	unpushed: "settings.storage.rule.unpushed",
 	local_files: "settings.storage.rule.local_files",
+	pr_not_merged: "settings.storage.rule.pr_not_merged",
+	no_pr: "settings.storage.rule.no_pr",
+	pr_unknown: "settings.storage.rule.pr_unknown",
 	unreadable: "settings.storage.rule.unreadable",
 	facts_unknown: "settings.storage.rule.facts_unknown",
 } as const satisfies Record<NonNullable<DiskReportWorktree["rule"]>, string>;
@@ -109,6 +112,12 @@ function WorktreeRow({ row }: { row: DiskReportWorktree }) {
 	if (git.detached) gitParts.push(t("settings.storage.git.detached"));
 	if (git.locked) gitParts.push(t("settings.storage.git.locked"));
 
+	// The rule names the pull requests that stand in the way.
+	const unmerged = (row.pullRequests ?? [])
+		.filter((pr) => pr.state === "open" || pr.state === "closed")
+		.map((pr) => t(pr.state === "open" ? "settings.storage.pr.open" : "settings.storage.pr.closed", { number: String(pr.number) }))
+		.join(", ");
+
 	return (
 		<TableRow className="border-border" data-testid="storage-worktree" data-known={row.known}>
 			<TableCell className={cellClass}>
@@ -146,7 +155,7 @@ function WorktreeRow({ row }: { row: DiskReportWorktree }) {
 			</TableCell>
 			<TableCell className={cellClass}>
 				<div className={cn("font-medium", verdictTone[row.verdict])}>{t(verdictKeys[row.verdict])}</div>
-				{row.rule ? <Detail>{t(ruleKeys[row.rule])}</Detail> : null}
+				{row.rule ? <Detail>{t(ruleKeys[row.rule], { list: unmerged })}</Detail> : null}
 				{(row.processes ?? []).length > 0 ? <Detail>{(row.processes ?? []).join(", ")}</Detail> : null}
 			</TableCell>
 		</TableRow>

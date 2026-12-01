@@ -21,6 +21,7 @@ const row = {
 	live: [],
 	processes: [],
 	localFiles: [],
+	pullRequests: [],
 	git,
 };
 const report = {
@@ -65,6 +66,24 @@ const report = {
 			git: { ...git, unpushedUnknown: true },
 			verdict: "unknown",
 			rule: "remote_unknown",
+		},
+		{
+			...row,
+			path: "/ao/data/worktrees/kassa/kassa-52",
+			name: "kassa-52",
+			known: true,
+			sessionId: "kassa-52",
+			sessionState: "terminated",
+			bytes: 1_000,
+			rebuildableBytes: 0,
+			pullRequests: [
+				{ number: 1200, url: "https://github.com/o/r/pull/1200", state: "merged" },
+				{ number: 1234, url: "https://github.com/o/r/pull/1234", state: "open" },
+				{ number: 1235, url: "https://github.com/o/r/pull/1235", state: "closed" },
+			],
+			prStatus: "not_merged",
+			verdict: "no",
+			rule: "pr_not_merged",
 		},
 	],
 	caches: [{ key: "nuget", path: "/home/.nuget/packages", bytes: 5_000_000, sizeUnknown: false }],
@@ -121,6 +140,7 @@ describe("StorageSection", () => {
 		expect(unknown.getByText("The remote could not be asked")).toBeInTheDocument();
 		expect(unknown.getByText("at least 1.85 GB")).toBeInTheDocument();
 		expect(within(rows[1]).getByText("The session is not terminated")).toBeInTheDocument();
+		expect(within(rows[2]).getByText("PR not merged (#1234 open, #1235 closed)")).toBeInTheDocument();
 		expect(screen.getByText("NuGet packages")).toBeInTheDocument();
 		expect(screen.getByText("159 GB of 1,000 GB")).toBeInTheDocument();
 

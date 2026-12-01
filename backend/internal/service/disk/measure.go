@@ -74,9 +74,10 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 	}
 	walk := newWalker()
 	git := newGitReader()
+	pulls := newPullReader(s.deps.PullRequests)
 	for i, c := range candidates {
 		s.step(fmt.Sprintf("worktree %d/%d: %s", i+1, len(candidates), filepath.Base(c.path)))
-		row, err := s.measureWorktree(ctx, walk, git, known, c)
+		row, err := s.measureWorktree(ctx, walk, git, pulls, known, c)
 		if err != nil {
 			return report, err
 		}
@@ -374,11 +375,11 @@ func isGroup(dir string, known facts) bool {
 	return worktrees
 }
 
-func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitReader, known facts, c *candidate) (Worktree, error) {
+func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitReader, pulls *pullReader, known facts, c *candidate) (Worktree, error) {
 	row := Worktree{
 		Path: c.path, Name: filepath.Base(c.path), ProjectID: c.projectID, Outside: c.outside,
 		Rebuildable: []SizePart{}, Live: []string{}, Processes: []string{}, LocalFiles: []string{},
-		Git: GitState{Status: GitNone},
+		Git: GitState{Status: GitNone}, PullRequests: []PullRequestState{},
 	}
 	missing := c.record != nil && c.record.Prunable
 	if _, err := os.Lstat(c.path); os.IsNotExist(err) {
@@ -391,8 +392,13 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 	}
 	row.Bytes, row.SizeUnknown = usage.bytes, usage.unreadable > 0
 
+	var repos []repoBranches
+	repository := func(dir, branch string) {
+		repos = append(repos, repoBranches{remote: git.remoteURL(ctx, dir), branches: []string{branch}})
+	}
 	if !missing && (hasGit(c.path) || c.record != nil) {
 		row.Git = git.state(ctx, c.path)
+		repository(c.path, row.Git.Branch)
 		localFiles := usage.localFiles
 		roots := []string{""}
 		for _, nested := range c.nested {
@@ -401,7 +407,9 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 				continue
 			}
 			roots = append(roots, filepath.ToSlash(rel))
-			row.Git = worseGit(row.Git, git.state(ctx, nested.Path))
+			state := git.state(ctx, nested.Path)
+			repository(nested.Path, state.Branch)
+			row.Git = worseGit(row.Git, state)
 			row.Git.Locked = row.Git.Locked || nested.Locked
 		}
 		if c.record != nil {
@@ -422,8 +430,36 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 	}
 
 	s.attribute(&row, known, c, usage.newest)
+	if len(repos) > 0 {
+		s.pullRequests(ctx, &row, pulls, known, c, repos)
+		if err := ctx.Err(); err != nil {
+			return row, err
+		}
+	}
 	row.Verdict, row.Rule = verdict(row, missing, known)
 	return row, nil
+}
+
+// pullRequests fills in the pull requests of a known session, or for an unknown
+// directory those of its branch.
+func (s *Service) pullRequests(ctx context.Context, row *Worktree, pulls *pullReader, known facts, c *candidate, repos []repoBranches) {
+	var recorded []domain.PullRequest
+	unreadable := false
+	if session := known.byPath[pathKey(c.path)]; session != nil {
+		var err error
+		recorded, err = s.deps.Store.ListPRsBySession(ctx, session.record.ID)
+		unreadable = err != nil
+		// The session's own branch, even after another was checked out.
+		if branch := session.record.Metadata.Branch; branch != "" {
+			for i := range repos {
+				repos[i].branches = append(repos[i].branches, branch)
+			}
+		}
+	}
+	row.PullRequests, row.PRStatus = pulls.check(ctx, recorded, repos)
+	if unreadable && row.PRStatus != PRNotMerged {
+		row.PRStatus = PRUnknown
+	}
 }
 
 // classify returns the rebuildable sizes (git-ignored build directories) and the
@@ -626,10 +662,16 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return unknown(RuleRemoteUnknown)
 	case row.Git.Unpushed > 0:
 		return no(RuleUnpushed)
+	case row.PRStatus == PRNotMerged:
+		return no(RulePRNotMerged)
+	case row.PRStatus == PRNone:
+		return no(RuleNoPR)
 	case len(row.LocalFiles) > 0:
 		return no(RuleLocalFiles)
 	case row.SizeUnknown:
 		return unknown(RuleUnreadable)
+	case row.PRStatus != PRMerged:
+		return unknown(RulePRUnknown)
 	case known.processesUnknown || known.factsUnknown:
 		return unknown(RuleFactsUnknown)
 	}

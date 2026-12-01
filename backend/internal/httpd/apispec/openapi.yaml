@@ -22098,6 +22098,24 @@ components:
       - bytes
       - sizeUnknown
       type: object
+    DiskReportPullRequest:
+      properties:
+        number:
+          type: integer
+        state:
+          enum:
+          - merged
+          - open
+          - closed
+          - unknown
+          type: string
+        url:
+          type: string
+      required:
+      - number
+      - url
+      - state
+      type: object
     DiskReportSizePart:
       properties:
         bytes:
@@ -22228,12 +22246,23 @@ components:
           type: string
         path:
           type: string
+        prStatus:
+          enum:
+          - merged
+          - not_merged
+          - none
+          - unknown
+          type: string
         processes:
           items:
             type: string
           type: array
         projectId:
           type: string
+        pullRequests:
+          items:
+            $ref: '#/components/schemas/DiskReportPullRequest'
+          type: array
         rebuildable:
           items:
             $ref: '#/components/schemas/DiskReportSizePart'
@@ -22260,8 +22289,11 @@ components:
           - detached
           - remote_unknown
           - unpushed
+          - pr_not_merged
+          - no_pr
           - local_files
           - unreadable
+          - pr_unknown
           - facts_unknown
           type: string
         sessionId:
@@ -22296,6 +22328,7 @@ components:
       - processes
       - git
       - localFiles
+      - pullRequests
       - verdict
       type: object
     DismissStandItemRequest:

@@ -7552,6 +7552,12 @@ export interface components {
             path: string;
             sizeUnknown: boolean;
         };
+        DiskReportPullRequest: {
+            number: number;
+            /** @enum {string} */
+            state: "merged" | "open" | "closed" | "unknown";
+            url: string;
+        };
         DiskReportSizePart: {
             /** Format: int64 */
             bytes: number;
@@ -7616,8 +7622,11 @@ export interface components {
             ownerSessionName?: string;
             ownerState?: string;
             path: string;
+            /** @enum {string} */
+            prStatus?: "merged" | "not_merged" | "none" | "unknown";
             processes: string[];
             projectId: string;
+            pullRequests: components["schemas"]["DiskReportPullRequest"][];
             rebuildable: components["schemas"]["DiskReportSizePart"][];
             /**
              * Format: int64
@@ -7625,7 +7634,7 @@ export interface components {
              */
             rebuildableBytes: number;
             /** @enum {string} */
-            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "local_files" | "unreadable" | "facts_unknown";
+            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "pr_not_merged" | "no_pr" | "local_files" | "unreadable" | "pr_unknown" | "facts_unknown";
             sessionId?: string;
             sessionName?: string;
             /** @description Activity state of the session, hibernated or terminated. */

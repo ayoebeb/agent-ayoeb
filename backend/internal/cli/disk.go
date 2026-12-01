@@ -180,6 +180,9 @@ var diskRuleText = map[disk.Rule]string{
 	disk.RuleRemoteUnknown: "remote could not be asked",
 	disk.RuleUnpushed:      "commits not on the remote",
 	disk.RuleLocalFiles:    "has .env, local settings or database files",
+	disk.RulePRNotMerged:   "PR not merged",
+	disk.RuleNoPR:          "No PR",
+	disk.RulePRUnknown:     "PR state unknown",
 	disk.RuleUnreadable:    "some files could not be read",
 	disk.RuleFactsUnknown:  "running processes or sessions unknown",
 }
@@ -230,6 +233,15 @@ func diskVerdictText(w disk.Worktree) string {
 	reason := diskRuleText[w.Rule]
 	if w.Rule == disk.RuleProcess && len(w.Processes) > 0 {
 		reason += ": " + w.Processes[0]
+	}
+	if w.Rule == disk.RulePRNotMerged {
+		var open []string
+		for _, pr := range w.PullRequests {
+			if pr.State != "merged" {
+				open = append(open, fmt.Sprintf("#%d %s", pr.Number, pr.State))
+			}
+		}
+		reason += " (" + strings.Join(open, ", ") + ")"
 	}
 	if reason == "" {
 		return string(w.Verdict)

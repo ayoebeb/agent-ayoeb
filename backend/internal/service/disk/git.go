@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -182,20 +183,39 @@ func (g *gitReader) remoteRefs(ctx context.Context, dir string) ([]string, error
 	return shas, err
 }
 
-func (g *gitReader) listRemote(ctx context.Context, dir string) ([]string, error) {
+// remoteName is origin, or else the first remote.
+func (g *gitReader) remoteName(ctx context.Context, dir string) (string, error) {
 	out, err := g.run(ctx, dir, "", "remote")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	names := strings.Fields(out)
 	if len(names) == 0 {
-		return nil, errors.New("no remote")
+		return "", errors.New("no remote")
 	}
-	name := names[0]
-	for _, candidate := range names {
-		if candidate == "origin" {
-			name = candidate
-		}
+	if slices.Contains(names, "origin") {
+		return "origin", nil
+	}
+	return names[0], nil
+}
+
+// remoteURL is where the remote points, or "" when there is none to ask.
+func (g *gitReader) remoteURL(ctx context.Context, dir string) string {
+	name, err := g.remoteName(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	out, err := g.run(ctx, dir, "", "remote", "get-url", name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+func (g *gitReader) listRemote(ctx context.Context, dir string) ([]string, error) {
+	name, err := g.remoteName(ctx, dir)
+	if err != nil {
+		return nil, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()

@@ -12,12 +12,14 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
 
 type fakeStore struct {
 	sessions []domain.SessionRecord
 	projects []domain.ProjectRecord
+	prs      map[domain.SessionID][]domain.PullRequest
 }
 
 func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
@@ -44,6 +46,9 @@ func (f *fakeStore) ListRunningReviewRuns(context.Context) ([]domain.ReviewRun, 
 func (f *fakeStore) SelectShellTerminalsBySessionID(context.Context, domain.SessionID) ([]shellterm.ShellTerminalRecord, error) {
 	return nil, nil
 }
+func (f *fakeStore) ListPRsBySession(_ context.Context, id domain.SessionID) ([]domain.PullRequest, error) {
+	return f.prs[id], nil
+}
 func (f *fakeStore) StorageUsage(context.Context) (domain.StorageUsage, error) {
 	return domain.StorageUsage{Tables: []domain.StorageTable{{Name: "events", Rows: 2, ApproxBytes: 20}}}, nil
 }
@@ -61,6 +66,8 @@ func gitRun(t *testing.T, dir string, args ...string) {
 type fixture struct {
 	root, data, remote, repo string
 	store                    *fakeStore
+	// github is the pull requests GitHub reports; nil is no client at all.
+	github *fakeGitHub
 }
 
 // newFixture builds an AO home with one project: a remote, a main checkout and a
@@ -93,6 +100,7 @@ func newFixture(t *testing.T) *fixture {
 	gitRun(t, f.repo, "remote", "add", "origin", f.remote)
 	gitRun(t, f.repo, "push", "origin", "main")
 	f.store = &fakeStore{projects: []domain.ProjectRecord{{ID: "proj", Path: f.repo}}}
+	f.github = &fakeGitHub{prs: []ports.SCMPRObservation{pull(1, "ao/proj-1/root", prMerged)}}
 	return f
 }
 
@@ -116,10 +124,14 @@ func (f *fixture) session(id, path string, terminated bool) {
 
 func (f *fixture) report(t *testing.T) Report {
 	t.Helper()
-	service := New(context.Background(), Deps{
+	deps := Deps{
 		Store: f.store, DataDir: f.data, HomeDir: filepath.Join(f.root, "home"),
 		TempDir: filepath.Join(f.root, "temp"), Getenv: func(string) string { return "" },
-	})
+	}
+	if f.github != nil {
+		deps.PullRequests = f.github
+	}
+	service := New(context.Background(), deps)
 	service.Start()
 	service.Wait()
 	state := service.State()
@@ -197,6 +209,8 @@ func TestReportShowsKnownAndUnknownWorktreesAndChangesNothing(t *testing.T) {
 	writeFile(t, filepath.Join(f.root, "temp", "ao-lintclone", "x"), 100)
 	writeFile(t, filepath.Join(f.root, "temp", "unrelated", "x"), 100)
 	writeFile(t, filepath.Join(f.data, "ao.db"), 4096)
+
+	f.github.prs = append(f.github.prs, pull(5, "ao/proj-5/root", prMerged))
 
 	before := snapshot(t, f.root)
 	report := f.report(t)

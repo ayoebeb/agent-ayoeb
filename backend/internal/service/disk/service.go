@@ -24,6 +24,7 @@ type Store interface {
 	ListRunningReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
 	SelectShellTerminalsBySessionID(ctx context.Context, sessionID domain.SessionID) ([]shellterm.ShellTerminalRecord, error)
 	StorageUsage(ctx context.Context) (domain.StorageUsage, error)
+	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 }
 
 // Deps are what the report reads from. DataDir and Store are required.
@@ -31,6 +32,8 @@ type Deps struct {
 	Store   Store
 	DataDir string
 	Logger  *slog.Logger
+	// PullRequests asks GitHub; without it no pull request state is known.
+	PullRequests PullRequestSource
 
 	// The rest default to the machine's own.
 	HomeDir string

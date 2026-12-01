@@ -36,6 +36,9 @@ const (
 	RuleRemoteUnknown Rule = "remote_unknown"
 	RuleUnpushed      Rule = "unpushed"
 	RuleLocalFiles    Rule = "local_files"
+	RulePRNotMerged   Rule = "pr_not_merged"
+	RuleNoPR          Rule = "no_pr"
+	RulePRUnknown     Rule = "pr_unknown"
 	RuleUnreadable    Rule = "unreadable"
 	RuleFactsUnknown  Rule = "facts_unknown"
 )
@@ -63,6 +66,24 @@ type GitState struct {
 	// UnpushedUnknown is set when the remote could not be asked (offline, no
 	// remote); Unpushed is then meaningless.
 	UnpushedUnknown bool `json:"unpushedUnknown"`
+}
+
+// PRStatus sums up a worktree's pull requests. Only merged lets it go.
+type PRStatus string
+
+// PR statuses. Closed without merge is not merged.
+const (
+	PRMerged    PRStatus = "merged"
+	PRNotMerged PRStatus = "not_merged"
+	PRNone      PRStatus = "none"
+	PRUnknown   PRStatus = "unknown"
+)
+
+// PullRequestState is one pull request of a worktree, as GitHub has it now.
+type PullRequestState struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	State  string `json:"state" enum:"merged,open,closed,unknown"`
 }
 
 // SizePart is one kind of rebuildable directory inside a worktree.
@@ -101,8 +122,11 @@ type Worktree struct {
 	Git          GitState   `json:"git"`
 	LocalFiles   []string   `json:"localFiles" description:"Git-ignored .env, local settings and database files."`
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
-	Verdict      Verdict    `json:"verdict" enum:"yes,no,unknown"`
-	Rule         Rule       `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,local_files,unreadable,facts_unknown"`
+	// PullRequests are those of the session, and of the worktree's branch.
+	PullRequests []PullRequestState `json:"pullRequests"`
+	PRStatus     PRStatus           `json:"prStatus,omitempty" enum:"merged,not_merged,none,unknown"`
+	Verdict      Verdict            `json:"verdict" enum:"yes,no,unknown"`
+	Rule         Rule               `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,pr_not_merged,no_pr,local_files,unreadable,pr_unknown,facts_unknown"`
 }
 
 // Item is a measured directory or file outside the worktrees.
