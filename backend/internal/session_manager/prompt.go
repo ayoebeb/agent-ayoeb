@@ -162,7 +162,9 @@ Work only from the user's requests and the files in this Orchestrator-managed wo
 func workerGitIsolationPrompt() string {
 	return `## Worktree Git Isolation
 
-Orchestrator-managed sessions use linked Git worktrees. Linked worktrees share the repository's .git/config and remote definitions with the human checkout. Do not run 'git remote add', 'git remote set-url', 'git remote remove', or write repository config with 'git config --local' (or the default write mode). For session-specific settings, use 'git config --worktree ...'. For a one-off fork push or fetch, use an explicit URL instead of adding a named remote. Existing remotes may be inspected and used read-only.`
+Orchestrator-managed sessions use linked Git worktrees. Linked worktrees share the repository's .git/config and remote definitions with the human checkout. Do not run 'git remote add', 'git remote set-url', 'git remote remove', or write repository config with 'git config --local' (or the default write mode). For session-specific settings, use 'git config --worktree ...'. For a one-off fork push or fetch, use an explicit URL instead of adding a named remote. Existing remotes may be inspected and used read-only.
+
+Work in your own worktree and never run ` + "`git worktree add`" + `: Orchestrator does not know an extra worktree, so nothing removes it. The one exception is an isolated lab for verifying the real desktop app: create it under the system temp folder, and remove it with ` + "`git worktree remove`" + ` when you are done, also when the verification failed.`
 }
 
 // systemPromptGuard is appended to every agent system prompt. The role,

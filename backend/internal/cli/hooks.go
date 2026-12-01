@@ -704,7 +704,10 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if shouldEmitSessionStartContext(agent, event) {
 		c.emitSessionStartContext(agent, event, sessionID)
 	}
-	c.refuseWorkerDevServer(ctx, agent, event, sessionID, payload)
+	// One decision per call: Claude reads a single JSON object from the hook.
+	if !c.refuseWorkerWorktree(ctx, agent, event, sessionID, payload) {
+		c.refuseWorkerDevServer(ctx, agent, event, sessionID, payload)
+	}
 	if isCursorPermissionHook(agent, event) {
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}

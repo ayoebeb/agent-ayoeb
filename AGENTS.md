@@ -52,12 +52,17 @@ When showing or demoing frontend changes, run `ao preview [url]` from inside the
 
 For visual verification that needs the real app rather than `ao preview` or `dev:web`, run the checkout in an isolated worktree against scratch data. Never use the invoking working tree (it may hold unrelated uncommitted work) and never touch the user's real `~/.ao` data.
 
+This lab is the only extra worktree a worker may create. It must live under the system temp folder (AO's hook refuses a worker's `git worktree add` anywhere else), and you must remove it with `git worktree remove` when you are done, **also when the verification failed**: AO does not track it, so nothing else ever will.
+
 ```bash
-git worktree add /tmp/ao-lab <branch>   # the PR branch under review
+git worktree add /tmp/ao-lab <branch>   # the PR branch under review; always under temp
 cd /tmp/ao-lab/frontend
 npm ci                                  # never symlink node_modules from another checkout (see below)
 npm run build:daemon -- --dev
 AO_DATA_DIR=/tmp/ao-lab-data ./node_modules/.bin/electron-forge start
+
+# when done, or after a failure, once the app is stopped:
+cd - && git worktree remove --force /tmp/ao-lab   # --force only discards this scratch checkout
 ```
 
 - **Run a real `npm ci`.** Symlinking another checkout's `node_modules` makes React resolve from two physical paths and shares the Vite optimizer cache across checkouts: the symptom is a black window with `Invalid hook call` / `useSyncExternalStore` errors in the renderer console. It also writes `.vite/deps` output into the other checkout's tree.

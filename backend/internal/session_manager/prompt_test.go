@@ -60,6 +60,8 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 		"remote definitions with the human checkout",
 		"git config --worktree",
 		"explicit URL instead of adding a named remote",
+		"never run `git worktree add`",
+		"create it under the system temp folder, and remove it with `git worktree remove`",
 		"## Project Rules",
 		"Always run focused tests.",
 		"Repository: https://github.com/acme/mercury",
