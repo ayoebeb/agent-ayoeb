@@ -59,7 +59,8 @@ type walkOptions struct {
 	worktree bool
 }
 
-// maxLocalFiles bounds the settings files remembered per tree.
+// maxLocalFiles bounds the settings files a row lists. It is applied after git
+// says which are ignored: a cap before that could drop the one that matters.
 const maxLocalFiles = 50
 
 // walk measures root without following links. Anything it cannot read is
@@ -134,7 +135,7 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 			if !opts.worktree {
 				continue
 			}
-			if isLocalFile(entry.name) && len(usage.localFiles) < maxLocalFiles {
+			if isLocalFile(entry.name) {
 				usage.localFiles = append(usage.localFiles, rel)
 			}
 			// A locked or forbidden file here would be lost or block a removal,

@@ -519,7 +519,7 @@ func (g *gitReader) classify(ctx context.Context, tree string, roots []string, b
 		}
 	}
 	slices.Sort(files)
-	return parts, files, failed
+	return parts, files[:min(len(files), maxLocalFiles)], failed
 }
 
 // worseGit combines two repositories of one directory, keeping whatever stands

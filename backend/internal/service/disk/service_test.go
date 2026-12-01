@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -302,5 +303,92 @@ func TestCancelKeepsThePreviousReport(t *testing.T) {
 	state := service.Cancel()
 	if state.Running || state.Report != nil || state.Error != "" {
 		t.Fatalf("cancelled state = %+v", state)
+	}
+}
+
+// Cancelling one run while the next one starts must neither panic nor wait for
+// the wrong run.
+func TestCancelAndRestartConcurrently(t *testing.T) {
+	root := t.TempDir()
+	service := New(context.Background(), Deps{
+		Store: &fakeStore{}, DataDir: filepath.Join(root, "data"), HomeDir: root,
+		TempDir: root, Getenv: func(string) string { return "" },
+	})
+	var group sync.WaitGroup
+	for range 4 {
+		group.Add(2)
+		go func() {
+			defer group.Done()
+			for range 25 {
+				service.Start()
+			}
+		}()
+		go func() {
+			defer group.Done()
+			for range 25 {
+				service.Cancel()
+			}
+		}()
+	}
+	group.Wait()
+	if state := service.Cancel(); state.Running {
+		t.Fatalf("state after the last cancel = %+v", state)
+	}
+}
+
+// A checkout AO knows nothing about must not get its configured programs run.
+func TestReportRunsNothingTheRepositoryConfigures(t *testing.T) {
+	f := newFixture(t)
+	f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
+	marker := filepath.Join(f.root, "monitor-ran")
+	gitRun(t, f.repo, "config", "core.fsmonitor", "echo ran > '"+filepath.ToSlash(marker)+"'; false")
+
+	f.report(t)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the report ran core.fsmonitor (stat: %v)", err)
+	}
+}
+
+// A partial clone must not fetch the objects the report asks about.
+func TestReportDoesNotFetchIntoAPartialClone(t *testing.T) {
+	f := newFixture(t)
+	gitRun(t, f.remote, "config", "uploadpack.allowFilter", "true")
+	partial := filepath.Join(f.root, "partial")
+	gitRun(t, f.root, "clone", "--filter=blob:none", "file:///"+strings.TrimPrefix(filepath.ToSlash(f.remote), "/"), partial)
+	f.store.projects = []domain.ProjectRecord{{ID: "proj", Path: partial}}
+	gitRun(t, partial, "worktree", "add", "-b", "ao/proj-1/root", f.managed("proj-1"))
+	// An unpushed commit, so the remote's refs have to be looked up locally.
+	gitRun(t, f.managed("proj-1"), "commit", "--allow-empty", "-m", "local only")
+	// A commit the remote advertises and the partial clone does not have.
+	gitRun(t, f.repo, "checkout", "-b", "elsewhere")
+	writeFile(t, filepath.Join(f.repo, "new.txt"), 3)
+	gitRun(t, f.repo, "add", "new.txt")
+	gitRun(t, f.repo, "commit", "-m", "elsewhere")
+	gitRun(t, f.repo, "push", "origin", "elsewhere")
+	before := snapshot(t, filepath.Join(partial, ".git", "objects"))
+
+	f.report(t)
+	if after := snapshot(t, filepath.Join(partial, ".git", "objects")); !slices.Equal(before, after) {
+		t.Fatalf("the report fetched objects: %d entries became %d", len(before), len(after))
+	}
+}
+
+// Many tracked settings files must not hide a later ignored one.
+func TestReportFindsAnIgnoredLocalFileAfterManyTrackedOnes(t *testing.T) {
+	f := newFixture(t)
+	done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
+	f.session("proj-1", done, true)
+	for i := range maxLocalFiles + 10 {
+		writeFile(t, filepath.Join(done, fmt.Sprintf("a%02d.local.json", i)), 2)
+	}
+	gitRun(t, done, "add", ".")
+	gitRun(t, done, "commit", "-m", "settings fixtures")
+	gitRun(t, done, "push", "origin", "ao/proj-1/root")
+	// In a folder, so the walk reaches it after every file above.
+	writeFile(t, filepath.Join(done, "z", ".env"), 5)
+
+	got := row(t, f.report(t), "proj-1")
+	if got.Verdict != VerdictNo || got.Rule != RuleLocalFiles || !slices.Equal(got.LocalFiles, []string{"z/.env"}) {
+		t.Fatalf("verdict %s/%s, local files %v", got.Verdict, got.Rule, got.LocalFiles)
 	}
 }

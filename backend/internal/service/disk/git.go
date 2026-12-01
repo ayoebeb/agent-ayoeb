@@ -18,8 +18,10 @@ import (
 // remoteTimeout bounds one ls-remote, so an unreachable remote ends as unknown.
 const remoteTimeout = 20 * time.Second
 
-// gitReader runs read-only git commands. Optional locks stay off so that even
-// `git status` writes nothing, and nothing is ever fetched.
+// gitReader runs read-only git commands in checkouts AO may know nothing about.
+// Nothing a repository configures to run (hooks, fsmonitor, an external diff) is
+// run, optional locks stay off so that even `git status` writes nothing, and a
+// partial clone does not fetch the objects it lacks.
 type gitReader struct {
 	// remotes caches ls-remote per repository (its common git directory).
 	remotes map[string]remoteRefs
@@ -33,8 +35,14 @@ type remoteRefs struct {
 func newGitReader() *gitReader { return &gitReader{remotes: map[string]remoteRefs{}} }
 
 func (g *gitReader) run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.longpaths=true"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	global := [...]string{
+		"--no-pager", "--no-optional-locks",
+		"-c", "core.hooksPath=" + os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false",
+		"-c", "core.longpaths=true", "-C", dir,
+	}
+	argv := make([]string, 0, len(global)+len(args))
+	cmd := aoprocess.CommandContext(ctx, "git", append(append(argv, global[:]...), args...)...)
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	lowerCommandPriority(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -67,9 +75,10 @@ func (g *gitReader) ignored(ctx context.Context, dir string, paths []string) (ma
 			result[path] = true
 		}
 	}
-	const chunk = 100
-	for start := 0; start < len(paths); start += chunk {
-		batch := paths[start:min(start+chunk, len(paths))]
+	for start := 0; start < len(paths); {
+		end := batchEnd(paths, start)
+		batch := paths[start:end]
+		start = end
 		tracked, err := g.run(ctx, dir, "", append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, batch...)...)
 		if err != nil {
 			return nil, err
@@ -83,6 +92,16 @@ func (g *gitReader) ignored(ctx context.Context, dir string, paths []string) (ma
 		}
 	}
 	return result, nil
+}
+
+// batchEnd bounds one command line by count and length; Windows allows 32k.
+func batchEnd(paths []string, start int) int {
+	end, length := start, 0
+	for end < len(paths) && end-start < 100 && (end == start || length+len(paths[end]) < 8000) {
+		length += len(paths[end]) + 1
+		end++
+	}
+	return end
 }
 
 // state reads the worktree at dir. Whatever cannot be established is unknown.

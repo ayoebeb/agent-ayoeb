@@ -61,16 +61,25 @@ func (c *commandContext) runDisk(cmd *cobra.Command, opts diskOptions) error {
 		}
 	}
 	if state.Running {
+		started := state.StartedAt
 		var err error
 		if state, err = c.waitForDiskReport(ctx, cmd.ErrOrStderr(), state); err != nil {
 			return err
+		}
+		// The daemon keeps the previous report beside a failure, so check how
+		// the run that was waited for ended before showing any.
+		if state.Error != "" {
+			return fmt.Errorf("the disk report failed: %s", state.Error)
+		}
+		if state.Report == nil || (started != nil && state.Report.GeneratedAt.Before(*started)) {
+			return errors.New("the disk report was cancelled")
 		}
 	}
 	if state.Report == nil {
 		if state.Error != "" {
 			return fmt.Errorf("the disk report failed: %s", state.Error)
 		}
-		return errors.New("the disk report was cancelled")
+		return errors.New("there is no disk report")
 	}
 	report := *state.Report
 	if opts.project != "" {

@@ -48,10 +48,16 @@ type Service struct {
 	deps Deps
 	base context.Context
 
-	mu      sync.Mutex
-	state   State
-	cancel  context.CancelFunc
-	running sync.WaitGroup
+	mu    sync.Mutex
+	state State
+	// current is the run in progress, if any.
+	current *measurement
+}
+
+// measurement is one run: how to stop it and when it has ended.
+type measurement struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // New builds the service. Cancelling ctx stops a run in progress.
@@ -89,32 +95,40 @@ func (s *Service) Start() State {
 		return s.state
 	}
 	ctx, cancel := context.WithCancel(s.base)
-	s.cancel = cancel
+	run := &measurement{cancel: cancel, done: make(chan struct{})}
+	s.current = run
 	started := s.deps.Now()
 	s.state = State{Running: true, StartedAt: &started, Report: s.state.Report}
-	s.running.Add(1)
-	go s.runInBackground(ctx, cancel)
+	go s.runInBackground(ctx, run)
 	return s.state
 }
 
 // Cancel stops a running measurement and keeps the previous report.
 func (s *Service) Cancel() State {
-	s.mu.Lock()
-	cancel := s.cancel
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-		s.running.Wait()
+	if run := s.currentRun(); run != nil {
+		run.cancel()
+		<-run.done
 	}
 	return s.State()
 }
 
-// Wait blocks until no measurement is running.
-func (s *Service) Wait() { s.running.Wait() }
+// Wait blocks until the measurement running now has ended.
+func (s *Service) Wait() {
+	if run := s.currentRun(); run != nil {
+		<-run.done
+	}
+}
 
-func (s *Service) runInBackground(ctx context.Context, cancel context.CancelFunc) {
-	defer s.running.Done()
-	defer cancel()
+func (s *Service) currentRun() *measurement {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current
+}
+
+func (s *Service) runInBackground(ctx context.Context, run *measurement) {
+	// Closed last, after the state below is published and unlocked.
+	defer close(run.done)
+	defer run.cancel()
 	// Locked and never unlocked: the lowered priority ends with the thread.
 	runtime.LockOSThread()
 	lowerThreadPriority()
@@ -123,7 +137,7 @@ func (s *Service) runInBackground(ctx context.Context, cancel context.CancelFunc
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cancel = nil
+	s.current = nil
 	next := State{Report: s.state.Report}
 	switch {
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
