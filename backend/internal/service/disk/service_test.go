@@ -128,6 +128,8 @@ func (f *fixture) report(t *testing.T) Report {
 	deps := Deps{
 		Store: f.store, DataDir: f.data, HomeDir: filepath.Join(f.root, "home"),
 		TempDir: filepath.Join(f.root, "temp"), Getenv: func(string) string { return "" },
+		// The fixture's remote is a folder.
+		TrustRemote: func(address string) (string, bool) { return address, address != "" },
 	}
 	if f.github != nil {
 		deps.PullRequests = f.github

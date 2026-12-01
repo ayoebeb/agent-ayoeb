@@ -109,3 +109,31 @@ func TestDiskRefreshReportsHowItsRunEnded(t *testing.T) {
 		})
 	}
 }
+
+// An error left by an earlier run is not the new run's, even though the later
+// answers omit the field.
+func TestDiskRefreshSucceedsAfterAnEarlierFailure(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var posted bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/internal/"):
+		case r.Method == http.MethodPost:
+			posted = true
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"running":true,"startedAt":"2026-12-01T11:00:00Z"}`)
+		case posted:
+			_, _ = io.WriteString(w, `{"running":false,"report":{"generatedAt":"2026-12-01T11:05:00Z","worktrees":[{"name":"fresh-row"}]}}`)
+		default:
+			_, _ = io.WriteString(w, `{"running":false,"error":"old failure"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "disk", "--refresh")
+	if err != nil || !strings.Contains(out, "fresh-row") {
+		t.Fatalf("err = %v, out:\n%s", err, out)
+	}
+}

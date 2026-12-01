@@ -56,9 +56,13 @@ func (c *commandContext) runDisk(cmd *cobra.Command, opts diskOptions) error {
 		return err
 	}
 	if !state.Running && (opts.refresh || state.Report == nil) {
-		if err := c.postJSON(ctx, "disk-report", nil, &state); err != nil {
+		// Each answer is decoded afresh: a field it omits must not keep the
+		// previous one's value.
+		var started disk.State
+		if err := c.postJSON(ctx, "disk-report", nil, &started); err != nil {
 			return err
 		}
+		state = started
 	}
 	if state.Running {
 		started := state.StartedAt
@@ -101,7 +105,11 @@ func (c *commandContext) waitForDiskReport(ctx context.Context, progress io.Writ
 		select {
 		case <-ctx.Done():
 		case <-time.After(diskPollInterval):
-			if err := c.getJSON(ctx, "disk-report", &state); err != nil && ctx.Err() == nil {
+			var next disk.State
+			switch err := c.getJSON(ctx, "disk-report", &next); {
+			case err == nil:
+				state = next
+			case ctx.Err() == nil:
 				return state, err
 			}
 		}

@@ -3,6 +3,7 @@ package disk
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,7 +74,7 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 		return report, err
 	}
 	walk := newWalker()
-	git := newGitReader()
+	git := newGitReader(s.deps.DataDir, s.deps.TrustRemote)
 	pulls := newPullReader(s.deps.PullRequests)
 	for i, c := range candidates {
 		s.step(fmt.Sprintf("worktree %d/%d: %s", i+1, len(candidates), filepath.Base(c.path)))
@@ -82,6 +83,9 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 			return report, err
 		}
 		report.Worktrees = append(report.Worktrees, row)
+	}
+	for _, dir := range slices.Sorted(maps.Keys(git.blocked)) {
+		warn("git state of %s was not read: %s", dir, git.blocked[dir])
 	}
 	slices.SortStableFunc(report.Worktrees, func(a, b Worktree) int {
 		if byProject := strings.Compare(a.ProjectID, b.ProjectID); byProject != 0 {
@@ -394,7 +398,7 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 
 	var repos []repoBranches
 	repository := func(dir, branch string) {
-		repos = append(repos, repoBranches{remote: git.remoteURL(ctx, dir), branches: []string{branch}})
+		repos = append(repos, repoBranches{remote: git.remoteURL(dir), branches: []string{branch}})
 	}
 	if !missing && (hasGit(c.path) || c.record != nil) {
 		row.Git = git.state(ctx, c.path)

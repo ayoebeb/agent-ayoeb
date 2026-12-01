@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,13 +19,28 @@ import (
 // remoteTimeout bounds one ls-remote, so an unreachable remote ends as unknown.
 const remoteTimeout = 20 * time.Second
 
-// gitReader runs read-only git commands in checkouts AO may know nothing about.
-// Nothing a repository configures to run (hooks, fsmonitor, an external diff) is
-// run, optional locks stay off so that even `git status` writes nothing, and a
-// partial clone does not fetch the objects it lacks.
+// gitReader runs read-only git commands. In a checkout it runs none until the
+// checkout's own config has been read and found harmless, and then without the
+// system and global config, so nothing configured runs. Only the question to the
+// remote uses the user's own config, from outside every repository.
 type gitReader struct {
-	// remotes caches ls-remote per repository (its common git directory).
+	// neutral is a directory outside every repository.
+	neutral string
+	// trust says whether a remote address may be asked, and how.
+	trust func(string) (string, bool)
+	repos map[string]repoCheck
+	// remotes caches ls-remote per trusted address.
 	remotes map[string]remoteRefs
+	// userSettings are the harmless ones of the user's config that change what
+	// git reports as a change; nil until read.
+	userSettings map[string]string
+	// blocked says why a checkout's git state was not read.
+	blocked map[string]string
+}
+
+type repoCheck struct {
+	config repoConfig
+	err    error
 }
 
 type remoteRefs struct {
@@ -32,17 +48,44 @@ type remoteRefs struct {
 	err  error
 }
 
-func newGitReader() *gitReader { return &gitReader{remotes: map[string]remoteRefs{}} }
-
-func (g *gitReader) run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	global := [...]string{
-		"--no-pager", "--no-optional-locks",
-		"-c", "core.hooksPath=" + os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false",
-		"-c", "core.longpaths=true", "-C", dir,
+func newGitReader(neutral string, trust func(string) (string, bool)) *gitReader {
+	return &gitReader{
+		neutral: neutral, trust: trust,
+		repos: map[string]repoCheck{}, remotes: map[string]remoteRefs{}, blocked: map[string]string{},
 	}
-	argv := make([]string, 0, len(global)+len(args))
-	cmd := aoprocess.CommandContext(ctx, "git", append(append(argv, global[:]...), args...)...)
-	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+}
+
+var githubAddress = regexp.MustCompile(`^(?:(?i:https://(?:[^/@#?]+@)?github\.com/)|(git@github\.com:|ssh://git@github\.com/))` +
+	`([A-Za-z0-9_][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+
+// githubRemote accepts a github.com address and spells it again, so that what is
+// asked is never a checkout's own text.
+func githubRemote(address string) (string, bool) {
+	m := githubAddress.FindStringSubmatch(address)
+	if m == nil {
+		return "", false
+	}
+	if m[1] != "" {
+		return "git@github.com:" + m[2] + "/" + m[3] + ".git", true
+	}
+	return "https://github.com/" + m[2] + "/" + m[3] + ".git", true
+}
+
+// environment is the daemon's without the variables drop names.
+func environment(drop func(name string) bool, add ...string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !drop(strings.ToUpper(name)) {
+			env = append(env, entry)
+		}
+	}
+	return append(env, add...)
+}
+
+func (g *gitReader) execute(ctx context.Context, env []string, dir, stdin string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", args...)
+	cmd.Env, cmd.Dir = env, dir
 	lowerCommandPriority(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -52,9 +95,72 @@ func (g *gitReader) run(ctx context.Context, dir, stdin string, args ...string) 
 	// A credential helper that outlives a cancelled git keeps the pipes open.
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		return stdout.String(), fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return stdout.String(), fmt.Errorf("git: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// outside runs git with the user's own config where no repository's applies.
+func (g *gitReader) outside(ctx context.Context, args ...string) (string, error) {
+	env := environment(func(name string) bool {
+		return name == "GIT_DIR" || name == "GIT_WORK_TREE" || name == "GIT_COMMON_DIR"
+	}, "GIT_CEILING_DIRECTORIES="+filepath.Dir(g.neutral), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	return g.execute(ctx, env, g.neutral, "", args...)
+}
+
+// check reads the checkout's config once.
+func (g *gitReader) check(dir string) (repoConfig, error) {
+	key := pathKey(dir)
+	checked, ok := g.repos[key]
+	if !ok {
+		checked.config, checked.err = inspectRepository(dir)
+		g.repos[key] = checked
+		if checked.err != nil {
+			g.blocked[dir] = checked.err.Error()
+		}
+	}
+	return checked.config, checked.err
+}
+
+// run runs git in the checkout at dir, if its config allows. Optional locks stay
+// off so that even `git status` writes nothing, and a missing object is never
+// fetched.
+func (g *gitReader) run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	config, err := g.check(dir)
+	if err != nil {
+		return "", err
+	}
+	global := []string{
+		"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull,
+		"-c", "diff.external=", "-c", "core.longpaths=true",
+	}
+	for name, value := range g.userConfig(ctx) {
+		if !config.sets(name) {
+			global = append(global, "-c", name+"="+value)
+		}
+	}
+	env := environment(func(name string) bool { return strings.HasPrefix(name, "GIT_") },
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1",
+		"GIT_TERMINAL_PROMPT=0")
+	return g.execute(ctx, env, "", stdin, append(append(global, "-C", dir), args...)...)
+}
+
+// userConfig reads how the user has git treat line endings and ignored files;
+// without it a clean checkout can look changed.
+func (g *gitReader) userConfig(ctx context.Context) map[string]string {
+	if g.userSettings != nil {
+		return g.userSettings
+	}
+	settings := map[string]string{}
+	for name, kind := range map[string]string{"core.autocrlf": "--no-type", "core.eol": "--no-type", "core.excludesfile": "--type=path"} {
+		if value, err := g.outside(ctx, "config", kind, "--get", name); err == nil {
+			settings[name] = strings.TrimSpace(value)
+		}
+	}
+	if ctx.Err() == nil {
+		g.userSettings = settings
+	}
+	return settings
 }
 
 // ignored returns the paths, relative to dir, that git ignores and tracks
@@ -107,6 +213,18 @@ func batchEnd(paths []string, start int) int {
 // state reads the worktree at dir. Whatever cannot be established is unknown.
 func (g *gitReader) state(ctx context.Context, dir string) GitState {
 	state := GitState{Status: GitUnknown, UnpushedUnknown: true}
+	// `git status` enters a checked-out submodule under that one's own config.
+	index, err := g.run(ctx, dir, "", "ls-files", "--stage", "-z")
+	if err != nil {
+		return state
+	}
+	for _, entry := range strings.Split(index, "\x00") {
+		_, path, found := strings.Cut(entry, "	")
+		if found && strings.HasPrefix(entry, "160000 ") && hasGit(filepath.Join(dir, filepath.FromSlash(path))) {
+			g.blocked[dir] = "it has a checked-out submodule"
+			return state
+		}
+	}
 	status, err := g.run(ctx, dir, "", "status", "--porcelain", "-z", "--untracked-files=normal")
 	if err != nil {
 		return state
@@ -185,60 +303,40 @@ func (g *gitReader) unpushed(ctx context.Context, dir string) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(out))
 }
 
-// remoteRefs asks the remote what it holds, without fetching.
-func (g *gitReader) remoteRefs(ctx context.Context, dir string) ([]string, error) {
-	common, err := g.run(ctx, dir, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+// remoteURL is the trusted address of the checkout's remote, or "".
+func (g *gitReader) remoteURL(dir string) string {
+	config, err := g.check(dir)
 	if err != nil {
-		return nil, err
+		return ""
 	}
-	key := pathKey(strings.TrimSpace(common))
-	if cached, ok := g.remotes[key]; ok {
+	address, ok := g.trust(config.remoteURL())
+	if !ok {
+		return ""
+	}
+	return address
+}
+
+// remoteRefs asks the remote what it holds, without fetching and without the
+// checkout's config.
+func (g *gitReader) remoteRefs(ctx context.Context, dir string) ([]string, error) {
+	address := g.remoteURL(dir)
+	if address == "" {
+		return nil, errors.New("no remote that may be asked")
+	}
+	if cached, ok := g.remotes[address]; ok {
 		return cached.shas, cached.err
 	}
-	shas, err := g.listRemote(ctx, dir)
+	shas, err := g.listRemote(ctx, address)
 	if ctx.Err() == nil {
-		g.remotes[key] = remoteRefs{shas: shas, err: err}
+		g.remotes[address] = remoteRefs{shas: shas, err: err}
 	}
 	return shas, err
 }
 
-// remoteName is origin, or else the first remote.
-func (g *gitReader) remoteName(ctx context.Context, dir string) (string, error) {
-	out, err := g.run(ctx, dir, "", "remote")
-	if err != nil {
-		return "", err
-	}
-	names := strings.Fields(out)
-	if len(names) == 0 {
-		return "", errors.New("no remote")
-	}
-	if slices.Contains(names, "origin") {
-		return "origin", nil
-	}
-	return names[0], nil
-}
-
-// remoteURL is where the remote points, or "" when there is none to ask.
-func (g *gitReader) remoteURL(ctx context.Context, dir string) string {
-	name, err := g.remoteName(ctx, dir)
-	if err != nil {
-		return ""
-	}
-	out, err := g.run(ctx, dir, "", "remote", "get-url", name)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
-}
-
-func (g *gitReader) listRemote(ctx context.Context, dir string) ([]string, error) {
-	name, err := g.remoteName(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
+func (g *gitReader) listRemote(ctx context.Context, address string) ([]string, error) {
 	bounded, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
-	refs, err := g.run(bounded, dir, "", "ls-remote", name)
+	refs, err := g.outside(bounded, "ls-remote", address)
 	if err != nil {
 		return nil, err
 	}
