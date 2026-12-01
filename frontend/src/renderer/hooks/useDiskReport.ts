@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
 
 export type DiskReportState = components["schemas"]["DiskReportState"];
 export type DiskReport = components["schemas"]["DiskReport"];
@@ -20,7 +21,7 @@ export function useDiskReport() {
 		refetchInterval: (current) => (current.state.data?.running ? runningPollMs : false),
 		queryFn: async ({ signal }): Promise<DiskReportState> => {
 			const { data, error } = await apiClient.GET("/api/v1/disk-report", { signal });
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 	});
@@ -28,7 +29,7 @@ export function useDiskReport() {
 		mutationFn: async (action: "measure" | "cancel"): Promise<DiskReportState> => {
 			const { data, error } =
 				action === "measure" ? await apiClient.POST("/api/v1/disk-report") : await apiClient.DELETE("/api/v1/disk-report");
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (state) => queryClient.setQueryData(diskReportQueryKey, state),
