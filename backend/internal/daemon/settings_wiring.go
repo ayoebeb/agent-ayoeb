@@ -62,7 +62,7 @@ func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, no
 	return s.store.SetSessionRetentionDays(ctx, days, now)
 }
 
-func (s settingsStore) SetStorageLimits(ctx context.Context, goCacheLimitGB int, minFreeDiskGB int, now time.Time) error {
+func (s settingsStore) SetStorageLimits(ctx context.Context, goCacheLimitGB, minFreeDiskGB int, now time.Time) error {
 	return s.store.SetStorageLimits(ctx, goCacheLimitGB, minFreeDiskGB, now)
 }
 

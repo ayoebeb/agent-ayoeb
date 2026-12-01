@@ -269,7 +269,7 @@ const maxStorageLimitGB = 10000
 
 // SetStorageLimits sets the Go build cache limit, whether it is cleared above
 // it, and the free space new worktrees need.
-func (s *Service) SetStorageLimits(ctx context.Context, goCacheLimitGB int, minFreeDiskGB int) (Snapshot, error) {
+func (s *Service) SetStorageLimits(ctx context.Context, goCacheLimitGB, minFreeDiskGB int) (Snapshot, error) {
 	if goCacheLimitGB < 0 || goCacheLimitGB > maxStorageLimitGB || minFreeDiskGB < 0 || minFreeDiskGB > maxStorageLimitGB {
 		return Snapshot{}, apierr.Invalid("STORAGE_LIMITS_INVALID", fmt.Sprintf("limits must be between 0 and %d GB", maxStorageLimitGB), nil)
 	}

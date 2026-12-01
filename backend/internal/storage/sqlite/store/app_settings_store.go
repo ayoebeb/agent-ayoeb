@@ -135,7 +135,7 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 }
 
 // SetStorageLimits persists the disk limits.
-func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, minFreeDiskGB int, now time.Time) error {
+func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB, minFreeDiskGB int, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetStorageLimits(ctx, gen.SetStorageLimitsParams{
