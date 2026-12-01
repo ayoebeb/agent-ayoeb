@@ -300,18 +300,42 @@ func TestReportShowsKnownAndUnknownWorktreesAndChangesNothing(t *testing.T) {
 }
 
 func TestReportNeverSaysYesForAnUnreadableFile(t *testing.T) {
+	// Ignored by git, so only the walk can notice that it cannot be read; and a
+	// tracked file under a build-named directory git does not take for rebuildable.
+	for _, name := range []string{"debug.log", "bin/tool.sh"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
+			f.session("proj-1", done, true)
+			f.pr(t, "proj-1", 1, prMerged, done)
+			locked := filepath.Join(done, filepath.FromSlash(name))
+			if name == "debug.log" {
+				writeFile(t, locked, 5)
+			}
+			lockFile(t, locked)
+
+			got := row(t, f.report(t), "proj-1")
+			// git may call the locked tracked file changed or clean, by its metadata; either way it is not yes.
+			if !got.SizeUnknown || got.Verdict == VerdictYes {
+				t.Fatalf("worktree with a locked %s = %+v", name, got)
+			}
+		})
+	}
+}
+
+// Build output git confirms rebuildable is not opened, so a locked file there
+// does not hold the worktree back.
+func TestReportDoesNotOpenConfirmedRebuildableOutput(t *testing.T) {
 	f := newFixture(t)
 	done := f.worktree(t, f.managed("proj-1"), "ao/proj-1/root")
 	f.session("proj-1", done, true)
 	f.pr(t, "proj-1", 1, prMerged, done)
-	// Ignored by git, so only the walk can notice that it cannot be read.
-	locked := filepath.Join(done, "debug.log")
+	locked := filepath.Join(done, "node_modules", "dep", "index.js")
 	writeFile(t, locked, 5)
 	lockFile(t, locked)
 
-	got := row(t, f.report(t), "proj-1")
-	if !got.SizeUnknown || got.Verdict != VerdictUnknown || got.Rule != RuleUnreadable {
-		t.Fatalf("worktree with a locked file = %+v", got)
+	if got := row(t, f.report(t), "proj-1"); got.SizeUnknown || got.Verdict != VerdictYes {
+		t.Fatalf("worktree with a locked file in node_modules = %+v", got)
 	}
 }
 

@@ -145,3 +145,16 @@ func TestWalkCountsAWorktreeReachedThroughALinkAsUnread(t *testing.T) {
 		t.Fatalf("usage = %+v, %v", usage, err)
 	}
 }
+
+// Opening is what tells a locked file from a readable one, whatever git says.
+func TestUnreadableFilesCountsWhatCannotBeOpened(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "ok", "a.txt"), 3)
+	writeFile(t, filepath.Join(root, "sub", "deep", "b.sh"), 3)
+	lockFile(t, filepath.Join(root, "sub", "deep", "b.sh"))
+
+	n, err := newWalker().unreadableFiles(context.Background(), root)
+	if err != nil || n != 1 {
+		t.Fatalf("unreadable = %d, %v", n, err)
+	}
+}

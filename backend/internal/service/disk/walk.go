@@ -153,14 +153,44 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 				continue
 			}
 			// A locked or forbidden file here would be lost or block a removal,
-			// so say it is unknown. Build output is not opened: it is large and
-			// rebuildable.
+			// so say it is unknown. Files in build-named directories are opened
+			// later, only where git does not confirm the directory rebuildable
+			// (unreadableFiles): that is large, and pointless for rebuildable output.
 			if probeFile(full) != nil {
 				usage.unreadable++
 			}
 		}
 	}
 	return usage, nil
+}
+
+// unreadableFiles counts the entries below dir that cannot be listed or opened
+// for reading. Links are not followed.
+func (w *walker) unreadableFiles(ctx context.Context, dir string) (int, error) {
+	unreadable := 0
+	stack := []string{dir}
+	for len(stack) > 0 {
+		if err := ctx.Err(); err != nil {
+			return unreadable, err
+		}
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		entries, err := listDir(current)
+		if err != nil {
+			unreadable++
+		}
+		for _, entry := range entries {
+			full := filepath.Join(current, entry.name)
+			switch {
+			case entry.link:
+			case entry.dir:
+				stack = append(stack, full)
+			case probeFile(full) != nil:
+				unreadable++
+			}
+		}
+	}
+	return unreadable, nil
 }
 
 // isLocalFile matches settings and data a checkout cannot give back.

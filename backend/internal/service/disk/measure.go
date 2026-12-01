@@ -464,6 +464,14 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 		if err != nil {
 			row.Git.Status = GitUnknown
 		}
+		// What git does not confirm rebuildable is opened like any other file.
+		for _, rel := range found.rejected {
+			unreadable, err := walk.unreadableFiles(ctx, filepath.Join(c.path, filepath.FromSlash(rel)))
+			if err != nil {
+				return row, err
+			}
+			row.SizeUnknown = row.SizeUnknown || unreadable > 0
+		}
 		for _, part := range found.parts {
 			row.RebuildableBytes += part.Bytes
 		}
@@ -530,6 +538,8 @@ type contents struct {
 	// own are the git-ignored settings files that would be lost; packaged are
 	// those shipped inside a package of a node_modules git confirms rebuildable.
 	own, packaged []string
+	// rejected are the build-named directories git does not confirm rebuildable.
+	rejected []string
 }
 
 // classify returns the rebuildable sizes (git-ignored build directories) and the
@@ -576,8 +586,12 @@ func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]
 
 	sizes := map[string]int64{}
 	var modules []string
+	result := contents{parts: []SizePart{}}
 	for _, b := range buckets {
 		if !ignored[b.rel] {
+			if root, _ := closest(b.rel); roots[root] {
+				result.rejected = append(result.rejected, b.rel)
+			}
 			continue
 		}
 		name := b.rel[strings.LastIndexByte(b.rel, '/')+1:]
@@ -586,7 +600,6 @@ func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]
 			modules = append(modules, b.rel+"/")
 		}
 	}
-	result := contents{parts: []SizePart{}}
 	for _, name := range rebuildableNames {
 		if size, ok := sizes[name]; ok {
 			result.parts = append(result.parts, SizePart{Name: name, Bytes: size})

@@ -47,11 +47,13 @@ type filtersOff struct {
 
 var filterCommand = regexp.MustCompile(`^filter\.(.*)\.(?:clean|smudge|process)$`)
 
-// withoutFilters returns the arguments that turn off every content filter
-// configured for dir. `git status` runs a filter on a file it has to read again,
-// and a filter can be any program (Git LFS writes to its object store). A
-// filtered file may then look changed, which is never safe to remove. Listing
-// the names runs no filter.
+// withoutFilters returns the arguments that turn off the content filters
+// configured for dir, as found when this is first asked for. `git status` runs a
+// filter on a file it has to read again, and a filter can be any program (Git LFS
+// writes to its object store). A filtered file may then look changed, which is
+// never safe to remove. Listing the names runs no filter. This is no isolation:
+// a config edited in the project's own repository while the scan runs is outside
+// the threat model, as AO runs git there with that config every day.
 func (g *gitReader) withoutFilters(ctx context.Context, dir string) ([]string, error) {
 	key := pathKey(dir)
 	if off, found := g.filters[key]; found {
