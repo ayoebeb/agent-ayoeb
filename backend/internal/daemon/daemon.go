@@ -429,7 +429,7 @@ func Run(buildVersion string) error {
 	// service's, adapted here so neither package imports the other. Offering
 	// gates ride along: they are boot-time config, not stored preferences.
 	settingsSvc := settingssvc.New(
-		settingsStore{store: store},
+		settingsStore{store: store, dataDir: cfg.DataDir, logger: log},
 		chatDrivers,
 		settingssvc.OfferingFromConfig(cfg),
 		func() time.Time { return time.Now().UTC() },
@@ -1613,6 +1613,7 @@ func Run(buildVersion string) error {
 			}
 		}()
 		startGoCacheLimit(ctx, cfg, settingsSvc, log)
+		syncLogRotationFlag(ctx, cfg, settingsSvc, log)
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {

@@ -62,6 +62,8 @@ export interface StorageLimits {
 	minFreeDiskGb: number;
 	/** Remove a finished session's temp folder; off only logs what would go. */
 	sessionTempAutoClean: boolean;
+	/** Rotate daemon.log, dropping old lines; off only notes what it would drop. */
+	daemonLogRotation: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -119,6 +121,7 @@ export function useSettings(hostId?: string, enabled = true) {
 								goCacheAutoClean: data.goCacheAutoClean,
 								minFreeDiskGb: data.minFreeDiskGb,
 								sessionTempAutoClean: data.sessionTempAutoClean,
+								daemonLogRotation: data.daemonLogRotation,
 							},
 			};
 		},

@@ -9,8 +9,9 @@ export const GO_CACHE_LIMIT_CHOICES = [5, 10, 20, 40];
 export const MIN_FREE_DISK_CHOICES = [5, 10, 15, 30, 50];
 
 /**
- * The disk limits the daemon keeps to: the Go build cache limit, whether it is
- * cleared or only reported, and the free space a new worktree needs. Hidden on a
+ * The disk limits the daemon keeps to: the Go build cache limit, three switches
+ * (all off by default) for what AO may remove or rotate by itself, and the free
+ * space a new worktree needs. Hidden on a
  * daemon that predates them, where the controls would do nothing.
  */
 export function StorageLimitRows() {
@@ -75,6 +76,17 @@ export function StorageLimitRows() {
 					aria-label={t("settings.storage.limits.sessionTemp.label")}
 					checked={limits.sessionTempAutoClean}
 					onCheckedChange={(sessionTempAutoClean) => save({ sessionTempAutoClean })}
+					disabled={disabled}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label={t("settings.storage.limits.logRotation.label")}
+				description={t("settings.storage.limits.logRotation.description")}
+			>
+				<Switch
+					aria-label={t("settings.storage.limits.logRotation.label")}
+					checked={limits.daemonLogRotation}
+					onCheckedChange={(daemonLogRotation) => save({ daemonLogRotation })}
 					disabled={disabled}
 				/>
 			</SettingsRow>

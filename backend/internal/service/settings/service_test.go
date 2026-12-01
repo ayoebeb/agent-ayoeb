@@ -28,7 +28,7 @@ func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
-func (*hibernationSettingsStore) SetStorageLimits(context.Context, int, bool, int, bool, time.Time) error {
+func (*hibernationSettingsStore) SetStorageLimits(context.Context, int, bool, int, bool, bool, time.Time) error {
 	return nil
 }
 func (*hibernationSettingsStore) SetUsageLimitAutoResume(context.Context, bool, int, time.Time) error {
@@ -326,7 +326,7 @@ func TestSessionRetentionDays(t *testing.T) {
 func TestSetStorageLimitsRefusesOutOfRange(t *testing.T) {
 	svc := New(&hibernationSettingsStore{}, nil, Offering{}, nil)
 	for _, limits := range [][2]int{{-1, 15}, {10, -1}, {maxStorageLimitGB + 1, 15}, {10, maxStorageLimitGB + 1}} {
-		_, err := svc.SetStorageLimits(context.Background(), limits[0], false, limits[1], false)
+		_, err := svc.SetStorageLimits(context.Background(), limits[0], false, limits[1], false, false)
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) || apiErr.Code != "STORAGE_LIMITS_INVALID" {
 			t.Fatalf("limits=%v: err=%v, want STORAGE_LIMITS_INVALID", limits, err)
