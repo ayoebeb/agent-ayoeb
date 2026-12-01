@@ -179,11 +179,7 @@ type SetStorageLimitsParams struct {
 }
 
 func (q *Queries) SetStorageLimits(ctx context.Context, arg SetStorageLimitsParams) error {
-	_, err := q.db.ExecContext(ctx, setStorageLimits,
-		arg.GoCacheLimitGb,
-		arg.MinFreeDiskGb,
-		arg.UpdatedAt,
-	)
+	_, err := q.db.ExecContext(ctx, setStorageLimits, arg.GoCacheLimitGb, arg.MinFreeDiskGb, arg.UpdatedAt)
 	return err
 }
 
