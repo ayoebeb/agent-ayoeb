@@ -48,6 +48,7 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 // The real rows read the cloud gate and the CLI link; this file covers retention.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
+vi.mock("./StorageSection", () => ({ StorageSection: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { TooltipProvider } from "../ui/tooltip";
