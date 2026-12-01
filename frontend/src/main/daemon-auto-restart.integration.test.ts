@@ -66,7 +66,7 @@ function setup() {
 	const env: Record<string, string | undefined> = {};
 	const context = vm.createContext({
 		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
-		openSync: vi.fn(() => 73), closeSync: vi.fn(),
+		openSync: vi.fn(() => 73), closeSync: vi.fn(), startDaemonLogRotation: vi.fn(), keepDaemonLogRotated: vi.fn(),
 		process: { env, platform: "linux", resourcesPath: "/owned/lab", kill: vi.fn() },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
 		browserQuitRequested: false, daemonOutput: "", supervisorLink: { dispose: supervisorDisposed }, appRunId: "test-app",

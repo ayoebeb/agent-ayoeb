@@ -49,6 +49,17 @@ export interface Settings {
 	orchestratorWaitingRenotifyMinutes?: number;
 	/** Most iterations an Autopilot task run may take before it parks itself. Absent on a daemon that predates Autopilot. */
 	autopilotMaxIterations?: number;
+	/** The disk limits. Absent on a daemon that predates them. */
+	storageLimits?: StorageLimits;
+}
+
+export interface StorageLimits {
+	/** Size above which the shared Go build cache is due for clearing; 0 is off. */
+	goCacheLimitGb: number;
+	/** Run `go clean -cache` above the limit; off only logs it. */
+	goCacheAutoClean: boolean;
+	/** Free space a new worktree needs; 0 is off. */
+	minFreeDiskGb: number;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -98,6 +109,14 @@ export function useSettings(hostId?: string, enabled = true) {
 				orchestratorWaitingRenotifyMinutes: data?.orchestratorWaitingRenotifyMinutes,
 				// Absent on a daemon that predates Autopilot, where its setting would do nothing.
 				autopilotMaxIterations: data?.autopilotMaxIterations,
+				storageLimits:
+					data?.goCacheLimitGb === undefined
+						? undefined
+						: {
+								goCacheLimitGb: data.goCacheLimitGb,
+								goCacheAutoClean: data.goCacheAutoClean,
+								minFreeDiskGb: data.minFreeDiskGb,
+							},
 			};
 		},
 	});
@@ -168,6 +187,26 @@ export function useUpdateVersionRefresh() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export function useUpdateStorageLimits() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (limits: StorageLimits) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/storage-limits", {
+				body: limits,
+			});
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (limits: StorageLimits) => mutation.mutate(limits),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

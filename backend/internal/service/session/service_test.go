@@ -3011,6 +3011,30 @@ func TestSpawnOrchestratorCleanRetiresActiveOrchestratorsBeforeSpawn(t *testing.
 	}
 }
 
+// roomlessCommander refuses worktrees the way a nearly full disk does.
+type roomlessCommander struct{ *fakeCommander }
+
+func (roomlessCommander) CheckRoomForWorktree(context.Context, domain.ProjectID) error {
+	return &ports.LowDiskError{Detail: "full"}
+}
+
+func TestSpawnOrchestratorCleanKeepsTheOrchestratorOnLowDisk(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	svc := &Service{manager: roomlessCommander{fc}, store: st}
+
+	_, err := svc.SpawnOrchestrator(context.Background(), "mer", true, "", "")
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "LOW_DISK_SPACE" {
+		t.Fatalf("err = %v, want LOW_DISK_SPACE", err)
+	}
+	if len(fc.retired) != 0 {
+		t.Fatalf("retired = %v", fc.retired)
+	}
+}
+
 func TestSpawnOrchestratorCleanContinuesWhenRetireNoticeFails(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}

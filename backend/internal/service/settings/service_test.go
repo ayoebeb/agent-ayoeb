@@ -28,6 +28,9 @@ func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetStorageLimits(context.Context, int, bool, int, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetUsageLimitAutoResume(context.Context, bool, int, time.Time) error {
 	return nil
 }
@@ -315,6 +318,18 @@ func TestSessionRetentionDays(t *testing.T) {
 	for _, days := range []int{0, 90} {
 		if snapshot, err := svc.SetSessionRetentionDays(ctx, days); err != nil || snapshot.SessionRetentionDays != days {
 			t.Fatalf("days=%d: snapshot=%+v err=%v", days, snapshot, err)
+		}
+	}
+}
+
+// Both limits stay within 0 (off) and the bound; a bad value saves nothing.
+func TestSetStorageLimitsRefusesOutOfRange(t *testing.T) {
+	svc := New(&hibernationSettingsStore{}, nil, Offering{}, nil)
+	for _, limits := range [][2]int{{-1, 15}, {10, -1}, {maxStorageLimitGB + 1, 15}, {10, maxStorageLimitGB + 1}} {
+		_, err := svc.SetStorageLimits(context.Background(), limits[0], false, limits[1])
+		var apiErr *apierr.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != "STORAGE_LIMITS_INVALID" {
+			t.Fatalf("limits=%v: err=%v, want STORAGE_LIMITS_INVALID", limits, err)
 		}
 	}
 }

@@ -48,6 +48,7 @@ import {
 	type UpdateCheckOptions,
 } from "./main/auto-updater";
 import { listFeatureBuilds, getActiveFeatureBuild } from "./main/feature-builds";
+import { keepDaemonLogRotated, startDaemonLogRotation } from "./main/daemon-log";
 import { clearMainSentryCache, initMainSentry, sanitizeRendererCapture } from "./main/sentry-main";
 import { TelemetryPolicyAuthority, resolveDesktopDataDir } from "./main/telemetry-policy-file";
 import { DesktopTelemetryController } from "./main/desktop-telemetry-controller";
@@ -2671,6 +2672,8 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 	let stdio: "pipe" | "ignore" | ["pipe", number | "ignore", number | "ignore"] = "pipe";
 	if (keep) {
 		const logPath = path.join(os.homedir(), ".ao", "daemon.log");
+		startDaemonLogRotation(logPath);
+		keepDaemonLogRotated(logPath);
 		try {
 			keepDaemonLogFd = openSync(logPath, "a");
 			stdio = ["pipe", keepDaemonLogFd, keepDaemonLogFd];
@@ -4653,6 +4656,9 @@ app.whenReady().then(async () => {
 	// when the daemon is already ready by the time the window exists. Windows
 	// keeps the old order until this path has been tried there.
 	const daemonStartsWithWindow = process.platform !== "win32";
+	// A keep-alive daemon this app only adopts writes daemon.log too, so rotation
+	// cannot wait for a spawn.
+	if (keepDaemonAlive(process.env)) keepDaemonLogRotated(path.join(os.homedir(), ".ao", "daemon.log"));
 	if (daemonStartsWithWindow) void startDaemon();
 	await createWindow();
 	if (browserQuitRequested) return;

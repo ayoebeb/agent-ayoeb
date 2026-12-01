@@ -198,6 +198,9 @@ type AppSetting struct {
 	UsageLimitAutoResume               bool
 	UsageLimitMaxResumes               int64
 	AutopilotMaxIterations             int64
+	GoCacheLimitGb                     int64
+	GoCacheAutoClean                   int64
+	MinFreeDiskGb                      int64
 }
 
 type Automation struct {

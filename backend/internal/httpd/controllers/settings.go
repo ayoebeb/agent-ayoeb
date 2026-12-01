@@ -23,6 +23,7 @@ type SettingsService interface {
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
+	SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int) (settingssvc.Snapshot, error)
 	SetUsageLimitAutoResume(ctx context.Context, enabled bool, maxConcurrent int) (settingssvc.Snapshot, error)
 	SetOrchestratorWaiting(ctx context.Context, enabled bool, renotifyMinutes int) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
@@ -56,6 +57,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
+	r.Patch("/settings/storage-limits", c.setStorageLimits)
 	r.Patch("/settings/usage-limit-resume", c.setUsageLimitResume)
 	r.Patch("/settings/orchestrator-waiting", c.setOrchestratorWaiting)
 	r.Patch("/settings/autopilot", c.setAutopilot)
@@ -239,6 +241,28 @@ func (c *SettingsController) setSessionRetention(w http.ResponseWriter, r *http.
 	envelope.WriteJSON(w, http.StatusOK, c.response(r.Context(), snapshot))
 }
 
+func (c *SettingsController) setStorageLimits(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/storage-limits")
+		return
+	}
+	var req UpdateStorageLimitsRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.GoCacheLimitGB == nil || req.GoCacheAutoClean == nil || req.MinFreeDiskGB == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"STORAGE_LIMITS_INVALID", "goCacheLimitGb, goCacheAutoClean and minFreeDiskGb are required", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetStorageLimits(r.Context(), *req.GoCacheLimitGB, *req.GoCacheAutoClean, *req.MinFreeDiskGB)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(r.Context(), snapshot))
+}
+
 func (c *SettingsController) setUsageLimitResume(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/usage-limit-resume")
@@ -286,6 +310,9 @@ func (c *SettingsController) response(ctx context.Context, snapshot settingssvc.
 		VersionRefresh:                     snapshot.VersionRefresh,
 		ComputerUse:                        snapshot.ComputerUse,
 		SessionRetentionDays:               snapshot.SessionRetentionDays,
+		GoCacheLimitGB:                     snapshot.GoCacheLimitGB,
+		GoCacheAutoClean:                   snapshot.GoCacheAutoClean,
+		MinFreeDiskGB:                      snapshot.MinFreeDiskGB,
 		OrchestratorWaitingEnabled:         snapshot.OrchestratorWaitingEnabled,
 		OrchestratorWaitingRenotifyMinutes: snapshot.OrchestratorWaitingRenotifyMinutes,
 		AutopilotMaxIterations:             autopilotMax,

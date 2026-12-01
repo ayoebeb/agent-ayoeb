@@ -81,6 +81,12 @@ type ListFilter struct {
 	Cursor string
 }
 
+// worktreeRoomChecker is the commander that can say up front whether a new
+// worktree would be refused.
+type worktreeRoomChecker interface {
+	CheckRoomForWorktree(ctx context.Context, project domain.ProjectID) error
+}
+
 // commander is the command-side surface Service delegates to: the
 // *sessionmanager.Manager in production, a fake in tests.
 type commander interface {
@@ -834,6 +840,13 @@ func (s *Service) SpawnOrchestrator(
 		existing, err := s.activeOrchestrators(ctx, projectID)
 		if err != nil {
 			return domain.Session{}, err
+		}
+		// Refuse before anything is torn down: a replacement that cannot get a
+		// worktree would leave the project without an orchestrator.
+		if room, ok := s.manager.(worktreeRoomChecker); ok && len(existing) > 0 {
+			if err := room.CheckRoomForWorktree(ctx, projectID); err != nil {
+				return domain.Session{}, toAPIError(err)
+			}
 		}
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.
@@ -2089,6 +2102,12 @@ func mapSessionError(err error) error {
 		return apierr.Invalid("SCRATCH_BRANCH_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceBranchCheckedOutElsewhere):
 		return apierr.Conflict("BRANCH_CHECKED_OUT_ELSEWHERE", err.Error(), nil)
+	case errors.Is(err, ports.ErrLowDiskSpace):
+		var lowDisk *ports.LowDiskError
+		if errors.As(err, &lowDisk) {
+			return apierr.Conflict("LOW_DISK_SPACE", lowDisk.Error(), nil)
+		}
+		return apierr.Conflict("LOW_DISK_SPACE", ports.ErrLowDiskSpace.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceBranchAlreadyExists):
 		return apierr.Conflict("BRANCH_ALREADY_EXISTS", "Choose a branch name that does not already exist locally or on a remote", nil)
 	case errors.Is(err, ports.ErrWorkspaceDefaultBranchUnresolved):

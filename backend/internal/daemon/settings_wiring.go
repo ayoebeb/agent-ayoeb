@@ -32,6 +32,9 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		OrchestratorWaitingRenotifyMinutes: row.OrchestratorWaitingRenotifyMinutes,
 		UsageLimitAutoResume:               row.UsageLimitAutoResume,
 		UsageLimitMaxResumes:               row.UsageLimitMaxResumes,
+		GoCacheLimitGB:                     row.GoCacheLimitGB,
+		GoCacheAutoClean:                   row.GoCacheAutoClean,
+		MinFreeDiskGB:                      row.MinFreeDiskGB,
 		UpdatedAt:                          row.UpdatedAt,
 	}, nil
 }
@@ -58,6 +61,10 @@ func (s settingsStore) SetComputerUse(ctx context.Context, enabled bool, now tim
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {
 	return s.store.SetSessionRetentionDays(ctx, days, now)
+}
+
+func (s settingsStore) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, now time.Time) error {
+	return s.store.SetStorageLimits(ctx, goCacheLimitGB, goCacheAutoClean, minFreeDiskGB, now)
 }
 
 func (s settingsStore) SetUsageLimitAutoResume(ctx context.Context, enabled bool, maxConcurrent int, now time.Time) error {

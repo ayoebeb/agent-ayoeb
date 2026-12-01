@@ -1,0 +1,87 @@
+package sessionmanager
+
+import (
+	"context"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// CheckRoomForWorktree reports whether a new worktree would be refused for low
+// disk space, for a caller that has to remove something first.
+func (m *Manager) CheckRoomForWorktree(ctx context.Context, project domain.ProjectID) error {
+	if m.roomForWorktree == nil {
+		return nil
+	}
+	return m.roomForWorktree(ctx, project)
+}
+
+// SessionTempDirs owns one temp folder per worker session.
+type SessionTempDirs interface {
+	Ensure(session string) (string, error)
+	Discard(session string) error
+}
+
+// sessionTempEnvKeys point a worker's temp files at its own folder. GOCACHE is
+// deliberately not here: the build cache is shared between sessions.
+var sessionTempEnvKeys = []string{"TMP", "TEMP", "GOTMPDIR"}
+
+// applySessionTempEnv gives a worker its own temp folder. A project that sets
+// one of these itself keeps its value, and a folder that cannot be made leaves
+// the inherited temp in place rather than blocking the launch.
+func (m *Manager) applySessionTempEnv(id domain.SessionID, projectEnv, env map[string]string, caseInsensitive bool) {
+	if m.sessionTemp == nil {
+		return
+	}
+	rec, ok, err := m.store.GetSession(context.Background(), id)
+	if err != nil || !ok || rec.Kind != domain.KindWorker {
+		return
+	}
+	dir, err := m.sessionTemp.Ensure(string(id))
+	if err != nil {
+		m.logger.Warn("session temp folder unavailable; using the system temp folder", "session", id, "error", err)
+		return
+	}
+	for _, key := range sessionTempEnvKeys {
+		if projectSetsEnv(projectEnv, key, caseInsensitive) {
+			continue
+		}
+		setProtectedEnv(env, key, dir, caseInsensitive)
+	}
+}
+
+func projectSetsEnv(projectEnv map[string]string, key string, caseInsensitive bool) bool {
+	for existing := range projectEnv {
+		if existing == key || (caseInsensitive && strings.EqualFold(existing, key)) {
+			return true
+		}
+	}
+	return false
+}
+
+// discardSessionTemp removes the temp folder of a session whose agent has been
+// stopped. A folder still in use stays; the next cleanup tries again.
+func (m *Manager) discardSessionTemp(id domain.SessionID) {
+	if m.sessionTemp == nil {
+		return
+	}
+	if err := m.sessionTemp.Discard(string(id)); err != nil {
+		m.logger.Warn("session temp folder kept", "session", id, "error", err)
+	}
+}
+
+// discardEndedSessionTemp is discardSessionTemp for a caller that does not
+// already hold the session: it skips one that a restore has made live again.
+func (m *Manager) discardEndedSessionTemp(ctx context.Context, id domain.SessionID) {
+	if m.sessionTemp == nil {
+		return
+	}
+	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
+		return
+	}
+	defer m.endAgentOperation(id, agentOperationKill)
+	if rec, ok, err := m.store.GetSession(ctx, id); err != nil || !ok || !rec.IsTerminated {
+		return
+	}
+	m.discardSessionTemp(id)
+}

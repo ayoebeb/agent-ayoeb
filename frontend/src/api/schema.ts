@@ -5053,6 +5053,23 @@ export interface paths {
         patch: operations["updateSessionRetention"];
         trace?: never;
     };
+    "/api/v1/settings/storage-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set the Go build cache limit and the free disk space new worktrees need */
+        patch: operations["updateStorageLimits"];
+        trace?: never;
+    };
     "/api/v1/settings/usage-limit-resume": {
         parameters: {
             query?: never;
@@ -7517,6 +7534,7 @@ export interface components {
             durationMs: number;
             /** Format: date-time */
             generatedAt: string;
+            leftovers: components["schemas"]["DiskReportLeftover"][];
             temp: components["schemas"]["DiskReportItem"][];
             totals: components["schemas"]["DiskReportTotals"];
             warnings: string[];
@@ -7550,6 +7568,17 @@ export interface components {
             bytes: number;
             key: string;
             path: string;
+            sizeUnknown: boolean;
+        };
+        DiskReportLeftover: {
+            /** Format: int64 */
+            bytes: number;
+            kind: string;
+            /** Format: date-time */
+            lastChanged?: null | string;
+            path: string;
+            reason: string;
+            sessionId?: string;
             sizeUnknown: boolean;
         };
         DiskReportPullRequest: {
@@ -8291,7 +8320,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "orchestrator_waiting" | "autopilot_parked";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "orchestrator_waiting" | "autopilot_parked" | "low_disk";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -9279,10 +9308,16 @@ export interface components {
             computerUse: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
+            /** @description Run go clean -cache above the limit when no go process runs; off only logs it. */
+            goCacheAutoClean: boolean;
+            /** @description Size in GB above which the shared Go build cache is due for clearing; 0 is off. */
+            goCacheLimitGb: number;
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             localEnabled: boolean;
+            /** @description Free space in GB below which no new worktree is created; 0 is off. */
+            minFreeDiskGb: number;
             /** @description When on, a project orchestrator waiting for the user raises a distinct notification (toast, sound, phone push, badge and a sidebar marker) until the user responds. */
             orchestratorWaitingEnabled: boolean;
             /** @description Minutes a question stays unanswered before it is announced a second time; 0 turns the reminder off. */
@@ -9992,6 +10027,14 @@ export interface components {
         UpdateShellTerminalRequest: {
             /** @description New tab title for the shell terminal. Trimmed; must be non-empty. */
             title: string;
+        };
+        UpdateStorageLimitsRequest: {
+            /** @description Clear the cache above the limit instead of only logging. */
+            goCacheAutoClean: null | boolean;
+            /** @description Go build cache limit in GB; 0 is off. */
+            goCacheLimitGb: null | number;
+            /** @description Free space in GB a new worktree needs; 0 is off. */
+            minFreeDiskGb: null | number;
         };
         UpdateUsageLimitResumeRequest: {
             /** @description Continue sessions stopped on a usage limit once it resets. */
@@ -29556,6 +29599,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateSessionRetentionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateStorageLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStorageLimitsRequest"];
             };
         };
         responses: {

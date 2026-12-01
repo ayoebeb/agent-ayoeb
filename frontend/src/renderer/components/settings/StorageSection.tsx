@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { StorageLimitRows } from "./StorageLimitRows";
 
 const ruleKeys = {
 	missing: "settings.storage.rule.missing",
@@ -281,7 +282,7 @@ function ReportBody({ report }: { report: DiskReport }) {
 	);
 }
 
-/** What uses the disk. Read-only: there is deliberately nothing here that deletes. */
+/** What uses the disk and the limits on it. There is deliberately nothing here that deletes. */
 export function StorageSection() {
 	const { t, dateTime } = useFormats();
 	const { state, loading, busy, actionError, loadError, measure, cancel } = useDiskReport();
@@ -314,6 +315,7 @@ export function StorageSection() {
 							: t("settings.storage.measure")}
 				</Button>
 			</SettingsRow>
+			<StorageLimitRows />
 			{report ? <ReportBody report={report} /> : null}
 		</SettingsSection>
 	);

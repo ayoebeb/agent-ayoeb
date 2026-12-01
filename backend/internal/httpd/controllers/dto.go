@@ -2554,7 +2554,7 @@ type NotificationResponse struct {
 	SessionID string    `json:"sessionId"`
 	ProjectID string    `json:"projectId"`
 	PRURL     string    `json:"prUrl"`
-	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,orchestrator_waiting,autopilot_parked"`
+	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,orchestrator_waiting,autopilot_parked,low_disk"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not opened the notification panel since it arrived."`
@@ -3975,6 +3975,10 @@ type SettingsResponse struct {
 	ComputerUse bool `json:"computerUse" description:"New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents)."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
+	// GoCacheLimitGB, GoCacheAutoClean and MinFreeDiskGB are the disk limits.
+	GoCacheLimitGB   int  `json:"goCacheLimitGb" description:"Size in GB above which the shared Go build cache is due for clearing; 0 is off."`
+	GoCacheAutoClean bool `json:"goCacheAutoClean" description:"Run go clean -cache above the limit when no go process runs; off only logs it."`
+	MinFreeDiskGB    int  `json:"minFreeDiskGb" description:"Free space in GB below which no new worktree is created; 0 is off."`
 	// UsageLimitAutoResume continues sessions stopped on a usage limit.
 	UsageLimitAutoResume bool `json:"usageLimitAutoResume" description:"When a session stops on the provider's usage limit, AO continues it after the limit resets."`
 	// UsageLimitMaxResumes caps the continued turns running at once.
@@ -4022,6 +4026,13 @@ type UpdateVersionRefreshRequest struct {
 // UpdateSessionRetentionRequest sets how long archived sessions are kept.
 type UpdateSessionRetentionRequest struct {
 	Days *int `json:"days" description:"Days to keep an archived session whose worktree is released; 0 keeps it." minimum:"0" maximum:"3650"`
+}
+
+// UpdateStorageLimitsRequest sets the disk limits.
+type UpdateStorageLimitsRequest struct {
+	GoCacheLimitGB   *int  `json:"goCacheLimitGb" description:"Go build cache limit in GB; 0 is off." minimum:"0" maximum:"10000"`
+	GoCacheAutoClean *bool `json:"goCacheAutoClean" description:"Clear the cache above the limit instead of only logging."`
+	MinFreeDiskGB    *int  `json:"minFreeDiskGb" description:"Free space in GB a new worktree needs; 0 is off." minimum:"0" maximum:"10000"`
 }
 
 // UpdateUsageLimitResumeRequest sets whether and how AO continues sessions after a usage limit resets.

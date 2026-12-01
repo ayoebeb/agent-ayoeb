@@ -1,0 +1,113 @@
+package disk
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// age backdates path and everything in it.
+func age(t *testing.T, path string, by time.Duration) {
+	t.Helper()
+	when := time.Now().Add(-by)
+	var paths []string
+	if err := filepath.WalkDir(path, func(p string, _ os.DirEntry, err error) error {
+		paths = append(paths, p)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := len(paths) - 1; i >= 0; i-- {
+		if err := os.Chtimes(paths[i], when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	temp := filepath.Join(f.root, "temp")
+	const (
+		endedID  = "11111111-1111-1111-1111-111111111111"
+		freshID  = "22222222-2222-2222-2222-222222222222"
+		openID   = "33333333-3333-3333-3333-333333333333"
+		foreign  = "44444444-4444-4444-4444-444444444444"
+		old      = 10 * 24 * time.Hour
+		oneMonth = 30 * 24 * time.Hour
+	)
+	scratch := func(id string, by time.Duration) string {
+		dir := filepath.Join(temp, "claude", "projecthash", id)
+		writeFile(t, filepath.Join(dir, "scratchpad", "note.txt"), 100)
+		age(t, dir, by)
+		return dir
+	}
+	ended := scratch(endedID, old)
+	scratch(freshID, time.Hour)
+	scratch(openID, old)
+	scratch(foreign, old)
+
+	session := func(id, agentID string, terminated bool) {
+		f.store.sessions = append(f.store.sessions, domain.SessionRecord{
+			ID: domain.SessionID(id), ProjectID: "proj", IsTerminated: terminated,
+			Metadata: domain.SessionMetadata{AgentSessionID: agentID},
+		})
+	}
+	session("proj-1", endedID, true)
+	session("proj-2", freshID, true)
+	session("proj-3", openID, true)
+	session("proj-4", openID, false) // the same scratch folder, resumed
+
+	// A recent cache is listed because agents leave it; a recent test folder is not.
+	cache := filepath.Join(temp, "ao18-gocache")
+	writeFile(t, filepath.Join(cache, "blob"), 10)
+	oldTest := filepath.Join(temp, "ao-remotes-abc")
+	writeFile(t, filepath.Join(oldTest, "f"), 10)
+	age(t, oldTest, oneMonth)
+	writeFile(t, filepath.Join(temp, "ao-updater-new", "f"), 10)
+	writeFile(t, filepath.Join(temp, "unrelated", "f"), 10)
+
+	oldLog := filepath.Join(filepath.Dir(f.data), "daemon.log.before-rotation")
+	writeFile(t, oldLog, 20)
+
+	leftBehind := filepath.Join(f.data, "temp", "proj-1")
+	writeFile(t, filepath.Join(leftBehind, "f"), 10)
+	writeFile(t, filepath.Join(f.data, "temp", "proj-4", "f"), 10)
+
+	before := snapshot(t, temp)
+	report := f.report(t)
+	if after := snapshot(t, temp); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Fatal("the report changed the temp folder")
+	}
+
+	got := map[string]Leftover{}
+	for _, item := range report.Leftovers {
+		if item.Reason == "" {
+			t.Errorf("no reason for %s", item.Path)
+		}
+		got[item.Path] = item
+	}
+	for path, kind := range map[string]LeftoverKind{
+		ended:                       LeftoverClaudeScratch,
+		cache:                       LeftoverCloneOrCache,
+		filepath.Join(temp, "ao-*"): LeftoverTestFolder,
+		leftBehind:                  LeftoverSessionTemp,
+		oldLog:                      LeftoverOldLog,
+	} {
+		if got[path].Kind != kind {
+			t.Errorf("%s: kind = %q, want %q", path, got[path].Kind, kind)
+		}
+	}
+	if len(got) != 5 {
+		t.Fatalf("leftovers = %+v", report.Leftovers)
+	}
+	if item := got[ended]; item.SessionID != "proj-1" || item.Bytes != 100 {
+		t.Fatalf("scratch = %+v", item)
+	}
+	if !strings.Contains(strings.Join(report.Warnings, "\n"), "1 old Claude scratch folders belong to no session") {
+		t.Fatalf("warnings = %v", report.Warnings)
+	}
+}

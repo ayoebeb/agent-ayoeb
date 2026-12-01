@@ -110,6 +110,9 @@ type Options struct {
 	// Logger receives the failures background removal cannot return to a
 	// caller. Optional; nil silences them.
 	Logger *slog.Logger
+	// BeforeCreate may refuse a new worktree (low disk space). Optional. It is
+	// not asked when an existing worktree is reused or restored.
+	BeforeCreate func(ctx context.Context, project domain.ProjectID) error
 }
 
 // Workspace creates per-session git worktrees under a managed root. It
@@ -120,6 +123,8 @@ type Workspace struct {
 	repos       RepoResolver
 	run         commandRunner
 	logger      *slog.Logger
+	// beforeCreate is Options.BeforeCreate; nil allows every worktree.
+	beforeCreate func(ctx context.Context, project domain.ProjectID) error
 	// discards tracks background worktree removals so tests can wait for them.
 	// Production never waits: that deferral is the point (see discard.go).
 	discards sync.WaitGroup
@@ -152,11 +157,12 @@ func New(opts Options) (*Workspace, error) {
 		return nil, fmt.Errorf("gitworktree: managed root: %w", err)
 	}
 	w := &Workspace{
-		binary:      binary,
-		managedRoot: filepath.Clean(root),
-		repos:       opts.RepoResolver,
-		run:         runCommand,
-		logger:      opts.Logger,
+		binary:       binary,
+		managedRoot:  filepath.Clean(root),
+		repos:        opts.RepoResolver,
+		run:          runCommand,
+		logger:       opts.Logger,
+		beforeCreate: opts.BeforeCreate,
 	}
 	// A daemon that died mid-removal leaves directories under the discard root
 	// that nothing else will ever look at again. Sweeping at construction is
@@ -353,6 +359,9 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
+	if err := w.mayCreate(ctx, cfg.ProjectID); err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
 	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
@@ -374,6 +383,13 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		baseSHA = seedSHA
 	}
 	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+}
+
+func (w *Workspace) mayCreate(ctx context.Context, project domain.ProjectID) error {
+	if w.beforeCreate == nil {
+		return nil
+	}
+	return w.beforeCreate(ctx, project)
 }
 
 // rollbackPreparedAdd cleans only the exact registered worktree, without
@@ -435,6 +451,11 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	})
 	if err != nil {
 		return ports.WorkspaceProjectInfo{}, err
+	}
+	if _, err := os.Lstat(rootPath); errors.Is(err, os.ErrNotExist) {
+		if err := w.mayCreate(ctx, cfg.ProjectID); err != nil {
+			return ports.WorkspaceProjectInfo{}, err
+		}
 	}
 	repos := make([]workspaceProjectRepo, 0, len(cfg.Repos)+1)
 	repos = append(repos, workspaceProjectRepo{

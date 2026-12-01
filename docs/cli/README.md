@@ -330,6 +330,35 @@ PR actions are available through `ao pr merge` and
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
 `stop`), and `ao review submit`.
 
+## Disk use and limits
+
+`ao disk` reports what uses the disk. `ao disk --temp` lists old leftovers and
+why each is a candidate: Claude scratch folders of ended sessions untouched for
+7 days, clones and caches agents left in the temp folder, old `ao-*` folders,
+session temp folders that stayed behind, and `daemon.log.before-rotation`.
+Neither command removes anything.
+
+What AO removes by itself, each removal logged:
+
+- **A worker's temp folder.** Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at
+  `<data dir>/temp/<session>`; `GOCACHE` stays shared. The folder is removed when
+  the session is killed, cleaned up or deleted. It is renamed first, junctions
+  and symlinks are not followed, and a folder in use is left in place (detected
+  on Windows only). A folder that holds a git worktree or clone, such as a lab a
+  worker did not remove, is also left in place so no work is lost.
+- **Old log lines.** The desktop app keeps `~/.ao/daemon.log` and
+  `daemon.log.1` at 50 MB each. This only covers lines written after rotation
+  started: a log that was already larger at that first daemon start is renamed,
+  untouched, to `daemon.log.before-rotation` and is never removed by AO.
+- **The Go build cache**, `tools/gocache` next to the data dir. Off by default:
+  the daemon only logs when it is over the limit (10 GB). When switched on under
+  Settings, General, Storage, `go clean -cache` runs once no `go` command is
+  running.
+
+Below 15 GB of free space AO creates no new worktree and notifies you once a
+day; running sessions continue. Both limits are set in Settings, General,
+Storage.
+
 ## Configuration
 
 The CLI and daemon share the same environment-driven config:

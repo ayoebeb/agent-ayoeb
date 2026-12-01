@@ -22,8 +22,8 @@ import (
 const diskPollInterval = time.Second
 
 type diskOptions struct {
-	json, refresh, cancel bool
-	project               string
+	json, refresh, cancel, temp bool
+	project                     string
 }
 
 func newDiskCommand(ctx *commandContext) *cobra.Command {
@@ -42,6 +42,8 @@ func newDiskCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.refresh, "refresh", false, "Measure again instead of showing the last report")
 	cmd.Flags().BoolVar(&opts.cancel, "cancel", false, "Cancel a running measurement")
 	cmd.Flags().StringVarP(&opts.project, "project", "p", "", "Show one project's worktrees only")
+	cmd.Flags().BoolVar(&opts.temp, "temp", false, "List old leftovers (temp folders, the pre-rotation log) and why each is a candidate; nothing is removed")
+	cmd.MarkFlagsMutuallyExclusive("temp", "project")
 	return cmd
 }
 
@@ -89,6 +91,12 @@ func (c *commandContext) runDisk(cmd *cobra.Command, opts diskOptions) error {
 		return errors.New("there is no disk report")
 	}
 	report := *state.Report
+	if opts.temp {
+		if opts.json {
+			return writeJSON(cmd.OutOrStdout(), report.Leftovers)
+		}
+		return writeDiskLeftovers(cmd.OutOrStdout(), report)
+	}
 	if opts.project != "" {
 		report = filterDiskReport(report, opts.project)
 	}
@@ -155,6 +163,7 @@ func filterDiskReport(report disk.Report, project string) disk.Report {
 	}
 	report.Worktrees, report.Totals = rows, totals
 	report.Caches, report.Temp, report.Data, report.Database = []disk.Item{}, []disk.Item{}, []disk.Item{}, nil
+	report.Leftovers = []disk.Leftover{}
 	return report
 }
 
@@ -309,6 +318,33 @@ func writeDiskReasons(out io.Writer, worktrees []disk.Worktree) error {
 		_, _ = fmt.Fprintf(table, "  %s\t%s\t%d %s\n", t.reason, diskBytes(t.bytes), t.count, noun)
 	}
 	return table.Flush()
+}
+
+// writeDiskLeftovers is `ao disk --temp`: a list to act on by hand.
+func writeDiskLeftovers(out io.Writer, report disk.Report) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Measured %s. Old leftovers; nothing is removed.\n\n",
+		report.GeneratedAt.Local().Format("2006-01-02 15:04"))
+	var total int64
+	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "SIZE\tLAST CHANGE\tPATH\tWHY")
+	for _, item := range report.Leftovers {
+		changed := "-"
+		if item.LastChanged != nil {
+			changed = item.LastChanged.Local().Format("2006-01-02")
+		}
+		total += item.Bytes
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", sizeText(item.Bytes, item.SizeUnknown), changed, item.Path, item.Reason)
+	}
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(&b, "\n%d candidates, %s.\n", len(report.Leftovers), diskBytes(total))
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", warning)
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
 }
 
 func writeDiskReport(out io.Writer, report disk.Report, project string, now time.Time) error {

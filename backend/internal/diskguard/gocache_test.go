@@ -1,0 +1,196 @@
+package diskguard
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// limiterFixture drives GoCacheLimiter with a fake size, process list and
+// clean, on a temp directory: no test can reach a real build cache.
+type limiterFixture struct {
+	limiter   *GoCacheLimiter
+	log       *bytes.Buffer
+	now       time.Time
+	size      int64
+	processes []string
+	settings  GoCacheSettings
+	measured  int
+	cleaned   []string
+}
+
+func newLimiterFixture(t *testing.T) *limiterFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := &limiterFixture{
+		log:      &bytes.Buffer{},
+		now:      time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		size:     34 * gib,
+		settings: GoCacheSettings{LimitGB: 10, AutoClean: true},
+	}
+	dir := filepath.Join(root, "gocache")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.limiter = &GoCacheLimiter{
+		CacheDir:  dir,
+		StatePath: filepath.Join(root, "state.json"),
+		Settings:  func(context.Context) (GoCacheSettings, error) { return f.settings, nil },
+		Logger:    slog.New(slog.NewTextHandler(f.log, nil)),
+		Now:       func() time.Time { return f.now },
+		Size: func(string, int64) (int64, error) {
+			f.measured++
+			return f.size, nil
+		},
+		Processes: func(context.Context) ([]string, error) { return f.processes, nil },
+		Clean: func(_ context.Context, dir string) error {
+			f.cleaned = append(f.cleaned, dir)
+			return nil
+		},
+	}
+	return f
+}
+
+func (f *limiterFixture) check(t *testing.T) {
+	t.Helper()
+	if err := f.limiter.Check(context.Background()); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+}
+
+func TestGoCacheLimiterCleansOverTheLimitAndLogsIt(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.processes = []string{"gopls.exe", "node.exe", "golangci-lint"}
+	f.check(t)
+	if len(f.cleaned) != 1 || f.cleaned[0] != f.limiter.CacheDir {
+		t.Fatalf("cleaned = %v", f.cleaned)
+	}
+	if !strings.Contains(f.log.String(), "build cache removed") {
+		t.Fatalf("removal not logged: %s", f.log)
+	}
+	f.check(t)
+	if len(f.cleaned) != 1 {
+		t.Fatalf("cleaned again the same day: %v", f.cleaned)
+	}
+}
+
+func TestGoCacheLimiterLeavesASmallCacheAndAnOffLimit(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.size = 10 * gib
+	f.check(t)
+	f.settings.LimitGB = 0
+	f.size = 99 * gib
+	f.check(t)
+	if len(f.cleaned) != 0 || f.measured != 1 {
+		t.Fatalf("cleaned = %v, measured = %d", f.cleaned, f.measured)
+	}
+}
+
+func TestGoCacheLimiterDryRunOnlyLogsOnce(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.settings.AutoClean = false
+	f.check(t)
+	f.check(t)
+	if len(f.cleaned) != 0 {
+		t.Fatalf("dry run cleaned %v", f.cleaned)
+	}
+	if got := strings.Count(f.log.String(), "dry run"); got != 1 {
+		t.Fatalf("dry run lines = %d: %s", got, f.log)
+	}
+}
+
+func TestGoCacheLimiterWaitsWhileGoRuns(t *testing.T) {
+	for _, command := range []string{"go.exe", "/usr/local/go/bin/go build ./...", "compile.exe", "link", "vet.exe"} {
+		t.Run(command, func(t *testing.T) {
+			f := newLimiterFixture(t)
+			f.processes = []string{"explorer.exe", command}
+			f.check(t)
+			if len(f.cleaned) != 0 {
+				t.Fatalf("cleaned while %q ran", command)
+			}
+			// Once go is gone the next tick cleans without measuring again.
+			f.processes = nil
+			f.now = f.now.Add(time.Hour)
+			f.check(t)
+			if len(f.cleaned) != 1 || f.measured != 1 {
+				t.Fatalf("cleaned = %v, measured = %d", f.cleaned, f.measured)
+			}
+		})
+	}
+}
+
+func TestGoCacheLimiterDoesNotCleanWhenProcessesAreUnknown(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.limiter.Processes = func(context.Context) ([]string, error) { return nil, errors.New("no snapshot") }
+	if err := f.limiter.Check(context.Background()); err == nil {
+		t.Fatal("want an error")
+	}
+	if len(f.cleaned) != 0 {
+		t.Fatalf("cleaned = %v", f.cleaned)
+	}
+}
+
+func TestGoCacheLimiterMeasuresOnceADayAcrossRestarts(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.size = gib
+	f.check(t)
+	f.now = f.now.Add(23 * time.Hour)
+	restarted := *f.limiter
+	if err := restarted.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.measured != 1 {
+		t.Fatalf("measured = %d within a day", f.measured)
+	}
+	f.now = f.now.Add(time.Hour)
+	f.check(t)
+	if f.measured != 2 {
+		t.Fatalf("measured = %d after a day", f.measured)
+	}
+}
+
+func TestGoCacheLimiterRefusesALinkedCacheDir(t *testing.T) {
+	f := newLimiterFixture(t)
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "gocache")
+	linkDir(t, target, link)
+	f.limiter.CacheDir = link
+	if err := f.limiter.Check(context.Background()); err == nil {
+		t.Fatal("want a refusal")
+	}
+	if f.measured != 0 || len(f.cleaned) != 0 {
+		t.Fatalf("followed the link: measured = %d, cleaned = %v", f.measured, f.cleaned)
+	}
+}
+
+func TestDirSizeStopsAtTheLimitAndSkipsLinks(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "big"), 4096)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "00", "a"), 100)
+	linkDir(t, outside, filepath.Join(dir, "linked"))
+
+	size, err := dirSizeUpTo(dir, 1<<20)
+	if err != nil || size != 100 {
+		t.Fatalf("size = %d, err = %v; want 100", size, err)
+	}
+	writeFile(t, filepath.Join(dir, "01", "b"), 100)
+	size, err = dirSizeUpTo(dir, 50)
+	if err != nil || size != 100 {
+		t.Fatalf("early stop size = %d, err = %v", size, err)
+	}
+}
+
+func TestGoCacheDirSitsNextToTheDataDir(t *testing.T) {
+	home := filepath.Join("C:", "u", ".ao")
+	want := filepath.Join(home, "tools", "gocache")
+	if got := GoCacheDir(filepath.Join(home, "data") + string(filepath.Separator)); got != want {
+		t.Fatalf("GoCacheDir = %q, want %q", got, want)
+	}
+}

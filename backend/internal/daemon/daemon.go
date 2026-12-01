@@ -1612,6 +1612,7 @@ func Run(buildVersion string) error {
 				}
 			}
 		}()
+		startGoCacheLimit(ctx, cfg, settingsSvc, log)
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {

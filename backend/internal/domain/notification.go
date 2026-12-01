@@ -35,6 +35,9 @@ const (
 	// hard limit it must not cross, or a task run it could not finish on its own.
 	// It is sent once per parked item and stays open until the user handles it.
 	NotificationAutopilotParked NotificationType = "autopilot_parked"
+	// NotificationLowDisk means AO refused a new worktree because the disk is
+	// nearly full. There is at most one a day.
+	NotificationLowDisk NotificationType = "low_disk"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
@@ -42,7 +45,7 @@ func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
 		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorWaiting, NotificationUsageLimit,
-		NotificationAutopilotParked:
+		NotificationAutopilotParked, NotificationLowDisk:
 		return true
 	default:
 		return false
