@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -97,6 +98,10 @@ type Service struct {
 	cards     Cards
 	clock     func() time.Time
 	newKey    func() string
+	// writes keeps the notification and the card of one Declare or Clear
+	// together, so an overlapping call cannot remove or replace the card of a
+	// newer question. These calls are rare, so one lock serves every orchestrator.
+	writes sync.Mutex
 }
 
 // Deps configures a Service.
@@ -176,6 +181,8 @@ func (s *Service) declare(ctx context.Context, id domain.SessionID, question str
 			return OutcomeAutopilot, nil
 		}
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
@@ -241,6 +248,8 @@ func (s *Service) Clear(ctx context.Context, id domain.SessionID) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	carded := false
 	if s.cards != nil {
 		if carded, err = s.cards.WaitWithdrawn(ctx, rec); err != nil {

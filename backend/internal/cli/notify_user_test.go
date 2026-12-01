@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -38,11 +39,14 @@ func TestNotifyUserValidation(t *testing.T) {
 func TestNotifyUserNoCardIsSentOnlyWhenAsked(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "mer-orchestrator-1")
 	cfg := setConfigEnv(t)
+	var mu sync.Mutex
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.HasSuffix(r.URL.Path, "/waiting") {
+			mu.Lock()
 			bodies = append(bodies, strings.TrimSpace(string(body)))
+			mu.Unlock()
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"outcome":"notified"}`)
@@ -60,6 +64,8 @@ func TestNotifyUserNoCardIsSentOnlyWhenAsked(t *testing.T) {
 		}
 	}
 	want := []string{`{"question":"Ship it?"}`, `{"question":"Ship it?","noCard":true}`}
+	mu.Lock()
+	defer mu.Unlock()
 	if !slices.Equal(bodies, want) {
 		t.Fatalf("bodies = %q, want %q", bodies, want)
 	}

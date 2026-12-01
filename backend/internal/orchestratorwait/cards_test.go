@@ -2,8 +2,11 @@ package orchestratorwait
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -106,6 +109,75 @@ func TestCards_WithoutCard(t *testing.T) {
 	}
 	if slices.Contains(cards.calls, "declared mer-orchestrator-1 Ship it?") {
 		t.Fatalf("calls = %q, want no card without one", cards.calls)
+	}
+}
+
+// gatedCards holds the first card write until released.
+type gatedCards struct {
+	fakeCards
+	once             sync.Once
+	entered, release chan struct{}
+}
+
+func (c *gatedCards) gate() {
+	c.once.Do(func() {
+		close(c.entered)
+		<-c.release
+	})
+}
+
+func (c *gatedCards) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error {
+	c.gate()
+	return c.fakeCards.WaitDeclared(ctx, rec, question)
+}
+
+func (c *gatedCards) WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	c.gate()
+	return c.fakeCards.WaitWithdrawn(ctx, rec)
+}
+
+// A newer question cannot slip in between an older one's notification and its
+// card, so the card always belongs to the question that is open.
+func TestCards_OverlappingDeclarations(t *testing.T) {
+	for _, newerHasCard := range []bool{true, false} {
+		t.Run(fmt.Sprintf("newer has card %v", newerHasCard), func(t *testing.T) {
+			ctx := context.Background()
+			w := newWorld()
+			cards := &gatedCards{entered: make(chan struct{}), release: make(chan struct{})}
+			svc := New(Deps{Store: w, Notifier: w, Settings: w, Cards: cards})
+			id := domain.SessionID("mer-orchestrator-1")
+			older, newer := svc.DeclareWithoutCard, svc.Declare
+			if !newerHasCard {
+				older, newer = svc.Declare, svc.DeclareWithoutCard
+			}
+			declare := func(f func(context.Context, domain.SessionID, string) (Outcome, error), question string) <-chan error {
+				done := make(chan error, 1)
+				go func() {
+					_, err := f(ctx, id, question)
+					done <- err
+				}()
+				return done
+			}
+
+			first := declare(older, "A?")
+			<-cards.entered
+			second := declare(newer, "B?")
+			select {
+			case err := <-second:
+				t.Fatalf("the newer question did not wait for the older one: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			close(cards.release)
+			if err := <-first; err != nil {
+				t.Fatalf("older: %v", err)
+			}
+			if err := <-second; err != nil {
+				t.Fatalf("newer: %v", err)
+			}
+			if cards.card != newerHasCard {
+				t.Fatalf("card = %v, want %v (calls %q)", cards.card, newerHasCard, cards.calls)
+			}
+		})
 	}
 }
 
