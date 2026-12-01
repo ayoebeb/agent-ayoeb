@@ -54,14 +54,10 @@ export interface Settings {
 }
 
 export interface StorageLimits {
-	/** Size above which the shared Go build cache is due for clearing; 0 is off. */
+	/** Size above which the report flags the shared Go build cache; nothing is cleared; 0 is off. */
 	goCacheLimitGb: number;
-	/** Run `go clean -cache` above the limit; off only logs it. */
-	goCacheAutoClean: boolean;
 	/** Free space a new worktree needs; 0 is off. */
 	minFreeDiskGb: number;
-	/** Remove a finished session's temp folder; off only logs what would go. */
-	sessionTempAutoClean: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -116,9 +112,7 @@ export function useSettings(hostId?: string, enabled = true) {
 						? undefined
 						: {
 								goCacheLimitGb: data.goCacheLimitGb,
-								goCacheAutoClean: data.goCacheAutoClean,
 								minFreeDiskGb: data.minFreeDiskGb,
-								sessionTempAutoClean: data.sessionTempAutoClean,
 							},
 			};
 		},

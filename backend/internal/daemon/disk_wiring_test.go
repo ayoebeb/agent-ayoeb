@@ -30,13 +30,13 @@ func TestDiskDefaultsAndLowDiskNotificationWithoutSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.GoCacheLimitGB != 10 || settings.GoCacheAutoClean || settings.SessionTempAutoClean || settings.MinFreeDiskGB != 15 {
-		t.Fatalf("defaults = %d/%v/%v/%d, want 10, no automatic removal of either, 15", settings.GoCacheLimitGB, settings.GoCacheAutoClean, settings.SessionTempAutoClean, settings.MinFreeDiskGB)
+	if settings.GoCacheLimitGB != 10 || settings.MinFreeDiskGB != 15 {
+		t.Fatalf("defaults = %d/%d, want 10 and 15", settings.GoCacheLimitGB, settings.MinFreeDiskGB)
 	}
-	if err := store.SetStorageLimits(ctx, 20, true, 0, true, time.Now()); err != nil {
+	if err := store.SetStorageLimits(ctx, 20, 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if settings, err = store.GetAppSettings(ctx); err != nil || settings.GoCacheLimitGB != 20 || !settings.GoCacheAutoClean || !settings.SessionTempAutoClean || settings.MinFreeDiskGB != 0 {
+	if settings, err = store.GetAppSettings(ctx); err != nil || settings.GoCacheLimitGB != 20 || settings.MinFreeDiskGB != 0 {
 		t.Fatalf("saved = %+v, err = %v", settings, err)
 	}
 

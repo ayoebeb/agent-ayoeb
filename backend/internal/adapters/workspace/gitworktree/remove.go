@@ -67,12 +67,6 @@ var (
 	removeAll = os.RemoveAll
 )
 
-// RemoveAll is the worktree teardown's unlink for other folders AO owns: it
-// does not follow junctions or symlinks and retries Windows handle release.
-func RemoveAll(ctx context.Context, path string) error {
-	return removeAllWithRetry(ctx, path)
-}
-
 // removeAllWithRetry is os.RemoveAll plus a one-shot permission repair for
 // owner-read-only directories (see repairRemovePermissions) and a bounded,
 // backing-off retry for the transient Windows sharing violation described

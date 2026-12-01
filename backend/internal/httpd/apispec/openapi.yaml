@@ -22147,6 +22147,13 @@ components:
         bytes:
           format: int64
           type: integer
+        cleanup:
+          enum:
+          - would_remove
+          - kept
+          type: string
+        keptBecause:
+          type: string
         kind:
           type: string
         lastChanged:
@@ -22168,6 +22175,7 @@ components:
       - bytes
       - sizeUnknown
       - reason
+      - cleanup
       type: object
     DiskReportPullRequest:
       properties:
@@ -26495,13 +26503,9 @@ components:
           - chat
           - tui
           type: string
-        goCacheAutoClean:
-          description: Run go clean -cache above the limit when no go process runs;
-            off only logs it.
-          type: boolean
         goCacheLimitGb:
-          description: Size in GB above which the shared Go build cache is due for
-            clearing; 0 is off.
+          description: Size in GB above which the Disk report flags the shared Go
+            build cache; nothing is cleared; 0 is off.
           type: integer
         harnessDefaults:
           additionalProperties:
@@ -26528,10 +26532,6 @@ components:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
           type: integer
-        sessionTempAutoClean:
-          description: Remove the temp folder of a finished session; off only logs
-            what would be removed.
-          type: boolean
         trackerIntakeEnabled:
           type: boolean
         usageLimitAutoResume:
@@ -26556,9 +26556,7 @@ components:
       - computerUse
       - sessionRetentionDays
       - goCacheLimitGb
-      - goCacheAutoClean
       - minFreeDiskGb
-      - sessionTempAutoClean
       - usageLimitAutoResume
       - usageLimitMaxResumes
       - orchestratorWaitingEnabled
@@ -28383,11 +28381,6 @@ components:
       type: object
     UpdateStorageLimitsRequest:
       properties:
-        goCacheAutoClean:
-          description: Clear the cache above the limit instead of only logging.
-          type:
-          - "null"
-          - boolean
         goCacheLimitGb:
           description: Go build cache limit in GB; 0 is off.
           maximum: 10000
@@ -28402,16 +28395,9 @@ components:
           type:
           - "null"
           - integer
-        sessionTempAutoClean:
-          description: Remove a finished session's temp folder instead of only logging.
-          type:
-          - "null"
-          - boolean
       required:
       - goCacheLimitGb
-      - goCacheAutoClean
       - minFreeDiskGb
-      - sessionTempAutoClean
       type: object
     UpdateUsageLimitResumeRequest:
       properties:

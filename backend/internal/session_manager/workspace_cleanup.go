@@ -423,9 +423,6 @@ func (m *Manager) resumeAcceptedCleanup(ctx context.Context, rec domain.SessionR
 		return m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
 	}
 	_, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, workspaceInfo(rec))
-	if !refusal.refused() {
-		m.discardEndedSessionTemp(ctx, rec.ID)
-	}
 	if !refusal.refused() && workspaceProject && len(rows) > 0 {
 		return m.store.DeleteSessionWorktrees(ctx, rec.ID)
 	}
@@ -509,7 +506,6 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		return fmt.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	m.cleanupSystemPromptDir(id)
-	m.discardSessionTemp(id)
 	m.cleanupAttachments(ctx, id)
 	return nil
 }

@@ -404,20 +404,6 @@ func (m *Manager) stopChatBestEffort(ctx context.Context, id domain.SessionID) {
 	}
 }
 
-// stopChatConfirmed closes a chat controller and reports whether the provider
-// confirmed it stopped. Kill goes on after a failed stop, as it always did, but
-// only a confirmed one lets the session's temp folder be removed.
-func (m *Manager) stopChatConfirmed(ctx context.Context, id domain.SessionID) bool {
-	if m.chat == nil {
-		return false
-	}
-	if err := m.chat.StopChat(ctx, id); err != nil {
-		m.logger.Warn("kill: close chat controller; the session's temp folder is kept", "sessionID", id, "error", err)
-		return false
-	}
-	return true
-}
-
 // sendChat routes an outbound message into a chat session's conversation.
 //
 // It reports handled=false for anything that is not a live chat session, so the

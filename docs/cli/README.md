@@ -332,36 +332,26 @@ PR actions are available through `ao pr merge` and
 
 ## Disk use and limits
 
-`ao disk` reports what uses the disk. `ao disk --temp` lists old leftovers and
-why each is a candidate: Claude scratch folders of ended sessions untouched for
-7 days, clones and caches agents left in the temp folder, old `ao-*` folders,
-session temp folders that stayed behind, and `daemon.log` once it is large (nothing
-rotates it; it only grows).
-Neither command removes anything.
+`ao disk` reports what uses the disk. `ao disk --temp` lists what takes space
+outside the worktrees and what a cleanup would do with each entry: `would remove`,
+or `kept` with the reason. It covers Claude scratch folders of ended sessions
+untouched for 7 days, clones and caches agents left in the temp folder, old
+`ao-*` folders, session temp folders of ended sessions, the shared Go build cache
+set against its size limit (10 GB by default), and `~/.ao/daemon.log` once it is
+50 MB or more (the log the desktop app writes, whatever `AO_DATA_DIR` says).
 
-By default AO removes nothing by itself. Each of the two things below has its own
-switch in Settings, General, Storage, both off. Off, it only logs what it would
-remove; on, each removal is logged. A folder that AO did not create for a session,
-that belongs to a live session, or that holds a git checkout, a `.env` or local
-settings or database file, a link or junction, or a file that cannot be read, is
-never removed, and every check runs again right before the removal. A check that
-fails keeps the folder.
+AO has no cleanup and removes nothing: neither command, nor anything else. A
+folder is listed as `would remove` only when AO made it (a session temp folder)
+or it is an old scratch or test folder, and it holds no git checkout, `.env` or
+local settings or database file, link or junction, and can be read in full. The
+Go cache needs to be over its limit and every entry `go clean -cache` would delete
+(the two-hex shards and `log.txt`) must be named the way Go names them, with no
+subfolder or link. Anything else is `kept`, with the reason. The same list is in
+Settings, General, Storage.
 
-- **A worker's temp folder.** Each worker always gets `TMP`, `TEMP` and
-  `GOTMPDIR` at `<data dir>/temp/<session>` (`GOCACHE` stays shared); that only
-  creates a folder. With the switch on, it is removed after the session is killed,
-  cleaned up or deleted, and only once AO has confirmed that the session's agent
-  (terminal or chat) stopped: AO records the confirmation in the folder, and a
-  session that ended on its own, or whose stop could not be confirmed, keeps its
-  folder, also on later cleanups. It is renamed first, and a folder in use is left
-  in place (detected on Windows only). Off, the daemon logs once per session that
-  it would remove the folder.
-- **The Go build cache**, `tools/gocache` next to the data dir. The daemon only
-  logs when it is over the limit (10 GB). With the switch on, `go clean -cache`
-  runs once no `go` command is running, and only after every entry Go would delete
-  has been checked by name: each file in a two-hex shard must be named like Go's
-  own (64 hex digits, then `-a` or `-d`), with no subfolder or link; any other
-  entry keeps the whole cache.
+Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at `<data dir>/temp/<session>`
+(`GOCACHE` stays shared). That only creates a folder, marked `.ao-session-temp`,
+and a project that sets these variables keeps its own.
 
 Below 15 GB of free space AO creates no new worktree (a new session, or a restore
 that has to check the worktree out again; reattaching an existing checkout still

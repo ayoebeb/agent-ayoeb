@@ -147,6 +147,37 @@ describe("StorageSection", () => {
 		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
 	});
 
+	it("lists leftovers with what a cleanup would remove and what it would keep, and why", async () => {
+		const leftovers = [
+			{
+				kind: "session_temp",
+				path: "/ao/data/temp/kassa-9",
+				bytes: 5_000_000,
+				sizeUnknown: false,
+				reason: "Temp folder of an ended session",
+				cleanup: "would_remove",
+			},
+			{
+				kind: "go_cache",
+				path: "/ao/tools/gocache",
+				bytes: 3_000_000_000,
+				sizeUnknown: false,
+				reason: "Shared Go build cache, 3.0 GB of the 10 GB limit",
+				cleanup: "kept",
+				keptBecause: "it is under the limit",
+			},
+		];
+		get.mockResolvedValue({ data: { running: false, report: { ...report, leftovers } } });
+		renderSection();
+
+		expect(await screen.findByText("/ao/data/temp/kassa-9")).toBeInTheDocument();
+		expect(screen.getByText("Would remove")).toBeInTheDocument();
+		expect(screen.getByText("Kept: it is under the limit")).toBeInTheDocument();
+		expect(screen.getByText("Shared Go build cache, 3.0 GB of the 10 GB limit")).toBeInTheDocument();
+		// Still nothing here that deletes.
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+	});
+
 	it("says quietly when the report cannot be loaded, and alerts when measuring fails", async () => {
 		get.mockResolvedValue({ error: { message: "boom" } });
 		post.mockResolvedValue({ error: { message: "boom" } });

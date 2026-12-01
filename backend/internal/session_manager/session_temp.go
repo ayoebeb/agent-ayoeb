@@ -3,7 +3,6 @@ package sessionmanager
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -20,14 +19,7 @@ func (m *Manager) CheckRoomForWorktree(ctx context.Context, project domain.Proje
 // SessionTempDirs owns one temp folder per worker session.
 type SessionTempDirs interface {
 	Ensure(session string) (string, error)
-	Discard(ctx context.Context, session string) error
-	// ConfirmStopped records, in the folder, that the session's agent was
-	// confirmed stopped. Discard removes nothing without it.
-	ConfirmStopped(session string) error
 }
-
-// sessionTempDiscardTimeout bounds the safety check of one folder.
-const sessionTempDiscardTimeout = time.Minute
 
 // sessionTempEnvKeys point a worker's temp files at its own folder. GOCACHE is
 // deliberately not here: the build cache is shared between sessions.
@@ -64,46 +56,4 @@ func projectSetsEnv(projectEnv map[string]string, key string, caseInsensitive bo
 		}
 	}
 	return false
-}
-
-// confirmSessionTempStopped records that the agent stopped, right where the stop
-// was confirmed, so the fact outlives this call and later cleanup retries. A
-// failure to record it keeps the folder.
-func (m *Manager) confirmSessionTempStopped(id domain.SessionID) {
-	if m.sessionTemp == nil {
-		return
-	}
-	if err := m.sessionTemp.ConfirmStopped(string(id)); err != nil {
-		m.logger.Warn("session temp: could not record the confirmed stop; the folder is kept", "session", id, "error", err)
-	}
-}
-
-// discardSessionTemp removes the temp folder of a session whose agent has been
-// stopped, when the user has turned that on (the guard only logs otherwise) and
-// the guard's checks pass. A folder that stays is tried again by the next cleanup.
-func (m *Manager) discardSessionTemp(id domain.SessionID) {
-	if m.sessionTemp == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), sessionTempDiscardTimeout)
-	defer cancel()
-	if err := m.sessionTemp.Discard(ctx, string(id)); err != nil {
-		m.logger.Warn("session temp folder kept", "session", id, "error", err)
-	}
-}
-
-// discardEndedSessionTemp is discardSessionTemp for a caller that does not
-// already hold the session: it skips one that a restore has made live again.
-func (m *Manager) discardEndedSessionTemp(ctx context.Context, id domain.SessionID) {
-	if m.sessionTemp == nil {
-		return
-	}
-	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
-		return
-	}
-	defer m.endAgentOperation(id, agentOperationKill)
-	if rec, ok, err := m.store.GetSession(ctx, id); err != nil || !ok || !rec.IsTerminated {
-		return
-	}
-	m.discardSessionTemp(id)
 }

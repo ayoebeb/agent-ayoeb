@@ -33,6 +33,10 @@ type Deps struct {
 	DataDir string
 	Logger  *slog.Logger
 
+	// GoCacheLimitGB is the Go build cache limit the report sets the cache against;
+	// nil or 0 means no limit. Nothing is cleared on its account.
+	GoCacheLimitGB func(context.Context) (int, error)
+
 	// The rest default to the machine's own.
 	HomeDir string
 	TempDir string

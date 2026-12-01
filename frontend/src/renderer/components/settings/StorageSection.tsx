@@ -243,6 +243,35 @@ function ReportBody({ report }: { report: DiskReport }) {
 					</Table>
 				</div>
 			) : null}
+			{(report.leftovers ?? []).length > 0 ? (
+				<div className="settings-content-row">
+					<Table>
+						<TableHeader className="[&_tr]:border-border">
+							<TableRow>
+								<TableHead>{t("settings.storage.leftovers")}</TableHead>
+								<TableHead>{t("settings.storage.column.size")}</TableHead>
+								<TableHead>{t("settings.storage.column.cleanup")}</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{(report.leftovers ?? []).map((item) => (
+								<TableRow key={item.path} className="border-border">
+									<TableCell className={cellClass}>
+										<Detail className="break-all font-mono">{item.path}</Detail>
+										<Detail>{item.reason}</Detail>
+									</TableCell>
+									<TableCell className={cn(cellClass, "tabular-nums")}>{size(item.bytes, item.sizeUnknown)}</TableCell>
+									<TableCell className={cellClass}>
+										{item.cleanup === "would_remove"
+											? t("settings.storage.cleanup.would_remove")
+											: t("settings.storage.cleanup.kept", { reason: item.keptBecause ?? "" })}
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</div>
+			) : null}
 			{report.database && (report.database.tables ?? []).length > 0 ? (
 				<div className="settings-content-row">
 					<Table>

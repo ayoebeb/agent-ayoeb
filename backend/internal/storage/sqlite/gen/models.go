@@ -199,9 +199,7 @@ type AppSetting struct {
 	UsageLimitMaxResumes               int64
 	AutopilotMaxIterations             int64
 	GoCacheLimitGb                     int64
-	GoCacheAutoClean                   int64
 	MinFreeDiskGb                      int64
-	SessionTempAutoClean               int64
 }
 
 type Automation struct {

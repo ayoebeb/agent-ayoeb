@@ -23,7 +23,7 @@ type SettingsService interface {
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
-	SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean bool) (settingssvc.Snapshot, error)
+	SetStorageLimits(ctx context.Context, goCacheLimitGB int, minFreeDiskGB int) (settingssvc.Snapshot, error)
 	SetUsageLimitAutoResume(ctx context.Context, enabled bool, maxConcurrent int) (settingssvc.Snapshot, error)
 	SetOrchestratorWaiting(ctx context.Context, enabled bool, renotifyMinutes int) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
@@ -250,12 +250,12 @@ func (c *SettingsController) setStorageLimits(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.GoCacheLimitGB == nil || req.GoCacheAutoClean == nil || req.MinFreeDiskGB == nil || req.SessionTempAutoClean == nil {
+	if req.GoCacheLimitGB == nil || req.MinFreeDiskGB == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"STORAGE_LIMITS_INVALID", "goCacheLimitGb, goCacheAutoClean, minFreeDiskGb and sessionTempAutoClean are required", nil)
+			"STORAGE_LIMITS_INVALID", "goCacheLimitGb and minFreeDiskGb are required", nil)
 		return
 	}
-	snapshot, err := c.Svc.SetStorageLimits(r.Context(), *req.GoCacheLimitGB, *req.GoCacheAutoClean, *req.MinFreeDiskGB, *req.SessionTempAutoClean)
+	snapshot, err := c.Svc.SetStorageLimits(r.Context(), *req.GoCacheLimitGB, *req.MinFreeDiskGB)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -311,9 +311,7 @@ func (c *SettingsController) response(ctx context.Context, snapshot settingssvc.
 		ComputerUse:                        snapshot.ComputerUse,
 		SessionRetentionDays:               snapshot.SessionRetentionDays,
 		GoCacheLimitGB:                     snapshot.GoCacheLimitGB,
-		GoCacheAutoClean:                   snapshot.GoCacheAutoClean,
 		MinFreeDiskGB:                      snapshot.MinFreeDiskGB,
-		SessionTempAutoClean:               snapshot.SessionTempAutoClean,
 		OrchestratorWaitingEnabled:         snapshot.OrchestratorWaitingEnabled,
 		OrchestratorWaitingRenotifyMinutes: snapshot.OrchestratorWaitingRenotifyMinutes,
 		AutopilotMaxIterations:             autopilotMax,

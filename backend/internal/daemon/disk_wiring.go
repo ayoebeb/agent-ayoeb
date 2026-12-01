@@ -6,34 +6,17 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-// newSessionTemp owns the per-session temp folders. Removing one is off until the
-// user turns it on in Settings; it then only removes a folder AO made for a
-// session that has ended (see diskguard.SessionTempDir.Discard).
-func newSessionTemp(cfg config.Config, store *sqlite.Store, log *slog.Logger) *diskguard.SessionTempDir {
-	return diskguard.NewSessionTempDir(cfg.DataDir, diskguard.SessionTempOptions{
-		Remove: gitworktree.RemoveAll,
-		AutoClean: func(ctx context.Context) (bool, error) {
-			settings, err := store.GetAppSettings(ctx)
-			return settings.SessionTempAutoClean, err
-		},
-		Live: func(ctx context.Context, session string) (bool, error) {
-			rec, ok, err := store.GetSession(ctx, domain.SessionID(session))
-			if err != nil {
-				return true, err
-			}
-			return ok && !rec.IsTerminated, nil
-		},
-		Logger: log,
-	})
+// newSessionTemp owns the per-session temp folders. It only creates them;
+// nothing here removes a folder.
+func newSessionTemp(cfg config.Config) *diskguard.SessionTempDir {
+	return diskguard.NewSessionTempDir(cfg.DataDir)
 }
 
 // newLowDiskCheck refuses new worktrees while the data dir's disk is nearly full.
@@ -95,18 +78,4 @@ func notifyLowDisk(ctx context.Context, store *sqlite.Store, notifications notif
 	}); err != nil {
 		log.Warn("low disk notification failed", "error", err)
 	}
-}
-
-// startGoCacheLimit keeps the shared Go build cache under its limit.
-func startGoCacheLimit(ctx context.Context, cfg config.Config, settings *settingssvc.Service, log *slog.Logger) {
-	limiter := &diskguard.GoCacheLimiter{
-		CacheDir:  diskguard.GoCacheDir(cfg.DataDir),
-		StatePath: filepath.Join(cfg.DataDir, "gocache-check.json"),
-		Settings: func(ctx context.Context) (diskguard.GoCacheSettings, error) {
-			snapshot, err := settings.Get(ctx)
-			return diskguard.GoCacheSettings{LimitGB: snapshot.GoCacheLimitGB, AutoClean: snapshot.GoCacheAutoClean}, err
-		},
-		Logger: log,
-	}
-	go limiter.Run(ctx)
 }

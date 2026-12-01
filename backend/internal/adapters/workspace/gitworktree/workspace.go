@@ -604,6 +604,13 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 					touched = append(touched, info)
 				}
 				baseSHA, err = w.createWorkspaceProjectRepo(ctx, cfg.ProjectID, repo, branch, cfg.RequireNewBranch)
+				if errors.Is(err, ports.ErrLowDiskSpace) && cfg.FreshBranch {
+					// Refused before anything was created for this repository, so
+					// its rollback must not touch what was already there (an empty
+					// folder, a stale registration). Repositories created earlier
+					// in this attempt stay in touched.
+					touched = touched[:len(touched)-1]
+				}
 				if err == nil {
 					created = append(created, repo)
 				}
@@ -1498,6 +1505,11 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 		if rec.Branch != "" {
 			recreateBranch = rec.Branch
 		}
+	}
+	// From here on Restore creates a worktree: ask before anything is moved, so a
+	// refusal leaves a stray folder at its path with its files.
+	if err := w.mayCreate(ctx, cfg.ProjectID); err != nil {
+		return ports.WorkspaceInfo{}, err
 	}
 	if nonEmpty, err := pathExistsNonEmpty(path); err != nil {
 		return ports.WorkspaceInfo{}, err

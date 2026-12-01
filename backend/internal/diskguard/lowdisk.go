@@ -12,6 +12,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// gib is a gibibyte.
+const gib = int64(1) << 30
+
 // LowDisk refuses a new worktree while the disk holding it is nearly full.
 type LowDisk struct {
 	// Path is where worktrees are created; it need not exist yet.

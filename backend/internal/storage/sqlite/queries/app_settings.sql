@@ -25,9 +25,7 @@ UPDATE app_settings SET session_retention_days = ?, updated_at = ? WHERE id = 1;
 -- name: SetStorageLimits :exec
 UPDATE app_settings
 SET go_cache_limit_gb = ?,
-    go_cache_auto_clean = ?,
     min_free_disk_gb = ?,
-    session_temp_auto_clean = ?,
     updated_at = ?
 WHERE id = 1;
 

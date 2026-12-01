@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import { useSettings, useUpdateStorageLimits, type StorageLimits } from "../../hooks/useSettings";
-import { Switch } from "../ui/switch";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 
@@ -9,9 +8,9 @@ export const GO_CACHE_LIMIT_CHOICES = [5, 10, 20, 40];
 export const MIN_FREE_DISK_CHOICES = [5, 10, 15, 30, 50];
 
 /**
- * The disk limits the daemon keeps to: the Go build cache limit, whether it is
- * cleared or only reported, and the free space a new worktree needs. Hidden on a
- * daemon that predates them, where the controls would do nothing.
+ * The disk limits: the Go build cache size the report flags, and the free space a
+ * new worktree needs. Neither removes anything. Hidden on a daemon that predates
+ * them, where the controls would do nothing.
  */
 export function StorageLimitRows() {
 	const { t } = useTranslation();
@@ -53,28 +52,6 @@ export function StorageLimitRows() {
 					value={String(limits.goCacheLimitGb)}
 					options={options(GO_CACHE_LIMIT_CHOICES, limits.goCacheLimitGb)}
 					onChange={(next) => save({ goCacheLimitGb: Number(next) })}
-					disabled={disabled}
-				/>
-			</SettingsRow>
-			<SettingsRow
-				label={t("settings.storage.limits.autoClean.label")}
-				description={t("settings.storage.limits.autoClean.description")}
-			>
-				<Switch
-					aria-label={t("settings.storage.limits.autoClean.label")}
-					checked={limits.goCacheAutoClean}
-					onCheckedChange={(goCacheAutoClean) => save({ goCacheAutoClean })}
-					disabled={disabled || limits.goCacheLimitGb === 0}
-				/>
-			</SettingsRow>
-			<SettingsRow
-				label={t("settings.storage.limits.sessionTemp.label")}
-				description={t("settings.storage.limits.sessionTemp.description")}
-			>
-				<Switch
-					aria-label={t("settings.storage.limits.sessionTemp.label")}
-					checked={limits.sessionTempAutoClean}
-					onCheckedChange={(sessionTempAutoClean) => save({ sessionTempAutoClean })}
 					disabled={disabled}
 				/>
 			</SettingsRow>

@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, limit_history, orchestrator_waiting_enabled, orchestrator_waiting_renotify_minutes, usage_limit_auto_resume, usage_limit_max_resumes, autopilot_max_iterations, go_cache_limit_gb, go_cache_auto_clean, min_free_disk_gb, session_temp_auto_clean FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, limit_history, orchestrator_waiting_enabled, orchestrator_waiting_renotify_minutes, usage_limit_auto_resume, usage_limit_max_resumes, autopilot_max_iterations, go_cache_limit_gb, min_free_disk_gb FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -38,9 +38,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.UsageLimitMaxResumes,
 		&i.AutopilotMaxIterations,
 		&i.GoCacheLimitGb,
-		&i.GoCacheAutoClean,
 		&i.MinFreeDiskGb,
-		&i.SessionTempAutoClean,
 	)
 	return i, err
 }
@@ -169,27 +167,21 @@ func (q *Queries) SetSessionRetentionDays(ctx context.Context, arg SetSessionRet
 const setStorageLimits = `-- name: SetStorageLimits :exec
 UPDATE app_settings
 SET go_cache_limit_gb = ?,
-    go_cache_auto_clean = ?,
     min_free_disk_gb = ?,
-    session_temp_auto_clean = ?,
     updated_at = ?
 WHERE id = 1
 `
 
 type SetStorageLimitsParams struct {
-	GoCacheLimitGb       int64
-	GoCacheAutoClean     int64
-	MinFreeDiskGb        int64
-	SessionTempAutoClean int64
-	UpdatedAt            time.Time
+	GoCacheLimitGb int64
+	MinFreeDiskGb  int64
+	UpdatedAt      time.Time
 }
 
 func (q *Queries) SetStorageLimits(ctx context.Context, arg SetStorageLimitsParams) error {
 	_, err := q.db.ExecContext(ctx, setStorageLimits,
 		arg.GoCacheLimitGb,
-		arg.GoCacheAutoClean,
 		arg.MinFreeDiskGb,
-		arg.SessionTempAutoClean,
 		arg.UpdatedAt,
 	)
 	return err

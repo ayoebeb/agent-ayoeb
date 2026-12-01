@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -25,6 +26,14 @@ func age(t *testing.T, path string, by time.Duration) {
 		if err := os.Chtimes(paths[i], when, when); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// markSessionTemp marks a folder as one AO made for the session.
+func markSessionTemp(t *testing.T, dir, session string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, diskguard.SessionTempMarker), []byte(session+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -71,7 +80,13 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	writeFile(t, filepath.Join(temp, "unrelated", "f"), 10)
 
 	// daemon.log is listed with its size once it is large; a small one is not.
-	oldLog := filepath.Join(filepath.Dir(f.data), "daemon.log")
+	// The log is the one the desktop writes, in the home folder, wherever the data
+	// dir is; a daemon.log next to the data dir is not it.
+	oldLog := filepath.Join(f.root, "home", ".ao", "daemon.log")
+	writeFile(t, filepath.Join(filepath.Dir(f.data), "daemon.log"), 1)
+	if err := os.Truncate(filepath.Join(filepath.Dir(f.data), "daemon.log"), daemonLogListBytes); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, oldLog, 1)
 	if err := os.Truncate(oldLog, daemonLogListBytes); err != nil {
 		t.Fatal(err)
@@ -79,6 +94,14 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 
 	leftBehind := filepath.Join(f.data, "temp", "proj-1")
 	writeFile(t, filepath.Join(leftBehind, "f"), 10)
+	markSessionTemp(t, leftBehind, "proj-1")
+	// An ended session's folder with a .env in it, one AO did not make, and a
+	// junction: all kept, each for its own reason.
+	withEnv := filepath.Join(f.data, "temp", "proj-2")
+	writeFile(t, filepath.Join(withEnv, "sub", ".env"), 5)
+	markSessionTemp(t, withEnv, "proj-2")
+	foreignTemp := filepath.Join(f.data, "temp", "proj-3")
+	writeFile(t, filepath.Join(foreignTemp, "f"), 5)
 	writeFile(t, filepath.Join(f.data, "temp", "proj-4", "f"), 10)
 
 	before := snapshot(t, temp)
@@ -105,8 +128,37 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 			t.Errorf("%s: kind = %q, want %q", path, got[path].Kind, kind)
 		}
 	}
-	if len(got) != 5 {
+	if len(got) != 7 {
 		t.Fatalf("leftovers = %+v", report.Leftovers)
+	}
+	// What a cleanup would do: every check passes only for the scratch folder and
+	// AO's own temp folder; each other one is kept for its own reason.
+	for path, want := range map[string]struct {
+		cleanup Cleanup
+		because string
+	}{
+		ended:                       {CleanupWouldRemove, ""},
+		leftBehind:                  {CleanupWouldRemove, ""},
+		cache:                       {CleanupKept, "cannot tell what still uses it"},
+		filepath.Join(temp, "ao-*"): {CleanupKept, "not checked one by one"},
+		withEnv:                     {CleanupKept, ".env"},
+		foreignTemp:                 {CleanupKept, "did not create it"},
+		oldLog:                      {CleanupKept, "neither rotates nor removes"},
+	} {
+		item, ok := got[path]
+		if !ok {
+			t.Errorf("%s is not listed", path)
+			continue
+		}
+		if item.Cleanup != want.cleanup || !strings.Contains(item.KeptBecause, want.because) {
+			t.Errorf("%s: cleanup = %q because %q, want %q because %q", path, item.Cleanup, item.KeptBecause, want.cleanup, want.because)
+		}
+		if want.cleanup == CleanupWouldRemove && item.KeptBecause != "" {
+			t.Errorf("%s would go yet is kept because %q", path, item.KeptBecause)
+		}
+	}
+	if _, listed := got[filepath.Join(filepath.Dir(f.data), "daemon.log")]; listed {
+		t.Error("daemon.log next to the data dir was listed; the desktop does not write it")
 	}
 	if item := got[oldLog]; item.Bytes != daemonLogListBytes {
 		t.Fatalf("daemon.log = %+v", item)

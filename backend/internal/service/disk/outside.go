@@ -123,9 +123,8 @@ func (s *Service) measureOutside(ctx context.Context, walk *walker, report *Repo
 	}
 
 	s.step("AO data")
-	aoHome := filepath.Dir(s.deps.DataDir)
 	for _, item := range []location{
-		{"daemon_log", filepath.Join(aoHome, "daemon.log")},
+		{"daemon_log", s.daemonLogPath()},
 		{"artifacts", filepath.Join(s.deps.DataDir, "artifacts")},
 		{"discarded", filepath.Join(s.deps.DataDir, "worktrees", discardedDir)},
 	} {

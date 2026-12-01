@@ -8,9 +8,13 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
 )
 
-// Old leftovers are only ever listed. Nothing here removes anything.
+// Old leftovers are only ever listed. Nothing here removes anything: each one
+// says what a cleanup would do with it, and why it would keep it, so the owner
+// can see the dry run before any cleanup exists.
 
 // daemonLogListBytes is the size from which daemon.log is listed.
 const daemonLogListBytes = 50 << 20
@@ -28,9 +32,21 @@ const (
 	LeftoverTestFolder    LeftoverKind = "test_folder"
 	LeftoverSessionTemp   LeftoverKind = "session_temp"
 	LeftoverDaemonLog     LeftoverKind = "daemon_log"
+	LeftoverGoCache       LeftoverKind = "go_cache"
 )
 
-// Leftover is a temp folder that looks safe to clear by hand, and why.
+// Cleanup is what a cleanup would do with a leftover. AO has no cleanup; this is
+// the answer it would act on, shown first.
+type Cleanup string
+
+// The answers a cleanup would give.
+const (
+	CleanupWouldRemove Cleanup = "would_remove"
+	CleanupKept        Cleanup = "kept"
+)
+
+// Leftover is a folder or file that takes disk space, why it is listed, and what
+// a cleanup would do with it.
 type Leftover struct {
 	Kind        LeftoverKind `json:"kind"`
 	Path        string       `json:"path"`
@@ -39,6 +55,10 @@ type Leftover struct {
 	LastChanged *time.Time   `json:"lastChanged,omitempty"`
 	SessionID   string       `json:"sessionId,omitempty"`
 	Reason      string       `json:"reason"`
+	// Cleanup is would_remove only when every check passes; otherwise it is kept
+	// and KeptBecause says which one failed.
+	Cleanup     Cleanup `json:"cleanup" enum:"would_remove,kept"`
+	KeptBecause string  `json:"keptBecause,omitempty"`
 }
 
 var (
@@ -190,7 +210,7 @@ func (s *Service) measureLeftovers(ctx context.Context, walk *walker, report *Re
 
 	// Nothing rotates daemon.log, so it only grows. It is listed once it is
 	// large, with its size; only the user removes or trims it.
-	logPath := filepath.Join(filepath.Dir(s.deps.DataDir), "daemon.log")
+	logPath := s.daemonLogPath()
 	if info, err := os.Lstat(logPath); err == nil && info.Mode().IsRegular() && info.Size() >= daemonLogListBytes {
 		changed := info.ModTime()
 		found = append(found, Leftover{
@@ -199,9 +219,50 @@ func (s *Service) measureLeftovers(ctx context.Context, walk *walker, report *Re
 		})
 	}
 
+	if cache, ok := s.goCacheLeftover(ctx, report); ok {
+		found = append(found, cache)
+	}
+	s.judge(ctx, found)
 	slices.SortStableFunc(found, func(a, b Leftover) int { return int(min(max(b.Bytes-a.Bytes, -1), 1)) })
 	report.Leftovers = append(report.Leftovers, found...)
 	return nil
+}
+
+// daemonLogPath is the log the desktop app writes: always ~/.ao/daemon.log,
+// whatever AO_DATA_DIR says (frontend/src/main.ts opens it from the home folder).
+func (s *Service) daemonLogPath() string {
+	return filepath.Join(s.deps.HomeDir, ".ao", "daemon.log")
+}
+
+// judge sets, for each leftover, what a cleanup would do with it. Nothing is
+// changed on disk. A folder would go only if AO made it (a session temp folder)
+// or it is an old scratch or test folder, and it holds no git checkout, .env or
+// local settings file, link or junction, and can be read in full. Whatever
+// cannot be told is kept.
+func (s *Service) judge(ctx context.Context, found []Leftover) {
+	for i := range found {
+		l := &found[i]
+		if l.Kind == LeftoverGoCache {
+			continue // judged against its limit
+		}
+		l.Cleanup = CleanupKept
+		switch {
+		case l.Kind == LeftoverCloneOrCache:
+			l.KeptBecause = "an agent made it and AO cannot tell what still uses it"
+		case l.Kind == LeftoverDaemonLog:
+			l.KeptBecause = "AO neither rotates nor removes daemon.log"
+		case filepath.Base(l.Path) == "ao-*":
+			l.KeptBecause = "small folders and files summed together, not checked one by one"
+		case l.Kind == LeftoverSessionTemp && !diskguard.OwnedBy(l.Path, l.SessionID):
+			l.KeptBecause = "AO did not create it for this session"
+		default:
+			if why := RemovalBlock(ctx, l.Path); why != "" {
+				l.KeptBecause = why
+			} else {
+				l.Cleanup = CleanupWouldRemove
+			}
+		}
+	}
 }
 
 // subDirs lists the real directories in path; links and junctions are skipped,

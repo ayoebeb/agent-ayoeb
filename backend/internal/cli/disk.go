@@ -320,21 +320,26 @@ func writeDiskReasons(out io.Writer, worktrees []disk.Worktree) error {
 	return table.Flush()
 }
 
-// writeDiskLeftovers is `ao disk --temp`: a list to act on by hand.
+// writeDiskLeftovers is `ao disk --temp`: what takes space, and what a cleanup
+// would do with each. AO has no cleanup; this is the dry run, to act on by hand.
 func writeDiskLeftovers(out io.Writer, report disk.Report) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Measured %s. Old leftovers; nothing is removed.\n\n",
+	fmt.Fprintf(&b, "Measured %s. Nothing is removed; CLEANUP says what a cleanup would do.\n\n",
 		report.GeneratedAt.Local().Format("2006-01-02 15:04"))
 	var total int64
 	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "SIZE\tLAST CHANGE\tPATH\tWHY")
+	_, _ = fmt.Fprintln(table, "SIZE\tLAST CHANGE\tPATH\tCLEANUP\tWHY")
 	for _, item := range report.Leftovers {
 		changed := "-"
 		if item.LastChanged != nil {
 			changed = item.LastChanged.Local().Format("2006-01-02")
 		}
 		total += item.Bytes
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", sizeText(item.Bytes, item.SizeUnknown), changed, item.Path, item.Reason)
+		cleanup := "would remove"
+		if item.Cleanup != disk.CleanupWouldRemove {
+			cleanup = "kept: " + item.KeptBecause
+		}
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", sizeText(item.Bytes, item.SizeUnknown), changed, item.Path, cleanup, item.Reason)
 	}
 	if err := table.Flush(); err != nil {
 		return err

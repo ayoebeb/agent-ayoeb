@@ -55,6 +55,78 @@ func TestBeforeCreateRefusesOnlyNewWorktrees(t *testing.T) {
 	}
 }
 
+// A refused restore leaves a folder that is not a registered worktree exactly
+// where it was: the check comes before the folder is moved aside.
+func TestRefusedRestoreLeavesAStrayFolderAtItsPath(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	refuse := true
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo},
+		BeforeCreate: func(context.Context, domain.ProjectID) error {
+			if refuse {
+				return &ports.LowDiskError{Detail: "full"}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(tmp, "managed", "proj", "saved")
+	if err := os.MkdirAll(stray, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(stray, "notes.txt")
+	if err := os.WriteFile(notes, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "saved", Branch: "feature/saved", Path: stray}
+	if _, err := ws.Restore(context.Background(), cfg); !errors.Is(err, ports.ErrLowDiskSpace) {
+		t.Fatalf("err = %v, want low disk", err)
+	}
+	if raw, err := os.ReadFile(notes); err != nil || string(raw) != "keep me" {
+		t.Fatalf("the files did not stay at their path: %q, %v", raw, err)
+	}
+	matches, _ := filepath.Glob(stray + "*")
+	if len(matches) != 1 {
+		t.Fatalf("a .stray sibling was made: %v", matches)
+	}
+}
+
+// A repository of a workspace project that is refused for low disk space was
+// never touched, so rolling the attempt back leaves what was already at its path.
+func TestRefusedWorkspaceProjectRepoIsNotRolledBack(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	root := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	child := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": root},
+		BeforeCreate: func(context.Context, domain.ProjectID) error { return &ports.LowDiskError{Detail: "full"} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "refused", Kind: domain.KindWorker,
+		Branch: "ao/refused", FreshBranch: true, RootRepoPath: root, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: child, BaseBranch: "main"}},
+	}
+	// Where the first repository's worktree would go already has an empty folder.
+	preexisting := filepath.Join(tmp, "managed", "proj", "refused")
+	if err := os.MkdirAll(preexisting, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.CreateWorkspaceProject(context.Background(), cfg); !errors.Is(err, ports.ErrLowDiskSpace) {
+		t.Fatalf("err = %v, want low disk", err)
+	}
+	if _, err := os.Stat(preexisting); err != nil {
+		t.Fatalf("the refused repository's folder was rolled back: %v", err)
+	}
+}
+
 // A restore that has to check the worktree out again creates one like Create
 // does, so the same refusal applies; one whose checkout is still there only
 // reattaches and is never refused.

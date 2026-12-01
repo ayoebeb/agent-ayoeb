@@ -1,8 +1,7 @@
 -- +goose Up
--- Disk limits (Settings, General, Storage). The Go build cache cleanup starts as
--- a dry run: go_cache_auto_clean is off until the user turns it on.
+-- Disk limits (Settings, General, Storage). Nothing is removed on their account:
+-- the cache limit is what the Disk report compares the Go build cache with.
 ALTER TABLE app_settings ADD COLUMN go_cache_limit_gb INTEGER NOT NULL DEFAULT 10 CHECK (go_cache_limit_gb >= 0);
-ALTER TABLE app_settings ADD COLUMN go_cache_auto_clean INTEGER NOT NULL DEFAULT 0 CHECK (go_cache_auto_clean IN (0, 1));
 ALTER TABLE app_settings ADD COLUMN min_free_disk_gb INTEGER NOT NULL DEFAULT 15 CHECK (min_free_disk_gb >= 0);
 
 -- SQLite cannot widen a CHECK constraint in place. Rebuild the notifications
@@ -57,7 +56,6 @@ CREATE UNIQUE INDEX idx_notifications_source_dedupe
 
 -- +goose Down
 ALTER TABLE app_settings DROP COLUMN go_cache_limit_gb;
-ALTER TABLE app_settings DROP COLUMN go_cache_auto_clean;
 ALTER TABLE app_settings DROP COLUMN min_free_disk_gb;
 
 -- +goose StatementBegin

@@ -7573,6 +7573,9 @@ export interface components {
         DiskReportLeftover: {
             /** Format: int64 */
             bytes: number;
+            /** @enum {string} */
+            cleanup: "would_remove" | "kept";
+            keptBecause?: string;
             kind: string;
             /** Format: date-time */
             lastChanged?: null | string;
@@ -9308,9 +9311,7 @@ export interface components {
             computerUse: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
-            /** @description Run go clean -cache above the limit when no go process runs; off only logs it. */
-            goCacheAutoClean: boolean;
-            /** @description Size in GB above which the shared Go build cache is due for clearing; 0 is off. */
+            /** @description Size in GB above which the Disk report flags the shared Go build cache; nothing is cleared; 0 is off. */
             goCacheLimitGb: number;
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
@@ -9324,8 +9325,6 @@ export interface components {
             orchestratorWaitingRenotifyMinutes: number;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
-            /** @description Remove the temp folder of a finished session; off only logs what would be removed. */
-            sessionTempAutoClean: boolean;
             trackerIntakeEnabled: boolean;
             /** @description When a session stops on the provider's usage limit, AO continues it after the limit resets. */
             usageLimitAutoResume: boolean;
@@ -10031,14 +10030,10 @@ export interface components {
             title: string;
         };
         UpdateStorageLimitsRequest: {
-            /** @description Clear the cache above the limit instead of only logging. */
-            goCacheAutoClean: null | boolean;
             /** @description Go build cache limit in GB; 0 is off. */
             goCacheLimitGb: null | number;
             /** @description Free space in GB a new worktree needs; 0 is off. */
             minFreeDiskGb: null | number;
-            /** @description Remove a finished session's temp folder instead of only logging. */
-            sessionTempAutoClean: null | boolean;
         };
         UpdateUsageLimitResumeRequest: {
             /** @description Continue sessions stopped on a usage limit once it resets. */
