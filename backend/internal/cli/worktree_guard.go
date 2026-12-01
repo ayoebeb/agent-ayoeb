@@ -279,6 +279,75 @@ func (h shellHost) underTemp(target string) bool {
 	return under(normal(target)) && under(normal(follow(target)))
 }
 
+// runsOtherText are the commands that can change any variable unseen.
+var runsOtherText = []string{"source", ".", "eval", "iex", "invoke-expression"}
+
+// trusting returns host without the variables command may change, so that a path
+// starting with one is unknown. The hook knows only their values from before the
+// command; a name used in any way but reading it counts as a change.
+func (h shellHost) trusting(kind shellKind, command string) shellHost {
+	for _, segment := range splitShellCommand(command, kind != bashShell) {
+		if words := commandWords(segment.words); len(words) > 0 && slices.Contains(runsOtherText, strings.ToLower(words[0])) {
+			h.env = nil
+			return h
+		}
+	}
+	env := map[string]string{}
+	for name, value := range h.env {
+		if !mayChange(kind, command, name) {
+			env[name] = value
+		}
+	}
+	h.env = env
+	return h
+}
+
+// mayChange reports whether command uses name other than as `$name`, `${name}`,
+// `$env:name` or `%name%`, or assigns to one of those. A name inside a path or a
+// longer word is not a use.
+func mayChange(kind shellKind, command, name string) bool {
+	// PowerShell also spells the provider path `Env:\NAME`.
+	command = strings.NewReplacer(`env:\`, "env:", `Env:\`, "env:", "env:/", "env:").Replace(command)
+	if kind != bashShell {
+		command, name = strings.ToUpper(command), strings.ToUpper(name)
+	}
+	inWord := func(b byte) bool {
+		return b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+	}
+	inPath := func(b byte) bool { return strings.IndexByte(`/\.-`, b) >= 0 }
+	for from := 0; ; {
+		at := strings.Index(command[from:], name)
+		if at < 0 {
+			return false
+		}
+		at += from
+		from = at + len(name)
+		before, after := command[:at], command[from:]
+		if (before != "" && inWord(before[len(before)-1])) || (after != "" && inWord(after[0])) {
+			continue
+		}
+		rest, read := after, false
+		switch {
+		case strings.HasSuffix(before, "$"), strings.HasSuffix(strings.ToLower(before), "$env:"):
+			read = true
+		case strings.HasSuffix(before, "${") && strings.HasPrefix(after, "}"),
+			strings.HasSuffix(before, "%") && strings.HasPrefix(after, "%"):
+			rest, read = after[1:], true
+		}
+		if read {
+			rest = strings.TrimLeft(rest, " \t")
+			if strings.HasPrefix(rest, "+=") || (strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==")) {
+				return true
+			}
+			continue
+		}
+		if (before != "" && inPath(before[len(before)-1])) || (after != "" && inPath(after[0])) {
+			continue
+		}
+		return true
+	}
+}
+
 // addsWorktreeOutsideTemp reports whether command runs `git worktree add` with a
 // target that is not under temp. A `cd` counts only along `&&`: after anything
 // else (`;`, a pipe, `||`, the end of a subshell) the directory is unknown.
@@ -286,6 +355,8 @@ func addsWorktreeOutsideTemp(host shellHost, kind shellKind, dir, command string
 	if depth > 3 {
 		return false
 	}
+	// A nested shell inherits what the outer line already made untrusted.
+	host = host.trusting(kind, command)
 	moved := false
 	for _, segment := range splitShellCommand(command, kind != bashShell) {
 		if before := strings.ReplaceAll(segment.before, "\n", ""); moved && before != "&&" &&

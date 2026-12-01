@@ -77,6 +77,28 @@ func TestAddsWorktreeOutsideTemp(t *testing.T) {
 		{name: "case matters", host: posix, cwd: posixCWD, command: "git worktree add /TMP/lab", refused: true},
 		{name: "bash variables are case-sensitive", host: posix, cwd: posixCWD, command: "git worktree add $tmpdir/lab", refused: true},
 
+		// A variable the command changes no longer has the value the hook sees.
+		{name: "assigned before use", host: posix, cwd: posixCWD, command: `TMPDIR=$PWD && git worktree add "$TMPDIR/lab"`, refused: true},
+		{name: "exported before use", host: posix, cwd: posixCWD, command: "export TMPDIR=$PWD; git worktree add $TMPDIR/lab", refused: true},
+		{name: "appended before use", host: posix, cwd: posixCWD, command: "TMPDIR+=/../x && git worktree add $TMPDIR/lab", refused: true},
+		{name: "unset before use", host: posix, cwd: posixCWD, command: `unset TMPDIR && git worktree add "$TMPDIR/lab"`, refused: true},
+		{name: "read into", host: posix, cwd: posixCWD, command: `read -r TMPDIR && git worktree add "${TMPDIR}/lab"`, refused: true},
+		{name: "loop variable", host: posix, cwd: posixCWD, command: "for TMPDIR in .; do git worktree add $TMPDIR/lab; done", refused: true},
+		{name: "default assignment", host: posix, cwd: posixCWD, command: ": ${TMPDIR:=/x} && git worktree add $TMPDIR/lab", refused: true},
+		{name: "sourced script", host: posix, cwd: posixCWD, command: `source ./env.sh && git worktree add "$TMPDIR/lab"`, refused: true},
+		{name: "assigned for a child shell", host: posix, cwd: posixCWD, command: "TMPDIR=$PWD bash -c 'git worktree add $TMPDIR/lab'", refused: true},
+		{name: "reassigned HOME moves ~", host: windows, cwd: winCWD, command: "HOME=$PWD && git worktree add ~/AppData/Local/Temp/lab", refused: true},
+		{name: "powershell assignment of env", host: windows, cwd: winCWD, powershell: true, refused: true,
+			command: `$env:temp = $PWD; git worktree add $env:TEMP\lab`},
+		{name: "powershell Set-Item env", host: windows, cwd: winCWD, powershell: true, refused: true,
+			command: `Set-Item Env:\TEMP $PWD; git worktree add "$env:TEMP\lab"`},
+		{name: "cmd set", host: windows, cwd: winCWD, powershell: true, refused: true,
+			command: `cmd /c "set TEMP=%CD% && git worktree add %TEMP%\lab"`},
+		{name: "only read before use", host: posix, cwd: posixCWD, command: `echo $TMPDIR && git worktree add "$TMPDIR/lab"`},
+		{name: "literal path after an assignment", host: posix, cwd: posixCWD, command: "TMPDIR=$PWD && git worktree add /tmp/lab"},
+		{name: "name inside a path is no change", host: windows, cwd: winCWD, powershell: true,
+			command: `Write-Host $env:TEMP; git worktree add $env:TEMP\temp-lab`},
+
 		// Quoting decides whether a variable or `~` expands at all.
 		{name: "single-quoted variable is literal", host: posix, cwd: posixCWD, command: "git worktree add '$TMPDIR/ao-lab'", refused: true},
 		{name: "single-quoted braces are literal", host: posix, cwd: posixCWD, command: "git worktree add '${TMPDIR}'/ao-lab", refused: true},
