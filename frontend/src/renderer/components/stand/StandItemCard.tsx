@@ -101,7 +101,6 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 				<Pressable
 					className="min-w-0 flex-1 break-words text-left text-control font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
 					onClick={() => openExplanation(item)}
-					title={t("stand.openExplanation")}
 				>
 					{item.title}
 				</Pressable>

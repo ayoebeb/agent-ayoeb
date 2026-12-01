@@ -49,6 +49,12 @@ ao stand set --id store-review --group others --title "App Store review of 1.4" 
   --who Apple --detail "Submitted this morning."
 ```
 
+## Explaining a card
+
+The card's title and chat icon open your chat at the answer of the turn in which
+you last created or changed it. Explain the item in that turn's reply: that is
+what the user reads for the full story.
+
 ## Answers
 
 The user picks an option, presses "Gedaan" (done) or writes their own words.

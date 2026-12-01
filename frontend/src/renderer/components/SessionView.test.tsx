@@ -5841,7 +5841,7 @@ describe("SessionView", () => {
 			unmount();
 			act(() => useUiStore.setState({ chatMessageFocusRequest: null }));
 
-			workerSession("sess-orch").mode = "terminal";
+			workerSession("sess-orch").mode = "tui";
 			render(<SessionView sessionId="sess-orch" />);
 			showChanges();
 			act(() => useUiStore.getState().requestChatTurnFocus("sess-orch", { at: "2026-12-01T09:00:00Z" }));
