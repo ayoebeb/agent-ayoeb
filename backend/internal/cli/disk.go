@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -203,6 +206,7 @@ var diskRuleText = map[disk.Rule]string{
 	disk.RuleUnreadable:    "some files could not be read",
 	disk.RuleNotInMergedPR: "commits not in a merged PR",
 	disk.RuleFactsUnknown:  "running processes or sessions unknown",
+	disk.RulePackageFiles:  "only package-shipped settings files in node_modules",
 }
 
 func diskSessionText(w disk.Worktree) string {
@@ -261,10 +265,50 @@ func diskVerdictText(w disk.Worktree) string {
 		}
 		reason += " (" + strings.Join(open, ", ") + ")"
 	}
+	if w.Rule == disk.RulePackageFiles {
+		reason += fmt.Sprintf(" (%d)", w.PackageFiles)
+	}
 	if reason == "" {
 		return string(w.Verdict)
 	}
 	return string(w.Verdict) + ": " + reason
+}
+
+// writeDiskReasons totals the worktrees per verdict and reason, largest first.
+func writeDiskReasons(out io.Writer, worktrees []disk.Worktree) error {
+	type total struct {
+		reason string
+		bytes  int64
+		count  int
+	}
+	totals := map[string]*total{}
+	for _, w := range worktrees {
+		reason := "may go"
+		if w.Verdict != disk.VerdictYes {
+			reason = string(w.Verdict) + ": " + diskRuleText[w.Rule]
+		}
+		if totals[reason] == nil {
+			totals[reason] = &total{reason: reason}
+		}
+		totals[reason].bytes += w.Bytes
+		totals[reason].count++
+	}
+	if len(totals) == 0 {
+		return nil
+	}
+	sorted := slices.SortedFunc(maps.Values(totals), func(a, b *total) int {
+		return cmp.Or(cmp.Compare(b.bytes, a.bytes), strings.Compare(a.reason, b.reason))
+	})
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "\nBy reason")
+	for _, t := range sorted {
+		noun := "worktrees"
+		if t.count == 1 {
+			noun = "worktree"
+		}
+		_, _ = fmt.Fprintf(table, "  %s\t%s\t%d %s\n", t.reason, diskBytes(t.bytes), t.count, noun)
+	}
+	return table.Flush()
 }
 
 func writeDiskReport(out io.Writer, report disk.Report, project string, now time.Time) error {
@@ -295,6 +339,9 @@ func writeDiskReport(out io.Writer, report disk.Report, project string, now time
 	fmt.Fprintf(&b, "\n%d worktrees, %s (rebuildable %s). Unknown to AO: %d, %s. May go: %s.\n",
 		t.Worktrees, diskBytes(t.WorktreeBytes), diskBytes(t.RebuildableBytes),
 		t.UnknownWorktrees, diskBytes(t.UnknownBytes), diskBytes(t.RemovableBytes))
+	if err := writeDiskReasons(&b, report.Worktrees); err != nil {
+		return err
+	}
 
 	if project == "" {
 		items := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

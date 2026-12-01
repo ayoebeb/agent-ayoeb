@@ -2997,6 +2997,7 @@
 	"settings.storage.rule.pr_unknown": "Estado del PR desconocido",
 	"settings.storage.rule.not_in_merged_pr": "Hay commits que no están en un PR fusionado",
 	"settings.storage.rule.facts_unknown": "No se pudieron comprobar procesos o sesiones",
+	"settings.storage.rule.package_files": "Solo archivos de configuración incluidos en paquetes de node_modules ({{files}})",
 	"chat.versionSwitch.pending": "Cambiando a {{version}}…",
 	"chat.versionSwitch.pendingHint": "Ocurre cuando el agente está inactivo o con tu próximo mensaje.",
 	"chat.versionSwitch.installed": "{{version}} instalada",

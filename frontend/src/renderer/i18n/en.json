@@ -1869,6 +1869,7 @@
 	"settings.storage.rule.pr_unknown": "PR state unknown",
 	"settings.storage.rule.not_in_merged_pr": "Commits are not in a merged PR",
 	"settings.storage.rule.facts_unknown": "Processes or sessions could not be checked",
+	"settings.storage.rule.package_files": "Only package-shipped settings files in node_modules ({{files}})",
 	"chat.versionSwitch.pending": "Switching to {{version}}…",
 	"chat.versionSwitch.pendingHint": "Happens when the agent is idle or with your next message.",
 	"chat.versionSwitch.installed": "{{version}} installed",

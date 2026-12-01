@@ -31,6 +31,7 @@ const ruleKeys = {
 	not_in_merged_pr: "settings.storage.rule.not_in_merged_pr",
 	unreadable: "settings.storage.rule.unreadable",
 	facts_unknown: "settings.storage.rule.facts_unknown",
+	package_files: "settings.storage.rule.package_files",
 } as const satisfies Record<NonNullable<DiskReportWorktree["rule"]>, string>;
 
 const verdictKeys = {
@@ -156,7 +157,7 @@ function WorktreeRow({ row }: { row: DiskReportWorktree }) {
 			</TableCell>
 			<TableCell className={cellClass}>
 				<div className={cn("font-medium", verdictTone[row.verdict])}>{t(verdictKeys[row.verdict])}</div>
-				{row.rule ? <Detail>{t(ruleKeys[row.rule], { list: unmerged })}</Detail> : null}
+				{row.rule ? <Detail>{t(ruleKeys[row.rule], { list: unmerged, files: row.packageFiles })}</Detail> : null}
 				{(row.processes ?? []).length > 0 ? <Detail>{(row.processes ?? []).join(", ")}</Detail> : null}
 			</TableCell>
 		</TableRow>

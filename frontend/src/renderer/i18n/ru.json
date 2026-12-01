@@ -1928,6 +1928,7 @@
 	"settings.storage.rule.pr_unknown": "Состояние PR неизвестно",
 	"settings.storage.rule.not_in_merged_pr": "Есть коммиты, не вошедшие в слитый PR",
 	"settings.storage.rule.facts_unknown": "Не удалось проверить процессы или сеансы",
+	"settings.storage.rule.package_files": "Только файлы настроек из пакетов в node_modules ({{files}})",
 	"chat.versionSwitch.pending": "Переход на {{version}}…",
 	"chat.versionSwitch.pendingHint": "Когда агент освободится или вы отправите следующее сообщение.",
 	"chat.versionSwitch.installed": "Версия {{version}} установлена",

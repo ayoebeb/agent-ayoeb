@@ -41,8 +41,12 @@ type treeUsage struct {
 	buckets    []bucket
 	// newest is the latest change outside the rebuildable directories.
 	newest time.Time
-	// localFiles are relative paths of settings-like files outside them.
+	// localFiles are relative paths of settings-like files, inside the
+	// rebuildable directories too: only git can say whether those are rebuildable.
 	localFiles []string
+	// repos are the relative paths of the directories below the root that hold a
+	// repository of their own.
+	repos []string
 }
 
 // walker measures trees. One walker serves a whole report, so a file shared by
@@ -75,6 +79,10 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 		usage.unreadable++
 		return usage, nil //nolint:nilerr // unreadable is a result, not a failure
 	case info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
+		// A worktree reached through a link is one nothing was looked at in.
+		if opts.worktree {
+			usage.unreadable++
+		}
 		return usage, nil
 	case !info.IsDir():
 		usage.bytes, usage.newest = info.Size(), info.ModTime()
@@ -99,14 +107,23 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 			// Keep what was listed before the failure.
 		}
 		for _, entry := range entries {
-			if entry.link {
-				continue
-			}
-			full := filepath.Join(current.path, entry.name)
 			rel := entry.name
 			if current.rel != "" {
 				rel = current.rel + "/" + entry.name
 			}
+			if opts.worktree {
+				if current.rel != "" && strings.EqualFold(entry.name, ".git") {
+					usage.repos = append(usage.repos, current.rel)
+				}
+				// Before anything is skipped: a link is a file too.
+				if !entry.dir && isLocalFile(entry.name) {
+					usage.localFiles = append(usage.localFiles, rel)
+				}
+			}
+			if entry.link {
+				continue
+			}
+			full := filepath.Join(current.path, entry.name)
 			if entry.dir {
 				next := frame{path: full, rel: rel, bucket: current.bucket}
 				if opts.worktree && next.bucket < 0 && slices.Contains(rebuildableNames, entry.name) {
@@ -134,9 +151,6 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 			}
 			if !opts.worktree {
 				continue
-			}
-			if isLocalFile(entry.name) {
-				usage.localFiles = append(usage.localFiles, rel)
 			}
 			// A locked or forbidden file here would be lost or block a removal,
 			// so say it is unknown. Build output is not opened: it is large and

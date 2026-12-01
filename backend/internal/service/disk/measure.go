@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,6 +37,12 @@ type listedWorktree struct {
 	repo string
 }
 
+// claim is a directory a session has recorded as its own.
+type claim struct {
+	path    string
+	session *sessionFacts
+}
+
 type sessionFacts struct {
 	record   domain.SessionRecord
 	cleanup  domain.WorkspaceDisposition
@@ -44,6 +51,8 @@ type sessionFacts struct {
 }
 
 type facts struct {
+	// claims are all the paths sessions have used, several sessions per path too.
+	claims   []claim
 	sessions map[domain.SessionID]*sessionFacts
 	// byPath maps a worktree path to the session that owns it now.
 	byPath    map[string]*sessionFacts
@@ -202,7 +211,12 @@ func (s *Service) readFacts(ctx context.Context, warn func(string, ...any)) (fac
 	}
 
 	claim := func(path string, session *sessionFacts) {
-		if key := pathKey(path); key != "" && betterOwner(known.byPath[key], session) {
+		key := pathKey(path)
+		if key == "" {
+			return
+		}
+		known.claims = append(known.claims, claim{path: path, session: session})
+		if betterOwner(known.byPath[key], session) {
 			known.byPath[key] = session
 		}
 	}
@@ -414,11 +428,13 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 		var mergedHeads []string
 		row.PullRequests, row.PRStatus, mergedHeads = s.pullRequests(ctx, known, c)
 
-		// roots maps each repository inside the tree to whether git may run there.
-		roots := map[string]bool{}
+		// roots maps each repository inside the tree to whether git may run there;
+		// checked holds the directories whose state was asked for.
+		roots, checked := map[string]bool{}, map[string]bool{}
 		read := func(rel, dir, repo string) GitState {
+			checked[pathKey(resolved(dir))] = true
 			if err := listedTrust(repo, dir); err != nil {
-				git.blocked[dir] = err.Error()
+				git.block(dir, err.Error())
 				roots[rel] = false
 				return GitState{Status: GitUnknown, UnpushedUnknown: true}
 			}
@@ -427,25 +443,35 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 		}
 		row.Git = read("", c.path, c.repo)
 		for _, nested := range c.nested {
-			rel, err := filepath.Rel(c.path, resolved(nested.Path))
+			rel, err := filepath.Rel(resolved(c.path), resolved(nested.Path))
 			if err != nil {
 				continue
 			}
 			row.Git = worseGit(row.Git, read(filepath.ToSlash(rel), nested.Path, nested.repo))
 			row.Git.Locked = row.Git.Locked || nested.Locked
 		}
+		// Work of its own that no listing led to would go with the directory.
+		for _, dir := range ownRepositories(c.path, usage.repos, known.claims) {
+			if !checked[pathKey(resolved(dir))] {
+				git.block(c.path, "nothing checked the repository in "+dir)
+				row.Git = worseGit(row.Git, GitState{Status: GitUnknown, UnpushedUnknown: true})
+			}
+		}
 		if c.record != nil {
 			row.Git.Locked = row.Git.Locked || c.record.Locked
 		}
-		parts, ignoredFiles, err := git.classify(ctx, c.path, roots, usage.buckets, usage.localFiles)
+		found, err := git.classify(ctx, c.path, roots, usage.buckets, usage.localFiles)
 		if err != nil {
 			row.Git.Status = GitUnknown
 		}
-		for _, part := range parts {
+		for _, part := range found.parts {
 			row.RebuildableBytes += part.Bytes
 		}
-		row.Rebuildable = append(row.Rebuildable, parts...)
-		row.LocalFiles = append(row.LocalFiles, ignoredFiles...)
+		row.Rebuildable = append(row.Rebuildable, found.parts...)
+		row.ownFiles, row.PackageFiles = len(found.own) > 0, len(found.packaged)
+		// The ones that block come first, so the cap does not drop them.
+		files := slices.Concat(found.own, found.packaged)
+		row.LocalFiles = append(row.LocalFiles, files[:min(len(files), maxLocalFiles)]...)
 		if err := ctx.Err(); err != nil {
 			return row, err
 		}
@@ -454,6 +480,26 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 	s.attribute(&row, known, c, usage.newest)
 	row.Verdict, row.Rule = verdict(row, missing, known)
 	return row, nil
+}
+
+// ownRepositories are the directories inside tree that hold, or held for a
+// session, a repository of their own and still exist.
+func ownRepositories(tree string, repos []string, claims []claim) []string {
+	var dirs []string
+	for _, rel := range repos {
+		dirs = append(dirs, filepath.Join(tree, filepath.FromSlash(rel)))
+	}
+	self := pathKey(resolved(tree))
+	for _, c := range claims {
+		key := pathKey(resolved(c.path))
+		if key == self || !within(key, self) {
+			continue
+		}
+		if _, err := os.Lstat(c.path); !errors.Is(err, fs.ErrNotExist) {
+			dirs = append(dirs, c.path)
+		}
+	}
+	return dirs
 }
 
 // listedTrust is trustWorktree for a directory that no project may list at all.
@@ -478,11 +524,19 @@ func (s *Service) pullRequests(ctx context.Context, known facts, c *candidate) (
 	return storedPulls(recorded)
 }
 
+// contents is what git says about a tree's build directories and settings files.
+type contents struct {
+	parts []SizePart
+	// own are the git-ignored settings files that would be lost; packaged are
+	// those shipped inside a package of a node_modules git confirms rebuildable.
+	own, packaged []string
+}
+
 // classify returns the rebuildable sizes (git-ignored build directories) and the
 // git-ignored settings files. roots are the repositories inside the tree, ""
 // being the tree itself, each with whether git may run there; each path is asked
 // of its closest one.
-func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]bool, buckets []bucket, localFiles []string) ([]SizePart, []string, error) {
+func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]bool, buckets []bucket, localFiles []string) (contents, error) {
 	closest := func(rel string) (root, inner string) {
 		inner = rel
 		for candidate := range roots {
@@ -521,25 +575,50 @@ func (g *gitReader) classify(ctx context.Context, tree string, roots map[string]
 	}
 
 	sizes := map[string]int64{}
+	var modules []string
 	for _, b := range buckets {
-		if ignored[b.rel] {
-			sizes[b.rel[strings.LastIndexByte(b.rel, '/')+1:]] += b.bytes
+		if !ignored[b.rel] {
+			continue
+		}
+		name := b.rel[strings.LastIndexByte(b.rel, '/')+1:]
+		sizes[name] += b.bytes
+		if name == "node_modules" {
+			modules = append(modules, b.rel+"/")
 		}
 	}
-	parts := []SizePart{}
+	result := contents{parts: []SizePart{}}
 	for _, name := range rebuildableNames {
 		if size, ok := sizes[name]; ok {
-			parts = append(parts, SizePart{Name: name, Bytes: size})
+			result.parts = append(result.parts, SizePart{Name: name, Bytes: size})
 		}
 	}
-	files := []string{}
 	for _, file := range localFiles {
-		if ignored[file] {
-			files = append(files, file)
+		switch {
+		case !ignored[file]:
+		case slices.ContainsFunc(modules, func(dir string) bool { return inPackage(dir, file) }):
+			result.packaged = append(result.packaged, file)
+		default:
+			result.own = append(result.own, file)
 		}
 	}
-	slices.Sort(files)
-	return parts, files[:min(len(files), maxLocalFiles)], failed
+	slices.Sort(result.own)
+	slices.Sort(result.packaged)
+	return result, failed
+}
+
+// inPackage reports whether file lies inside a package of the node_modules
+// directory dir: dir/<pkg>/... or dir/@scope/<pkg>/... A file placed in dir
+// itself, or under a dot directory such as .cache, is not.
+func inPackage(dir, file string) bool {
+	rest, found := strings.CutPrefix(file, dir)
+	if !found || strings.HasPrefix(rest, ".") {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	if strings.HasPrefix(rest, "@") {
+		return len(parts) > 2
+	}
+	return len(parts) > 1
 }
 
 // worseGit combines two repositories of one directory, keeping whatever stands
@@ -600,7 +679,6 @@ func (s *Service) attribute(row *Worktree, known facts, c *candidate, newest tim
 	key := pathKey(c.path)
 	session := known.byPath[key]
 	var last time.Time
-	var holder *sessionFacts
 	if session != nil {
 		record := session.record
 		row.Known = true
@@ -611,32 +689,40 @@ func (s *Service) attribute(row *Worktree, known facts, c *candidate, newest tim
 		if record.ProjectID != "" {
 			row.ProjectID = string(record.ProjectID)
 		}
-		last, holder = sessionActivity(record), session
+		last = sessionActivity(record)
 	} else {
 		branch := row.Git.Branch
 		if owner := likelyOwner(known, row.ProjectID, row.Name, branch); owner != nil {
 			row.OwnerSessionID, row.OwnerSessionName = string(owner.record.ID), owner.record.DisplayName
 			row.OwnerState = sessionState(owner.record)
-			holder = owner
 		}
 		last = newest
 	}
 	if !last.IsZero() {
 		row.LastActivity = &last
 	}
-	// A known session's agent, reviewer and terminals run in its directory. An
-	// unknown directory is only in use if a process is found there.
-	if holder != nil && row.Known {
-		record := holder.record
-		if !record.IsTerminated && record.HibernatedAt == nil && record.Activity.State != domain.ActivityExited {
-			row.Live = append(row.Live, "agent")
+	// A session's agent, reviewer and terminals run in its directory, whichever
+	// of the sessions that used it is named above. An unknown directory is only
+	// in use if a process is found there.
+	var agent, reviewer, terminal bool
+	for _, claimed := range known.claims {
+		if !within(pathKey(claimed.path), key) {
+			continue
 		}
-		if holder.reviewer {
-			row.Live = append(row.Live, "reviewer")
-		}
-		if holder.terminal {
-			row.Live = append(row.Live, "terminal")
-		}
+		record := claimed.session.record
+		agent = agent || (!record.IsTerminated && record.HibernatedAt == nil && record.Activity.State != domain.ActivityExited)
+		reviewer = reviewer || claimed.session.reviewer
+		terminal = terminal || claimed.session.terminal
+		row.otherOpen = row.otherOpen || (!record.IsTerminated && claimed.session != session)
+	}
+	if agent {
+		row.Live = append(row.Live, "agent")
+	}
+	if reviewer {
+		row.Live = append(row.Live, "reviewer")
+	}
+	if terminal {
+		row.Live = append(row.Live, "terminal")
 	}
 	row.Processes = processesUsing(known.processes, key, os.Getpid())
 	if len(row.Processes) > 0 {
@@ -663,7 +749,7 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return no(RuleTerminal)
 	case live("process"):
 		return no(RuleProcess)
-	case open:
+	case open || row.otherOpen:
 		return no(RuleSessionOpen)
 	case !row.Known && row.OwnerSessionID != "" && row.OwnerState != "terminated":
 		return no(RuleOwnerOpen)
@@ -687,7 +773,7 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return no(RulePRNotMerged)
 	case row.PRStatus == PRNone:
 		return no(RuleNoPR)
-	case len(row.LocalFiles) > 0:
+	case row.ownFiles:
 		return no(RuleLocalFiles)
 	case row.SizeUnknown:
 		return unknown(RuleUnreadable)
@@ -697,6 +783,9 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return unknown(RuleNotInMergedPR)
 	case known.processesUnknown || known.factsUnknown:
 		return unknown(RuleFactsUnknown)
+	// Last, so that it counts what nothing else holds back.
+	case row.PackageFiles > 0:
+		return no(RulePackageFiles)
 	}
 	return VerdictYes, ""
 }

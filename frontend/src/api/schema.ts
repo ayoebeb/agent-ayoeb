@@ -7621,6 +7621,8 @@ export interface components {
             ownerSessionId?: string;
             ownerSessionName?: string;
             ownerState?: string;
+            /** @description Ignored settings files shipped inside packages of node_modules. */
+            packageFiles?: number;
             path: string;
             /** @enum {string} */
             prStatus?: "merged" | "not_merged" | "none" | "unknown";
@@ -7634,7 +7636,7 @@ export interface components {
              */
             rebuildableBytes: number;
             /** @enum {string} */
-            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "pr_not_merged" | "no_pr" | "local_files" | "unreadable" | "pr_unknown" | "not_in_merged_pr" | "facts_unknown";
+            rule?: "missing" | "orchestrator" | "live_agent" | "reviewer" | "terminal" | "process" | "session_open" | "owner_open" | "locked" | "not_a_worktree" | "git_unknown" | "changed" | "untracked" | "detached" | "remote_unknown" | "unpushed" | "pr_not_merged" | "no_pr" | "local_files" | "unreadable" | "pr_unknown" | "not_in_merged_pr" | "facts_unknown" | "package_files";
             sessionId?: string;
             sessionName?: string;
             /** @description Activity state of the session, hibernated or terminated. */

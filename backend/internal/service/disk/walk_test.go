@@ -132,3 +132,16 @@ func TestProcessUsesWholePathComponentsOnly(t *testing.T) {
 		}
 	}
 }
+
+// A worktree that is itself a link was not looked at.
+func TestWalkCountsAWorktreeReachedThroughALinkAsUnread(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "real", ".env"), 3)
+	link := filepath.Join(root, "link")
+	linkDir(t, filepath.Join(root, "real"), link)
+
+	usage, err := newWalker().walk(context.Background(), link, walkOptions{worktree: true})
+	if err != nil || usage.unreadable != 1 {
+		t.Fatalf("usage = %+v, %v", usage, err)
+	}
+}

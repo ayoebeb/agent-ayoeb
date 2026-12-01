@@ -36,6 +36,7 @@ const (
 	RuleRemoteUnknown Rule = "remote_unknown"
 	RuleUnpushed      Rule = "unpushed"
 	RuleLocalFiles    Rule = "local_files"
+	RulePackageFiles  Rule = "package_files"
 	RulePRNotMerged   Rule = "pr_not_merged"
 	RuleNoPR          Rule = "no_pr"
 	RulePRUnknown     Rule = "pr_unknown"
@@ -120,17 +121,25 @@ type Worktree struct {
 	Rebuildable      []SizePart `json:"rebuildable"`
 	// SizeUnknown is set when something could not be read; the sizes are then a
 	// lower bound.
-	SizeUnknown  bool       `json:"sizeUnknown"`
-	Live         []string   `json:"live" description:"What is running here: agent, reviewer, terminal, process."`
-	Processes    []string   `json:"processes"`
-	Git          GitState   `json:"git"`
-	LocalFiles   []string   `json:"localFiles" description:"Git-ignored .env, local settings and database files."`
+	SizeUnknown bool     `json:"sizeUnknown"`
+	Live        []string `json:"live" description:"What is running here: agent, reviewer, terminal, process."`
+	Processes   []string `json:"processes"`
+	Git         GitState `json:"git"`
+	LocalFiles  []string `json:"localFiles" description:"Git-ignored .env, local settings and database files."`
+	// PackageFiles counts those of them shipped inside a package of a
+	// node_modules that git confirms is ignored with nothing tracked.
+	PackageFiles int        `json:"packageFiles,omitempty" description:"Ignored settings files shipped inside packages of node_modules."`
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
 	// PullRequests are those AO recorded for the session.
 	PullRequests []PullRequestState `json:"pullRequests"`
 	PRStatus     PRStatus           `json:"prStatus,omitempty" enum:"merged,not_merged,none,unknown"`
 	Verdict      Verdict            `json:"verdict" enum:"yes,no,unknown"`
-	Rule         Rule               `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,pr_not_merged,no_pr,local_files,unreadable,pr_unknown,not_in_merged_pr,facts_unknown"`
+	Rule         Rule               `json:"rule,omitempty" enum:"missing,orchestrator,live_agent,reviewer,terminal,process,session_open,owner_open,locked,not_a_worktree,git_unknown,changed,untracked,detached,remote_unknown,unpushed,pr_not_merged,no_pr,local_files,unreadable,pr_unknown,not_in_merged_pr,facts_unknown,package_files"`
+
+	// ownFiles is set when an ignored settings file is not a package's own.
+	ownFiles bool
+	// otherOpen is set when a session other than the one named has not ended.
+	otherOpen bool
 }
 
 // Item is a measured directory or file outside the worktrees.

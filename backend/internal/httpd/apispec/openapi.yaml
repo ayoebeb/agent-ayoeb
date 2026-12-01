@@ -22244,6 +22244,9 @@ components:
           type: string
         ownerState:
           type: string
+        packageFiles:
+          description: Ignored settings files shipped inside packages of node_modules.
+          type: integer
         path:
           type: string
         prStatus:
@@ -22296,6 +22299,7 @@ components:
           - pr_unknown
           - not_in_merged_pr
           - facts_unknown
+          - package_files
           type: string
         sessionId:
           type: string

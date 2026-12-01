@@ -3036,6 +3036,7 @@
 	"settings.storage.rule.pr_unknown": "PR 状态未知",
 	"settings.storage.rule.not_in_merged_pr": "有提交不在任何已合并的 PR 中",
 	"settings.storage.rule.facts_unknown": "无法检查进程或会话",
+	"settings.storage.rule.package_files": "仅有 node_modules 中软件包自带的设置文件（{{files}}）",
 	"chat.versionSwitch.pending": "正在切换到 {{version}}…",
 	"chat.versionSwitch.pendingHint": "将在代理空闲时或你发送下一条消息时切换。",
 	"chat.versionSwitch.installed": "已安装 {{version}}",

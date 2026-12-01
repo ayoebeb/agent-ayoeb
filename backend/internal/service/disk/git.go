@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,18 +23,83 @@ import (
 type gitReader struct {
 	// onRun sees the directory of every git command; tests only.
 	onRun func(dir string)
+	// filters are, per checkout, the arguments that turn its content filters off.
+	filters map[string]filtersOff
 	// blocked says why a checkout's git state was not read.
 	blocked map[string]string
 }
 
 func newGitReader(onRun func(string)) *gitReader {
-	return &gitReader{onRun: onRun, blocked: map[string]string{}}
+	return &gitReader{onRun: onRun, filters: map[string]filtersOff{}, blocked: map[string]string{}}
 }
 
-// run runs git in the checkout at dir. Optional locks stay off so that even
-// `git status` writes nothing, a missing object is never fetched, and no file
-// monitor is started.
+// block records why dir's git state was not read; the first reason stays.
+func (g *gitReader) block(dir, why string) {
+	if _, found := g.blocked[dir]; !found {
+		g.blocked[dir] = why
+	}
+}
+
+type filtersOff struct {
+	args []string
+	err  error
+}
+
+var filterCommand = regexp.MustCompile(`^filter\.(.*)\.(?:clean|smudge|process)$`)
+
+// withoutFilters returns the arguments that turn off every content filter
+// configured for dir. `git status` runs a filter on a file it has to read again,
+// and a filter can be any program (Git LFS writes to its object store). A
+// filtered file may then look changed, which is never safe to remove. Listing
+// the names runs no filter.
+func (g *gitReader) withoutFilters(ctx context.Context, dir string) ([]string, error) {
+	key := pathKey(dir)
+	if off, found := g.filters[key]; found {
+		return off.args, off.err
+	}
+	var off filtersOff
+	out, err := g.execute(ctx, dir, "", "config", "--null", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process)$`)
+	if err != nil && !exitedOne(err) { // 1: no filter is configured
+		off.err = fmt.Errorf("its content filters could not be listed: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, entry := range strings.Split(out, "\x00") {
+		m := filterCommand.FindStringSubmatch(entry)
+		if off.err != nil || m == nil || seen[m[1]] {
+			continue
+		}
+		name := m[1]
+		seen[name] = true
+		// `-c name=value` ends the name at the first "=".
+		if strings.Contains(name, "=") {
+			off.err = fmt.Errorf("its content filter %q cannot be turned off", name)
+			continue
+		}
+		for _, setting := range []string{"clean=", "smudge=", "process=", "required=false"} {
+			off.args = append(off.args, "-c", "filter."+name+"."+setting)
+		}
+	}
+	if ctx.Err() == nil {
+		g.filters[key] = off
+	}
+	return off.args, off.err
+}
+
+// run runs an inspection command in the checkout at dir, with its content
+// filters off.
 func (g *gitReader) run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	off, err := g.withoutFilters(ctx, dir)
+	if err != nil {
+		g.block(dir, err.Error())
+		return "", err
+	}
+	return g.execute(ctx, dir, stdin, append(slices.Clone(off), args...)...)
+}
+
+// execute starts git in dir. Optional locks stay off so that even `git status`
+// writes nothing, a missing object is never fetched, and no file monitor is
+// started.
+func (g *gitReader) execute(ctx context.Context, dir, stdin string, args ...string) (string, error) {
 	if g.onRun != nil {
 		g.onRun(dir)
 	}
@@ -116,18 +182,13 @@ func batchEnd(paths []string, start int) int {
 // mergedHeads are the head commits of the session's merged pull requests.
 func (g *gitReader) state(ctx context.Context, dir string, mergedHeads []string) GitState {
 	state := GitState{Status: GitUnknown, UnpushedUnknown: true}
-	// `git status` enters a checked-out submodule under that one's own config,
-	// which is outside the trust boundary.
-	index, err := g.run(ctx, dir, "", "ls-files", "--stage", "-z")
+	index, err := g.run(ctx, dir, "", "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return state
 	}
-	for _, entry := range strings.Split(index, "\x00") {
-		_, path, found := strings.Cut(entry, "\t")
-		if found && strings.HasPrefix(entry, "160000 ") && hasGit(filepath.Join(dir, filepath.FromSlash(path))) {
-			g.blocked[dir] = "it has a checked-out submodule"
-			return state
-		}
+	if why := unchecked(dir, index); why != "" {
+		g.block(dir, why)
+		return state
 	}
 	status, err := g.run(ctx, dir, "", "status", "--porcelain", "-z", "--untracked-files=normal")
 	if err != nil {
@@ -147,6 +208,33 @@ func (g *gitReader) state(ctx context.Context, dir string, mergedHeads []string)
 		state.inMergedPR, state.Unpushed, state.UnpushedUnknown = inMerged, unpushed, false
 	}
 	return state
+}
+
+// unchecked says why `git status` would not tell the whole truth about the
+// files in the `ls-files -v --stage -z` listing; "" when it would.
+func unchecked(dir, index string) string {
+	for _, entry := range strings.Split(index, "\x00") {
+		meta, path, found := strings.Cut(entry, "\t")
+		if !found || len(meta) < 2 {
+			continue
+		}
+		tag, full := meta[0], filepath.Join(dir, filepath.FromSlash(path))
+		// A lower-case tag is assume-unchanged, S is skip-worktree.
+		if tag == 'S' || (tag >= 'a' && tag <= 'z') {
+			if _, err := os.Lstat(full); !errors.Is(err, fs.ErrNotExist) {
+				return "it has files git is told not to check"
+			}
+		}
+		// git enters a checked-out submodule under that one's own config, which
+		// is outside the trust boundary, and does not look into any other.
+		if strings.HasPrefix(meta[2:], "160000 ") {
+			entries, err := os.ReadDir(full)
+			if (err != nil && !errors.Is(err, fs.ErrNotExist)) || len(entries) > 0 {
+				return "it has a submodule with files in it"
+			}
+		}
+	}
+	return ""
 }
 
 // countStatus counts changed and untracked entries of `status --porcelain -z`.

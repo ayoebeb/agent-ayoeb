@@ -21,6 +21,9 @@ type fakeStore struct {
 	projects []domain.ProjectRecord
 	prs      map[domain.SessionID][]domain.PullRequest
 	prErr    error
+	// repos fails listing the repositories of a workspace project when set.
+	reposErr  error
+	worktrees map[domain.SessionID][]domain.SessionWorktreeRecord
 }
 
 func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
@@ -30,10 +33,10 @@ func (f *fakeStore) ListProjects(context.Context) ([]domain.ProjectRecord, error
 	return f.projects, nil
 }
 func (f *fakeStore) ListWorkspaceRepos(context.Context, string) ([]domain.WorkspaceRepoRecord, error) {
-	return nil, nil
+	return nil, f.reposErr
 }
-func (f *fakeStore) ListSessionWorktrees(context.Context, domain.SessionID) ([]domain.SessionWorktreeRecord, error) {
-	return nil, nil
+func (f *fakeStore) ListSessionWorktrees(_ context.Context, id domain.SessionID) ([]domain.SessionWorktreeRecord, error) {
+	return f.worktrees[id], nil
 }
 func (f *fakeStore) ListSessionCleanupFactsForSessions(context.Context, []domain.SessionID) (map[domain.SessionID]domain.SessionCleanupRecord, error) {
 	return nil, nil
