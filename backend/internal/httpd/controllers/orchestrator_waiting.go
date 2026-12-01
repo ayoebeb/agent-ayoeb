@@ -16,6 +16,7 @@ import (
 // "orchestrator is waiting for the user" state.
 type OrchestratorWaitingService interface {
 	Declare(ctx context.Context, id domain.SessionID, question string) (orchestratorwait.Outcome, error)
+	DeclareWithoutCard(ctx context.Context, id domain.SessionID, question string) (orchestratorwait.Outcome, error)
 	Clear(ctx context.Context, id domain.SessionID) (bool, error)
 	List(ctx context.Context) ([]orchestratorwait.Waiting, error)
 }
@@ -67,7 +68,11 @@ func (c *OrchestratorWaitingController) declare(w http.ResponseWriter, r *http.R
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	outcome, err := c.Svc.Declare(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.Question)
+	declare := c.Svc.Declare
+	if req.NoCard {
+		declare = c.Svc.DeclareWithoutCard
+	}
+	outcome, err := declare(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.Question)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

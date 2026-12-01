@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -97,6 +98,10 @@ type Service struct {
 	cards     Cards
 	clock     func() time.Time
 	newKey    func() string
+	// writes keeps the notification and the card of one Declare or Clear
+	// together, so an overlapping call cannot remove or replace the card of a
+	// newer question. These calls are rare, so one lock serves every orchestrator.
+	writes sync.Mutex
 }
 
 // Deps configures a Service.
@@ -146,6 +151,17 @@ const (
 // a no-op, so an orchestrator that declares at the end of every turn does not
 // re-notify. A different question replaces the old one.
 func (s *Service) Declare(ctx context.Context, id domain.SessionID, question string) (Outcome, error) {
+	return s.declare(ctx, id, question, true)
+}
+
+// DeclareWithoutCard is Declare for a question a Stand item already holds: the
+// user is told the same way, but the question gets no card of its own. A card of
+// an earlier question is removed, as this one replaces it.
+func (s *Service) DeclareWithoutCard(ctx context.Context, id domain.SessionID, question string) (Outcome, error) {
+	return s.declare(ctx, id, question, false)
+}
+
+func (s *Service) declare(ctx context.Context, id domain.SessionID, question string, card bool) (Outcome, error) {
 	question = NormalizeQuestion(question)
 	if question == "" {
 		return "", apierr.Invalid("WAITING_QUESTION_REQUIRED", "A one-line question for the user is required", nil)
@@ -165,6 +181,8 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 			return OutcomeAutopilot, nil
 		}
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	outcome, err := s.announce(ctx, rec, question)
 	if err != nil {
 		return "", err
@@ -172,7 +190,11 @@ func (s *Service) Declare(ctx context.Context, id domain.SessionID, question str
 	// The Stand shows the question even with the notification switched off. It is
 	// written after announce, which closes the question this one replaces.
 	if s.cards != nil {
-		if err := s.cards.WaitDeclared(ctx, rec, question); err != nil {
+		if !card {
+			if _, err := s.cards.WaitWithdrawn(ctx, rec); err != nil {
+				return "", fmt.Errorf("orchestrator waiting: clear the stand card: %w", err)
+			}
+		} else if err := s.cards.WaitDeclared(ctx, rec, question); err != nil {
 			return "", fmt.Errorf("orchestrator waiting: put the question on the stand: %w", err)
 		}
 	}
@@ -226,6 +248,8 @@ func (s *Service) Clear(ctx context.Context, id domain.SessionID) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	carded := false
 	if s.cards != nil {
 		if carded, err = s.cards.WaitWithdrawn(ctx, rec); err != nil {

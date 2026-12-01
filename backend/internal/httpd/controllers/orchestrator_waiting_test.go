@@ -31,6 +31,11 @@ func (f *fakeWaitingService) Declare(_ context.Context, id domain.SessionID, que
 	return f.outcome, f.err
 }
 
+func (f *fakeWaitingService) DeclareWithoutCard(_ context.Context, id domain.SessionID, question string) (orchestratorwait.Outcome, error) {
+	f.declared = append(f.declared, string(id)+"|"+question+"|no card")
+	return f.outcome, f.err
+}
+
 func (f *fakeWaitingService) Clear(_ context.Context, id domain.SessionID) (bool, error) {
 	f.cleared = append(f.cleared, id)
 	return f.wasOpened, f.err
@@ -57,6 +62,16 @@ func TestOrchestratorWaitingDeclareRoute(t *testing.T) {
 	}
 	if len(svc.declared) != 1 || svc.declared[0] != "mer-orchestrator-1|Ship it?" {
 		t.Fatalf("declared = %v", svc.declared)
+	}
+}
+
+func TestOrchestratorWaitingDeclareWithoutCard(t *testing.T) {
+	svc := &fakeWaitingService{outcome: orchestratorwait.OutcomeNotified}
+	w := httptest.NewRecorder()
+	waitingRouter(svc).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/mer-orchestrator-1/waiting",
+		strings.NewReader(`{"question":"Ship it?","noCard":true}`)))
+	if w.Code != http.StatusOK || len(svc.declared) != 1 || svc.declared[0] != "mer-orchestrator-1|Ship it?|no card" {
+		t.Fatalf("status=%d declared=%v", w.Code, svc.declared)
 	}
 }
 

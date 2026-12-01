@@ -15,7 +15,7 @@ your chat.
 ## Syntax
 
 ```text
-ao notify-user --waiting "<one-line question>"
+ao notify-user --waiting "<one-line question>" [--no-card]
 ao notify-user --clear
 ```
 
@@ -34,8 +34,10 @@ shown in a toast and on a phone with no other context. Say what they must decide
 not that you have an update.
 
 The question also appears on the Stand (see [stand.md](stand.md)) as a card of
-its own. Do not set a Stand item for the same question as well; when items already
-hold the decisions, make the question a short pointer to them.
+its own. Do not set a Stand item for the same question as well. When an
+`ao stand set` item already holds the question, add `--no-card`: one question,
+one card. The notification and the waiting state are the same, no card is
+created, and a card of your earlier question is removed.
 ## What happens next
 
 - Its card on the Stand stays until you update or remove it, or the user dismisses

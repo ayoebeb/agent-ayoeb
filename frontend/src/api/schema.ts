@@ -7413,6 +7413,8 @@ export interface components {
             updatedAt: string;
         };
         DeclareOrchestratorWaitingRequest: {
+            /** @description Notify without a Stand card of its own, because a Stand item already holds the question. */
+            noCard?: boolean;
             /** @description One line, at most 240 characters, saying what the user must decide or answer. */
             question: string;
         };

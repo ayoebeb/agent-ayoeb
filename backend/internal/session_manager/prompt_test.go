@@ -458,6 +458,7 @@ func TestBuildSystemPrompt_OrchestratorIncludesCommunicationStyleByDefault(t *te
 		"Never switch Autopilot on or off yourself",
 		"State lives on the Stand screen, not in your reply",
 		"do not set an item for the same question",
+		"if an `ao stand set` item already holds it, add `--no-card` (one question, one card)",
 		"no status tables or worker lists",
 		"## Status on the Stand",
 		"`ao stand set --id <slug> --group you",
