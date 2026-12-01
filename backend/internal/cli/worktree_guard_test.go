@@ -70,8 +70,39 @@ func TestWorktreeAddIsDeniedByDefault(t *testing.T) {
 		{temp: posix, command: "cat <<'EOF'\ngit worktree add ../x\nEOF"},
 		{temp: posix, command: "gh pr checkout 12"},
 		{temp: posix, command: `bash -c "git status"`},
+		// The words are another program's text arguments.
+		{temp: posix, command: `printf '%s\n' git worktree add`},
+		{temp: posix, command: "echo git worktree add ../x"},
+		{temp: posix, command: "ls git worktree add"},
+		{temp: posix, command: "find . -name git"},
+		{temp: windows, powershell: true, command: "Write-Host git worktree add ..\\lab"},
+		{temp: posix, command: "bash scripts/note.sh git worktree add"},
+		{temp: posix, command: "cat <<'EOF' | grep add\ngit worktree add ../x\nEOF"},
+		{temp: posix, command: "git status # don't add a git worktree"},
+		{temp: posix, command: `echo "unclosed`},
 	}
 	denied := []tc{
+		// Text that cannot be read is refused when it speaks of git and worktree.
+		{temp: posix, command: `git commit -m "git worktree add`},
+		{temp: posix, command: "cat <<EOF\ngit worktree add ../x"},
+		{temp: windows, powershell: true, command: "git worktree add 'C:\\Users\\a\\AppData\\Local\\Temp\\lab"},
+		// A shell that reads its commands from a pipe or a heredoc.
+		{temp: posix, command: `echo "git worktree add ../x" | bash`},
+		{temp: posix, command: "bash <<EOF\ngit worktree add ../x\nEOF"},
+		{temp: posix, command: "ssh host git worktree add ../x"},
+		{temp: windows, powershell: true, command: `pwsh -Command git worktree add ..\lab`},
+		// Behind keywords and wrappers it is still run.
+		{temp: posix, command: "find . -maxdepth 1 -exec git worktree add ../x ;"},
+		{temp: posix, command: "nice -n 5 git worktree add ../x"},
+		{temp: posix, command: "sudo -u bob git worktree add ../x"},
+		{temp: posix, command: "timeout 30 git worktree add ../x"},
+		{temp: posix, command: "env -i FOO=1 git worktree add ../x"},
+		{temp: posix, command: "echo ../x | xargs -I {} git worktree add {}"},
+		{temp: posix, command: `xargs sh -c "git worktree add ../x"`},
+		{temp: posix, command: "if git worktree add ../x; then true; fi"},
+		{temp: posix, command: "rtk bypass git worktree add ../x"},
+		{temp: windows, powershell: true, command: `cmd /c git worktree add ..\lab`},
+
 		// Targets that are not an absolute literal path under temp.
 		{temp: posix, command: "git worktree add ../p-1-fix"},
 		{temp: posix, command: "git worktree add lab main"},

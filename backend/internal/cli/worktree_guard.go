@@ -74,29 +74,186 @@ func (c *commandContext) refuseWorkerWorktree(ctx context.Context, agent, event,
 }
 
 // runsText are the programs whose arguments can be a command line themselves.
-var runsText = []string{"bash", "sh", "zsh", "pwsh", "powershell", "cmd", "eval", "iex", "invoke-expression", "xargs", "ssh"}
+var runsText = []string{"bash", "sh", "zsh", "pwsh", "powershell", "cmd", "eval", "iex", "invoke-expression", "ssh"}
 
-// addsWorktree reports whether a command line may run `git worktree add`. It
-// looks wide on purpose: whatever it catches still has to pass as plain.
+// commandWrappers run the rest of their line; each names the flags whose value
+// is the next word. The shell's keywords are here too.
+var commandWrappers = map[string][]string{
+	"rtk": nil, "nohup": nil, "exec": nil, "time": nil, "command": nil, "builtin": nil, "setsid": nil, "winpty": nil, "chronic": nil,
+	"sudo": {"-u", "-g", "-C", "-D", "-h", "-p"}, "env": {"-u", "-C", "-S"}, "stdbuf": {"-i", "-o", "-e"},
+	"nice": {"-n"}, "ionice": {"-c", "-n"}, "timeout": {"-s", "--signal", "-k", "--kill-after"},
+	"xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s"},
+	"if":    nil, "then": nil, "elif": nil, "else": nil, "while": nil, "until": nil, "do": nil, "!": nil,
+}
+
+// ranCommand drops what comes before the program a simple command runs:
+// assignments, keywords and wrappers. The words after that program are its
+// arguments, not commands.
+func ranCommand(words []string, powershell bool) []string {
+	for len(words) > 0 {
+		if envAssignPattern.MatchString(words[0]) {
+			words = words[1:]
+			continue
+		}
+		// PowerShell's `$out = git ...`.
+		if powershell && len(words) > 2 && strings.HasPrefix(words[0], "$") && words[1] == "=" {
+			words = words[2:]
+			continue
+		}
+		name := commandName(words[0])
+		if name == "find" {
+			at := slices.IndexFunc(words, func(w string) bool { return oneOf(w, "-exec", "-execdir", "-ok", "-okdir") })
+			if at < 0 {
+				return words
+			}
+			words = words[at+1:]
+			continue
+		}
+		valued, wraps := commandWrappers[name]
+		if !wraps {
+			return words
+		}
+		words = skipFlags(words[1:], valued...)
+		switch {
+		case name == "rtk" && len(words) > 0 && (words[0] == "bypass" || words[0] == "proxy"):
+			words = words[1:]
+		case name == "timeout" && len(words) > 0:
+			words = words[1:] // the duration
+		}
+	}
+	return nil
+}
+
+// mentionsWorktree is all that can be said of text that cannot be read.
+func mentionsWorktree(command string) bool {
+	lower := strings.ToLower(command)
+	return strings.Contains(lower, "git") && strings.Contains(lower, "worktree")
+}
+
+// parsable reports whether every quote, escape, here-string and heredoc closes.
+func parsable(command string, powershell bool) bool {
+	command = strings.ReplaceAll(command, "\r\n", "\n")
+	escape := byte('\\')
+	if powershell {
+		escape = '`'
+		command = hereStringPattern.ReplaceAllString(command, " ")
+	} else {
+		var open []string
+		for _, line := range strings.Split(command, "\n") {
+			if len(open) > 0 {
+				if strings.TrimSpace(line) == open[0] {
+					open = open[1:]
+				}
+				continue
+			}
+			for _, m := range bashHeredocPattern.FindAllStringSubmatch(line, -1) {
+				open = append(open, m[2])
+			}
+		}
+		if len(open) > 0 {
+			return false
+		}
+		command = stripHeredocs(command)
+	}
+	for i := 0; i < len(command); i++ {
+		switch ch := command[i]; {
+		case ch == escape:
+			if i+1 == len(command) {
+				return false
+			}
+			i++
+		case ch == '#' && (i == 0 || strings.IndexByte(" \t\n;", command[i-1]) >= 0):
+			for i+1 < len(command) && command[i+1] != '\n' {
+				i++
+			}
+		case ch == '\'' || ch == '"':
+			// Bash takes everything between single quotes as it is.
+			for i++; i < len(command) && command[i] != ch; i++ {
+				if ch == '"' && command[i] == escape {
+					i++
+				}
+			}
+			if i >= len(command) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// nestedCommand returns the command line a recognised shell is given to run.
+// fromInput marks a shell that reads its commands from a pipe or a heredoc.
+func nestedCommand(name string, args []string) (command string, fromInput bool) {
+	after := func(is func(flag string) bool) string {
+		for i, arg := range args {
+			if is(strings.ToLower(arg)) && i+1 < len(args) {
+				return strings.Join(args[i+1:], " ")
+			}
+		}
+		return ""
+	}
+	switch name {
+	case "bash", "sh", "zsh":
+		command = after(func(f string) bool {
+			return strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "--") && strings.Contains(f, "c")
+		})
+	case "pwsh", "powershell":
+		// PowerShell accepts any shortening of -Command.
+		const full = "-command"
+		command = after(func(f string) bool { return len(f) > 1 && len(f) <= len(full) && full[:len(f)] == f })
+	case "cmd":
+		command = after(func(f string) bool { return oneOf(f, "/c", "/k", "//c", "//k") })
+	case "eval", "iex", "invoke-expression":
+		return strings.Join(args, " "), false
+	case "ssh":
+		if rest := skipFlags(args, "-i", "-p", "-o", "-l", "-F", "-J"); len(rest) > 1 {
+			return strings.Join(rest[1:], " "), false
+		}
+		return "", false
+	default:
+		return "", false
+	}
+	// Only flags and redirects: the shell reads what to run from its input.
+	fromInput = command == ""
+	for i, arg := range args {
+		if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "<") && !strings.HasPrefix(arg, "/") &&
+			(i == 0 || args[i-1] != "<<") {
+			fromInput = false
+		}
+	}
+	return command, fromInput
+}
+
+// addsWorktree reports whether a command line may run `git worktree add`. git
+// counts only where it is run: first in a simple command, behind a wrapper, or
+// in what a nested shell is given. Words that are another program's arguments do
+// not. What it catches still has to pass as plain.
 func addsWorktree(command string, powershell bool, depth int) bool {
-	if depth > 3 {
-		return true
+	if depth > 3 || !parsable(command, powershell) {
+		return mentionsWorktree(command)
 	}
+	line := command
 	if !powershell {
-		command = strings.ReplaceAll(command, "`", "\n") // Bash command substitution
+		line = strings.ReplaceAll(line, "`", "\n") // Bash command substitution
 	}
-	for _, segment := range splitShellCommand(command, powershell) {
-		runsNested := false
-		for i, word := range segment.words {
-			name := commandName(word)
-			if name == "git" && gitMayAddWorktree(segment.words[i+1:]) {
-				return true
-			}
-			runsNested = runsNested || slices.Contains(runsText, name)
-			if runsNested && strings.Contains(word, "worktree") && strings.ContainsAny(word, " \t\n") &&
-				addsWorktree(word, name == "pwsh" || name == "powershell" || powershell, depth+1) {
-				return true
-			}
+	for _, segment := range splitShellCommand(line, powershell) {
+		words := ranCommand(segment.words, powershell)
+		if len(words) == 0 {
+			continue
+		}
+		name := commandName(words[0])
+		if name == "git" && gitMayAddWorktree(words[1:]) {
+			return true
+		}
+		if !slices.Contains(runsText, name) {
+			continue
+		}
+		nested, fromInput := nestedCommand(name, words[1:])
+		if fromInput && mentionsWorktree(command) {
+			return true
+		}
+		if nested != "" && addsWorktree(nested, powershell || name == "pwsh" || name == "powershell", depth+1) {
+			return true
 		}
 	}
 	return false
