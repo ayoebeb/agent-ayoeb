@@ -71,7 +71,19 @@ func newFixture(t *testing.T) *tempFixture {
 // removalOn switches removal on, as the user does in Settings.
 func (f *tempFixture) removalOn() *tempFixture { f.autoOn = true; return f }
 
+// ensure creates the session's folder and records that its agent stopped, as
+// Kill does once the stop is confirmed.
 func (f *tempFixture) ensure(t *testing.T, id string) string {
+	t.Helper()
+	dir := f.ensureRunning(t, id)
+	if err := f.temp.ConfirmStopped(id); err != nil {
+		t.Fatalf("confirm stopped: %v", err)
+	}
+	return dir
+}
+
+// ensureRunning creates the folder of a session whose stop is not confirmed.
+func (f *tempFixture) ensureRunning(t *testing.T, id string) string {
 	t.Helper()
 	dir, err := f.temp.Ensure(id)
 	if err != nil {
@@ -434,8 +446,10 @@ func leftover(t *testing.T, dataDir string) string {
 	if err := os.MkdirAll(left, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(left, ownerMarker), []byte("proj-1\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, marker := range []string{ownerMarker, stopMarker} {
+		if err := os.WriteFile(filepath.Join(left, marker), []byte("proj-1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return left
 }
@@ -469,4 +483,77 @@ func TestSessionTempSweepKeepsWhatFailsTheChecks(t *testing.T) {
 		Live:      func(context.Context, string) (bool, error) { return false, nil },
 	}).Wait()
 	assertThere(t, filepath.Join(left, "lab", ".git"))
+}
+
+// Nothing is removed without AO's record that the agent stopped: a session that
+// ended on its own, or whose stop could not be confirmed, keeps its folder.
+func TestSessionTempIsKeptWithoutAConfirmedStop(t *testing.T) {
+	f := newFixture(t).removalOn()
+	dir := f.ensureRunning(t, "proj-1")
+	writeFile(t, filepath.Join(dir, "scratch.txt"), 1)
+	err := f.discard("proj-1")
+	if err == nil || !strings.Contains(err.Error(), "no confirmation") {
+		t.Fatalf("err = %v, want a kept folder", err)
+	}
+	assertThere(t, dir, filepath.Join(dir, "scratch.txt"))
+	if len(f.removed) != 0 {
+		t.Fatalf("removed %v", f.removed)
+	}
+}
+
+// The confirmation is stored in the folder, so a later retry, even by a new
+// daemon, still knows; and a retry that never had it still keeps the folder.
+func TestSessionTempConfirmationSurvivesARestartAndIsVoidedByAStart(t *testing.T) {
+	f := newFixture(t).removalOn()
+	dir := f.ensure(t, "proj-1")
+	other := f.ensureRunning(t, "proj-2")
+
+	restarted := NewSessionTempDir(f.dataDir, f.temp.opts)
+	if err := restarted.Discard(context.Background(), "proj-2"); err == nil {
+		t.Fatal("a daemon that restarted removed a folder whose stop was never confirmed")
+	}
+	assertThere(t, other)
+
+	// The session starts again: the earlier confirmation no longer counts.
+	if _, err := restarted.Ensure("proj-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Discard(context.Background(), "proj-1"); err == nil {
+		t.Fatal("removed the folder of a session that started again")
+	}
+	restarted.Wait()
+	assertThere(t, dir)
+
+	// Stopped and confirmed again, the retry goes through.
+	if err := restarted.ConfirmStopped("proj-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Discard(context.Background(), "proj-1"); err != nil {
+		t.Fatal(err)
+	}
+	restarted.Wait()
+	assertMissing(t, dir)
+}
+
+func TestSessionTempConfirmationOnlyInAFolderAOMade(t *testing.T) {
+	f := newFixture(t).removalOn()
+	theirs := filepath.Join(f.dataDir, "temp", "proj-1")
+	writeFile(t, filepath.Join(theirs, "mine.txt"), 1)
+	if err := f.temp.ConfirmStopped("proj-1"); err == nil {
+		t.Fatal("wrote a confirmation into a folder AO did not make")
+	}
+	assertMissing(t, filepath.Join(theirs, stopMarker))
+	// No folder at all is nothing to protect.
+	if err := f.temp.ConfirmStopped("proj-2"); err != nil {
+		t.Fatal(err)
+	}
+	// A marker for another session does not count.
+	dir := f.ensureRunning(t, "proj-3")
+	if err := os.WriteFile(filepath.Join(dir, stopMarker), []byte("proj-9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.discard("proj-3"); err == nil {
+		t.Fatal("removed a folder confirmed for another session")
+	}
+	assertThere(t, dir)
 }

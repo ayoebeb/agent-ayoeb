@@ -23,6 +23,13 @@ const discardedName = ".discarded"
 // folder without it, or with another session's id in it, is not AO's to remove.
 const ownerMarker = ".ao-session-temp"
 
+// stopMarker is written when AO has confirmed that the session's agent stopped
+// (Kill, once the provider said so). Without it a folder is never removed: a
+// session that ended on its own, or whose stop failed or could not be confirmed,
+// may still have a process using it, and on Unix an open file does not stop a
+// rename or unlink. Starting the session again (Ensure) clears it.
+const stopMarker = ".ao-stop-confirmed"
+
 // SessionTempOptions are what SessionTempDir needs to decide about a removal.
 // Anything left nil makes the answer "keep": a check that cannot be made is a
 // failed check.
@@ -129,10 +136,43 @@ func (t *SessionTempDir) Ensure(session string) (string, error) {
 		if !ownedBy(dir, session) {
 			return "", fmt.Errorf("session temp: %s exists but AO did not create it", dir)
 		}
+		// The agent is about to run again: an earlier confirmed stop is void.
+		if err := os.Remove(filepath.Join(dir, stopMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
 	default:
 		return "", err
 	}
 	return dir, nil
+}
+
+// ConfirmStopped records that the session's agent was confirmed stopped. It
+// writes only into a folder AO made for this session.
+func (t *SessionTempDir) ConfirmStopped(session string) error {
+	dir, err := t.path(session)
+	if err != nil {
+		return err
+	}
+	if err := plainDir(dir); errors.Is(err, os.ErrNotExist) {
+		return nil // no folder, nothing to protect or remove
+	} else if err != nil {
+		return err
+	}
+	if !ownedBy(dir, session) {
+		return fmt.Errorf("session temp: %s was not created by AO for this session", dir)
+	}
+	return os.WriteFile(filepath.Join(dir, stopMarker), []byte(session+"\n"), 0o600)
+}
+
+// stopConfirmed reports whether the marker is there and is this session's.
+func stopConfirmed(dir, session string) bool {
+	marker := filepath.Join(dir, stopMarker)
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+		return false
+	}
+	raw, err := os.ReadFile(marker)
+	return err == nil && strings.TrimSpace(string(raw)) == session
 }
 
 // blocked is why a session's folder at path must stay, "" when it may go. Every
@@ -150,6 +190,9 @@ func (t *SessionTempDir) blocked(ctx context.Context, session, path string) stri
 	}
 	if !ownedBy(path, session) {
 		return "AO did not create it for this session"
+	}
+	if !stopConfirmed(path, session) {
+		return "AO has no confirmation that the session's agent stopped"
 	}
 	return t.opts.Block(ctx, path)
 }

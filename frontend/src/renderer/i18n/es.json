@@ -2912,7 +2912,7 @@
 	"settings.sessionRetention.afterDays": "Pasados {{days}} días",
 	"settings.storage": "Almacenamiento",
 	"settings.storage.limits.removals.label": "Lo que AO elimina por sí mismo",
-	"settings.storage.limits.removals.description": "De forma predeterminada AO no elimina nada por sí mismo: solo anota en daemon.log lo que eliminaría. Se activa abajo: la carpeta temporal propia de una sesión cuando termina y la caché de Go por encima del límite. AO nunca elimina la carpeta de una sesión activa, una que AO no creó, ni una con checkout de git, .env o archivos de ajustes locales, un enlace o unión, o archivos que no se pueden leer. daemon.log rota a partir de dos archivos de 50 MB; un registro que ya era mayor se guarda como daemon.log.before-rotation para que lo elimines tú. Cada eliminación se registra.",
+	"settings.storage.limits.removals.description": "De forma predeterminada AO no elimina nada por sí mismo: solo anota en daemon.log lo que eliminaría. Se activa abajo: la carpeta temporal propia de una sesión cuando termina y la caché de Go por encima del límite. AO nunca elimina la carpeta de una sesión activa, una que AO no creó, ni una con checkout de git, .env o archivos de ajustes locales, un enlace o unión, o archivos que no se pueden leer. daemon.log no se rota y solo crece; `ao disk --temp` lo lista cuando es grande. Cada eliminación se registra.",
 	"settings.storage.limits.off": "Desactivado",
 	"settings.storage.limits.gb": "{{size}} GB",
 	"settings.storage.limits.goCache.label": "Límite de la caché de compilación de Go",

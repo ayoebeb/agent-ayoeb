@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -206,9 +207,21 @@ func (l *GoCacheLimiter) removeCache(ctx context.Context) (bool, error) {
 // without it is not one Go made, whatever it is called.
 const goCacheReadme = "This directory holds cached build artifacts from the Go build system."
 
+var (
+	// cacheShard is a folder `go clean -cache` removes whole: Go keeps its entries
+	// in 256 folders named 00 to ff.
+	cacheShard = regexp.MustCompile(`^[0-9a-f]{2}$`)
+	// cacheEntry is what Go names a file in a shard: the hex SHA-256 of the entry,
+	// then -a (an action) or -d (its data).
+	cacheEntry = regexp.MustCompile(`^[0-9a-f]{64}-[ad]$`)
+)
+
 // cacheBlock says why dir must not be cleared, "" when it may. It is a plain
-// folder that Go made, whose top level can be listed and holds only folders and
-// files: a link or junction there could lead anywhere.
+// folder that Go made (its README is there), and every entry `go clean -cache`
+// would delete is looked at by name, nothing is read or followed: each two-hex
+// shard must be a real folder holding only files named the way Go names them, no
+// subfolder, link or junction. Anything else, or anything that cannot be listed,
+// keeps the whole cache: a checkout or .env someone put in there is not Go's.
 func cacheBlock(dir string) string {
 	info, err := os.Lstat(dir)
 	switch {
@@ -226,8 +239,21 @@ func cacheBlock(dir string) string {
 		return "it could not be listed: " + err.Error()
 	}
 	for _, entry := range entries {
-		if t := entry.Type(); !t.IsRegular() && !t.IsDir() {
-			return "it holds a link or junction (" + entry.Name() + ")"
+		if !cacheShard.MatchString(entry.Name()) {
+			continue // not removed by go clean -cache
+		}
+		shard := filepath.Join(dir, entry.Name())
+		if !entry.Type().IsDir() {
+			return "the shard " + shard + " is a link, junction or file, not a folder"
+		}
+		files, err := os.ReadDir(shard)
+		if err != nil {
+			return "the shard " + shard + " could not be listed: " + err.Error()
+		}
+		for _, file := range files {
+			if !file.Type().IsRegular() || !cacheEntry.MatchString(file.Name()) {
+				return "the shard " + shard + " holds " + file.Name() + ", which Go did not name or is not a plain file"
+			}
 		}
 	}
 	return ""

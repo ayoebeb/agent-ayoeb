@@ -1784,7 +1784,7 @@
 	"settings.sessionRetention.afterDays": "After {{days}} days",
 	"settings.storage": "Storage",
 	"settings.storage.limits.removals.label": "What AO removes by itself",
-	"settings.storage.limits.removals.description": "By default AO removes nothing by itself: it only notes in daemon.log what it would remove. Switched on below: a session’s own temp folder after the session ends, and the Go cache over its limit. AO never removes a folder of a live session, one AO did not create, or one with a git checkout, .env or local settings files, a link or junction, or files that cannot be read. daemon.log is rotated past two files of 50 MB; a log that was already larger is kept as daemon.log.before-rotation for you to remove. Each removal is logged.",
+	"settings.storage.limits.removals.description": "By default AO removes nothing by itself: it only notes in daemon.log what it would remove. Switched on below: a session’s own temp folder after the session ends, and the Go cache over its limit. AO never removes a folder of a live session, one AO did not create, or one with a git checkout, .env or local settings files, a link or junction, or files that cannot be read. daemon.log is not rotated and only grows; `ao disk --temp` lists it once it is large. Each removal is logged.",
 	"settings.storage.limits.off": "Off",
 	"settings.storage.limits.gb": "{{size}} GB",
 	"settings.storage.limits.goCache.label": "Go build cache limit",

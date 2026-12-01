@@ -21,6 +21,9 @@ func (m *Manager) CheckRoomForWorktree(ctx context.Context, project domain.Proje
 type SessionTempDirs interface {
 	Ensure(session string) (string, error)
 	Discard(ctx context.Context, session string) error
+	// ConfirmStopped records, in the folder, that the session's agent was
+	// confirmed stopped. Discard removes nothing without it.
+	ConfirmStopped(session string) error
 }
 
 // sessionTempDiscardTimeout bounds the safety check of one folder.
@@ -61,6 +64,18 @@ func projectSetsEnv(projectEnv map[string]string, key string, caseInsensitive bo
 		}
 	}
 	return false
+}
+
+// confirmSessionTempStopped records that the agent stopped, right where the stop
+// was confirmed, so the fact outlives this call and later cleanup retries. A
+// failure to record it keeps the folder.
+func (m *Manager) confirmSessionTempStopped(id domain.SessionID) {
+	if m.sessionTemp == nil {
+		return
+	}
+	if err := m.sessionTemp.ConfirmStopped(string(id)); err != nil {
+		m.logger.Warn("session temp: could not record the confirmed stop; the folder is kept", "session", id, "error", err)
+	}
 }
 
 // discardSessionTemp removes the temp folder of a session whose agent has been

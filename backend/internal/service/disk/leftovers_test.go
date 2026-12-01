@@ -70,8 +70,12 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	writeFile(t, filepath.Join(temp, "ao-updater-new", "f"), 10)
 	writeFile(t, filepath.Join(temp, "unrelated", "f"), 10)
 
-	oldLog := filepath.Join(filepath.Dir(f.data), "daemon.log.before-rotation")
-	writeFile(t, oldLog, 20)
+	// daemon.log is listed with its size once it is large; a small one is not.
+	oldLog := filepath.Join(filepath.Dir(f.data), "daemon.log")
+	writeFile(t, oldLog, 1)
+	if err := os.Truncate(oldLog, daemonLogListBytes); err != nil {
+		t.Fatal(err)
+	}
 
 	leftBehind := filepath.Join(f.data, "temp", "proj-1")
 	writeFile(t, filepath.Join(leftBehind, "f"), 10)
@@ -95,7 +99,7 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 		cache:                       LeftoverCloneOrCache,
 		filepath.Join(temp, "ao-*"): LeftoverTestFolder,
 		leftBehind:                  LeftoverSessionTemp,
-		oldLog:                      LeftoverOldLog,
+		oldLog:                      LeftoverDaemonLog,
 	} {
 		if got[path].Kind != kind {
 			t.Errorf("%s: kind = %q, want %q", path, got[path].Kind, kind)
@@ -103,6 +107,9 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	}
 	if len(got) != 5 {
 		t.Fatalf("leftovers = %+v", report.Leftovers)
+	}
+	if item := got[oldLog]; item.Bytes != daemonLogListBytes {
+		t.Fatalf("daemon.log = %+v", item)
 	}
 	if item := got[ended]; item.SessionID != "proj-1" || item.Bytes != 100 {
 		t.Fatalf("scratch = %+v", item)

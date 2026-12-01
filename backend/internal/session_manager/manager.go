@@ -2803,8 +2803,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
-	// A kill that succeeded has stopped the agent, so its temp folder goes with
-	// it. A background cleanup still runs commands there and removes it itself.
+	// A kill that succeeded and confirmed the agent stopped may take the temp
+	// folder with it (when the user switched that on). A stop that is not
+	// confirmed keeps the folder, also on later cleanups. A background cleanup
+	// still runs commands there and removes it itself.
 	defer func() {
 		if err == nil && !result.CleanupPending {
 			m.discardSessionTemp(id)
@@ -2838,7 +2840,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	// process, and closing it also settles any turn left in flight so a later
 	// read does not show work that is no longer running.
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		m.stopChatBestEffort(ctx, id)
+		if m.stopChatConfirmed(ctx, id) {
+			m.confirmSessionTempStopped(id)
+		}
 	} else if handle.ID != "" {
 		// Any Destroy error stops the kill. Every runtime's Destroy already
 		// returns nil when it confirms the session is absent, so an error means
@@ -2849,6 +2853,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err := m.runtime.Destroy(ctx, handle); err != nil {
 			return KillResult{}, fmt.Errorf("kill %s: runtime: %w", id, err)
 		}
+		m.confirmSessionTempStopped(id)
 	}
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
 		if !errors.Is(err, ErrReviewerPaneTeardown) {

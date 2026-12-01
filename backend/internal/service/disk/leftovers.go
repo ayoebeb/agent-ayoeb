@@ -12,6 +12,9 @@ import (
 
 // Old leftovers are only ever listed. Nothing here removes anything.
 
+// daemonLogListBytes is the size from which daemon.log is listed.
+const daemonLogListBytes = 50 << 20
+
 // leftoverAge is how long a leftover must have been untouched to be listed.
 const leftoverAge = 7 * 24 * time.Hour
 
@@ -24,7 +27,7 @@ const (
 	LeftoverCloneOrCache  LeftoverKind = "clone_or_cache"
 	LeftoverTestFolder    LeftoverKind = "test_folder"
 	LeftoverSessionTemp   LeftoverKind = "session_temp"
-	LeftoverOldLog        LeftoverKind = "old_log"
+	LeftoverDaemonLog     LeftoverKind = "daemon_log"
 )
 
 // Leftover is a temp folder that looks safe to clear by hand, and why.
@@ -185,14 +188,14 @@ func (s *Service) measureLeftovers(ctx context.Context, walk *walker, report *Re
 		})
 	}
 
-	// The desktop app moves an oversized daemon.log here, whole, when rotation
-	// first starts (frontend/src/main/daemon-log.ts). Only the user removes it.
-	oldLog := filepath.Join(filepath.Dir(s.deps.DataDir), "daemon.log.before-rotation")
-	if info, err := os.Lstat(oldLog); err == nil && info.Mode().IsRegular() {
+	// Nothing rotates daemon.log, so it only grows. It is listed once it is
+	// large, with its size; only the user removes or trims it.
+	logPath := filepath.Join(filepath.Dir(s.deps.DataDir), "daemon.log")
+	if info, err := os.Lstat(logPath); err == nil && info.Mode().IsRegular() && info.Size() >= daemonLogListBytes {
 		changed := info.ModTime()
 		found = append(found, Leftover{
-			Kind: LeftoverOldLog, Path: oldLog, Bytes: info.Size(), LastChanged: &changed,
-			Reason: "daemon.log from before rotation started, kept whole; remove it yourself if you do not need the old lines",
+			Kind: LeftoverDaemonLog, Path: logPath, Bytes: info.Size(), LastChanged: &changed,
+			Reason: "daemon.log is never rotated and only grows; AO does not remove it. Stop AO and remove it yourself if you do not need the old lines",
 		})
 	}
 

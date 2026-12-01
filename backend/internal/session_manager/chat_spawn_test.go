@@ -66,6 +66,7 @@ func (d fixedSessionModeDefaults) DefaultSessionMode(context.Context) domain.Ses
 // chat launcher. Anything else means two writers on one conversation.
 
 type recordingLauncher struct {
+	stopErr error
 	// Empty preserves the default identity used by ordinary Chat fixtures.
 	providerConversationID string
 
@@ -231,10 +232,9 @@ func (l *recordingLauncher) RelaySessionChatTurn(_ context.Context, _ domain.Ses
 	return "turn-relay", l.turnErr
 }
 
-func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam
-
+func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error {
 	l.stopped = append(l.stopped, id)
-	return nil
+	return l.stopErr
 }
 
 func (l *recordingLauncher) HasLiveChatController(domain.SessionID) bool {

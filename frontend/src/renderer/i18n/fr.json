@@ -2912,7 +2912,7 @@
 	"settings.sessionRetention.afterDays": "Après {{days}} jours",
 	"settings.storage": "Stockage",
 	"settings.storage.limits.removals.label": "Ce qu’AO supprime de lui-même",
-	"settings.storage.limits.removals.description": "Par défaut AO ne supprime rien de lui-même : il note seulement dans daemon.log ce qu’il supprimerait. À activer ci-dessous : le dossier temporaire propre à une session quand elle se termine, et le cache Go au-delà de sa limite. AO ne supprime jamais le dossier d’une session active, un dossier qu’AO n’a pas créé, ni un dossier avec un checkout git, un .env ou des fichiers de réglages locaux, un lien ou une jonction, ou des fichiers illisibles. daemon.log tourne au-delà de deux fichiers de 50 Mo ; un journal déjà plus gros est gardé sous daemon.log.before-rotation pour que vous le supprimiez. Chaque suppression est journalisée.",
+	"settings.storage.limits.removals.description": "Par défaut AO ne supprime rien de lui-même : il note seulement dans daemon.log ce qu’il supprimerait. À activer ci-dessous : le dossier temporaire propre à une session quand elle se termine et le cache Go au-delà de sa limite. AO ne supprime jamais le dossier d’une session active, un dossier qu’AO n’a pas créé, ni un dossier avec un checkout git, un .env ou des fichiers de réglages locaux, un lien ou une jonction, ou des fichiers illisibles. daemon.log n’est pas archivé et ne fait que grossir ; `ao disk --temp` le liste dès qu’il est gros. Chaque suppression est journalisée.",
 	"settings.storage.limits.off": "Désactivé",
 	"settings.storage.limits.gb": "{{size}} Go",
 	"settings.storage.limits.goCache.label": "Limite du cache de compilation Go",

@@ -215,7 +215,7 @@ func TestGoCacheLimiterKeepsACacheWithALinkInside(t *testing.T) {
 	writeFile(t, filepath.Join(outside, "keep.txt"), 5)
 	linkDir(t, outside, filepath.Join(f.limiter.CacheDir, "00"))
 	f.check(t)
-	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "link or junction") {
+	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "link, junction or file") {
 		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
@@ -281,6 +281,63 @@ func TestGoCacheLimiterDefaultsToADryRun(t *testing.T) {
 	f.size = 500 * gib
 	f.check(t)
 	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "dry run") {
+		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
+	}
+}
+
+// go clean -cache removes every two-hex shard whole, so each entry in one is
+// looked at by name; nothing but Go's own file names may be in there.
+func TestCacheBlockLooksAtEveryEntryGoWouldDelete(t *testing.T) {
+	hash := strings.Repeat("ab", 32)
+	build := func(t *testing.T) string {
+		t.Helper()
+		f := newLimiterFixture(t)
+		dir := f.limiter.CacheDir
+		writeFile(t, filepath.Join(dir, "ab", hash+"-a"), 10)
+		writeFile(t, filepath.Join(dir, "ab", hash+"-d"), 10)
+		writeFile(t, filepath.Join(dir, "ff", strings.Repeat("0f", 32)+"-d"), 10)
+		// Not removed by go clean -cache, so not looked at.
+		writeFile(t, filepath.Join(dir, "trim.txt"), 5)
+		writeFile(t, filepath.Join(dir, "fuzz", "keep.txt"), 5)
+		return dir
+	}
+	if why := cacheBlock(build(t)); why != "" {
+		t.Fatalf("a cache made of Go's own files is kept: %s", why)
+	}
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "keep.txt"), 5)
+	for name, change := range map[string]func(dir string){
+		"a git checkout":         func(dir string) { writeFile(t, filepath.Join(dir, "ab", "lab", ".git", "HEAD"), 1) },
+		"a .git file":            func(dir string) { writeFile(t, filepath.Join(dir, "ab", ".git"), 1) },
+		"a .env file":            func(dir string) { writeFile(t, filepath.Join(dir, "ab", ".env"), 1) },
+		"a settings file":        func(dir string) { writeFile(t, filepath.Join(dir, "ff", "settings.local.json"), 1) },
+		"a subfolder":            func(dir string) { writeFile(t, filepath.Join(dir, "ab", hash, "x"), 1) },
+		"an empty subfolder":     func(dir string) { _ = os.Mkdir(filepath.Join(dir, "ab", hash+"-a-x"), 0o700) },
+		"a name too short":       func(dir string) { writeFile(t, filepath.Join(dir, "ab", "abcd-a"), 1) },
+		"upper case hex":         func(dir string) { writeFile(t, filepath.Join(dir, "ab", strings.Repeat("CD", 32)+"-a"), 1) },
+		"a wrong suffix":         func(dir string) { writeFile(t, filepath.Join(dir, "ab", hash+"-x"), 1) },
+		"a leftover temp":        func(dir string) { writeFile(t, filepath.Join(dir, "ab", hash+"-a.tmp"), 1) },
+		"a shard that is a file": func(dir string) { writeFile(t, filepath.Join(dir, "cd"), 1) },
+		"a junction as a shard":  func(dir string) { linkDir(t, outside, filepath.Join(dir, "cd")) },
+		"a junction in a shard":  func(dir string) { linkDir(t, outside, filepath.Join(dir, "ab", hash+"-x")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := build(t)
+			change(dir)
+			if why := cacheBlock(dir); why == "" {
+				t.Fatal("the cache would be cleared")
+			}
+		})
+	}
+	assertThere(t, filepath.Join(outside, "keep.txt"))
+}
+
+func TestGoCacheLimiterKeepsTheWholeCacheForOneUnknownEntry(t *testing.T) {
+	f := newLimiterFixture(t)
+	writeFile(t, filepath.Join(f.limiter.CacheDir, "ab", strings.Repeat("ab", 32)+"-a"), 10)
+	writeFile(t, filepath.Join(f.limiter.CacheDir, "ab", ".env"), 1)
+	f.check(t)
+	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "cache kept") {
 		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
 	}
 }

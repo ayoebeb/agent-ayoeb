@@ -54,3 +54,54 @@ func TestBeforeCreateRefusesOnlyNewWorktrees(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 }
+
+// A restore that has to check the worktree out again creates one like Create
+// does, so the same refusal applies; one whose checkout is still there only
+// reattaches and is never refused.
+func TestBeforeCreateAlsoGuardsARestoreThatRecreatesTheWorktree(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	refuse := false
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo},
+		BeforeCreate: func(context.Context, domain.ProjectID) error {
+			if refuse {
+				return &ports.LowDiskError{Detail: "full"}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "old", Branch: "feature/old"}
+	info, err := ws.Create(ctx, cfg)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	refuse = true
+	// The checkout is there: reattaching is allowed.
+	if _, err := ws.Restore(ctx, cfg); err != nil {
+		t.Fatalf("restore of an existing checkout: %v", err)
+	}
+	// Its directory is gone: restoring would create a new checkout.
+	if err := os.RemoveAll(info.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.Restore(ctx, cfg); !errors.Is(err, ports.ErrLowDiskSpace) {
+		t.Fatalf("err = %v, want low disk", err)
+	}
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused restore still created the worktree: %v", err)
+	}
+	refuse = false
+	if _, err := ws.Restore(ctx, cfg); err != nil {
+		t.Fatalf("restore with room: %v", err)
+	}
+	if _, err := os.Stat(info.Path); err != nil {
+		t.Fatalf("restored worktree: %v", err)
+	}
+}

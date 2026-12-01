@@ -2871,7 +2871,7 @@
 	"settings.sessionRetention.afterDays": "Nach {{days}} Tagen",
 	"settings.storage": "Speicher",
 	"settings.storage.limits.removals.label": "Was AO selbst entfernt",
-	"settings.storage.limits.removals.description": "Standardmäßig entfernt AO nichts von selbst: In daemon.log wird nur vermerkt, was es entfernen würde. Unten einschaltbar: der eigene Temp-Ordner einer Sitzung nach ihrem Ende und der Go-Cache über dem Limit. AO entfernt nie den Ordner einer laufenden Sitzung, einen, den AO nicht selbst angelegt hat, oder einen mit Git-Checkout, .env oder lokalen Einstellungsdateien, Link oder Junction oder nicht lesbaren Dateien. daemon.log wird ab zwei Dateien zu je 50 MB rotiert; ein bereits größeres Log bleibt als daemon.log.before-rotation, damit du es selbst entfernst. Jedes Entfernen wird protokolliert.",
+	"settings.storage.limits.removals.description": "Standardmäßig entfernt AO nichts von selbst: In daemon.log wird nur vermerkt, was es entfernen würde. Unten einschaltbar: der eigene Temp-Ordner einer Sitzung nach ihrem Ende und der Go-Cache über dem Limit. AO entfernt nie den Ordner einer laufenden Sitzung, einen, den AO nicht selbst angelegt hat, oder einen mit Git-Checkout, .env oder lokalen Einstellungsdateien, Link oder Junction oder nicht lesbaren Dateien. daemon.log wird nicht rotiert und wächst nur; `ao disk --temp` listet es, sobald es groß ist. Jedes Entfernen wird protokolliert.",
 	"settings.storage.limits.off": "Aus",
 	"settings.storage.limits.gb": "{{size}} GB",
 	"settings.storage.limits.goCache.label": "Limit für den Go-Build-Cache",
