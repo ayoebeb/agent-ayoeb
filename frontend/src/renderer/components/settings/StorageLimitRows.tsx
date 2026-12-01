@@ -68,6 +68,17 @@ export function StorageLimitRows() {
 				/>
 			</SettingsRow>
 			<SettingsRow
+				label={t("settings.storage.limits.sessionTemp.label")}
+				description={t("settings.storage.limits.sessionTemp.description")}
+			>
+				<Switch
+					aria-label={t("settings.storage.limits.sessionTemp.label")}
+					checked={limits.sessionTempAutoClean}
+					onCheckedChange={(sessionTempAutoClean) => save({ sessionTempAutoClean })}
+					disabled={disabled}
+				/>
+			</SettingsRow>
+			<SettingsRow
 				label={t("settings.storage.limits.minFree.label")}
 				description={t("settings.storage.limits.minFree.description")}
 			>

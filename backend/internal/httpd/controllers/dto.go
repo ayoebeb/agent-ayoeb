@@ -3976,9 +3976,10 @@ type SettingsResponse struct {
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// GoCacheLimitGB, GoCacheAutoClean and MinFreeDiskGB are the disk limits.
-	GoCacheLimitGB   int  `json:"goCacheLimitGb" description:"Size in GB above which the shared Go build cache is due for clearing; 0 is off."`
-	GoCacheAutoClean bool `json:"goCacheAutoClean" description:"Run go clean -cache above the limit when no go process runs; off only logs it."`
-	MinFreeDiskGB    int  `json:"minFreeDiskGb" description:"Free space in GB below which no new worktree is created; 0 is off."`
+	GoCacheLimitGB       int  `json:"goCacheLimitGb" description:"Size in GB above which the shared Go build cache is due for clearing; 0 is off."`
+	GoCacheAutoClean     bool `json:"goCacheAutoClean" description:"Run go clean -cache above the limit when no go process runs; off only logs it."`
+	MinFreeDiskGB        int  `json:"minFreeDiskGb" description:"Free space in GB below which no new worktree is created; 0 is off."`
+	SessionTempAutoClean bool `json:"sessionTempAutoClean" description:"Remove the temp folder of a finished session; off only logs what would be removed."`
 	// UsageLimitAutoResume continues sessions stopped on a usage limit.
 	UsageLimitAutoResume bool `json:"usageLimitAutoResume" description:"When a session stops on the provider's usage limit, AO continues it after the limit resets."`
 	// UsageLimitMaxResumes caps the continued turns running at once.
@@ -4030,9 +4031,10 @@ type UpdateSessionRetentionRequest struct {
 
 // UpdateStorageLimitsRequest sets the disk limits.
 type UpdateStorageLimitsRequest struct {
-	GoCacheLimitGB   *int  `json:"goCacheLimitGb" description:"Go build cache limit in GB; 0 is off." minimum:"0" maximum:"10000"`
-	GoCacheAutoClean *bool `json:"goCacheAutoClean" description:"Clear the cache above the limit instead of only logging."`
-	MinFreeDiskGB    *int  `json:"minFreeDiskGb" description:"Free space in GB a new worktree needs; 0 is off." minimum:"0" maximum:"10000"`
+	GoCacheLimitGB       *int  `json:"goCacheLimitGb" description:"Go build cache limit in GB; 0 is off." minimum:"0" maximum:"10000"`
+	GoCacheAutoClean     *bool `json:"goCacheAutoClean" description:"Clear the cache above the limit instead of only logging."`
+	MinFreeDiskGB        *int  `json:"minFreeDiskGb" description:"Free space in GB a new worktree needs; 0 is off." minimum:"0" maximum:"10000"`
+	SessionTempAutoClean *bool `json:"sessionTempAutoClean" description:"Remove a finished session's temp folder instead of only logging."`
 }
 
 // UpdateUsageLimitResumeRequest sets whether and how AO continues sessions after a usage limit resets.

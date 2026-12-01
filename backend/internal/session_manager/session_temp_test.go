@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,7 @@ func (f *fakeSessionTemp) Ensure(session string) (string, error) {
 	return filepath.Join(f.root, session), f.err
 }
 
-func (f *fakeSessionTemp) Discard(session string) error {
+func (f *fakeSessionTemp) Discard(_ context.Context, session string) error {
 	f.discarded = append(f.discarded, session)
 	return f.err
 }

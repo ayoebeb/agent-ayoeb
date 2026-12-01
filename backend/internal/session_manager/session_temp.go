@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -19,8 +20,11 @@ func (m *Manager) CheckRoomForWorktree(ctx context.Context, project domain.Proje
 // SessionTempDirs owns one temp folder per worker session.
 type SessionTempDirs interface {
 	Ensure(session string) (string, error)
-	Discard(session string) error
+	Discard(ctx context.Context, session string) error
 }
+
+// sessionTempDiscardTimeout bounds the safety check of one folder.
+const sessionTempDiscardTimeout = time.Minute
 
 // sessionTempEnvKeys point a worker's temp files at its own folder. GOCACHE is
 // deliberately not here: the build cache is shared between sessions.
@@ -60,12 +64,15 @@ func projectSetsEnv(projectEnv map[string]string, key string, caseInsensitive bo
 }
 
 // discardSessionTemp removes the temp folder of a session whose agent has been
-// stopped. A folder still in use stays; the next cleanup tries again.
+// stopped, when the user has turned that on (the guard only logs otherwise) and
+// the guard's checks pass. A folder that stays is tried again by the next cleanup.
 func (m *Manager) discardSessionTemp(id domain.SessionID) {
 	if m.sessionTemp == nil {
 		return
 	}
-	if err := m.sessionTemp.Discard(string(id)); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionTempDiscardTimeout)
+	defer cancel()
+	if err := m.sessionTemp.Discard(ctx, string(id)); err != nil {
 		m.logger.Warn("session temp folder kept", "session", id, "error", err)
 	}
 }

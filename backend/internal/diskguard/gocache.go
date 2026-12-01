@@ -143,14 +143,51 @@ func (l *GoCacheLimiter) Check(ctx context.Context) error {
 		}
 		return nil
 	}
+	removed, err := l.removeCache(ctx)
+	if err != nil || !removed {
+		return err
+	}
+	state.Over = false
+	l.writeState(state)
+	return nil
+}
+
+// removeCache asks everything again right before `go clean -cache`: the setting,
+// the folder, the size and the running processes. Any answer but a clear yes,
+// including a check that failed, keeps the cache. It reports whether the cache
+// was removed.
+func (l *GoCacheLimiter) removeCache(ctx context.Context) (bool, error) {
+	settings, err := l.Settings(ctx)
+	if err != nil {
+		return false, fmt.Errorf("settings: %w", err)
+	}
+	if settings.LimitGB <= 0 || !settings.AutoClean {
+		return false, nil
+	}
+	if why := cacheBlock(l.CacheDir); why != "" {
+		l.logger().Warn("go build cache limit: cache kept", "dir", l.CacheDir, "reason", why)
+		return false, nil
+	}
+	measure := l.Size
+	if measure == nil {
+		measure = dirSizeUpTo
+	}
+	limit := int64(settings.LimitGB) * gib
+	size, err := measure(l.CacheDir, limit)
+	if err != nil {
+		return false, fmt.Errorf("measure: %w", err)
+	}
+	if size <= limit {
+		return false, nil
+	}
 	running, err := l.goRunning(ctx)
 	if err != nil {
-		return fmt.Errorf("list processes: %w", err)
+		return false, fmt.Errorf("list processes: %w", err)
 	}
 	if running != "" {
 		l.logger().Info("go build cache limit: over the limit, waiting for go to finish",
 			"dir", l.CacheDir, "process", running)
-		return nil
+		return false, nil
 	}
 	clean := l.Clean
 	if clean == nil {
@@ -159,12 +196,41 @@ func (l *GoCacheLimiter) Check(ctx context.Context) error {
 	l.logger().Info("go build cache limit: removing the build cache (go clean -cache)",
 		"dir", l.CacheDir, "limitGB", settings.LimitGB)
 	if err := clean(ctx, l.CacheDir); err != nil {
-		return fmt.Errorf("go clean -cache: %w", err)
+		return false, fmt.Errorf("go clean -cache: %w", err)
 	}
 	l.logger().Info("go build cache limit: build cache removed", "dir", l.CacheDir)
-	state.Over = false
-	l.writeState(state)
-	return nil
+	return true, nil
+}
+
+// goCacheReadme is what Go writes at the top of a build cache it made. A folder
+// without it is not one Go made, whatever it is called.
+const goCacheReadme = "This directory holds cached build artifacts from the Go build system."
+
+// cacheBlock says why dir must not be cleared, "" when it may. It is a plain
+// folder that Go made, whose top level can be listed and holds only folders and
+// files: a link or junction there could lead anywhere.
+func cacheBlock(dir string) string {
+	info, err := os.Lstat(dir)
+	switch {
+	case err != nil:
+		return "it could not be read: " + err.Error()
+	case !info.IsDir():
+		return "it is a link, junction or file, not a folder"
+	}
+	readme, err := os.ReadFile(filepath.Join(dir, "README"))
+	if err != nil || !strings.HasPrefix(string(readme), goCacheReadme) {
+		return "it has no Go build cache README, so Go did not make it"
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "it could not be listed: " + err.Error()
+	}
+	for _, entry := range entries {
+		if t := entry.Type(); !t.IsRegular() && !t.IsDir() {
+			return "it holds a link or junction (" + entry.Name() + ")"
+		}
+	}
+	return ""
 }
 
 func (l *GoCacheLimiter) goRunning(ctx context.Context) (string, error) {

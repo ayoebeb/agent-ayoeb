@@ -63,3 +63,32 @@ func TestFreeBytesReadsTheRealVolume(t *testing.T) {
 		t.Fatalf("free = %d, err = %v", free, err)
 	}
 }
+
+// The guard only warns and pauses new worktrees: it never removes anything,
+// says why, and the minimum is the user's to lower or switch off.
+func TestLowDiskGuardOnlyRefusesAndNeverRemoves(t *testing.T) {
+	root := t.TempDir()
+	keep := filepath.Join(root, "worktrees", "old", "work.txt")
+	writeFile(t, keep, 5)
+	minGB := 15
+	guard := &LowDisk{
+		Path:      filepath.Join(root, "worktrees"),
+		MinFreeGB: func(context.Context) (int, error) { return minGB, nil },
+		Free:      func(string) (uint64, error) { return 2 * uint64(gib), nil },
+	}
+	err := guard.Check(context.Background(), "proj")
+	var low *ports.LowDiskError
+	if !errors.As(err, &low) || !strings.Contains(low.Detail, "2.0 GB is free") || !strings.Contains(low.Detail, "Settings") {
+		t.Fatalf("err = %v, want a refusal that says why and where to change it", err)
+	}
+	assertThere(t, keep)
+
+	// Override: lowering the minimum below the free space, or off, lets work go on.
+	for _, override := range []int{1, 0} {
+		minGB = override
+		if err := guard.Check(context.Background(), "proj"); err != nil {
+			t.Fatalf("minimum %d GB still refuses: %v", override, err)
+		}
+	}
+	assertThere(t, keep)
+}

@@ -4,42 +4,71 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 )
 
 // discardedName holds folders that were moved aside and wait to be unlinked,
 // the same rename-first teardown as worktrees (gitworktree/discard.go).
 const discardedName = ".discarded"
 
+// ownerMarker is the file AO puts in every session temp folder it creates. A
+// folder without it, or with another session's id in it, is not AO's to remove.
+const ownerMarker = ".ao-session-temp"
+
+// SessionTempOptions are what SessionTempDir needs to decide about a removal.
+// Anything left nil makes the answer "keep": a check that cannot be made is a
+// failed check.
+type SessionTempOptions struct {
+	// Remove unlinks a tree without following junctions or symlinks.
+	Remove func(ctx context.Context, path string) error
+	// AutoClean says whether the user has turned removal on. Off, a removal is a
+	// dry run that only logs what it would do.
+	AutoClean func(ctx context.Context) (bool, error)
+	// Live says whether the session still exists and has not ended.
+	Live func(ctx context.Context, session string) (bool, error)
+	// Block is disk.RemovalBlock unless a test replaces it.
+	Block  func(ctx context.Context, path string) string
+	Logger *slog.Logger
+}
+
 // SessionTempDir owns <data dir>/temp, one folder per worker session.
 type SessionTempDir struct {
 	root   string
-	remove func(ctx context.Context, path string) error
+	opts   SessionTempOptions
 	logger *slog.Logger
 	// renameAttempts covers Windows releasing a stopped agent's handles late.
 	renameAttempts int
 	renameBackoff  time.Duration
 	wg             sync.WaitGroup
+
+	mu       sync.Mutex
+	reported map[string]bool // sessions whose dry run or kept folder is already logged
 }
 
-// NewSessionTempDir builds the owner of <dataDir>/temp. remove unlinks a tree
-// without following junctions or symlinks.
-func NewSessionTempDir(dataDir string, remove func(context.Context, string) error, logger *slog.Logger) *SessionTempDir {
+// NewSessionTempDir builds the owner of <dataDir>/temp.
+func NewSessionTempDir(dataDir string, opts SessionTempOptions) *SessionTempDir {
+	if opts.Block == nil {
+		opts.Block = disk.RemovalBlock
+	}
+	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	t := &SessionTempDir{
 		root:           filepath.Join(dataDir, "temp"),
-		remove:         remove,
+		opts:           opts,
 		logger:         logger,
 		renameAttempts: 5,
 		renameBackoff:  200 * time.Millisecond,
+		reported:       map[string]bool{},
 	}
 	t.sweep()
 	return t
@@ -64,47 +93,97 @@ func plainDir(path string) error {
 	return nil
 }
 
-// Ensure creates the session's temp folder and returns it.
+// ownedBy reports whether dir carries AO's marker for this session.
+func ownedBy(dir, session string) bool {
+	marker := filepath.Join(dir, ownerMarker)
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+		return false
+	}
+	raw, err := os.ReadFile(marker)
+	return err == nil && strings.TrimSpace(string(raw)) == session
+}
+
+// Ensure creates the session's temp folder and returns it. A folder that
+// already exists is handed out only when AO made it for this session.
 func (t *SessionTempDir) Ensure(session string) (string, error) {
 	dir, err := t.path(session)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(t.root, 0o700); err != nil {
 		return "", err
 	}
-	if err := errors.Join(plainDir(t.root), plainDir(dir)); err != nil {
+	if err := plainDir(t.root); err != nil {
+		return "", err
+	}
+	switch err := os.Mkdir(dir, 0o700); {
+	case err == nil:
+		if err := os.WriteFile(filepath.Join(dir, ownerMarker), []byte(session+"\n"), 0o600); err != nil {
+			return "", err
+		}
+	case errors.Is(err, os.ErrExist):
+		if err := plainDir(dir); err != nil {
+			return "", err
+		}
+		if !ownedBy(dir, session) {
+			return "", fmt.Errorf("session temp: %s exists but AO did not create it", dir)
+		}
+	default:
 		return "", err
 	}
 	return dir, nil
 }
 
-// checkoutIn returns the first git worktree or clone found under dir, "" when
-// there is none. Links and junctions are not followed.
-func checkoutIn(dir string) (string, error) {
-	var found string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if strings.EqualFold(d.Name(), ".git") {
-			found = filepath.Dir(path)
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found, err
+// blocked is why a session's folder at path must stay, "" when it may go. Every
+// call asks again: nothing is remembered from an earlier look.
+func (t *SessionTempDir) blocked(ctx context.Context, session, path string) string {
+	if t.opts.Live == nil {
+		return "AO cannot tell whether the session is still live"
+	}
+	live, err := t.opts.Live(ctx, session)
+	switch {
+	case err != nil:
+		return "AO cannot tell whether the session is still live: " + err.Error()
+	case live:
+		return "the session is still live"
+	}
+	if !ownedBy(path, session) {
+		return "AO did not create it for this session"
+	}
+	return t.opts.Block(ctx, path)
 }
 
-// Discard removes an ended session's temp folder. A folder holding a git
-// checkout stays: workers may make a lab there, and its uncommitted or unpushed
-// work must not be lost. Otherwise it moves the folder aside first: a rename
-// that fails means something still has a file or directory in there open, and
-// the folder is then left exactly as it was.
-func (t *SessionTempDir) Discard(session string) error {
+func (t *SessionTempDir) once(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.reported[key] {
+		return false
+	}
+	t.reported[key] = true
+	return true
+}
+
+func (t *SessionTempDir) autoClean(ctx context.Context) bool {
+	if t.opts.AutoClean == nil {
+		return false
+	}
+	on, err := t.opts.AutoClean(ctx)
+	return err == nil && on
+}
+
+// Discard removes an ended session's temp folder, when the user has turned
+// removal on and every check passes: AO made the folder for this session, the
+// session is not live, and the folder holds no git checkout, .env or local
+// settings file, link or junction, and can be read in full. Otherwise it stays.
+// Removal moves the folder aside first: a rename that fails means something
+// still has a file or directory in there open, and the folder is then left
+// exactly as it was. The checks run again on the moved folder right before it is
+// unlinked, and a folder that fails them moves back.
+//
+// With removal off it only logs what it would remove, and returns nil. A kept
+// folder returns an error saying why.
+func (t *SessionTempDir) Discard(ctx context.Context, session string) error {
 	dir, err := t.path(session)
 	if err != nil {
 		return err
@@ -117,12 +196,21 @@ func (t *SessionTempDir) Discard(session string) error {
 	if err := plainDir(t.root); err != nil {
 		return err
 	}
-	checkout, err := checkoutIn(dir)
-	if err != nil {
-		return fmt.Errorf("session temp: %s could not be checked, left in place: %w", dir, err)
+	if why := t.blocked(ctx, session, dir); why != "" {
+		if t.once("kept:" + session + ":" + why) {
+			t.logger.Info("session temp: folder kept", "path", dir, "reason", why)
+		}
+		return fmt.Errorf("session temp: %s kept: %s", dir, why)
 	}
-	if checkout != "" {
-		return fmt.Errorf("session temp: %s holds a git checkout (%s), left in place so no work is lost", dir, checkout)
+	if !t.autoClean(ctx) {
+		if t.once("dry:" + session) {
+			t.logger.Info("session temp: dry run, would remove this folder; turn on removal in Settings, General, Storage",
+				"path", dir, "session", session)
+		}
+		return nil
+	}
+	if t.opts.Remove == nil {
+		return fmt.Errorf("session temp: %s kept: no way to remove it", dir)
 	}
 	trash := filepath.Join(t.root, discardedName)
 	if err := os.MkdirAll(trash, 0o700); err != nil {
@@ -141,15 +229,29 @@ func (t *SessionTempDir) Discard(session string) error {
 		}
 		time.Sleep(t.renameBackoff)
 	}
-	t.removeInBackground(moved, dir)
+	t.removeInBackground(moved, dir, session)
 	return nil
 }
 
-func (t *SessionTempDir) removeInBackground(path, origin string) {
+// removeInBackground asks once more, on the moved folder, and then unlinks it.
+// origin is where it came from, "" when that is unknown (a leftover from an
+// earlier daemon); a folder that fails the check goes back there, or stays in
+// the discard folder when it cannot.
+func (t *SessionTempDir) removeInBackground(path, origin, session string) {
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
-		if err := t.remove(context.Background(), path); err != nil {
+		ctx := context.Background()
+		if !t.autoClean(ctx) {
+			t.restore(path, origin, "removal was switched off")
+			return
+		}
+		if why := t.blocked(ctx, session, path); why != "" {
+			t.restore(path, origin, why)
+			return
+		}
+		t.logger.Info("session temp: removing folder", "path", origin, "moved", path, "session", session)
+		if err := t.opts.Remove(ctx, path); err != nil {
 			t.logger.Warn("session temp: could not remove folder", "path", path, "was", origin, "error", err)
 			return
 		}
@@ -157,7 +259,27 @@ func (t *SessionTempDir) removeInBackground(path, origin string) {
 	}()
 }
 
-// sweep finishes removals a previous daemon did not get to.
+func (t *SessionTempDir) restore(path, origin, why string) {
+	if origin == "" {
+		t.logger.Warn("session temp: folder left in the discard folder", "path", path, "reason", why)
+		return
+	}
+	if _, err := os.Lstat(origin); err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.logger.Warn("session temp: folder left in the discard folder, its place is taken", "path", path, "reason", why)
+		return
+	}
+	if err := os.Rename(path, origin); err != nil {
+		t.logger.Warn("session temp: folder left in the discard folder", "path", path, "reason", why, "error", err)
+		return
+	}
+	t.logger.Info("session temp: folder kept after the second check", "path", origin, "reason", why)
+}
+
+// discardedFolder splits the name a folder was moved to: <session>-<unix nano>.
+var discardedFolder = regexp.MustCompile(`^(.+)-\d+$`)
+
+// sweep finishes removals a previous daemon did not get to. Each one goes
+// through the same checks, and only while removal is on.
 func (t *SessionTempDir) sweep() {
 	trash := filepath.Join(t.root, discardedName)
 	if plainDir(t.root) != nil || plainDir(trash) != nil {
@@ -168,8 +290,11 @@ func (t *SessionTempDir) sweep() {
 		return
 	}
 	for _, entry := range entries {
-		path := filepath.Join(trash, entry.Name())
-		t.removeInBackground(path, path)
+		match := discardedFolder.FindStringSubmatch(entry.Name())
+		if match == nil || !entry.IsDir() {
+			continue
+		}
+		t.removeInBackground(filepath.Join(trash, entry.Name()), "", match[1])
 	}
 }
 

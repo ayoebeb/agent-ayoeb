@@ -9324,6 +9324,8 @@ export interface components {
             orchestratorWaitingRenotifyMinutes: number;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
+            /** @description Remove the temp folder of a finished session; off only logs what would be removed. */
+            sessionTempAutoClean: boolean;
             trackerIntakeEnabled: boolean;
             /** @description When a session stops on the provider's usage limit, AO continues it after the limit resets. */
             usageLimitAutoResume: boolean;
@@ -10035,6 +10037,8 @@ export interface components {
             goCacheLimitGb: null | number;
             /** @description Free space in GB a new worktree needs; 0 is off. */
             minFreeDiskGb: null | number;
+            /** @description Remove a finished session's temp folder instead of only logging. */
+            sessionTempAutoClean: null | boolean;
         };
         UpdateUsageLimitResumeRequest: {
             /** @description Continue sessions stopped on a usage limit once it resets. */

@@ -38,6 +38,9 @@ func newLimiterFixture(t *testing.T) *limiterFixture {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(goCacheReadme+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f.limiter = &GoCacheLimiter{
 		CacheDir:  dir,
 		StatePath: filepath.Join(root, "state.json"),
@@ -114,11 +117,11 @@ func TestGoCacheLimiterWaitsWhileGoRuns(t *testing.T) {
 			if len(f.cleaned) != 0 {
 				t.Fatalf("cleaned while %q ran", command)
 			}
-			// Once go is gone the next tick cleans without measuring again.
+			// Once go is gone the next tick cleans; the removal measures right before it.
 			f.processes = nil
 			f.now = f.now.Add(time.Hour)
 			f.check(t)
-			if len(f.cleaned) != 1 || f.measured != 1 {
+			if len(f.cleaned) != 1 || f.measured != 3 {
 				t.Fatalf("cleaned = %v, measured = %d", f.cleaned, f.measured)
 			}
 		})
@@ -192,5 +195,92 @@ func TestGoCacheDirSitsNextToTheDataDir(t *testing.T) {
 	want := filepath.Join(home, "tools", "gocache")
 	if got := GoCacheDir(filepath.Join(home, "data") + string(filepath.Separator)); got != want {
 		t.Fatalf("GoCacheDir = %q, want %q", got, want)
+	}
+}
+
+func TestGoCacheLimiterKeepsAFolderGoDidNotMake(t *testing.T) {
+	f := newLimiterFixture(t)
+	if err := os.Remove(filepath.Join(f.limiter.CacheDir, "README")); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t)
+	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "cache kept") {
+		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
+	}
+}
+
+func TestGoCacheLimiterKeepsACacheWithALinkInside(t *testing.T) {
+	f := newLimiterFixture(t)
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "keep.txt"), 5)
+	linkDir(t, outside, filepath.Join(f.limiter.CacheDir, "00"))
+	f.check(t)
+	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "link or junction") {
+		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
+		t.Fatalf("the link was followed: %v", err)
+	}
+}
+
+func TestGoCacheLimiterKeepsAnUnlistableCache(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.limiter.CacheDir = filepath.Join(f.limiter.CacheDir, "missing")
+	if why := cacheBlock(f.limiter.CacheDir); why == "" {
+		t.Fatal("a cache that cannot be read was allowed")
+	}
+}
+
+// The verdict is up to a day old; what the removal acts on is not.
+func TestGoCacheLimiterAsksAgainRightBeforeRemoving(t *testing.T) {
+	t.Run("the cache shrank", func(t *testing.T) {
+		f := newLimiterFixture(t)
+		f.processes = []string{"go.exe"}
+		f.check(t)
+		f.size = gib
+		f.processes = nil
+		f.now = f.now.Add(time.Hour)
+		f.check(t)
+		if len(f.cleaned) != 0 {
+			t.Fatalf("cleaned a cache that is under the limit: %v", f.cleaned)
+		}
+	})
+	t.Run("removal was switched off", func(t *testing.T) {
+		f := newLimiterFixture(t)
+		f.processes = []string{"go.exe"}
+		f.check(t)
+		f.settings.AutoClean = false
+		f.processes = nil
+		f.now = f.now.Add(time.Hour)
+		f.check(t)
+		if len(f.cleaned) != 0 {
+			t.Fatalf("cleaned after removal was switched off: %v", f.cleaned)
+		}
+	})
+	t.Run("the size cannot be measured", func(t *testing.T) {
+		f := newLimiterFixture(t)
+		f.processes = []string{"go.exe"}
+		f.check(t)
+		f.limiter.Size = func(string, int64) (int64, error) { return 0, errors.New("unreadable") }
+		f.processes = nil
+		f.now = f.now.Add(time.Hour)
+		if err := f.limiter.Check(context.Background()); err == nil {
+			t.Fatal("want an error")
+		}
+		if len(f.cleaned) != 0 {
+			t.Fatalf("cleaned a cache it could not measure: %v", f.cleaned)
+		}
+	})
+}
+
+// Off by default means off: with the setting at its default nothing is removed
+// however far over the limit the cache is, and the intent is logged.
+func TestGoCacheLimiterDefaultsToADryRun(t *testing.T) {
+	f := newLimiterFixture(t)
+	f.settings = GoCacheSettings{LimitGB: 10}
+	f.size = 500 * gib
+	f.check(t)
+	if len(f.cleaned) != 0 || !strings.Contains(f.log.String(), "dry run") {
+		t.Fatalf("cleaned = %v, log = %s", f.cleaned, f.log)
 	}
 }

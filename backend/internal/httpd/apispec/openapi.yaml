@@ -26528,6 +26528,10 @@ components:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
           type: integer
+        sessionTempAutoClean:
+          description: Remove the temp folder of a finished session; off only logs
+            what would be removed.
+          type: boolean
         trackerIntakeEnabled:
           type: boolean
         usageLimitAutoResume:
@@ -26554,6 +26558,7 @@ components:
       - goCacheLimitGb
       - goCacheAutoClean
       - minFreeDiskGb
+      - sessionTempAutoClean
       - usageLimitAutoResume
       - usageLimitMaxResumes
       - orchestratorWaitingEnabled
@@ -28397,10 +28402,16 @@ components:
           type:
           - "null"
           - integer
+        sessionTempAutoClean:
+          description: Remove a finished session's temp folder instead of only logging.
+          type:
+          - "null"
+          - boolean
       required:
       - goCacheLimitGb
       - goCacheAutoClean
       - minFreeDiskGb
+      - sessionTempAutoClean
       type: object
     UpdateUsageLimitResumeRequest:
       properties:

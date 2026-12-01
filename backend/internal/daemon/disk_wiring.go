@@ -15,8 +15,25 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-func newSessionTemp(cfg config.Config, log *slog.Logger) *diskguard.SessionTempDir {
-	return diskguard.NewSessionTempDir(cfg.DataDir, gitworktree.RemoveAll, log)
+// newSessionTemp owns the per-session temp folders. Removing one is off until the
+// user turns it on in Settings; it then only removes a folder AO made for a
+// session that has ended (see diskguard.SessionTempDir.Discard).
+func newSessionTemp(cfg config.Config, store *sqlite.Store, log *slog.Logger) *diskguard.SessionTempDir {
+	return diskguard.NewSessionTempDir(cfg.DataDir, diskguard.SessionTempOptions{
+		Remove: gitworktree.RemoveAll,
+		AutoClean: func(ctx context.Context) (bool, error) {
+			settings, err := store.GetAppSettings(ctx)
+			return settings.SessionTempAutoClean, err
+		},
+		Live: func(ctx context.Context, session string) (bool, error) {
+			rec, ok, err := store.GetSession(ctx, domain.SessionID(session))
+			if err != nil {
+				return true, err
+			}
+			return ok && !rec.IsTerminated, nil
+		},
+		Logger: log,
+	})
 }
 
 // newLowDiskCheck refuses new worktrees while the data dir's disk is nearly full.

@@ -60,6 +60,8 @@ export interface StorageLimits {
 	goCacheAutoClean: boolean;
 	/** Free space a new worktree needs; 0 is off. */
 	minFreeDiskGb: number;
+	/** Remove a finished session's temp folder; off only logs what would go. */
+	sessionTempAutoClean: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -116,6 +118,7 @@ export function useSettings(hostId?: string, enabled = true) {
 								goCacheLimitGb: data.goCacheLimitGb,
 								goCacheAutoClean: data.goCacheAutoClean,
 								minFreeDiskGb: data.minFreeDiskGb,
+								sessionTempAutoClean: data.sessionTempAutoClean,
 							},
 			};
 		},

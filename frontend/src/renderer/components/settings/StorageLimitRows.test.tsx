@@ -10,7 +10,7 @@ vi.mock("../../hooks/useSettings", () => ({
 
 import { StorageLimitRows } from "./StorageLimitRows";
 
-const defaults = { goCacheLimitGb: 10, goCacheAutoClean: false, minFreeDiskGb: 15 };
+const defaults = { goCacheLimitGb: 10, goCacheAutoClean: false, minFreeDiskGb: 15, sessionTempAutoClean: false };
 
 describe("StorageLimitRows", () => {
 	beforeEach(() => {
@@ -34,6 +34,15 @@ describe("StorageLimitRows", () => {
 		render(<StorageLimitRows />);
 		await userEvent.click(screen.getByRole("switch", { name: "Clear the Go cache over the limit" }));
 		expect(update).toHaveBeenCalledWith({ ...defaults, goCacheAutoClean: true });
+	});
+
+	it("starts with both automatic removals off and switches the session temp one on by itself", async () => {
+		render(<StorageLimitRows />);
+		expect(screen.getByRole("switch", { name: "Clear the Go cache over the limit" })).not.toBeChecked();
+		const temp = screen.getByRole("switch", { name: "Remove a session’s temp folder when it ends" });
+		expect(temp).not.toBeChecked();
+		await userEvent.click(temp);
+		expect(update).toHaveBeenCalledWith({ ...defaults, sessionTempAutoClean: true });
 	});
 
 	it("cannot switch clearing on without a limit", () => {

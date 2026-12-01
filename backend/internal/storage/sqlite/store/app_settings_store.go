@@ -49,7 +49,9 @@ type AppSettings struct {
 	GoCacheAutoClean bool
 	// MinFreeDiskGB refuses new worktrees below this much free space; 0 is off.
 	MinFreeDiskGB int
-	UpdatedAt     time.Time
+	// SessionTempAutoClean removes a finished session's temp folder; off only logs.
+	SessionTempAutoClean bool
+	UpdatedAt            time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -77,6 +79,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		GoCacheLimitGB:                     int(row.GoCacheLimitGb),
 		GoCacheAutoClean:                   row.GoCacheAutoClean != 0,
 		MinFreeDiskGB:                      int(row.MinFreeDiskGb),
+		SessionTempAutoClean:               row.SessionTempAutoClean != 0,
 		UpdatedAt:                          row.UpdatedAt,
 	}, nil
 }
@@ -137,18 +140,23 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 }
 
 // SetStorageLimits persists the disk limits.
-func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, now time.Time) error {
+func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB int, goCacheAutoClean bool, minFreeDiskGB int, sessionTempAutoClean bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	autoClean := int64(0)
 	if goCacheAutoClean {
 		autoClean = 1
 	}
+	tempClean := int64(0)
+	if sessionTempAutoClean {
+		tempClean = 1
+	}
 	if err := s.qw.SetStorageLimits(ctx, gen.SetStorageLimitsParams{
-		GoCacheLimitGb:   int64(goCacheLimitGB),
-		GoCacheAutoClean: autoClean,
-		MinFreeDiskGb:    int64(minFreeDiskGB),
-		UpdatedAt:        now,
+		GoCacheLimitGb:       int64(goCacheLimitGB),
+		GoCacheAutoClean:     autoClean,
+		MinFreeDiskGb:        int64(minFreeDiskGB),
+		SessionTempAutoClean: tempClean,
+		UpdatedAt:            now,
 	}); err != nil {
 		return fmt.Errorf("set storage limits: %w", err)
 	}
