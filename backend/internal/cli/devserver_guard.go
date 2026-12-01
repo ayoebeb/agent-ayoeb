@@ -76,18 +76,10 @@ func (c *commandContext) refuseWorkerDevServer(ctx context.Context, agent, event
 	return true
 }
 
-// literalMark stands in shellSegment.marked for a character that does not expand.
-const literalMark = 0
-
 // shellSegment is one simple command of a shell line.
 type shellSegment struct {
-	words []string
-	// marked is words with literalMark in place of each quoted or escaped
-	// character that the shell therefore does not expand.
-	marked     []string
+	words      []string
 	background bool
-	// before is every operator and newline since the previous command.
-	before string
 }
 
 var (
@@ -131,37 +123,27 @@ func splitShellCommand(command string, powershell bool) []shellSegment {
 	}
 
 	var segments []shellSegment
-	var words, marked []string
-	var word, mark strings.Builder
+	var words []string
+	var word strings.Builder
 	inWord := false
 	endWord := func() {
 		if inWord {
-			words, marked = append(words, word.String()), append(marked, mark.String())
+			words = append(words, word.String())
 			word.Reset()
-			mark.Reset()
 			inWord = false
 		}
 	}
-	pending := ""
-	endSegment := func(background bool, operator string) {
+	endSegment := func(background bool) {
 		endWord()
 		if len(words) > 0 {
-			segments = append(segments, shellSegment{words: words, marked: marked, background: background, before: pending})
-			words, marked, pending = nil, nil, ""
+			segments = append(segments, shellSegment{words: words, background: background})
+			words = nil
 		}
-		pending += operator
 	}
-	// put appends one character of the current word; literal says the shell
-	// takes it as it is. A `~` only ever expands at the start of a word.
-	put := func(b byte, literal bool) {
+	add := func(b byte) {
 		word.WriteByte(b)
-		if literal && (b == '$' || b == '%' || (b == '~' && mark.Len() == 0)) {
-			b = literalMark
-		}
-		mark.WriteByte(b)
 		inWord = true
 	}
-	add := func(b byte) { put(b, false) }
 	for i := 0; i < len(command); i++ {
 		ch := command[i]
 		next := byte(0)
@@ -172,18 +154,15 @@ func splitShellCommand(command string, powershell bool) []shellSegment {
 		case ch == escape && next == '\n':
 			i++
 		case ch == escape && next != 0 && (powershell || strings.IndexByte(" \"'\\;&|()#", next) >= 0):
-			put(next, true)
+			add(next)
 			i++
 		case ch == '\'' || ch == '"':
 			inWord = true
 			for i++; i < len(command) && command[i] != ch; i++ {
-				escaped := false
 				if ch == '"' && command[i] == escape && i+1 < len(command) && (powershell || strings.IndexByte("\"\\$`", command[i+1]) >= 0) {
 					i++
-					escaped = true
 				}
-				// Double quotes still expand variables, but never `~`.
-				put(command[i], ch == '\'' || escaped || command[i] == '~')
+				word.WriteByte(command[i])
 			}
 		case ch == '#' && !inWord:
 			for i+1 < len(command) && command[i+1] != '\n' {
@@ -192,27 +171,25 @@ func splitShellCommand(command string, powershell bool) []shellSegment {
 		case ch == ' ' || ch == '\t':
 			endWord()
 		case ch == '\n' || ch == ';' || ch == '(' || ch == ')' || ((ch == '{' || ch == '}') && !inWord):
-			endSegment(false, string(ch))
+			endSegment(false)
 		case ch == '|':
-			operator := "|"
 			if next == '|' {
-				operator = "||"
 				i++
 			}
-			endSegment(false, operator)
+			endSegment(false)
 		case ch == '&' && next == '&':
 			i++
-			endSegment(false, "&&")
+			endSegment(false)
 		case ch == '&' && (next == '>' || (i > 0 && (command[i-1] == '>' || command[i-1] == '<'))):
 			add(ch)
 		case ch == '&':
 			// PowerShell's leading & is the call operator, not a job.
-			endSegment(true, "&")
+			endSegment(true)
 		default:
 			add(ch)
 		}
 	}
-	endSegment(false, "")
+	endSegment(false)
 	return segments
 }
 

@@ -52,7 +52,7 @@ When showing or demoing frontend changes, run `ao preview [url]` from inside the
 
 For visual verification that needs the real app rather than `ao preview` or `dev:web`, run the checkout in an isolated worktree against scratch data. Never use the invoking working tree (it may hold unrelated uncommitted work) and never touch the user's real `~/.ao` data.
 
-This lab is the only extra worktree a worker may create. It must live under the system temp folder (AO's hook refuses a worker's `git worktree add` anywhere else), and you must remove it with `git worktree remove` when you are done, **also when the verification failed**: AO does not track it, so nothing else ever will.
+This lab is the only extra worktree a worker may create. It must live under the system temp folder (AO's hook refuses a worker's `git worktree add` unless it is one plain command on its own with the full path written out: no variables, `~`, `cd` or chaining), and you must remove it with `git worktree remove` when you are done, **also when the verification failed**: AO does not track it, so nothing else ever will.
 
 ```bash
 git worktree add /tmp/ao-lab <branch>   # the PR branch under review; always under temp
