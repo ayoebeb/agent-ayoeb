@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), baseUrlMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
+import { conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, refreshRemoteConversationOnce, remoteConversationFloor } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"], extra: Partial<ConversationTurn> = {}): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z`, ...extra });
@@ -119,6 +119,27 @@ describe("refreshRemoteConversation", () => {
 		baseUrlMock.mockReturnValue("http://host");
 		await expect(refreshRemoteConversation(client, "s1", "box")).rejects.toBeTruthy();
 		expect(failed()).toBe(true);
+	});
+
+	// A card opened during a read already under way waits on this flag: only the
+	// queued read is sure to hold what the card points at.
+	it("stays refreshing until a queued catch-up has answered too", async () => {
+		const answers: Array<(value: unknown) => void> = [];
+		getMock.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+		const refreshing = () => client.getQueryData(["remote-conversation-refreshing", "box", "s1"]);
+		const shown = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].items.map((item) => item.id);
+		const reply = (...ids: string[]) => wire({ afterSequence: 3, oldestSequence: 4, latestSequence: 3 + ids.length, turns: [wireTurn("t2", "running")], messages: ids.map((id, index) => wireMessage(id, "t2", 4 + index)) });
+
+		refreshRemoteConversationOnce(client, "s1", "box");
+		refreshRemoteConversationOnce(client, "s1", "box");
+		answers[0]!(reply("m2", "r2"));
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		expect(refreshing()).toBe(true);
+		expect(shown()).not.toContain("explanation");
+
+		answers[1]!(reply("m2", "r2", "explanation"));
+		await vi.waitFor(() => expect(refreshing()).toBe(false));
+		expect(shown()).toContain("explanation");
 	});
 
 	it("reads only the tail and merges it into the live page", async () => {

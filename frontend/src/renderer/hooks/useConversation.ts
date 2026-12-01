@@ -534,11 +534,11 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 			state.dirty = false;
 			try { await refreshRemoteConversation(queryClient, sessionId, hostId); }
 			catch { /* A later event or the polling fallback retries. */ }
-			// Only the first read counts: it brings the copy up to when it was opened,
-			// while a busy chat can keep the catch-ups coming.
-			queryClient.setQueryData(remoteConversationRefreshingKey(sessionId, hostId), false);
 		} while (state.dirty);
 		running.delete(key);
+		// Not before: a read queued behind one already under way may be the first
+		// to see what was asked for.
+		queryClient.setQueryData(remoteConversationRefreshingKey(sessionId, hostId), false);
 	})();
 }
 
