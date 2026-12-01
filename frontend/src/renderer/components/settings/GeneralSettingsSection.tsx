@@ -23,6 +23,7 @@ import { OrchestratorWaitingSection } from "./OrchestratorWaitingSection";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { StorageSection } from "./StorageSection";
 import { ThemePaletteSwatch } from "./ThemePaletteSwatch";
 import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
@@ -534,6 +535,8 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 			</SettingsSection>
+
+			<StorageSection />
 
 			<OrchestratorWaitingSection />
 			<AutopilotSection />

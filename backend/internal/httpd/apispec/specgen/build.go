@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/disk"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	jirasvc "github.com/aoagents/agent-orchestrator/backend/internal/service/jira"
@@ -665,6 +666,18 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCommandRunStreamEvent":                 "CommandRunStreamEvent",
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
+	// service/disk — the read-only disk report
+	"DiskState":            "DiskReportState",
+	"DiskReport":           "DiskReport",
+	"DiskWorktree":         "DiskReportWorktree",
+	"DiskTotals":           "DiskReportTotals",
+	"DiskItem":             "DiskReportItem",
+	"DiskDatabase":         "DiskReportDatabase",
+	"DiskTable":            "DiskReportTable",
+	"DiskVolume":           "DiskReportVolume",
+	"DiskGitState":         "DiskReportGitState",
+	"DiskPullRequestState": "DiskReportPullRequest",
+	"DiskSizePart":         "DiskReportSizePart",
 	// httpd/controllers — project cue wire envelopes
 	"ControllersCueIDParam":                "CueIDParam",
 	"ControllersCueProjectIDParam":         "CueProjectIDParam",
@@ -904,6 +917,7 @@ func operations() []operation {
 	ops = append(ops, liveServerOperations()...)
 	ops = append(ops, stagingOperations()...)
 	ops = append(ops, systemOperations()...)
+	ops = append(ops, diskReportOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
@@ -1064,6 +1078,37 @@ func reportOperations() []operation {
 // systemOperations declares the startup requirements gate the desktop loading
 // screen polls before showing the board, plus the real-install operations for
 // the fixed system/install target allowlist.
+// diskReportOperations declares the read-only disk report: run on request,
+// poll for the result, cancel.
+func diskReportOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/disk-report", id: "getDiskReport", tag: "system",
+			summary: "Read the disk report: whether one is running, and the last finished one",
+			resps: []respUnit{
+				{http.StatusOK, disk.State{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/disk-report", id: "startDiskReport", tag: "system",
+			summary: "Measure disk use now, at low priority; reads only",
+			resps: []respUnit{
+				{http.StatusAccepted, disk.State{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/disk-report", id: "cancelDiskReport", tag: "system",
+			summary: "Cancel a running disk report; the previous one is kept",
+			resps: []respUnit{
+				{http.StatusOK, disk.State{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
 func systemOperations() []operation {
 	return []operation{
 		{

@@ -1,0 +1,160 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { get, post, del } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn() }));
+vi.mock("../../lib/api-client", () => ({
+	apiClient: { GET: get, POST: post, DELETE: del },
+	apiErrorMessage: () => "daemon unavailable",
+}));
+
+import { StorageSection } from "./StorageSection";
+
+const git = { status: "clean", detached: false, locked: false, changed: 0, untracked: 0, unpushed: 0, unpushedUnknown: false };
+const row = {
+	projectId: "kassa",
+	outside: false,
+	orchestrator: false,
+	rebuildable: [],
+	sizeUnknown: false,
+	live: [],
+	processes: [],
+	localFiles: [],
+	pullRequests: [],
+	git,
+};
+const report = {
+	generatedAt: "2026-12-01T12:00:00Z",
+	durationMs: 1000,
+	worktreeRoot: "/ao/data/worktrees",
+	totals: {
+		worktrees: 2,
+		worktreeBytes: 2_500_000_000,
+		rebuildableBytes: 1_600_000_000,
+		unknownWorktrees: 1,
+		unknownBytes: 1_850_000_000,
+		removableBytes: 0,
+		cacheBytes: 5_000_000,
+		tempBytes: 0,
+	},
+	worktrees: [
+		{
+			...row,
+			path: "/ao/data/worktrees/kassa/kassa-34",
+			name: "kassa-34",
+			known: true,
+			sessionId: "kassa-34",
+			sessionName: "Till sync",
+			sessionState: "idle",
+			bytes: 650_000_000,
+			rebuildableBytes: 0,
+			verdict: "no",
+			rule: "session_open",
+		},
+		{
+			...row,
+			path: "/ao/data/worktrees/kassa/kassa-34-bon",
+			name: "kassa-34-bon",
+			known: false,
+			ownerSessionId: "kassa-34",
+			ownerSessionName: "Till sync",
+			ownerState: "terminated",
+			bytes: 1_850_000_000,
+			rebuildableBytes: 1_600_000_000,
+			sizeUnknown: true,
+			git: { ...git, unpushedUnknown: true },
+			verdict: "unknown",
+			rule: "remote_unknown",
+		},
+		{
+			...row,
+			path: "/ao/data/worktrees/kassa/kassa-52",
+			name: "kassa-52",
+			known: true,
+			sessionId: "kassa-52",
+			sessionState: "terminated",
+			bytes: 1_000,
+			rebuildableBytes: 0,
+			pullRequests: [
+				{ number: 1200, url: "https://github.com/o/r/pull/1200", state: "merged" },
+				{ number: 1234, url: "https://github.com/o/r/pull/1234", state: "open" },
+				{ number: 1235, url: "https://github.com/o/r/pull/1235", state: "closed" },
+			],
+			prStatus: "not_merged",
+			verdict: "no",
+			rule: "pr_not_merged",
+		},
+	],
+	caches: [{ key: "nuget", path: "/home/.nuget/packages", bytes: 5_000_000, sizeUnknown: false }],
+	temp: [],
+	data: [],
+	database: { path: "/ao/data/ao.db", bytes: 1_700_000_000, freeBytes: 0, unknown: false, tables: [{ name: "events", rows: 10, approxBytes: 900 }] },
+	disk: { totalBytes: 1_000_000_000_000, freeBytes: 159_000_000_000 },
+	warnings: [],
+};
+
+function renderSection() {
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<StorageSection />
+		</QueryClientProvider>,
+	);
+}
+
+beforeEach(() => {
+	get.mockReset();
+	post.mockReset();
+	del.mockReset();
+});
+
+describe("StorageSection", () => {
+	it("measures only when asked", async () => {
+		get.mockResolvedValue({ data: { running: false } });
+		post.mockResolvedValue({ data: { running: true, step: "worktrees" } });
+		del.mockResolvedValue({ data: { running: false } });
+		renderSection();
+
+		expect(await screen.findByText(/Not measured yet/)).toBeInTheDocument();
+		expect(post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Measure" }));
+		expect(post).toHaveBeenCalledWith("/api/v1/disk-report");
+		expect(await screen.findByText("Measuring: worktrees")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(del).toHaveBeenCalledWith("/api/v1/disk-report");
+	});
+
+	it("shows an unknown worktree with its likely owner and why it may not go, with nothing to delete", async () => {
+		get.mockResolvedValue({ data: { running: false, report } });
+		renderSection();
+
+		const rows = await screen.findAllByTestId("storage-worktree");
+		// Biggest first.
+		const unknown = within(rows[0]);
+		expect(unknown.getByText("kassa-34-bon")).toBeInTheDocument();
+		expect(unknown.getByText("Unknown to AO")).toBeInTheDocument();
+		expect(unknown.getByText(/Probably from Till sync/)).toBeInTheDocument();
+		expect(unknown.getByText("Unknown")).toBeInTheDocument();
+		expect(unknown.getByText("Could not tell whether it was pushed")).toBeInTheDocument();
+		expect(unknown.getByText("at least 1.85 GB")).toBeInTheDocument();
+		expect(within(rows[1]).getByText("The session is not terminated")).toBeInTheDocument();
+		expect(within(rows[2]).getByText("PR not merged (#1234 open, #1235 closed)")).toBeInTheDocument();
+		expect(screen.getByText("NuGet packages")).toBeInTheDocument();
+		expect(screen.getByText("159 GB of 1,000 GB")).toBeInTheDocument();
+
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+	});
+
+	it("says quietly when the report cannot be loaded, and alerts when measuring fails", async () => {
+		get.mockResolvedValue({ error: { message: "boom" } });
+		post.mockResolvedValue({ error: { message: "boom" } });
+		renderSection();
+		expect(await screen.findByText("daemon unavailable")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Measure" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("daemon unavailable");
+	});
+});

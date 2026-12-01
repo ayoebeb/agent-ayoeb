@@ -227,6 +227,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newSendCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newNotifyUserCommand(ctx))
+	root.AddCommand(newDiskCommand(ctx))
 	root.AddCommand(newStandCommand(ctx))
 	root.AddCommand(newAutopilotCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))

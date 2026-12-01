@@ -78,7 +78,9 @@ type APIDeps struct {
 	CommandRunKey string
 	Cues          controllers.CueService
 	LiveServers   controllers.LiveServerService
-	Staging       controllers.StagingService
+	// DiskReport is the read-only disk report; nil answers 501.
+	DiskReport controllers.DiskReportService
+	Staging    controllers.StagingService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -189,6 +191,7 @@ type API struct {
 	commandRuns            *controllers.CommandRunsController
 	cues                   *controllers.CuesController
 	liveServers            *controllers.LiveServersController
+	diskReport             *controllers.DiskReportController
 	staging                *controllers.StagingController
 	conversations          *controllers.ConversationsController
 	settings               *controllers.SettingsController
@@ -267,6 +270,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			UserClientGate: commandRunGate(cfg.AllowedOrigins, deps.CommandRunKey),
 		},
 		cues:          &controllers.CuesController{Svc: deps.Cues},
+		diskReport:    &controllers.DiskReportController{Svc: deps.DiskReport},
 		liveServers:   &controllers.LiveServersController{Svc: deps.LiveServers, UserClientGate: liveServerGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		staging:       &controllers.StagingController{Svc: deps.Staging, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
@@ -431,6 +435,7 @@ func (a *API) Register(root chi.Router) {
 			a.commandRuns.Register(r)
 			a.cues.Register(r)
 			a.liveServers.Register(r)
+			a.diskReport.Register(r)
 			a.staging.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
