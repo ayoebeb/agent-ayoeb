@@ -40,13 +40,13 @@ func listProcesses(ctx context.Context) ([]runningProcess, error) {
 		if err != nil {
 			continue
 		}
-		dir := filepath.Join("/proc", entry.Name())
-		cwd, err := os.Readlink(filepath.Join(dir, "cwd"))
+		dir := "/proc/" + entry.Name()
+		cwd, err := os.Readlink(dir + "/cwd")
 		if err != nil {
 			continue // another user's process, or gone
 		}
-		exe, _ := os.Readlink(filepath.Join(dir, "exe"))
-		raw, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+		exe, _ := os.Readlink(dir + "/exe")
+		raw, _ := os.ReadFile(dir + "/cmdline")
 		processes = append(processes, runningProcess{
 			pid: pid, name: filepath.Base(exe), exe: exe, cwd: cwd,
 			commandLine: strings.ReplaceAll(string(raw), "\x00", " "),

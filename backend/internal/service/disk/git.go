@@ -115,8 +115,8 @@ func countStatus(out string) (changed, untracked int) {
 			continue
 		}
 		code := fields[i][:2]
-		switch {
-		case code == "??":
+		switch code {
+		case "??":
 			untracked++
 		default:
 			changed++

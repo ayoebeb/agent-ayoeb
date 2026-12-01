@@ -50,13 +50,16 @@ func probeFile(path string) error {
 	return file.Close()
 }
 
+// volumeUsage converts fields whose types differ per OS; disk sizes fit int64.
+//
+//nolint:gosec,unconvert // see above
 func volumeUsage(path string) (Volume, error) {
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(path, &stat); err != nil {
 		return Volume{}, err
 	}
-	block := int64(stat.Bsize) //nolint:unconvert // the field types differ per OS
-	return Volume{TotalBytes: int64(stat.Blocks) * block, FreeBytes: int64(stat.Bavail) * block}, nil //nolint:gosec,unconvert // disk sizes fit int64
+	block := int64(stat.Bsize)
+	return Volume{TotalBytes: int64(stat.Blocks) * block, FreeBytes: int64(stat.Bavail) * block}, nil
 }
 
 // lowerCommandPriority does nothing here: a child inherits the calling thread's

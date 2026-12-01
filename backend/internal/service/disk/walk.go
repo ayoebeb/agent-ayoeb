@@ -72,7 +72,7 @@ func (w *walker) walk(ctx context.Context, root string, opts walkOptions) (treeU
 		return usage, nil
 	case err != nil:
 		usage.unreadable++
-		return usage, nil
+		return usage, nil //nolint:nilerr // unreadable is a result, not a failure
 	case info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
 		return usage, nil
 	case !info.IsDir():

@@ -78,8 +78,7 @@ func (s *Store) tableUsage(ctx context.Context, name string) (domain.StorageTabl
 	sample := "SELECT " + strings.Join(lengths, " + ") + " AS bytes FROM " + quoted
 	average := func(order string) (float64, error) {
 		var value sql.NullFloat64
-		// #nosec G202 -- identifiers come from the schema and are quoted.
-		query := fmt.Sprintf("SELECT AVG(bytes) FROM (%s%s LIMIT %d)", sample, order, storageSampleRows)
+		query := fmt.Sprintf("SELECT AVG(bytes) FROM (%s%s LIMIT %d)", sample, order, storageSampleRows) //nolint:gosec // identifiers come from the schema and are quoted
 		err := s.readDB.QueryRowContext(ctx, query).Scan(&value)
 		return value.Float64, err
 	}

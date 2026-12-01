@@ -91,22 +91,27 @@ func (c *commandContext) waitForDiskReport(ctx context.Context, progress io.Writ
 	for state.Running {
 		select {
 		case <-ctx.Done():
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
-			defer cancel()
-			if err := c.deleteJSON(cleanup, "disk-report", &state); err != nil {
+		case <-time.After(diskPollInterval):
+			if err := c.getJSON(ctx, "disk-report", &state); err != nil && ctx.Err() == nil {
 				return state, err
 			}
-			return state, ctx.Err()
-		case <-time.After(diskPollInterval):
 		}
-		if err := c.getJSON(ctx, "disk-report", &state); err != nil {
-			if ctx.Err() != nil {
-				continue
-			}
-			return state, err
+		if ctx.Err() != nil {
+			return c.cancelDiskReport(ctx)
 		}
 	}
 	return state, nil
+}
+
+// cancelDiskReport stops the run after the command was interrupted.
+func (c *commandContext) cancelDiskReport(ctx context.Context) (disk.State, error) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
+	defer cancel()
+	var state disk.State
+	if err := c.deleteJSON(cleanup, "disk-report", &state); err != nil {
+		return state, err
+	}
+	return state, ctx.Err()
 }
 
 func filterDiskReport(report disk.Report, project string) disk.Report {

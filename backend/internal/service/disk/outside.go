@@ -127,7 +127,7 @@ func (s *Service) measureTemp(ctx context.Context, walk *walker, report *Report,
 	entries, err := listDir(s.deps.TempDir)
 	if err != nil {
 		report.Warnings = append(report.Warnings, "the temp folder could not be listed: "+err.Error())
-		return nil
+		return nil //nolint:nilerr // an unreadable temp folder is a warning, not a failed report
 	}
 	small := Item{Key: "temp_small", Path: s.deps.TempDir}
 	var smallCount int

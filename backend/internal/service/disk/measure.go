@@ -51,7 +51,9 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 		WorktreeRoot: root,
 		Worktrees:    []Worktree{}, Caches: []Item{}, Temp: []Item{}, Data: []Item{}, Warnings: []string{},
 	}
-	warn := func(format string, args ...any) { report.Warnings = append(report.Warnings, fmt.Sprintf(format, args...)) }
+	warn := func(format string, args ...any) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf(format, args...))
+	}
 
 	s.step("sessions")
 	known, err := s.readFacts(ctx, warn)
