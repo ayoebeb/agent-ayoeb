@@ -345,8 +345,11 @@ folder is listed as `would remove` only when AO made it (a session temp folder)
 or it is an old scratch or test folder, and it holds no git checkout, `.env` or
 local settings or database file, link or junction, and can be read in full. The
 Go cache needs to be over its limit and every entry `go clean -cache` would delete
-(the two-hex shards and `log.txt`) must be named the way Go names them, with no
-subfolder or link. Anything else is `kept`, with the reason. The same list is in
+(the two-hex shards and `log.txt`, checked at the exact paths Go opens) must be
+named the way Go names them, with no subfolder or link, and its README must be a
+plain file. The temp folder of an ended chat session is always `kept`: its
+provider may still use it and AO does not record that it stopped. Anything else
+is `kept`, with the reason. The same list is in
 Settings, General, Storage.
 
 Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at `<data dir>/temp/<session>`

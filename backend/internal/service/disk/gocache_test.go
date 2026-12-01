@@ -141,3 +141,60 @@ func assertExists(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+// Go opens the exact path log.txt: on a case-insensitive volume a folder named
+// LOG.TXT is that path, so the check looks at the path, not at a name match.
+func TestGoCacheBlockUsesTheExactPathsGoOpens(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gocache")
+	goCache(t, dir)
+	if err := os.Remove(filepath.Join(dir, "log.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "LOG.TXT", ".env"), 1)
+	_, folded := os.Lstat(filepath.Join(dir, "log.txt"))
+	why := GoCacheBlock(dir)
+	if folded == nil && why == "" {
+		t.Fatal("LOG.TXT is log.txt here, yet the cache would be cleared")
+	}
+	if folded != nil && why != "" {
+		t.Fatalf("a different name on a case-sensitive volume blocked the cache: %s", why)
+	}
+	// The same for a shard.
+	dir = filepath.Join(t.TempDir(), "gocache")
+	goCache(t, dir)
+	writeFile(t, filepath.Join(dir, "CD", ".env"), 1)
+	_, folded = os.Lstat(filepath.Join(dir, "cd"))
+	if why := GoCacheBlock(dir); (folded == nil) != (why != "") {
+		t.Fatalf("shard CD: case-folded = %v, blocked = %q", folded == nil, why)
+	}
+}
+
+// The README is checked as a plain file before it is opened and only its first
+// bytes are read, so a big or odd README cannot stall the report.
+func TestGoCacheBlockReadsOnlyTheReadmeSignature(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gocache")
+	goCache(t, dir)
+	big := goCacheReadme + "\n" + strings.Repeat("x", 4<<20)
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if why := GoCacheBlock(dir); why != "" {
+		t.Fatalf("a README that starts with Go's text is blocked: %s", why)
+	}
+	// A README that is a link is not a plain file.
+	target := filepath.Join(t.TempDir(), "README")
+	if err := os.WriteFile(target, []byte(goCacheReadme), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "README")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "README")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if why := GoCacheBlock(dir); why == "" {
+		t.Fatal("a README that is a link was accepted")
+	}
+}
+
+func removeFile(path string) error { return os.Remove(path) }

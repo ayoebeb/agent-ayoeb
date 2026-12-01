@@ -2,11 +2,12 @@ package disk
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 )
 
 // goCacheReadme is what Go writes at the top of a build cache it made.
@@ -37,38 +38,59 @@ func GoCacheBlock(dir string) string {
 	case !info.IsDir():
 		return "it is a link, junction or file, not a folder"
 	}
-	readme, err := os.ReadFile(filepath.Join(dir, "README"))
-	if err != nil || !strings.HasPrefix(string(readme), goCacheReadme) {
-		return "it has no Go build cache README, so Go did not make it"
+	if !goCacheMadeByGo(filepath.Join(dir, "README")) {
+		return "it has no Go build cache README (a plain file), so Go did not make it"
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "it could not be listed: " + err.Error()
+	// The exact paths Go opens, so a name that only matches by letter case on a
+	// case-insensitive volume (LOG.TXT, AB) is looked at too.
+	switch info, err := os.Lstat(filepath.Join(dir, "log.txt")); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return "log.txt could not be read: " + err.Error()
+	case !info.Mode().IsRegular():
+		return "log.txt is a folder, link or junction, not a plain file"
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		switch {
-		case name == "log.txt":
-			if !entry.Type().IsRegular() {
-				return "log.txt is a folder, link or junction, not a plain file"
-			}
-		case goCacheShard.MatchString(name):
-			shard := filepath.Join(dir, name)
-			if !entry.Type().IsDir() {
-				return "the shard " + shard + " is a link, junction or file, not a folder"
-			}
-			files, err := os.ReadDir(shard)
-			if err != nil {
-				return "the shard " + shard + " could not be listed: " + err.Error()
-			}
-			for _, file := range files {
-				if !file.Type().IsRegular() || !goCacheEntry.MatchString(file.Name()) {
-					return "the shard " + shard + " holds " + file.Name() + ", which Go did not name or is not a plain file"
-				}
+	for i := 0; i < 256; i++ {
+		shard := filepath.Join(dir, fmt.Sprintf("%02x", i))
+		info, err := os.Lstat(shard)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "the shard " + shard + " could not be read: " + err.Error()
+		}
+		if !info.IsDir() {
+			return "the shard " + shard + " is a link, junction or file, not a folder"
+		}
+		files, err := os.ReadDir(shard)
+		if err != nil {
+			return "the shard " + shard + " could not be listed: " + err.Error()
+		}
+		for _, file := range files {
+			if !file.Type().IsRegular() || !goCacheEntry.MatchString(file.Name()) {
+				return "the shard " + shard + " holds " + file.Name() + ", which Go did not name or is not a plain file"
 			}
 		}
 	}
 	return ""
+}
+
+// goCacheMadeByGo reports whether path is a plain file that starts with the
+// README Go writes. It is checked with Lstat first, so a FIFO or link is never
+// opened, and only as many bytes as the signature are read.
+func goCacheMadeByGo(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len(goCacheReadme))
+	n, _ := io.ReadFull(f, head)
+	return string(head[:n]) == goCacheReadme
 }
 
 func gigabytes(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }

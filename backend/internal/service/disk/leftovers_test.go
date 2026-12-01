@@ -102,6 +102,11 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	markSessionTemp(t, withEnv, "proj-2")
 	foreignTemp := filepath.Join(f.data, "temp", "proj-3")
 	writeFile(t, filepath.Join(foreignTemp, "f"), 5)
+	// An ended chat session: its provider host may not have stopped.
+	chatTemp := filepath.Join(f.data, "temp", "proj-5")
+	writeFile(t, filepath.Join(chatTemp, "f"), 5)
+	markSessionTemp(t, chatTemp, "proj-5")
+	f.store.sessions = append(f.store.sessions, domain.SessionRecord{ID: "proj-5", ProjectID: "proj", IsTerminated: true, Mode: domain.SessionModeChat})
 	writeFile(t, filepath.Join(f.data, "temp", "proj-4", "f"), 10)
 
 	before := snapshot(t, temp)
@@ -128,7 +133,7 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 			t.Errorf("%s: kind = %q, want %q", path, got[path].Kind, kind)
 		}
 	}
-	if len(got) != 7 {
+	if len(got) != 8 {
 		t.Fatalf("leftovers = %+v", report.Leftovers)
 	}
 	// What a cleanup would do: every check passes only for the scratch folder and
@@ -143,6 +148,7 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 		filepath.Join(temp, "ao-*"): {CleanupKept, "not checked one by one"},
 		withEnv:                     {CleanupKept, ".env"},
 		foreignTemp:                 {CleanupKept, "did not create it"},
+		chatTemp:                    {CleanupKept, "provider host may still use it"},
 		oldLog:                      {CleanupKept, "neither rotates nor removes"},
 	} {
 		item, ok := got[path]

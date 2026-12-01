@@ -1524,7 +1524,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, cfg.ProjectID, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, false)
+	baseRef, err := w.addAdmittedWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, false)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -1617,14 +1617,22 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	return false, nil
 }
 
-// addWorktree is the one place that creates a git worktree: Create, Restore of a
-// worktree whose directory is gone, and each repository of a workspace project
-// all end here. It refuses with low disk space first, before it moves or
-// creates anything. Reattaching an existing checkout never gets here.
+// addWorktree is where a git worktree gets created: Create and each repository
+// of a workspace project end here, and Restore of a worktree whose directory is
+// gone asks the same question itself, once, before it moves anything. It refuses
+// with low disk space first, before it moves or creates anything. Reattaching an
+// existing checkout never gets here.
 func (w *Workspace) addWorktree(ctx context.Context, project domain.ProjectID, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
 	if err := w.mayCreate(ctx, project); err != nil {
 		return "", err
 	}
+	return w.addAdmittedWorktree(ctx, repo, path, branch, baseBranch, baseRef, seedRef, resolveExistingBase, requireNewBranch)
+}
+
+// addAdmittedWorktree creates the worktree for a caller that already got its
+// answer about disk space. Asking again could change the answer after a stray
+// folder has been moved aside.
+func (w *Workspace) addAdmittedWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
 	// Refuse early if the branch is already checked out in another worktree:
 	// `git worktree add` will fail, but its stderr leaks through as an opaque
 	// 500. A typed sentinel lets the HTTP layer surface a 409.

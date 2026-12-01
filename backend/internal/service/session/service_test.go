@@ -3035,6 +3035,25 @@ func TestSpawnOrchestratorCleanKeepsTheOrchestratorOnLowDisk(t *testing.T) {
 	}
 }
 
+// A scratch project's orchestrator is a plain directory, not a git worktree, so
+// a nearly full disk does not stop its replacement.
+func TestSpawnOrchestratorCleanOfAScratchProjectIgnoresLowDisk(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Kind: domain.ProjectKindScratch}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	svc := &Service{manager: roomlessCommander{fc}, store: st}
+
+	_, err := svc.SpawnOrchestrator(context.Background(), "mer", true, "", "")
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) && apiErr.Code == "LOW_DISK_SPACE" {
+		t.Fatalf("a scratch project was refused for disk space: %v", err)
+	}
+	if len(fc.retired) == 0 {
+		t.Fatalf("the replacement did not go ahead: err = %v", err)
+	}
+}
+
 func TestSpawnOrchestratorCleanContinuesWhenRetireNoticeFails(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}

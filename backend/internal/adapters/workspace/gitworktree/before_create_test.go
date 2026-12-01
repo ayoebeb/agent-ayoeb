@@ -95,6 +95,47 @@ func TestRefusedRestoreLeavesAStrayFolderAtItsPath(t *testing.T) {
 	}
 }
 
+// Restore makes one decision about disk space, before the stray folder is
+// moved. A second question after the move could be answered differently (free
+// space changes) and leave the files under .stray with the restore refused.
+func TestRestoreAsksAboutDiskSpaceOnlyOnce(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	asks := 0
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo},
+		BeforeCreate: func(context.Context, domain.ProjectID) error {
+			asks++
+			if asks > 1 { // the first answer is yes, any later one would be no
+				return &ports.LowDiskError{Detail: "full"}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(tmp, "managed", "proj", "saved")
+	if err := os.MkdirAll(stray, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stray, "notes.txt"), []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "saved", Branch: "feature/saved", Path: stray}
+	if _, err := ws.Restore(context.Background(), cfg); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if asks != 1 {
+		t.Fatalf("asked %d times, want once", asks)
+	}
+	matches, _ := filepath.Glob(stray + ".stray*")
+	if len(matches) == 0 {
+		t.Fatal("the stray folder was not kept next to the restored worktree")
+	}
+}
+
 // A repository of a workspace project that is refused for low disk space was
 // never touched, so rolling the attempt back leaves what was already at its path.
 func TestRefusedWorkspaceProjectRepoIsNotRolledBack(t *testing.T) {

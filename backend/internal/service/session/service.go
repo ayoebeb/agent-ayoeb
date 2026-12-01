@@ -842,8 +842,9 @@ func (s *Service) SpawnOrchestrator(
 			return domain.Session{}, err
 		}
 		// Refuse before anything is torn down: a replacement that cannot get a
-		// worktree would leave the project without an orchestrator.
-		if room, ok := s.manager.(worktreeRoomChecker); ok && len(existing) > 0 {
+		// worktree would leave the project without an orchestrator. A scratch
+		// project has no git worktree, so it has nothing to refuse.
+		if room, ok := s.manager.(worktreeRoomChecker); ok && len(existing) > 0 && project.Kind.WithDefault() != domain.ProjectKindScratch {
 			if err := room.CheckRoomForWorktree(ctx, projectID); err != nil {
 				return domain.Session{}, toAPIError(err)
 			}
