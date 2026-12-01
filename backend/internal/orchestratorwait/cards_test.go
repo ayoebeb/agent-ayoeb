@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,15 +115,17 @@ func TestCards_WithoutCard(t *testing.T) {
 // gatedCards holds the first card write until released.
 type gatedCards struct {
 	fakeCards
-	once             sync.Once
+	held             atomic.Bool
 	entered, release chan struct{}
 }
 
 func (c *gatedCards) gate() {
-	c.once.Do(func() {
+	// Only the first call waits: a later one must be able to finish its card
+	// write meanwhile if the service stops serializing.
+	if c.held.CompareAndSwap(false, true) {
 		close(c.entered)
 		<-c.release
-	})
+	}
 }
 
 func (c *gatedCards) WaitDeclared(ctx context.Context, rec domain.SessionRecord, question string) error {
@@ -150,7 +152,7 @@ func TestCards_OverlappingDeclarations(t *testing.T) {
 			if !newerHasCard {
 				older, newer = svc.Declare, svc.DeclareWithoutCard
 			}
-			declare := func(f func(context.Context, domain.SessionID, string) (Outcome, error), question string) <-chan error {
+			declare := func(f func(context.Context, domain.SessionID, string) (Outcome, error), question string) chan error {
 				done := make(chan error, 1)
 				go func() {
 					_, err := f(ctx, id, question)
@@ -162,9 +164,11 @@ func TestCards_OverlappingDeclarations(t *testing.T) {
 			first := declare(older, "A?")
 			<-cards.entered
 			second := declare(newer, "B?")
+			// Give an unserialized newer question time to finish before the older
+			// one writes its card; a serialized one is still waiting afterwards.
 			select {
 			case err := <-second:
-				t.Fatalf("the newer question did not wait for the older one: %v", err)
+				second <- err
 			case <-time.After(50 * time.Millisecond):
 			}
 			close(cards.release)
