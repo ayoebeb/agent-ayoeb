@@ -2089,6 +2089,12 @@ func mapSessionError(err error) error {
 		return apierr.Invalid("SCRATCH_BRANCH_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceBranchCheckedOutElsewhere):
 		return apierr.Conflict("BRANCH_CHECKED_OUT_ELSEWHERE", err.Error(), nil)
+	case errors.Is(err, ports.ErrLowDiskSpace):
+		var lowDisk *ports.LowDiskError
+		if errors.As(err, &lowDisk) {
+			return apierr.Conflict("LOW_DISK_SPACE", lowDisk.Error(), nil)
+		}
+		return apierr.Conflict("LOW_DISK_SPACE", ports.ErrLowDiskSpace.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceBranchAlreadyExists):
 		return apierr.Conflict("BRANCH_ALREADY_EXISTS", "Choose a branch name that does not already exist locally or on a remote", nil)
 	case errors.Is(err, ports.ErrWorkspaceDefaultBranchUnresolved):

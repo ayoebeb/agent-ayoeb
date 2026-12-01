@@ -133,6 +133,11 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	if ws.lastCfg.SessionID != rec.ID {
 		t.Fatalf("workspace session = %q, want %q", ws.lastCfg.SessionID, rec.ID)
 	}
+	// The background start asks for the workspace with the session's kind, so the
+	// low-disk guard in the workspace adapter can leave an orchestrator alone.
+	if ws.lastCfg.Kind != kind {
+		t.Fatalf("workspace kind = %q, want %q", ws.lastCfg.Kind, kind)
+	}
 	if len(launcher.started) != 1 {
 		t.Fatalf("controllers started = %d, want 1", len(launcher.started))
 	}

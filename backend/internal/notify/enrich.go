@@ -59,6 +59,8 @@ func titleForIntent(intent Intent) string {
 		return OrchestratorWaitingTitle(intent.ProjectName, string(intent.ProjectID))
 	case domain.NotificationAutopilotParked:
 		return fmt.Sprintf("%s: Autopilot parked an item for you", sessionLabel(intent))
+	case domain.NotificationLowDisk:
+		return "Low disk space: no new worktrees"
 	default:
 		return "Notification"
 	}
@@ -129,6 +131,8 @@ func bodyForIntent(intent Intent) string {
 			return detail
 		}
 		return "Autopilot parked an item it must not do on its own and carried on with the rest."
+	case domain.NotificationLowDisk:
+		return strings.TrimSpace(intent.Detail)
 	default:
 		return ""
 	}

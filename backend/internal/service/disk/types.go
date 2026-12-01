@@ -200,8 +200,10 @@ type Report struct {
 	Caches       []Item     `json:"caches"`
 	Temp         []Item     `json:"temp"`
 	Data         []Item     `json:"data"`
-	Database     *Database  `json:"database,omitempty"`
-	Disk         *Volume    `json:"disk,omitempty"`
+	// Leftovers are old temp folders, listed only (`ao disk --temp`).
+	Leftovers []Leftover `json:"leftovers"`
+	Database  *Database  `json:"database,omitempty"`
+	Disk      *Volume    `json:"disk,omitempty"`
 	// Warnings name what the report could not look at.
 	Warnings []string `json:"warnings"`
 }

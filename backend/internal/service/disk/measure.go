@@ -68,7 +68,7 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 	root := filepath.Join(s.deps.DataDir, "worktrees")
 	report := Report{
 		WorktreeRoot: root,
-		Worktrees:    []Worktree{}, Caches: []Item{}, Temp: []Item{}, Data: []Item{}, Warnings: []string{},
+		Worktrees:    []Worktree{}, Caches: []Item{}, Temp: []Item{}, Data: []Item{}, Leftovers: []Leftover{}, Warnings: []string{},
 	}
 	warn := func(format string, args ...any) {
 		report.Warnings = append(report.Warnings, fmt.Sprintf(format, args...))

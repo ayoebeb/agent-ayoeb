@@ -43,7 +43,12 @@ type AppSettings struct {
 	// window resets; UsageLimitMaxResumes caps how many continued turns run at once.
 	UsageLimitAutoResume bool
 	UsageLimitMaxResumes int
-	UpdatedAt            time.Time
+	// GoCacheLimitGB is the size above which the shared Go build cache is due
+	// for comparing the cache with (0 is off); nothing is cleared.
+	GoCacheLimitGB int
+	// MinFreeDiskGB refuses new worktrees below this much free space; 0 is off.
+	MinFreeDiskGB int
+	UpdatedAt     time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -68,6 +73,8 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		OrchestratorWaitingRenotifyMinutes: int(row.OrchestratorWaitingRenotifyMinutes),
 		UsageLimitAutoResume:               row.UsageLimitAutoResume,
 		UsageLimitMaxResumes:               int(row.UsageLimitMaxResumes),
+		GoCacheLimitGB:                     int(row.GoCacheLimitGb),
+		MinFreeDiskGB:                      int(row.MinFreeDiskGb),
 		UpdatedAt:                          row.UpdatedAt,
 	}, nil
 }
@@ -123,6 +130,20 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 		UpdatedAt:            now,
 	}); err != nil {
 		return fmt.Errorf("set session retention: %w", err)
+	}
+	return nil
+}
+
+// SetStorageLimits persists the disk limits.
+func (s *Store) SetStorageLimits(ctx context.Context, goCacheLimitGB, minFreeDiskGB int, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStorageLimits(ctx, gen.SetStorageLimitsParams{
+		GoCacheLimitGb: int64(goCacheLimitGB),
+		MinFreeDiskGb:  int64(minFreeDiskGB),
+		UpdatedAt:      now,
+	}); err != nil {
+		return fmt.Errorf("set storage limits: %w", err)
 	}
 	return nil
 }

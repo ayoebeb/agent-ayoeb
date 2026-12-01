@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"time"
 )
 
 // aoTempName matches the leftovers in the temp folder that are clearly AO's:
@@ -68,14 +69,26 @@ func (s *Service) cacheLocations() []location {
 }
 
 func (s *Service) measureItem(ctx context.Context, walk *walker, key, path string) (Item, bool, error) {
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return Item{}, false, nil
+	item, _, found, err := s.measurePath(ctx, walk, key, path)
+	return item, found, err
+}
+
+// measurePath is measureItem with the latest change in the tree.
+func (s *Service) measurePath(ctx context.Context, walk *walker, key, path string) (Item, time.Time, bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return Item{}, time.Time{}, false, nil
+	}
+	var changed time.Time
+	if err == nil {
+		changed = info.ModTime()
 	}
 	usage, err := walk.walk(ctx, path, walkOptions{})
 	if err != nil {
-		return Item{}, false, err
+		return Item{}, time.Time{}, false, err
 	}
-	return Item{Key: key, Path: path, Bytes: usage.bytes, SizeUnknown: usage.unreadable > 0}, true, nil
+	item := Item{Key: key, Path: path, Bytes: usage.bytes, SizeUnknown: usage.unreadable > 0}
+	return item, latest(changed, usage.newest), true, nil
 }
 
 // measureOutside measures what is not a worktree: caches, temp leftovers and
@@ -110,9 +123,8 @@ func (s *Service) measureOutside(ctx context.Context, walk *walker, report *Repo
 	}
 
 	s.step("AO data")
-	aoHome := filepath.Dir(s.deps.DataDir)
 	for _, item := range []location{
-		{"daemon_log", filepath.Join(aoHome, "daemon.log")},
+		{"daemon_log", s.daemonLogPath()},
 		{"artifacts", filepath.Join(s.deps.DataDir, "artifacts")},
 		{"discarded", filepath.Join(s.deps.DataDir, "worktrees", discardedDir)},
 	} {
@@ -131,14 +143,18 @@ func (s *Service) measureTemp(ctx context.Context, walk *walker, report *Report,
 	}
 	small := Item{Key: "temp_small", Path: s.deps.TempDir}
 	var smallCount int
+	leftovers := tempLeftovers{now: s.deps.Now()}
 	for _, entry := range entries {
 		path := filepath.Join(s.deps.TempDir, entry.name)
 		if entry.link || !aoTempName.MatchString(entry.name) || seen[pathKey(path)] {
 			continue
 		}
-		item, found, err := s.measureItem(ctx, walk, "temp", path)
+		item, changed, found, err := s.measurePath(ctx, walk, "temp", path)
 		if err != nil {
 			return err
+		}
+		if found {
+			leftovers.add(path, entry.name, item, changed)
 		}
 		switch {
 		case !found:
@@ -154,7 +170,7 @@ func (s *Service) measureTemp(ctx context.Context, walk *walker, report *Report,
 	if smallCount > 0 {
 		report.Temp = append(report.Temp, small)
 	}
-	return nil
+	return s.measureLeftovers(ctx, walk, report, leftovers.all(s.deps.TempDir))
 }
 
 // maxTables is how many of the database's biggest tables are reported.

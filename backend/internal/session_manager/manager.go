@@ -404,10 +404,12 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	runtime   runtimeController
-	agents    ports.AgentResolver
-	workspace ports.Workspace
-	store     Store
+	// sessionTemp is Deps.SessionTemp; nil when workers share the system temp.
+	sessionTemp SessionTempDirs
+	runtime     runtimeController
+	agents      ports.AgentResolver
+	workspace   ports.Workspace
+	store       Store
 	// projectPermissions is late-bound by SetProjectPermissionApplier.
 	projectPermissions ProjectPermissionApplier
 	// agentReadiness is late-bound by SetAgentReadiness.
@@ -868,11 +870,13 @@ const (
 
 // Deps are the collaborators a Session Manager needs; New wires them together.
 type Deps struct {
-	Runtime   runtimeController
-	Agents    ports.AgentResolver
-	Workspace ports.Workspace
-	Store     Store
-	Messenger ports.AgentMessenger
+	// SessionTemp gives workers their own temp folder. Nil leaves temp alone.
+	SessionTemp SessionTempDirs
+	Runtime     runtimeController
+	Agents      ports.AgentResolver
+	Workspace   ports.Workspace
+	Store       Store
+	Messenger   ports.AgentMessenger
 	// Defaults supplies the daemon-owned default session interface for spawns that
 	// name no mode. Nil means always use the compatibility default.
 	Defaults SessionModeDefaults
@@ -946,6 +950,7 @@ func (m *Manager) WaitAgentSwitchWorkers(ctx context.Context) error {
 // time.Now when Deps.Clock is nil.
 func New(d Deps) *Manager {
 	m := &Manager{
+		sessionTemp:                    d.SessionTemp,
 		runtime:                        d.Runtime,
 		agents:                         d.Agents,
 		workspace:                      d.Workspace,
@@ -5130,10 +5135,18 @@ func (m *Manager) upsertWorkspaceProjectRowState(ctx context.Context, row ports.
 
 func (m *Manager) restoreWorkspaceProjectRows(ctx context.Context, rows []ports.WorkspaceRepoInfo) (ports.WorkspaceRepoInfo, error) {
 	var root ports.WorkspaceRepoInfo
+	// The kind of the session decides whether the low-disk guard applies.
+	var kind domain.SessionKind
+	if len(rows) > 0 {
+		if rec, ok, err := m.store.GetSession(ctx, rows[0].SessionID); err == nil && ok {
+			kind = rec.Kind
+		}
+	}
 	for _, row := range rows {
 		restored, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID: row.ProjectID,
 			SessionID: row.SessionID,
+			Kind:      kind,
 			Branch:    row.Branch,
 			BaseRef:   row.BaseRef,
 			RepoPath:  row.RepoPath,
@@ -6606,6 +6619,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvAgentBrowserToken] = m.agentBrowserToken
 	}
 	accountErr := m.applyAgentAccountEnv(id, accountID, env, caseInsensitive)
+	m.applySessionTempEnv(id, projectEnv, env, caseInsensitive)
 	path, err := hookPATHForOS(m.executable, os.Getenv, projectEnv, m.dataDir, caseInsensitive)
 	if err != nil {
 		m.logger.Warn("session PATH not pinned to the daemon binary; `ao hooks` callbacks may resolve to a different ao and activity tracking will stall",

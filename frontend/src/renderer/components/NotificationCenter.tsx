@@ -1424,6 +1424,8 @@ function notificationIcon(type: string) {
 			return GitPullRequestArrow;
 		case "usage_limit":
 			return Gauge;
+		case "low_disk":
+			return CircleAlert;
 		case "agent_failed":
 			return CircleAlert;
 		case "agent_completed":
@@ -1446,6 +1448,7 @@ function notificationIconClass(type: string): string {
 		case "review_feedback":
 		case "review_changes_requested":
 		case "usage_limit":
+		case "low_disk":
 			return "text-warning";
 		case "agent_failed":
 		// The orchestrator is the user's main contact: its wait reads as "needs

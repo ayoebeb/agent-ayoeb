@@ -330,6 +330,39 @@ PR actions are available through `ao pr merge` and
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
 `stop`), and `ao review submit`.
 
+## Disk use and limits
+
+`ao disk` reports what uses the disk. `ao disk --temp` lists what takes space
+outside the worktrees and what a cleanup would do with each entry: `would remove`,
+or `kept` with the reason. It covers Claude scratch folders of ended sessions
+untouched for 7 days, clones and caches agents left in the temp folder, old
+`ao-*` folders, session temp folders of ended sessions, the shared Go build cache
+set against its size limit (10 GB by default), and `~/.ao/daemon.log` once it is
+50 MB or more (the log the desktop app writes, whatever `AO_DATA_DIR` says).
+
+AO has no cleanup and removes nothing: neither command, nor anything else. A
+folder is listed as `would remove` only when AO made it (a session temp folder)
+or it is an old scratch or test folder, and it holds no git checkout, `.env` or
+local settings or database file, link or junction, and can be read in full. The
+Go cache needs to be over its limit and every entry `go clean -cache` would delete
+(the two-hex shards and `log.txt`, checked at the exact paths Go opens) must be
+named the way Go names them, with no subfolder or link, and its README must be a
+plain file. The temp folder of an ended session is always `kept` for now: the
+session row says it ended, not that its runtime or provider stopped, and AO does
+not record that. Anything else is `kept`, with the reason. The same list is in
+Settings, General, Storage.
+
+Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at `<data dir>/temp/<session>`
+(`GOCACHE` stays shared). That only creates a folder, marked `.ao-session-temp`,
+and a project that sets these variables keeps its own.
+
+Below 15 GB of free space AO creates no new worker worktree (a new session, or a
+restore that has to check the worktree out again; reattaching an existing
+checkout still works). Orchestrators are never refused: a project has one, and
+you need it to deal with a full disk, so starting or replacing it works and notifies you once a day; running sessions continue. This guard never
+removes anything. Set the minimum, or switch it off, in Settings, General,
+Storage.
+
 ## Configuration
 
 The CLI and daemon share the same environment-driven config:

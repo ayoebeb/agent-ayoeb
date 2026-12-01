@@ -230,6 +230,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
+	"ControllersUpdateStorageLimitsRequest":                "UpdateStorageLimitsRequest",
 	"ControllersUpdateUsageLimitResumeRequest":             "UpdateUsageLimitResumeRequest",
 	"DomainSessionUsageLimit":                              "SessionUsageLimit",
 	"ControllersUpdateOrchestratorWaitingRequest":          "UpdateOrchestratorWaitingRequest",
@@ -678,6 +679,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DiskGitState":         "DiskReportGitState",
 	"DiskPullRequestState": "DiskReportPullRequest",
 	"DiskSizePart":         "DiskReportSizePart",
+	"DiskLeftover":         "DiskReportLeftover",
 	// httpd/controllers — project cue wire envelopes
 	"ControllersCueIDParam":                "CueIDParam",
 	"ControllersCueProjectIDParam":         "CueProjectIDParam",
@@ -1468,6 +1470,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/session-retention", id: "updateSessionRetention", tag: "settings",
 			summary: "Choose how long archived sessions are kept before they are deleted",
 			reqBody: controllers.UpdateSessionRetentionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/storage-limits", id: "updateStorageLimits", tag: "settings",
+			summary: "Set the Go build cache limit and the free disk space new worktrees need",
+			reqBody: controllers.UpdateStorageLimitsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

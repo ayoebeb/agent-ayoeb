@@ -480,6 +480,9 @@ var (
 	// already checked out in another worktree of the same repo.
 	ErrWorkspaceBranchCheckedOutElsewhere = errors.New("workspace: branch is already checked out in another worktree")
 	ErrWorkspaceBranchAlreadyExists       = errors.New("workspace: branch name already exists")
+	// ErrLowDiskSpace reports a refused new worktree: too little free space.
+	// Errors that match it read as a message for the user.
+	ErrLowDiskSpace = errors.New("not enough free disk space for a new worktree")
 	// ErrWorkspaceBranchNotFetched reports the requested branch exists nowhere
 	// reachable (no local head, no remote-tracking branch, no tag).
 	ErrWorkspaceBranchNotFetched = errors.New("workspace: branch is not fetched")
@@ -689,3 +692,13 @@ type WorkspaceRepoInfo struct {
 	ProjectID    domain.ProjectID
 	RelativePath string
 }
+
+// LowDiskError is ErrLowDiskSpace with the numbers a user needs.
+type LowDiskError struct{ Detail string }
+
+func (e *LowDiskError) Error() string {
+	return ErrLowDiskSpace.Error() + ". " + e.Detail
+}
+
+// Is makes errors.Is(err, ErrLowDiskSpace) match.
+func (e *LowDiskError) Is(target error) bool { return target == ErrLowDiskSpace }

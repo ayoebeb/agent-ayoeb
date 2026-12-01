@@ -1,0 +1,50 @@
+package sessionmanager
+
+import (
+	"context"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// SessionTempDirs owns one temp folder per worker session.
+type SessionTempDirs interface {
+	Ensure(session string) (string, error)
+}
+
+// sessionTempEnvKeys point a worker's temp files at its own folder. GOCACHE is
+// deliberately not here: the build cache is shared between sessions.
+var sessionTempEnvKeys = []string{"TMP", "TEMP", "GOTMPDIR"}
+
+// applySessionTempEnv gives a worker its own temp folder. A project that sets
+// one of these itself keeps its value, and a folder that cannot be made leaves
+// the inherited temp in place rather than blocking the launch.
+func (m *Manager) applySessionTempEnv(id domain.SessionID, projectEnv, env map[string]string, caseInsensitive bool) {
+	if m.sessionTemp == nil {
+		return
+	}
+	rec, ok, err := m.store.GetSession(context.Background(), id)
+	if err != nil || !ok || rec.Kind != domain.KindWorker {
+		return
+	}
+	dir, err := m.sessionTemp.Ensure(string(id))
+	if err != nil {
+		m.logger.Warn("session temp folder unavailable; using the system temp folder", "session", id, "error", err)
+		return
+	}
+	for _, key := range sessionTempEnvKeys {
+		if projectSetsEnv(projectEnv, key, caseInsensitive) {
+			continue
+		}
+		setProtectedEnv(env, key, dir, caseInsensitive)
+	}
+}
+
+func projectSetsEnv(projectEnv map[string]string, key string, caseInsensitive bool) bool {
+	for existing := range projectEnv {
+		if existing == key || (caseInsensitive && strings.EqualFold(existing, key)) {
+			return true
+		}
+	}
+	return false
+}

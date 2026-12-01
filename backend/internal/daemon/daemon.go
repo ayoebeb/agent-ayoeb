@@ -1421,13 +1421,17 @@ func Run(buildVersion string) error {
 				return sqlite.OpenReadOnly(ctx, dataDir)
 			},
 		}),
-		Browser:                  browserService,
-		BrowserChrome:            browserChrome,
-		SharedBrowserProfiles:    newSharedBrowserProfilesViaDesktop(browserBroker, log),
-		LinkPreview:              linkpreviewsvc.New(nil),
-		PreviewServer:            managedPreview,
-		LiveServers:              liveServers,
-		DiskReport:               disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log}),
+		Browser:               browserService,
+		BrowserChrome:         browserChrome,
+		SharedBrowserProfiles: newSharedBrowserProfilesViaDesktop(browserBroker, log),
+		LinkPreview:           linkpreviewsvc.New(nil),
+		PreviewServer:         managedPreview,
+		LiveServers:           liveServers,
+		DiskReport: disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log,
+			GoCacheLimitGB: func(ctx context.Context) (int, error) {
+				settings, err := store.GetAppSettings(ctx)
+				return settings.GoCacheLimitGB, err
+			}}),
 		Staging:                  staging,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,

@@ -1,0 +1,81 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+// newSessionTemp owns the per-session temp folders. It only creates them;
+// nothing here removes a folder.
+func newSessionTemp(cfg config.Config) *diskguard.SessionTempDir {
+	return diskguard.NewSessionTempDir(cfg.DataDir)
+}
+
+// newLowDiskCheck refuses new worktrees while the data dir's disk is nearly full.
+func newLowDiskCheck(cfg config.Config, store *sqlite.Store, notifications notificationSink, log *slog.Logger) func(context.Context, domain.ProjectID) error {
+	guard := &diskguard.LowDisk{
+		Path: filepath.Join(cfg.DataDir, "worktrees"),
+		MinFreeGB: func(ctx context.Context) (int, error) {
+			settings, err := store.GetAppSettings(ctx)
+			return settings.MinFreeDiskGB, err
+		},
+		Notify: func(ctx context.Context, project domain.ProjectID, detail string) {
+			notifyLowDisk(ctx, store, notifications, project, detail, time.Now(), log)
+		},
+		Logger: log,
+	}
+	return guard.Check
+}
+
+// notifyLowDisk raises at most one notification a day. A notification belongs
+// to a session, so it goes on the project's orchestrator, else on any live
+// session that has a workspace: never on the spawn being refused, whose row is
+// rolled back and would take the notification with it.
+func notifyLowDisk(ctx context.Context, store *sqlite.Store, notifications notificationSink, project domain.ProjectID, detail string, now time.Time, log *slog.Logger) {
+	if notifications == nil {
+		return
+	}
+	sessions, err := store.ListAllSessions(ctx)
+	if err != nil {
+		log.Warn("low disk notification: list sessions", "error", err)
+		return
+	}
+	var target domain.SessionRecord
+	best := 0
+	for _, rec := range sessions {
+		if rec.IsTerminated || rec.Metadata.WorkspacePath == "" {
+			continue
+		}
+		score := 1
+		if rec.ProjectID == project {
+			score += 2
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			score++
+		}
+		if score > best {
+			target, best = rec, score
+		}
+	}
+	if best == 0 {
+		return
+	}
+	if err := notifications.Notify(ctx, ports.NotificationIntent{
+		Type:      domain.NotificationLowDisk,
+		SessionID: target.ID,
+		ProjectID: target.ProjectID,
+		SourceKey: "low_disk:" + now.Format(time.DateOnly),
+		Detail:    detail,
+		CreatedAt: now.UTC(),
+	}); err != nil {
+		log.Warn("low disk notification failed", "error", err)
+	}
+}

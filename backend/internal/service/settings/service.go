@@ -29,6 +29,7 @@ type Store interface {
 	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
+	SetStorageLimits(ctx context.Context, goCacheLimitGB int, minFreeDiskGB int, now time.Time) error
 	SetUsageLimitAutoResume(ctx context.Context, enabled bool, maxConcurrent int, now time.Time) error
 	SetOrchestratorWaiting(ctx context.Context, enabled bool, renotifyMinutes int, now time.Time) error
 }
@@ -62,7 +63,14 @@ type Snapshot struct {
 	// UsageLimitMaxResumes is how many of those continued turns may run at once,
 	// so they do not all spend the next window together. 3 by default.
 	UsageLimitMaxResumes int
-	UpdatedAt            time.Time
+	// GoCacheLimitGB is the size above which the shared Go build cache is due
+	// for the Disk report to flag (Settings, General, Storage). Nothing is cleared.
+	// 10 by default; 0 is off.
+	GoCacheLimitGB int
+	// MinFreeDiskGB refuses new worktrees below this much free space. 15 by
+	// default; 0 is off.
+	MinFreeDiskGB int
+	UpdatedAt     time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -251,6 +259,21 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 		return Snapshot{}, apierr.Invalid("SESSION_RETENTION_INVALID", fmt.Sprintf("days must be between 0 and %d", maxSessionRetentionDays), nil)
 	}
 	if err := s.store.SetSessionRetentionDays(ctx, days, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// maxStorageLimitGB bounds both disk limits.
+const maxStorageLimitGB = 10000
+
+// SetStorageLimits sets the Go build cache limit, whether it is cleared above
+// it, and the free space new worktrees need.
+func (s *Service) SetStorageLimits(ctx context.Context, goCacheLimitGB, minFreeDiskGB int) (Snapshot, error) {
+	if goCacheLimitGB < 0 || goCacheLimitGB > maxStorageLimitGB || minFreeDiskGB < 0 || minFreeDiskGB > maxStorageLimitGB {
+		return Snapshot{}, apierr.Invalid("STORAGE_LIMITS_INVALID", fmt.Sprintf("limits must be between 0 and %d GB", maxStorageLimitGB), nil)
+	}
+	if err := s.store.SetStorageLimits(ctx, goCacheLimitGB, minFreeDiskGB, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

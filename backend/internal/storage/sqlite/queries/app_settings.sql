@@ -22,6 +22,13 @@ SELECT limit_history FROM app_settings WHERE id = 1;
 -- name: SetSessionRetentionDays :exec
 UPDATE app_settings SET session_retention_days = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetStorageLimits :exec
+UPDATE app_settings
+SET go_cache_limit_gb = ?,
+    min_free_disk_gb = ?,
+    updated_at = ?
+WHERE id = 1;
+
 -- name: SetOrchestratorWaiting :exec
 UPDATE app_settings
 SET orchestrator_waiting_enabled = ?,

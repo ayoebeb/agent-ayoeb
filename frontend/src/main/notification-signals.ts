@@ -15,7 +15,8 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "orchestrator_waiting"
-	| "autopilot_parked";
+	| "autopilot_parked"
+	| "low_disk";
 
 /**
  * A project orchestrator waiting for the user: the user's main contact, whose
@@ -38,6 +39,8 @@ const ATTENTION_TYPES: ReadonlySet<string> = new Set<NotificationType>([
 	ORCHESTRATOR_WAITING_TYPE,
 	// Autopilot parked an item it must not do alone: it needs the user, like a blocked agent.
 	"autopilot_parked",
+	// The disk is nearly full and AO stopped creating worktrees.
+	"low_disk",
 ]);
 
 /**

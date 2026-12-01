@@ -559,7 +559,7 @@ func TestCreateWorkspaceProjectRepoAddsWithForceWhenRegistrationIsStale(t *testi
 		return nil, nil, false
 	})
 
-	baseSHA, err := ws.createWorkspaceProjectRepo(context.Background(), workspaceProjectRepo{
+	baseSHA, err := ws.createWorkspaceProjectRepo(context.Background(), "proj", domain.KindWorker, workspaceProjectRepo{
 		name:       "api",
 		repoPath:   repo,
 		outputPath: output,
@@ -638,7 +638,7 @@ func TestCreateWorkspaceProjectRepoRecoveryRetriesOnExistingBranchForm(t *testin
 		return nil, nil, false
 	})
 
-	baseSHA, err := ws.createWorkspaceProjectRepo(context.Background(), workspaceProjectRepo{
+	baseSHA, err := ws.createWorkspaceProjectRepo(context.Background(), "proj", domain.KindWorker, workspaceProjectRepo{
 		name:       "api",
 		repoPath:   repo,
 		outputPath: output,
@@ -710,7 +710,7 @@ func TestAddNewBranchWorktreeRecoveryFailureReportsBothErrors(t *testing.T) {
 		return nil, nil, false
 	})
 
-	_, err = ws.createWorkspaceProjectRepo(context.Background(), workspaceProjectRepo{
+	_, err = ws.createWorkspaceProjectRepo(context.Background(), "proj", domain.KindWorker, workspaceProjectRepo{
 		name:       "api",
 		repoPath:   repo,
 		outputPath: output,
