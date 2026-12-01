@@ -30,6 +30,24 @@ describe("useChatMessageFocus", () => {
 		expect(focus).toHaveBeenCalledTimes(1);
 	});
 
+	it("hands a Stand card's turn to its chat, and drops one whose chat never opened", () => {
+		const turn = { turnId: "turn-7", at: "2026-12-01T09:00:00Z" };
+		useUiStore.getState().requestChatTurnFocus("orch", turn);
+		const focus = vi.fn();
+		renderHook(() => useChatMessageFocus("orch", undefined, true, focus));
+		expect(focus).toHaveBeenCalledWith(expect.objectContaining({ turn }));
+
+		// A terminal session has no chat to take it; one opened much later must not jump.
+		vi.useFakeTimers();
+		useUiStore.getState().requestChatTurnFocus("orch", turn);
+		vi.advanceTimersByTime(16_000);
+		const late = vi.fn();
+		renderHook(() => useChatMessageFocus("orch", undefined, true, late));
+		vi.useRealTimers();
+		expect(late).not.toHaveBeenCalled();
+		expect(useUiStore.getState().chatMessageFocusRequest).toBeNull();
+	});
+
 	it("keeps a navigation request for the chat it was asked of, until that chat applied it", () => {
 		const { result, rerender } = renderHook(({ owner }) => useChatNavigationRequest<{ id: string }>(owner), { initialProps: { owner: "b" } });
 		act(() => result.current.navigate({ id: "palette:1" }));

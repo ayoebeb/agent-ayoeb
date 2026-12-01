@@ -16,7 +16,7 @@ const single = (body: string) => ({ kind: "single" as const, items: [text(body)]
 const LONG = "x".repeat(500);
 
 describe("isBookkeepingCall", () => {
-	it.each(["ao notify-user --message hi", "ao send --session a --message b", "ao report --done", "cd repo && ao report --checkpoint"])(
+	it.each(["ao notify-user --message hi", "ao send --session a --message b", "ao report --done", "cd repo && ao report --checkpoint", "ao stand set --id a --title b"])(
 		"treats %s as bookkeeping",
 		(command) => expect(isBookkeepingCall(call(command))).toBe(true),
 	);

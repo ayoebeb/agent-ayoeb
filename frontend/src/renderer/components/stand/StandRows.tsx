@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
+import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import { compactAge } from "../../lib/crew";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
@@ -75,13 +76,13 @@ function Meta({ projectName, hostLabel, who, since, now }: {
 
 /** An item an orchestrator listed as running, or waiting on someone else. */
 export function StandOthersRow({ item, now, showProject, hostLabel }: RowProps & { item: StandItem }) {
-	const navigate = useNavigate();
+	const openExplanation = useOpenStandExplanation();
 	return (
 		<Row
 			dot="bg-status-working"
 			line={item.detail || undefined}
 			meta={<Meta hostLabel={hostLabel} now={now} projectName={showProject ? item.projectName : undefined} since={item.updatedAt} who={item.who} />}
-			onOpen={() => void navigate(sessionNavigateTarget(item.projectId, item.sessionId, item.hostId))}
+			onOpen={() => openExplanation(item)}
 			testId="stand-others-row"
 			title={item.title}
 		>

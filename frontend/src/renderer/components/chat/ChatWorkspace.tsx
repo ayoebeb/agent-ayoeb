@@ -106,7 +106,7 @@ import { agentLabel } from "../../lib/agent-options";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import { inspectorIsOpen, sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, sidebarOccupiesLayout, useUiStore, type ChatTurnFocus } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -192,6 +192,7 @@ import { ActivityRun } from "./ActivityRun";
 import { isOrdinaryActivity } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { keptReplyIndexes } from "./turn-reply";
+import { landingOffset, useLandingFlash, useTurnNavigation } from "./turn-navigation";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
@@ -377,7 +378,7 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 export interface ChatWorkspaceProps {
 	onAddToSideChat?: (excerpt: ChatDraftExcerptReference) => void | Promise<void>;
 	checkingSideChatAvailability?: boolean;
-	annotationNavigationRequest?: { id: string; text: string; messageId?: string; revision?: number };
+	annotationNavigationRequest?: { id: string } & ChatNavigation;
 	/** Called once the chat applied annotationNavigationRequest, so its owner drops it rather than have a later mount replay it. */
 	onAnnotationNavigationHandled?: (id: string) => void;
 	snapshot: ConversationSnapshot;
@@ -1451,8 +1452,8 @@ function ChatWorkspaceContent({
 		const { composer } = readChatSessionDraft(draftScope);
 		return !composer.text.trim() && composer.attachments.length === 0 && !composer.excerpts?.length;
 	});
-	const annotationNavigationRef = useRef<((annotation: { text: string; messageId?: string; revision?: number }) => void) | null>(null);
-	const navigateToAnnotation = useCallback((annotation: { text: string; messageId?: string; revision?: number }) => {
+	const annotationNavigationRef = useRef<((annotation: ChatNavigation) => void) | null>(null);
+	const navigateToAnnotation = useCallback((annotation: ChatNavigation) => {
 		annotationNavigationRef.current?.(annotation);
 	}, []);
 	// This content remounts per session (it is keyed by the draft scope), so a
@@ -2915,11 +2916,10 @@ const SETTLE_SLIDE_MS = 240;
 /** The same ease-out the turn's other settle motion ("Worked for" fading in) uses. */
 const SETTLE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 /** How long the heading an anchor link scrolled to stays marked (the fade is in styles.css). */
-const ANCHOR_FLASH_MS = 1800;
+/** Where a chat is asked to scroll: a quoted passage, or a turn's answer. */
+type ChatNavigation = { text: string; messageId?: string; revision?: number; turn?: ChatTurnFocus };
 /** A link into a session that is still opening is applied when its chat appears, for this long. */
 const ANCHOR_REQUEST_TTL_MS = 15_000;
-/** Where the heading lands in the viewport, measured from its top edge. */
-const anchorLandingOffset = (node: HTMLElement) => Math.min(96, Math.round(node.clientHeight * 0.2));
 /**
  * A reader who nudges the view up a little and then stops has paused, not left.
  * After this long with no further input, while the turn is still live and they are
@@ -2985,7 +2985,7 @@ export function Timeline({
 	onAddToChat?: (excerpt: ChatDraftExcerptReference) => void;
 	/** Handles annotations whose source is another conversation. */
 	onForeignAnnotation?: (annotation: { text: string; messageId?: string; revision?: number; conversationId?: string }) => void;
-	annotationNavigationRef: MutableRefObject<((annotation: { text: string; messageId?: string; revision?: number }) => void) | null>;
+	annotationNavigationRef: MutableRefObject<((annotation: ChatNavigation) => void) | null>;
 	snapshot: ConversationSnapshot;
 	assetBaseUrl?: string;
 	remoteHost?: boolean;
@@ -3164,7 +3164,15 @@ export function Timeline({
 	// that adds nothing (a failed page or a source outside this branch) must end
 	// the search instead of requesting the same page again.
 	const annotationOlderRequestGroups = useRef<number | undefined>(undefined);
-	const selectAnnotation = useCallback((annotation: { text: string; messageId?: string; revision?: number; conversationId?: string }) => {
+	// Set below, once the rows it searches exist.
+	const goToTurnRef = useRef<((turn: ChatTurnFocus) => void) | null>(null);
+	const selectAnnotation = useCallback((annotation: ChatNavigation & { conversationId?: string }) => {
+		if (annotation.turn) {
+			releaseFollow();
+			setAnnotationTarget(undefined);
+			goToTurnRef.current?.(annotation.turn);
+			return;
+		}
 		if (onForeignAnnotation && annotation.conversationId && annotation.conversationId !== snapshot.conversationId) {
 			// The source lives in another conversation (a side chat quoting the main
 			// chat); its host navigates there instead of searching this transcript.
@@ -4222,14 +4230,7 @@ export function Timeline({
 	const anchorSettleCount = useRef(0);
 	// Group count when the search last asked for older history (see annotationOlderRequestGroups).
 	const anchorOlderRequestGroups = useRef<number | undefined>(undefined);
-	const anchorFlashTimer = useRef<number | undefined>(undefined);
-	const anchorFlashElement = useRef<HTMLElement | null>(null);
-	const clearAnchorFlash = useCallback(() => {
-		window.clearTimeout(anchorFlashTimer.current);
-		anchorFlashElement.current?.removeAttribute("data-anchor-flash");
-		anchorFlashElement.current = null;
-	}, []);
-	useEffect(() => clearAnchorFlash, [clearAnchorFlash]);
+	const { flash: flashAnchor } = useLandingFlash();
 	const goToAnchor = useCallback((anchor: string) => {
 		anchorRetryCount.current = 0;
 		anchorSettleCount.current = 0;
@@ -4291,7 +4292,7 @@ export function Timeline({
 			const node = scroller.current;
 			if (!node) return;
 			releaseFollow();
-			const wanted = heading.getBoundingClientRect().top - node.getBoundingClientRect().top - anchorLandingOffset(node);
+			const wanted = heading.getBoundingClientRect().top - node.getBoundingClientRect().top - landingOffset(node);
 			const before = node.scrollTop;
 			if (Math.abs(wanted) > 2 && anchorSettleCount.current++ < 8) {
 				node.scrollTop = before + wanted;
@@ -4302,17 +4303,22 @@ export function Timeline({
 					return;
 				}
 			}
-			clearAnchorFlash();
-			// Restart the fade when the same heading is chosen twice in a row.
-			heading.removeAttribute("data-anchor-flash");
-			void heading.offsetWidth;
-			heading.setAttribute("data-anchor-flash", "");
-			anchorFlashElement.current = heading;
-			anchorFlashTimer.current = window.setTimeout(clearAnchorFlash, ANCHOR_FLASH_MS);
+			flashAnchor([heading]);
 			setAnchorTarget(undefined);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [anchorTarget, anchorStore, groups, hasOlder, loadingOlder, onLoadOlder, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, releaseFollow, clearAnchorFlash]);
+	}, [anchorTarget, anchorStore, groups, hasOlder, loadingOlder, onLoadOlder, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, releaseFollow, flashAnchor]);
+	goToTurnRef.current = useTurnNavigation({
+		groups,
+		hasOlder,
+		loadingOlder,
+		onLoadOlder,
+		virtualized,
+		scrollToIndex: (index) => virtualizer.scrollToIndex(index, { align: "start" }),
+		scroller,
+		content: scrollContent,
+		releaseFollow,
+	});
 	// A link into this session from elsewhere (`ao://sessions/{project}/{session}#{anchor}`)
 	// is held in the store until the chat it names is on screen. Side chats never take it.
 	const anchorRequest = useUiStore((state) => state.chatAnchorRequest);

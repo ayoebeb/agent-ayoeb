@@ -9,12 +9,14 @@ SELECT * FROM stand_items WHERE project_id = ? AND item_id = ?;
 -- name: UpsertStandItem :one
 INSERT INTO stand_items (
     project_id, item_id, session_id, grp, title, detail, who, link,
-    options, command, confirm, created_at, updated_at, revision
+    options, command, confirm, created_at, updated_at, revision,
+    source_session_id, source_turn_id
 ) VALUES (
     sqlc.arg(project_id), sqlc.arg(item_id), sqlc.arg(session_id), sqlc.arg(grp),
     sqlc.arg(title), sqlc.arg(detail), sqlc.arg(who), sqlc.arg(link),
     sqlc.arg(options), sqlc.arg(command), sqlc.arg(confirm),
-    sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.arg(revision)
+    sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.arg(revision),
+    sqlc.arg(source_session_id), sqlc.arg(source_turn_id)
 )
 ON CONFLICT (project_id, item_id) DO UPDATE SET
     session_id = excluded.session_id,
@@ -31,7 +33,9 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     unconfirmed = 0,
     claim_token = '',
     updated_at = excluded.updated_at,
-    revision = excluded.revision
+    revision = excluded.revision,
+    source_session_id = excluded.source_session_id,
+    source_turn_id = excluded.source_turn_id
 RETURNING *;
 
 -- name: SetStandItemOwner :exec

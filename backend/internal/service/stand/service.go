@@ -71,6 +71,8 @@ type Store interface {
 
 	GetStandItem(ctx context.Context, project domain.ProjectID, id string) (domain.StandItem, bool, error)
 	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
+	RunningConversationTurnID(ctx context.Context, session domain.SessionID) (string, error)
+	SessionHoldingConversationTurn(ctx context.Context, turnID string) (domain.SessionID, error)
 	UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error)
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
@@ -245,6 +247,14 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 		}
 	}
 	item.CreatedAt, item.UpdatedAt = now, now
+	// Only a write that changes the card moves its source: restating it unchanged
+	// leaves it pointing at the turn that explained it. A card is written even
+	// when the turn cannot be read.
+	item.SourceSessionID = item.SessionID
+	if item.SourceTurnID, err = s.store.RunningConversationTurnID(ctx, item.SessionID); err != nil {
+		slog.Default().Warn("stand: read the turn that wrote an item", "project", item.ProjectID, "item", item.ID, "err", err)
+		item.SourceTurnID = ""
+	}
 	// Never reused, so an item removed and set again is a new version too.
 	item.Revision = uuid.NewString()
 	stored, err := s.store.UpsertStandItem(ctx, item)
@@ -612,10 +622,27 @@ func (s *Service) listItems(ctx context.Context, project domain.ProjectID, names
 			}
 			item.SessionID = owner
 		}
+		if item.SourceSessionID != item.SessionID && item.SourceSessionID != "" {
+			item.SourceSessionID = s.sourceSession(ctx, item)
+		}
 		out = append(out, Item{StandItem: item, ProjectName: name})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+// sourceSession says whose chat holds the turn that wrote a card which has since
+// changed hands, or empty when none does.
+func (s *Service) sourceSession(ctx context.Context, item domain.StandItem) domain.SessionID {
+	if item.SourceTurnID == "" {
+		return ""
+	}
+	holder, err := s.store.SessionHoldingConversationTurn(ctx, item.SourceTurnID)
+	if err != nil {
+		slog.Default().Warn("stand: find the chat that explains an item", "project", item.ProjectID, "item", item.ID, "err", err)
+		return ""
+	}
+	return holder
 }
 
 func (s *Service) orchestrator(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {

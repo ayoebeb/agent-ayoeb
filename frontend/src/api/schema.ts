@@ -9468,6 +9468,10 @@ export interface components {
             revision: string;
             /** @description The orchestrator an answer goes to. */
             sessionId: string;
+            /** @description The session whose chat explains this version of the item. updatedAt is the time of that write. */
+            sourceSessionId?: string;
+            /** @description The chat turn that wrote this version; its answer explains the item. Absent for a terminal session and for items set before it was recorded. */
+            sourceTurnId?: string;
             title: string;
             /** @description Sending the answer did not return successfully, so it may not have arrived; it is not sent again. */
             unconfirmed: boolean;

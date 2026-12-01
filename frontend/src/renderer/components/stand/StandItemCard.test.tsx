@@ -3,8 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
+import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { StandItemCard } from "./StandItemCard";
+import { sessionUiKey } from "../../lib/hosts";
 
 const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -73,7 +75,7 @@ function renderCard(value: StandItem, props: { showProject?: boolean } = {}) {
 		</QueryClientProvider>
 	);
 	const result = render(view(value));
-	return { rerender: (next: StandItem) => result.rerender(view(next)) };
+	return { rerender: (next: StandItem) => result.rerender(view(next)), unmount: () => result.unmount() };
 }
 
 const answerRequest = (body: object, revision = "rev-1", headers: object = { "X-AO-Command-Run-Key": "desktop-key" }) => [
@@ -88,6 +90,61 @@ describe("StandItemCard", () => {
 		mocks.hostPost.mockResolvedValue({ error: undefined });
 		mocks.writeText.mockResolvedValue(undefined);
 		mocks.key.mockResolvedValue("desktop-key");
+	});
+
+	it("opens the explanation in chat from its icon and from its title", async () => {
+		useUiStore.setState({ chatMessageFocusRequest: null });
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		const icon = screen.getByRole("button", { name: "Open explanation in chat: Merge the invoice export?" });
+		await userEvent.hover(icon);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Open explanation in chat");
+
+		await userEvent.click(icon);
+		const target = { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "mer", sessionId: "mer-1" } };
+		expect(mocks.navigate).toHaveBeenLastCalledWith(target);
+		const asked = { sessionId: "mer-1", turn: { turnId: "turn-7", at: "2026-11-30T11:55:00Z" } };
+		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
+
+		useUiStore.setState({ chatMessageFocusRequest: null });
+		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		expect(mocks.navigate).toHaveBeenCalledTimes(2);
+		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
+		// Looking at the explanation answers nothing.
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+
+	it("opens a linked computer's chat on that computer", async () => {
+		renderCard(item({ hostId: "studio" as StandItem["hostId"], sourceTurnId: "turn-2", sourceSessionId: "mer-1" }));
+		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		expect(mocks.navigate).toHaveBeenLastCalledWith({
+			to: "/host/$hostId/project/$projectId/session/$sessionId",
+			params: { hostId: "studio", projectId: "mer", sessionId: "mer-1" },
+		});
+		expect(useUiStore.getState().chatMessageFocusRequest?.sessionId).toBe(sessionUiKey("mer-1", "studio" as StandItem["hostId"]));
+	});
+
+	it("goes to the chat that explains a card now held by another orchestrator, or else by time", async () => {
+		const first = renderCard(item({ sessionId: "mer-9", sourceSessionId: "mer-1", sourceTurnId: "turn-2" }));
+		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		expect(useUiStore.getState().chatMessageFocusRequest?.sessionId).toBe("mer-1");
+		first.unmount();
+
+		// A card from before sources were recorded.
+		renderCard(item({ sessionId: "mer-9" }));
+		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject({ sessionId: "mer-9", turn: { at: "2026-11-30T11:55:00Z" } });
+		expect(useUiStore.getState().chatMessageFocusRequest?.turn?.turnId).toBeUndefined();
+	});
+
+	it("keeps a half-written reply when the card leaves the screen", async () => {
+		const first = renderCard(item({ id: "kept-draft" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "Let me read first");
+		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		first.unmount();
+
+		renderCard(item({ id: "kept-draft" }));
+		expect(screen.getByRole("textbox")).toHaveValue("Let me read first");
 	});
 
 	it("shows the project, age, detail and marks the recommended option", () => {

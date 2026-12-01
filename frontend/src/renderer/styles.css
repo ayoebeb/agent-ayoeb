@@ -6256,13 +6256,17 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	to { background-color: transparent; box-shadow: 0 0 0 4px transparent; }
 }
 
-.chat-md [data-anchor-flash] {
+.chat-md [data-anchor-flash],
+[data-chat-message-id][data-anchor-flash],
+[data-chat-turn][data-anchor-flash] {
 	border-radius: var(--radius-sm);
 	animation: chat-anchor-flash 1800ms ease-out forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-md [data-anchor-flash] {
+	.chat-md [data-anchor-flash],
+	[data-chat-message-id][data-anchor-flash],
+	[data-chat-turn][data-anchor-flash] {
 		animation: none;
 		background-color: var(--color-accent-weak);
 		box-shadow: 0 0 0 4px var(--color-accent-weak);

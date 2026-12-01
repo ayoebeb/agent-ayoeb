@@ -1318,6 +1318,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return request?.sessionId === uiSessionId ? request : undefined;
 	});
 	useEffect(() => {
+		// A Stand card's turn only exists in a chat; a terminal session opens as it is.
+		if (chatFocusRequest?.turn && session?.mode !== "chat") return;
 		// A search hit is an explicit move to the transcript: bring it over the control room too.
 		if (chatFocusRequest) bringWorkspaceForward();
 		if (chatFocusRequest?.reviewId) selectReviewerChat(chatFocusRequest.reviewId);
