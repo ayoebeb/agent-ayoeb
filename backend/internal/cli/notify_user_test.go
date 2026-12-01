@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,7 @@ func TestNotifyUserValidation(t *testing.T) {
 		{"nothing to do", "mer-orchestrator-1", []string{"notify-user"}},
 		{"blank question", "mer-orchestrator-1", []string{"notify-user", "--waiting", "   "}},
 		{"both flags", "mer-orchestrator-1", []string{"notify-user", "--waiting", "Ship it?", "--clear"}},
+		{"no card with clear", "mer-orchestrator-1", []string{"notify-user", "--clear", "--no-card"}},
 		{"too long", "mer-orchestrator-1", []string{"notify-user", "--waiting", strings.Repeat("x", 241)}},
 		{"no session", "", []string{"notify-user", "--waiting", "Ship it?"}},
 		{"positional text", "mer-orchestrator-1", []string{"notify-user", "Ship it?"}},
@@ -30,6 +32,36 @@ func TestNotifyUserValidation(t *testing.T) {
 				t.Fatalf("err=%v exit=%d, want a usage error", err, ExitCode(err))
 			}
 		})
+	}
+}
+
+func TestNotifyUserNoCardIsSentOnlyWhenAsked(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "mer-orchestrator-1")
+	cfg := setConfigEnv(t)
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/waiting") {
+			bodies = append(bodies, strings.TrimSpace(string(body)))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"outcome":"notified"}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, args := range [][]string{
+		{"notify-user", "--waiting", "Ship it?"},
+		{"notify-user", "--waiting", "Ship it?", "--no-card"},
+	} {
+		if _, _, err := executeCLI(t, deps, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{`{"question":"Ship it?"}`, `{"question":"Ship it?","noCard":true}`}
+	if !slices.Equal(bodies, want) {
+		t.Fatalf("bodies = %q, want %q", bodies, want)
 	}
 }
 

@@ -191,7 +191,9 @@ dependency installation, or a development server to be introduced.
 
 `ao notify-user --waiting "<one-line question>"` is how a project orchestrator
 tells the human it ended its turn waiting for them (a pending approval or input
-request already does this on its own). It resolves the session from
+request already does this on its own). With `--no-card`, for a question an
+`ao stand set` item already holds, it notifies and waits the same way but adds no
+Stand card of its own. It resolves the session from
 `AO_SESSION_ID` and is refused for a worker. The daemon records one open
 `orchestrator_waiting` notification per wait: a toast and sound, a phone push,
 the app badge and a sidebar marker, all titled "<project>: orchestrator is

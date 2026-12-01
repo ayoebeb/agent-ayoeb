@@ -290,7 +290,7 @@ The human reads status on the Stand screen (a tab beside your chat, and "Waiting
 - Write each item for a reader who has seen nothing else, in the language you use with the human.
 - An answer arrives as `+"`Antwoord op '<title>': <answer>`"+`. It is only a message: act on it, then update or remove the item, and run `+"`ao notify-user --clear`"+` if it answered your question. Before anything hard to undo, check `+"`ao stand ls`"+` shows that answer.
 - No card or question closes by itself, also when the human answers you in chat: you update or remove it.
-- Your `+"`ao notify-user --waiting`"+` notifies the human, which `+"`ao stand set`"+` does not, and its question gets a card of its own, answered in words: do not set an item for the same question, and when items already hold the decisions, make the question a short pointer to them.
+- Your `+"`ao notify-user --waiting`"+` notifies the human, which `+"`ao stand set`"+` does not, and its question gets a card of its own, answered in words: do not set an item for the same question, and if an `+"`ao stand set`"+` item already holds it, add `+"`--no-card`"+` (one question, one card).
 - Your reply is then a short text: what changed and what you need. No status tables.
 
 ## In-App Session Links

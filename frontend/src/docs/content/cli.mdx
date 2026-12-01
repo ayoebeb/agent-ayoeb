@@ -195,10 +195,11 @@ Run by a project orchestrator, as the last step of a turn that ends by asking yo
 
 ```bash
 ao notify-user --waiting "Merge PR 42 now, or wait for the second review?"
+ao notify-user --waiting "Merge PR 42 now?" --no-card
 ao notify-user --clear
 ```
 
-It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`. The question also appears on the Stand, as a card of its own: one per orchestrator, never merged with an item.
+It needs `AO_SESSION_ID` and is refused for a worker, which asks its orchestrator with `ao report --needs-input`. The question also appears on the Stand, as a card of its own: one per orchestrator, never merged with an item. When an `ao stand set` item already holds the question, `--no-card` sends the same notification without a second card.
 
 ### `ao stand`
 

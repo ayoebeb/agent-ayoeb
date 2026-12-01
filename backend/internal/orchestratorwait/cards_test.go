@@ -78,6 +78,37 @@ func TestCards_AutopilotTakesTheQuestion(t *testing.T) {
 	}
 }
 
+// A question a Stand item already holds is notified and waited on like any
+// other, but gets no card; an earlier question's card goes with it.
+func TestCards_WithoutCard(t *testing.T) {
+	ctx := context.Background()
+	w, cards := newWorld(), &fakeCards{}
+	svc := New(Deps{Store: w, Notifier: w, Settings: w, Cards: cards})
+	id := domain.SessionID("mer-orchestrator-1")
+
+	outcome, err := svc.DeclareWithoutCard(ctx, id, "Ship it?")
+	if err != nil || outcome != OutcomeNotified || cards.card {
+		t.Fatalf("outcome = %s, err = %v, card = %v", outcome, err, cards.card)
+	}
+	waiting, err := svc.List(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].Question != "Ship it?" {
+		t.Fatalf("waiting = %+v, %v", waiting, err)
+	}
+	if cleared, err := svc.Clear(ctx, id); err != nil || !cleared {
+		t.Fatalf("clear = %v, %v", cleared, err)
+	}
+
+	if _, err := svc.Declare(ctx, id, "Merge it?"); err != nil || !cards.card {
+		t.Fatalf("declare: %v, card = %v", err, cards.card)
+	}
+	if _, err := svc.DeclareWithoutCard(ctx, id, "Merge it?"); err != nil || cards.card {
+		t.Fatalf("declare without card: %v, card = %v", err, cards.card)
+	}
+	if slices.Contains(cards.calls, "declared mer-orchestrator-1 Ship it?") {
+		t.Fatalf("calls = %q, want no card without one", cards.calls)
+	}
+}
+
 type takesEveryWait struct{}
 
 func (takesEveryWait) OnWaitDeclared(context.Context, domain.SessionID, string) (bool, error) {

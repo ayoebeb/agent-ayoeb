@@ -27,12 +27,14 @@ const autopilotWaitGuidance = "Autopilot is on, so do not wait for the user. Cho
 type notifyUserOptions struct {
 	waiting string
 	clear   bool
+	noCard  bool
 }
 
 // notifyUserDeclareRequest and notifyUserDeclareResponse mirror the daemon's
 // DeclareOrchestratorWaitingRequest and DeclareOrchestratorWaitingResponse.
 type notifyUserDeclareRequest struct {
 	Question string `json:"question"`
+	NoCard   bool   `json:"noCard,omitempty"`
 }
 
 type notifyUserDeclareResponse struct {
@@ -61,10 +63,13 @@ run at the end of every turn that needs the user.
 
 The question also shows on the Stand under "Waiting on you", as a card of its own.
 The same words again change nothing on it; new words open it again.
+When an "ao stand set" item already holds the question, add --no-card: the user
+is notified the same way and gets no second card.
 Only a project orchestrator can use it: a worker asks its orchestrator with
 "ao report --needs-input". The session is taken from AO_SESSION_ID.
 
   ao notify-user --waiting "Merge PR #42 now, or wait for the second review?"
+  ao notify-user --waiting "Merge PR #42 now?" --no-card
   ao notify-user --clear`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -73,6 +78,7 @@ Only a project orchestrator can use it: a worker asks its orchestrator with
 	}
 	cmd.Flags().StringVar(&opts.waiting, "waiting", "", "One-line question the user must answer, at most 240 characters")
 	cmd.Flags().BoolVar(&opts.clear, "clear", false, "Withdraw the open question, for example because you found the answer yourself")
+	cmd.Flags().BoolVar(&opts.noCard, "no-card", false, "With --waiting: notify without a Stand card, because a Stand item already holds the question")
 	return cmd
 }
 
@@ -80,6 +86,9 @@ func (c *commandContext) notifyUser(ctx context.Context, opts notifyUserOptions)
 	question := strings.TrimSpace(opts.waiting)
 	if opts.clear && opts.waiting != "" {
 		return usageError{errors.New("usage: --waiting and --clear cannot be combined")}
+	}
+	if opts.clear && opts.noCard {
+		return usageError{errors.New("usage: --no-card and --clear cannot be combined")}
 	}
 	if !opts.clear && question == "" {
 		return usageError{errors.New(`usage: --waiting "<one-line question>" or --clear is required`)}
@@ -107,7 +116,7 @@ func (c *commandContext) notifyUser(ctx context.Context, opts notifyUserOptions)
 	}
 
 	var out notifyUserDeclareResponse
-	if err := c.postJSON(ctx, path, notifyUserDeclareRequest{Question: question}, &out); err != nil {
+	if err := c.postJSON(ctx, path, notifyUserDeclareRequest{Question: question, NoCard: opts.noCard}, &out); err != nil {
 		return err
 	}
 	switch out.Outcome {
