@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiStore, type ChatTurnFocus } from "../../stores/ui-store";
-import type { ConversationItem } from "../../types/conversation";
+import type { ConversationItem, ConversationTurn } from "../../types/conversation";
 
 /** How long a place the chat moved to stays marked. */
 export const LANDING_FLASH_MS = 1800;
 /** Older pages fetched, at most, to reach one turn. */
 export const TURN_MAX_OLDER_PAGES = 20;
 const RETRY_MS = 80;
+/** How long a cached history may take to catch up with the card, at most. */
+const REFRESH_WAIT_MS = 15_000;
 
 /** Where a landing sits in the viewport, measured from its top edge. */
 export const landingOffset = (node: HTMLElement) => Math.min(96, Math.round(node.clientHeight * 0.2));
@@ -65,18 +67,20 @@ function turnRowIndex(groups: readonly Group[], turnId: string, at: number): num
 
 /**
  * History pages are cut by sequence, so the oldest turn loaded can be only its
- * tail. A turn is whole when its prompt is loaded, or when output from before it
- * is: only prompts typed ahead of their turn can precede a cut.
+ * tail. A turn is known to be whole when its prompt is loaded, or output made
+ * before it was asked for is. Anything newer, such as an activity of no turn
+ * among its items, says nothing about where it starts.
  */
-function startsAbovePage(groups: readonly Group[], turnId: string): boolean {
+function startsAbovePage(groups: readonly Group[], turnId: string, requestedAt: number): boolean {
 	const items = groups.flatMap((group) => group.items);
 	const first = items.find((item) => item.turnId === turnId);
 	if (!first || (first.kind === "message" && first.role === "user" && !first.continuation)) return false;
+	// A prompt typed ahead of its turn is older than the output around it.
 	return !items.some((item) =>
-		item.turnId !== turnId && item.sequence < first.sequence && !(item.kind === "message" && item.role === "user"));
+		item.turnId !== turnId && Date.parse(item.createdAt) < requestedAt && !(item.kind === "message" && item.role === "user"));
 }
 
-const newSearch = () => ({ pages: 0, items: -1, stalls: 0, waits: 0, draws: 0, settles: 0 });
+const newSearch = () => ({ since: Date.now(), pages: 0, items: -1, stalls: 0, waits: 0, draws: 0, settles: 0 });
 
 /**
  * Takes the chat to the answer of one turn: the explanation behind a Stand card.
@@ -84,8 +88,11 @@ const newSearch = () => ({ pages: 0, items: -1, stalls: 0, waits: 0, draws: 0, s
  * marks it. A turn that cannot be found leaves the reader at the closest place by
  * time, and says so.
  */
-export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder, virtualized, scrollToIndex, scroller, content, releaseFollow }: {
+export function useTurnNavigation({ groups, turns, refreshing, hasOlder, loadingOlder, onLoadOlder, virtualized, scrollToIndex, scroller, content, releaseFollow }: {
 	groups: readonly Group[];
+	turns: readonly ConversationTurn[];
+	/** The history is a cached copy still being brought up to date. */
+	refreshing?: boolean;
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
 	onLoadOlder?: () => void;
@@ -121,7 +128,8 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 		const at = Date.parse(target.at);
 		let index = target.turnId ? turnRowIndex(groups, target.turnId, at) : -1;
 		const found = index >= 0;
-		const cut = found && Boolean(hasOlder) && startsAbovePage(groups, target.turnId!);
+		const turn = turns.find((entry) => entry.id === target.turnId);
+		const cut = found && Boolean(hasOlder) && startsAbovePage(groups, target.turnId!, Date.parse(turn?.requestedAt ?? ""));
 		if (!found || cut) {
 			if (loadingOlder) return;
 			const count = groups.reduce((total, group) => total + group.items.length, 0);
@@ -138,12 +146,12 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 				if (state.stalls++ < 10) return again();
 			}
 		}
-		if (!found) {
-			// History cached from before the card was written is still refreshing.
-			const newest = Math.max(...groups[groups.length - 1]!.items.map((item) => Date.parse(item.createdAt)));
-			if (target.turnId && newest < at && state.waits++ < 30) return again();
-			index = closestGroupIndex(groups, at);
-		}
+		// A cached history can predate the card, even one that already shows the
+		// turn: hold the request until it has caught up or its refresh is done.
+		const caughtUp = Date.parse(turn?.completedAt ?? "") >= at
+			|| groups.some((group) => group.items.some((item) => Date.parse(item.createdAt) >= at));
+		if (target.turnId && !caughtUp && Date.now() - state.since < REFRESH_WAIT_MS && (refreshing || state.waits++ < 30)) return again();
+		if (!found) index = closestGroupIndex(groups, at);
 		const group = groups[index]!;
 		const node = scroller.current;
 		if (!node) return;
@@ -195,7 +203,7 @@ export function useTurnNavigation({ groups, hasOlder, loadingOlder, onLoadOlder,
 			setTarget(undefined);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [target, groups, hasOlder, loadingOlder, virtualized, scroller, content, flash, t]);
+	}, [target, groups, turns, refreshing, hasOlder, loadingOlder, virtualized, scroller, content, flash, t]);
 
 	return goToTurn;
 }

@@ -362,6 +362,7 @@ const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
 const REMOTE_OUTPUT_LIMIT = 512;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
+const remoteConversationRefreshingKey = (sessionId: string, hostId: string) => ["remote-conversation-refreshing", hostId, sessionId] as const;
 const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
 /**
@@ -393,6 +394,8 @@ export interface ConversationQueryResult {
 	hasOlder: boolean;
 	isLoadingOlder: boolean;
 	loadOlder: () => void;
+	/** A cached history is on screen while a newer copy is being read. */
+	isRefreshing?: boolean;
 }
 
 type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
@@ -525,11 +528,15 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 	}
 	const state = { dirty: false };
 	running.set(key, state);
+	queryClient.setQueryData(remoteConversationRefreshingKey(sessionId, hostId), true);
 	void (async () => {
 		do {
 			state.dirty = false;
 			try { await refreshRemoteConversation(queryClient, sessionId, hostId); }
 			catch { /* A later event or the polling fallback retries. */ }
+			// Only the first read counts: it brings the copy up to when it was opened,
+			// while a busy chat can keep the catch-ups coming.
+			queryClient.setQueryData(remoteConversationRefreshingKey(sessionId, hostId), false);
 		} while (state.dirty);
 		running.delete(key);
 	})();
@@ -582,6 +589,12 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		initialData: false,
 		enabled: false,
 	}).data;
+	const refreshingRemote = useQuery({
+		queryKey: remoteConversationRefreshingKey(sessionId ?? "", hostId ?? ""),
+		queryFn: async () => false,
+		initialData: false,
+		enabled: false,
+	}).data;
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
@@ -624,6 +637,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		isLoading: query.isLoading,
 		hasOlder: query.hasNextPage,
 		isLoadingOlder: query.isFetchingNextPage,
+		isRefreshing: hostId ? refreshingRemote : query.isFetching && !query.isFetchingNextPage,
 		// A live refresh may be in flight; cancelling it would drop the newest
 		// page for good. The older page then loads on the next scroll or click.
 		loadOlder: () => {

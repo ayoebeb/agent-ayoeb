@@ -189,6 +189,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		refreshError,
 		hasOlder,
 		isLoadingOlder,
+		isRefreshing,
 		loadOlder,
 	} = useConversation(session.id, hostId);
 	// Route props can move to the destination before the old query observer drops
@@ -665,6 +666,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}
+				refreshing={isRefreshing}
 				onLoadOlder={loadOlder}
 				busy={commands.busy}
 				excerptsEnabled

@@ -570,8 +570,12 @@ it("loads older remote history once while refreshing only the latest page", asyn
 	expect(conversationReads.map((url) => url.searchParams.get("limit"))).toEqual(["30", "100"]);
 	expect(conversationReads.every((url) => url.searchParams.get("outputLimit") === "512")).toBe(true);
 	// What the event stream does for each conversation event of an open chat.
+	const refreshing = () => queryClient.getQueryData(["remote-conversation-refreshing", "box-a", "session-1"]);
 	act(() => refreshRemoteConversationOnce(queryClient, "session-1", "box-a"));
+	// A card waits for this before it settles on a place in the cached history.
+	expect(refreshing()).toBe(true);
 	await screen.findByText("Latest update 2", {}, { timeout: 4_000 });
+	await waitFor(() => expect(refreshing()).toBe(false));
 	expect(screen.getByText("Sliding window edge")).toBeInTheDocument();
 	expect(screen.getByText("Earlier work")).toBeInTheDocument();
 	expect(conversationReads.filter((url) => url.searchParams.has("beforeSequence"))).toHaveLength(1);

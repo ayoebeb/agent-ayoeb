@@ -215,6 +215,38 @@ describe("opening the turn a Stand card was written in", () => {
 		expect(toasts()).toEqual([]);
 	});
 
+	it("keeps paging past an activity of no turn at the page boundary", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["reply", "x-explanation"], ["call", "x-loose"], ["call", "x-set"], ["reply", "x-done"],
+		]);
+		const items = snapshot.items.map((item) => (item.id === "x-loose" ? { ...item, turnId: undefined } : item));
+		const tail = { ...snapshot, hasMoreBefore: true, items: items.slice(items.findIndex((item) => item.id === "x-loose")) };
+		const onLoadOlder = vi.fn();
+		const view = render(<ChatWorkspace snapshot={tail} hasOlder onLoadOlder={onLoadOlder} annotationNavigationRequest={card("x-set")} />);
+
+		await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1));
+		expect(marked()).toEqual([]);
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, items }} hasOlder onLoadOlder={onLoadOlder} />);
+
+		await waitForChat(() => expect(marked()).toContain("x-explanation"));
+	});
+
+	it("waits for the refresh of a cached chat that shows the turn but predates the card", async () => {
+		const { snapshot, card } = turnWith([
+			["prompt", "x-prompt"], ["reply", "x-looking"], ["call", "x-work"], ["reply", "x-explanation"], ["call", "x-set"],
+		], "running");
+		const upTo = snapshot.items.findIndex((item) => item.id === "x-looking") + 1;
+		const cached = { ...snapshot, items: snapshot.items.slice(0, upTo) };
+		const view = render(<ChatWorkspace snapshot={cached} refreshing annotationNavigationRequest={card("x-set")} />);
+
+		// Longer than the wait for a refresh that has not started yet.
+		await new Promise((resolve) => setTimeout(resolve, 3_000));
+		expect(marked()).toEqual([]);
+		view.rerender(<ChatWorkspace snapshot={snapshot} />);
+
+		await waitFor(() => expect(marked()).toEqual(["x-explanation"]), { timeout: 6_000 });
+	}, 15_000);
+
 	it("marks the explanation already written by a turn that is still running", async () => {
 		const { snapshot, card } = turnWith([
 			["prompt", "x-prompt"], ["reply", "x-looking"], ["call", "x-work"], ["reply", "x-explanation"], ["call", "x-set"], ["reply", "x-next"],

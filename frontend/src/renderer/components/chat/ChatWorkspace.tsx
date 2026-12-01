@@ -452,6 +452,8 @@ export interface ChatWorkspaceProps {
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
+	/** The history shown is a cached copy still being brought up to date. */
+	refreshing?: boolean;
 	onLoadOlder?: () => void;
 	/** The surface's onSend forwards transcript excerpts. Without it, "Add to
 	 * chat" is hidden so a selection cannot be cleared from the draft unsent. */
@@ -791,6 +793,7 @@ function ChatWorkspaceContent({
 	theme,
 	hasOlder,
 	loadingOlder,
+	refreshing,
 	onLoadOlder,
 	excerptsEnabled = false,
 	fileReferencesEnabled = false,
@@ -2121,6 +2124,7 @@ function ChatWorkspaceContent({
 									draftPersistenceAvailable={draftPersistenceAvailable}
 									hasOlder={hasOlder}
 									loadingOlder={loadingOlder}
+									refreshing={refreshing}
 									onLoadOlder={onLoadOlder}
 									excerptsEnabled={excerptsEnabled}
 									onDecide={onDecide}
@@ -2954,6 +2958,7 @@ export function Timeline({
 	draftPersistenceAvailable = true,
 	hasOlder,
 	loadingOlder,
+	refreshing,
 	onLoadOlder,
 	excerptsEnabled,
 	onDecide,
@@ -2995,6 +3000,7 @@ export function Timeline({
 	/** False when drafts can't be saved; persisted inline edits are then ignored. */
 	draftPersistenceAvailable?: boolean;
 	hasOlder?: boolean;
+	refreshing?: boolean;
 	loadingOlder?: boolean;
 	onLoadOlder?: () => void;
 	excerptsEnabled?: boolean;
@@ -4310,6 +4316,8 @@ export function Timeline({
 	}, [anchorTarget, anchorStore, groups, hasOlder, loadingOlder, onLoadOlder, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, releaseFollow, flashAnchor]);
 	goToTurnRef.current = useTurnNavigation({
 		groups,
+		turns: snapshot.turns,
+		refreshing,
 		hasOlder,
 		loadingOlder,
 		onLoadOlder,
