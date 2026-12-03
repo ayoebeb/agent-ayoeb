@@ -260,6 +260,12 @@ func TestCleanupKeepsWorktreesThatAnyRuleHolds(t *testing.T) {
 		"a detached HEAD": func(t *testing.T, _ *cleanFixture, _, path string) { gitRun(t, path, "checkout", "--detach") },
 		"a git lock":      func(t *testing.T, f *cleanFixture, _, path string) { gitRun(t, f.repo, "worktree", "lock", path) },
 		"an ignored .env": func(t *testing.T, _ *cleanFixture, _, path string) { writeFile(t, filepath.Join(path, ".env"), 3) },
+		"an ignored .envrc": func(t *testing.T, f *cleanFixture, _, path string) {
+			if err := os.WriteFile(filepath.Join(f.repo, ".git", "info", "exclude"), []byte(".envrc\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(path, ".envrc"), 3)
+		},
 		"an ignored .env.production in a build folder": func(t *testing.T, _ *cleanFixture, _, path string) {
 			writeFile(t, filepath.Join(path, "node_modules", ".env.production"), 3)
 		},

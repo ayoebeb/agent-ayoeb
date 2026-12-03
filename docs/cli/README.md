@@ -369,7 +369,7 @@ A plan can hold:
 
 - **Worktrees** of terminated sessions whose pull requests are all merged (closed
   without merge does not count), with no uncommitted, untracked or unpushed work,
-  not detached or git-locked, no ignored `.env`, local settings or database file
+  not detached or git-locked, no ignored `.env*`, local settings or database file
   (package-shipped ones in `node_modules` block too), nothing locked, and no
   agent, reviewer, terminal or process. All of it is checked again right before
   removal. The directory goes through AO's session teardown: it is moved aside
