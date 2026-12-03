@@ -6,10 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { SettingsRow } from "./SettingsRow";
 
 const kindKeys = {
-	worktree: "settings.storage.cleanup.kind.worktree",
 	go_cache: "settings.storage.cleanup.kind.go_cache",
-	database_events: "settings.storage.cleanup.kind.database_events",
-	database_space: "settings.storage.cleanup.kind.database_space",
 } as const satisfies Record<DiskCleanupKind, string>;
 
 type Entry = {
@@ -55,7 +52,7 @@ const planEntries = (plan: DiskCleanupPlan): Entry[] =>
 		detail: item.reason,
 	}));
 
-/** The cleanup: a plan that removes nothing, one button to apply it, and what came of it. */
+/** The Go build cache trim: a plan that removes nothing, one button to apply it, and what came of it. */
 export function StorageCleanup({ bytes }: { bytes: (value: number) => string }) {
 	const { t } = useTranslation();
 	const cleanup = useDiskCleanup();

@@ -65,7 +65,7 @@ type facts struct {
 
 func (s *Service) measure(ctx context.Context) (Report, error) {
 	started := s.deps.Now()
-	root := s.worktreeRoot()
+	root := filepath.Join(s.deps.DataDir, "worktrees")
 	report := Report{
 		WorktreeRoot: root,
 		Worktrees:    []Worktree{}, Caches: []Item{}, Temp: []Item{}, Data: []Item{}, Leftovers: []Leftover{}, Warnings: []string{},
@@ -131,8 +131,6 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 	report.DurationMs = report.GeneratedAt.Sub(started).Milliseconds()
 	return report, ctx.Err()
 }
-
-func (s *Service) worktreeRoot() string { return filepath.Join(s.deps.DataDir, "worktrees") }
 
 func totals(report Report) Totals {
 	var t Totals
@@ -489,9 +487,7 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 
 	s.attribute(&row, known, c, usage.newest)
 	row.Verdict, row.Rule = verdict(row, missing, known)
-	row.keep = s.removalBlock(ctx, known, c, row)
-	row.removable = row.keep == ""
-	return row, ctx.Err()
+	return row, nil
 }
 
 // ownRepositories are the directories inside tree that hold, or held for a

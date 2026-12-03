@@ -186,7 +186,7 @@ describe("StorageSection", () => {
 			freesBytes: 4_600_000_000,
 			logPath: "/ao/data/disk-cleanup.log",
 			items: [{ kind: "go_cache", path: "/ao/tools/gocache", bytes: 4_600_000_000, count: 18, reason: "Over the limit" }],
-			kept: [{ kind: "worktree", path: "/ao/data/worktrees/kassa/kassa-52", bytes: 1_000, reason: "it has untracked files" }],
+			kept: [{ kind: "go_cache", path: "/ao/tools/other-cache", bytes: 1_000, reason: "it is under the limit" }],
 		};
 		get.mockImplementation(async (path: string) =>
 			path === "/api/v1/disk-cleanup" ? { data: { running: false, plan } } : { data: { running: false } },
@@ -206,11 +206,11 @@ describe("StorageSection", () => {
 		renderSection();
 
 		expect(await screen.findByText("Would free about 4.6 GB")).toBeInTheDocument();
-		expect(screen.getByText("it has untracked files")).toBeInTheDocument();
+		expect(screen.getByText("it is under the limit")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText("/ao/tools/gocache")).toBeInTheDocument();
-		expect(within(dialog).queryByText("/ao/data/worktrees/kassa/kassa-52")).not.toBeInTheDocument();
+		expect(within(dialog).queryByText("/ao/tools/other-cache")).not.toBeInTheDocument();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(post).not.toHaveBeenCalled();
 

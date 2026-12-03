@@ -312,7 +312,7 @@ function ReportBody({ report }: { report: DiskReport }) {
 	);
 }
 
-/** What uses the disk, the limits on it, and a cleanup that removes only what is confirmed. */
+/** What uses the disk, the limits on it, and a Go cache trim that removes only what is confirmed. */
 export function StorageSection() {
 	const { t, bytes, dateTime } = useFormats();
 	const { state, loading, busy, actionError, loadError, measure, cancel } = useDiskReport();

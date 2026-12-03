@@ -33,7 +33,7 @@ func newDiskCommand(ctx *commandContext) *cobra.Command {
 		Short: "Show what uses the disk: worktrees, caches and AO's own files (read-only)",
 		Long: "Show what uses the disk: every worktree with its session, git state and why it may or may not go,\n" +
 			"plus package caches, AO's temp leftovers, database, log and artifacts.\n\n" +
-			"The report deletes and changes nothing; only `ao disk clean --apply` removes anything.\n" +
+			"The report deletes and changes nothing; only `ao disk clean --apply` removes anything (old Go build cache entries).\n" +
 			"The daemon measures at low priority and keeps the last report;\n" +
 			"measuring can take several minutes.",
 		Args: noArgs,

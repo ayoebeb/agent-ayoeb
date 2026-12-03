@@ -1,6 +1,6 @@
-// Package disk measures where AO's disk space goes, and cleans up what the user
-// asks it to. The report only reads. Only an applied cleanup plan removes
-// anything (see clean.go).
+// Package disk measures where AO's disk space goes, and trims the shared Go
+// build cache when the user asks. The report only reads. Only an applied cleanup
+// plan removes anything (see clean.go).
 package disk
 
 import "time"
@@ -141,10 +141,6 @@ type Worktree struct {
 	ownFiles bool
 	// otherOpen is set when a session other than the one named has not ended.
 	otherOpen bool
-	// removable is set when a cleanup may take the whole directory; keep says
-	// why it may not. The zero value keeps it.
-	removable bool
-	keep      string
 }
 
 // Item is a measured directory or file outside the worktrees.

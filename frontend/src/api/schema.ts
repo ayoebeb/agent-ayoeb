@@ -1572,7 +1572,7 @@ export interface paths {
         /** Read the cleanup: what is running, the open plan and the last result */
         get: operations["getDiskCleanup"];
         put?: never;
-        /** Measure and list what a cleanup would remove; removes nothing */
+        /** List what a cleanup would remove; removes nothing */
         post: operations["planDiskCleanup"];
         /** Stop a running plan or cleanup; what was removed stays removed */
         delete: operations["cancelDiskCleanup"];
@@ -7575,19 +7575,17 @@ export interface components {
             /** Format: int64 */
             count: number;
             /** @enum {string} */
-            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            kind: "go_cache";
             path: string;
             reason: string;
-            sessionId?: string;
         };
         DiskCleanupKept: {
             /** Format: int64 */
             bytes: number;
             /** @enum {string} */
-            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            kind: "go_cache";
             path: string;
             reason: string;
-            sessionId?: string;
         };
         DiskCleanupOutcome: {
             /** Format: int64 */
@@ -7595,10 +7593,9 @@ export interface components {
             /** Format: int64 */
             count: number;
             /** @enum {string} */
-            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            kind: "go_cache";
             path: string;
             removed: boolean;
-            sessionId?: string;
             skipped?: string;
         };
         DiskCleanupPlan: {

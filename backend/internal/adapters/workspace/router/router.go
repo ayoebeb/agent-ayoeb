@@ -147,22 +147,6 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	return adapter.ForceDestroy(ctx, info)
 }
 
-// RemoveClean delegates a disk cleanup's strict teardown. An adapter without one
-// keeps its workspace.
-func (w *Workspace) RemoveClean(ctx context.Context, info ports.WorkspaceInfo) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
-	if err != nil {
-		return err
-	}
-	remover, ok := adapter.(interface {
-		RemoveClean(context.Context, ports.WorkspaceInfo) error
-	})
-	if !ok {
-		return errors.New("this workspace cannot be removed safely")
-	}
-	return remover.RemoveClean(ctx, info)
-}
-
 // StashUncommitted delegates preservation of dirty workspace state to the
 // project-appropriate workspace adapter.
 func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceInfo) (string, error) {

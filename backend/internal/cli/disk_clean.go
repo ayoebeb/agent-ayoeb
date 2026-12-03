@@ -32,17 +32,15 @@ func newDiskCleanCommand(ctx *commandContext) *cobra.Command {
 	var opts diskCleanOptions
 	cmd := &cobra.Command{
 		Use:   "clean",
-		Short: "Show what a disk cleanup would remove, or apply that plan",
-		Long: "Without flags this is a dry run: it measures, prints what a cleanup would remove and what it\n" +
-			"keeps, and removes nothing. The plan has an id and can be applied for one hour:\n\n" +
+		Short: "Show what a trim of the Go build cache would remove, or apply that plan",
+		Long: "Trims AO's shared Go build cache to its size limit (Settings, General, Storage).\n\n" +
+			"Without flags this is a dry run: it prints what would be removed and removes nothing.\n" +
+			"The plan has an id and can be applied for one hour:\n\n" +
 			"  ao disk clean --apply <plan id>\n\n" +
-			"Applying removes only items of that plan that still pass a fresh check. A plan can hold:\n" +
-			"  - worktrees of ended sessions whose pull requests are all merged, with nothing uncommitted,\n" +
-			"    untracked, unpushed or locally configured in them (branches stay);\n" +
-			"  - the oldest entries of AO's shared Go build cache, down to its limit, while no Go build runs;\n" +
-			"  - raw provider events of sessions that ended more than 7 days ago (chats stay);\n" +
-			"  - free space inside the database file, returned to the disk in small steps.\n\n" +
-			"Every removal is written to disk-cleanup.log in AO's data directory. Nothing runs by itself.",
+			"Applying removes the oldest entries of that plan that were not used since, down to the\n" +
+			"limit, and only while no Go build runs. Each removal is written to disk-cleanup.log in\n" +
+			"AO's data directory before it happens; if that cannot be written, the trim stops.\n" +
+			"Nothing runs by itself, and nothing else on the disk is removed.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.runDiskClean(cmd, opts) },
 	}
@@ -96,7 +94,7 @@ func (c *commandContext) runDiskClean(cmd *cobra.Command, opts diskCleanOptions)
 	if state.Running && state.Phase == disk.CleanApplying {
 		return errors.New("a cleanup is running now; try again when it has finished")
 	}
-	state, err := c.waitForDiskCleanup(ctx, cmd.ErrOrStderr(), "Measuring for a cleanup plan; nothing is removed (Ctrl-C cancels)...", state)
+	state, err := c.waitForDiskCleanup(ctx, cmd.ErrOrStderr(), "Checking the Go build cache; nothing is removed (Ctrl-C cancels)...", state)
 	if err != nil {
 		return err
 	}
@@ -144,12 +142,7 @@ func (c *commandContext) waitForDiskCleanup(ctx context.Context, progress io.Wri
 	return state, nil
 }
 
-var diskCleanKinds = map[disk.CleanKind]string{
-	disk.CleanWorktree:       "worktree",
-	disk.CleanGoCache:        "go build cache",
-	disk.CleanDatabaseEvents: "database events",
-	disk.CleanDatabaseSpace:  "database space",
-}
+var diskCleanKinds = map[disk.CleanKind]string{disk.CleanGoCache: "go build cache"}
 
 func writeDiskCleanPlan(out io.Writer, plan disk.CleanPlan) error {
 	var b strings.Builder

@@ -354,43 +354,28 @@ Settings, General, Storage.
 
 ### Cleaning up
 
-Nothing is cleaned automatically. `ao disk clean` is a dry run: it measures,
-prints what a cleanup would remove and keep, and gives the plan an id.
-`ao disk clean --apply <plan id>` (valid for one hour, once) removes only the
-items of that plan that still pass a fresh check, and says what it skipped and
-why. Settings, General, Storage shows the same plan with a "Remove these"
-button. Every removal is appended to `<data dir>/disk-cleanup.log` with the time,
-path, size and reason; if that file cannot be written, nothing is removed.
+Nothing is cleaned automatically, and the only thing AO can clean is its shared
+Go build cache. `ao disk clean` is a dry run: it prints what a trim to the size
+limit would remove, and gives the plan an id. `ao disk clean --apply <plan id>`
+(valid for one hour, once) removes only entries of that plan that still pass a
+fresh check, and says what it left and why. Settings, General, Storage shows the
+same plan with a "Remove these" button.
 
-Temp folders and `daemon.log` in the `--temp` list are not part of it; they are
-still only listed.
+The trim takes the oldest entries first, only plain files at the exact paths Go
+uses, and only while no `go`, `compile`, `link`, `asm`, `vet` or `cgo` process
+runs. An entry used since the plan stays, as do the executable folders Go keeps
+for `go run` and `go tool`. A cache holding anything Go did not name is kept
+whole.
 
-A plan can hold:
+Every removal is written ahead to `<data dir>/disk-cleanup.log`: `removing`, with
+the time, path, size and reason, is flushed to disk before the file goes, and
+`removed` or `not removed` follows. If the log cannot be written, the trim stops.
 
-- **Worktrees** of terminated sessions whose pull requests are all merged (closed
-  without merge does not count), with no uncommitted, untracked or unpushed work,
-  not detached or git-locked, no ignored `.env*`, local settings or database file
-  (package-shipped ones in `node_modules` block too), nothing locked, and no
-  agent, reviewer, terminal or process. All of it is checked again right before
-  removal. The directory goes through AO's session teardown: it is moved aside
-  whole or not at all, links and junctions are never followed, and the branch
-  stays. Workspace-project sessions are left to `ao session cleanup`.
-- **Go build cache** over its limit: the oldest entries that are plain files at
-  the exact paths Go uses, only while no `go`, `compile`, `link`, `asm`, `vet`
-  or `cgo` process runs. Executable folders Go keeps for `go run` and `go tool`
-  stay.
-- **Database events**: raw provider events of sessions that ended more than 7
-  days ago. Chats, transcripts and usage are not read from them. Rows with a
-  provider event id keep their id (so a replayed history is not added twice) with
-  an empty payload, `turn.completed` rows stay whole, the rest are deleted.
-- **Database space**: free pages go back to the disk a few megabytes at a time
-  while AO keeps running. The file is never rewritten, so partly filled pages
-  stay for new data.
+Worktrees, the database, temp folders and `daemon.log` are only reported.
 
 ### What closing a session does
 
-`ao session kill` already removes the session's worktree, without the checks
-above: it keeps the worktree only when `git status` shows changes or untracked
+`ao session kill` already removes the session's worktree: it keeps the worktree only when `git status` shows changes or untracked
 files, git has it locked, a shell terminal cannot be closed, or teardown fails.
 Git-ignored files (including `.env` and local settings) go with the directory,
 unpushed commits stay on the branch, and the project's pre-remove commands run

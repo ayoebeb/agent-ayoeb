@@ -196,8 +196,7 @@ func (w *walker) unreadableFiles(ctx context.Context, dir string) (int, error) {
 // isLocalFile matches settings and data a checkout cannot give back.
 func isLocalFile(name string) bool {
 	name = strings.ToLower(name)
-	// Every .env*: .env.local, .envrc, .env-production.
-	if strings.HasPrefix(name, ".env") {
+	if name == ".env" || strings.HasPrefix(name, ".env.") {
 		return !strings.HasSuffix(name, ".example") && !strings.HasSuffix(name, ".sample") && !strings.HasSuffix(name, ".template")
 	}
 	for _, suffix := range []string{".local.json", ".db", ".sqlite", ".sqlite3"} {

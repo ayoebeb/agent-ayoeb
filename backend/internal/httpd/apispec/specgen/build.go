@@ -1098,7 +1098,7 @@ func diskCleanupOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/disk-cleanup", id: "planDiskCleanup", tag: "system",
-			summary: "Measure and list what a cleanup would remove; removes nothing",
+			summary: "List what a cleanup would remove; removes nothing",
 			resps:   state(http.StatusAccepted),
 		},
 		{

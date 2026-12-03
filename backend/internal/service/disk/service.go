@@ -43,17 +43,14 @@ type Deps struct {
 	Getenv  func(string) string
 	Now     func() time.Time
 
-	// CleanStore and RemoveWorkspace are what a cleanup acts through; without
-	// them the database and the worktrees are kept.
-	CleanStore      CleanStore
-	RemoveWorkspace RemoveWorkspaceFunc
-
 	// onGit sees the directory of every git command; tests only.
 	onGit func(dir string)
 	// listProcesses defaults to the machine's processes; tests replace it.
 	listProcesses func(context.Context) ([]runningProcess, error)
 	// gigabyte is the unit of the Go cache limit; tests make it small.
 	gigabyte int64
+	// wrapLog replaces the cleanup log's file; tests make it fail.
+	wrapLog func(logFile) logFile
 }
 
 // Service runs the report on request, one run at a time, and keeps the last

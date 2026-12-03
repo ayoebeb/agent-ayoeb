@@ -70,6 +70,12 @@ func (s *Service) trimmableCache(ctx context.Context) (goCacheContents, int64, s
 	return contents, limit, ""
 }
 
+// isPlainDir reports whether path is a real directory: not a link or junction.
+func isPlainDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
+}
+
 func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
 	dir := s.goCacheDir()
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
@@ -113,22 +119,36 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 		outcome.Skipped = kept
 		return nil
 	}
+	// total counts this scan's files and nothing else, so only a file of this
+	// scan may be taken off it: one Go evicted before was never in it.
+	total := contents.bytes
+	fresh := make(map[string]goCacheFile, len(contents.files))
+	for _, file := range contents.files {
+		fresh[file.path] = file
+	}
 	var (
-		total              = contents.bytes
-		changed, failed    int
-		stopped            string
-		checked            time.Time
-		firstFailure       error
-		shards             = map[string]bool{}
-		withinLimitLeftout bool
+		seen, gone, changed, failed int
+		stopped                     string
+		checked                     time.Time
+		firstFailure                error
+		shards                      = map[string]bool{}
 	)
 	for _, planned := range item.files {
 		if total <= limit {
-			withinLimitLeftout = true
 			break
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		seen++
+		now, found := fresh[planned.path]
+		if !found {
+			gone++
+			continue
+		}
+		if now.size != planned.size || !now.modTime.Equal(planned.modTime) {
+			changed++
+			continue
 		}
 		if time.Since(checked) >= goCheckEvery {
 			running, err := s.goRunning(ctx)
@@ -155,23 +175,39 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 		}
 		info, err := os.Lstat(planned.path)
 		if errors.Is(err, fs.ErrNotExist) {
-			total -= planned.size
+			total -= now.size
+			gone++
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() != planned.size || !info.ModTime().Equal(planned.modTime) {
 			changed++
 			continue
 		}
+		const reason = "Go build cache over its limit"
+		if err := log.removing(planned.path, planned.size, reason); err != nil {
+			outcome.Skipped = err.Error()
+			return err
+		}
 		if err := os.Remove(planned.path); err != nil {
-			failed++
-			firstFailure = cmp.Or(firstFailure, err)
+			if errors.Is(err, fs.ErrNotExist) {
+				total -= now.size
+				gone++
+			} else {
+				failed++
+				firstFailure = cmp.Or(firstFailure, err)
+			}
+			if err := log.append(logNotRemoved, planned.path, planned.size, err.Error()); err != nil {
+				outcome.Skipped = err.Error()
+				return err
+			}
 			continue
 		}
 		total -= planned.size
 		outcome.Removed = true
 		outcome.Bytes += planned.size
 		outcome.Count++
-		if err := log.removed(CleanGoCache, planned.path, planned.size, "", "Go build cache over its limit"); err != nil {
+		if err := log.append(logRemoved, planned.path, planned.size, reason); err != nil {
+			outcome.Skipped = err.Error()
 			return err
 		}
 	}
@@ -179,14 +215,20 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 	if stopped != "" {
 		left = append(left, stopped)
 	}
+	if gone > 0 {
+		left = append(left, fmt.Sprintf("%d files were already gone", gone))
+	}
 	if changed > 0 {
 		left = append(left, fmt.Sprintf("%d files were used or changed since the plan", changed))
 	}
 	if failed > 0 {
 		left = append(left, fmt.Sprintf("%d files could not be removed (%v)", failed, firstFailure))
 	}
-	if withinLimitLeftout && int64(len(item.files)) > outcome.Count+int64(changed+failed) {
+	if total <= limit && seen < len(item.files) {
 		left = append(left, "the rest was not needed to get within the limit")
+	}
+	if total > limit && stopped == "" {
+		left = append(left, fmt.Sprintf("the cache is still %s over its limit; make a new plan", gigabytes(total-limit)))
 	}
 	outcome.Skipped = strings.Join(left, "; ")
 	return nil
