@@ -8680,6 +8680,10 @@ export interface components {
              */
             version: number;
         };
+        RestoreReviewRequest: {
+            /** @description The reviewer to restore; empty restores the worker's preferred reviewer. */
+            reviewId?: string;
+        };
         RestoreReviewResponse: {
             reviewerHandleId: string;
             reviewerHarness?: string;
@@ -27668,7 +27672,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RestoreReviewRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -27677,6 +27685,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreReviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

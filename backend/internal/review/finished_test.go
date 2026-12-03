@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -56,6 +57,48 @@ func TestStopFinishedReviewersStopsACompletedReviewOnTheSecondLook(t *testing.T)
 				t.Fatalf("live reviewer handles = %+v, err=%v", live, err)
 			}
 		})
+	}
+}
+
+func TestStopFinishedReviewersKeepsAReviewerThatTookAMessageMeanwhile(t *testing.T) {
+	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceChat, domain.ReviewRunComplete)
+	launcher.refuseIdleStop = true
+	stopFinishedTwice(t, eng)
+	if launcher.destroyed || store.review.ReviewerHandleID == "" {
+		t.Fatalf("refused idle stop still cleared the reviewer: %+v", store.review)
+	}
+}
+
+// The open chat can belong to a one-off reviewer, not the preferred one.
+func TestRestoreReviewerRestoresTheOpenReviewNotThePreferredOne(t *testing.T) {
+	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceTUI, domain.ReviewRunComplete)
+	store.review.Harness, store.runs[0].Harness = domain.ReviewerClaudeCode, domain.ReviewerClaudeCode
+	store.review.ReviewerHandleID = ""
+	launcher.alive = false
+	if _, err := eng.RestoreReviewer(context.Background(), "mer-1", "rev-1"); err != nil {
+		t.Fatalf("RestoreReviewer: %v", err)
+	}
+	if !launcher.restored || launcher.gotSpec.Harness != domain.ReviewerClaudeCode || launcher.gotSpec.ReviewSessionID != "rev-1" {
+		t.Fatalf("restore spec = %+v", launcher.gotSpec)
+	}
+	if _, err := eng.RestoreReviewer(context.Background(), "mer-1", "someone-elses"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown review: err=%v", err)
+	}
+}
+
+func TestTriggerWithNothingToReviewKeepsAResumedReviewer(t *testing.T) {
+	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceTUI, domain.ReviewRunComplete)
+	store.runs[0].Verdict = domain.VerdictApproved
+	if _, err := eng.RestoreReviewer(context.Background(), "mer-1"); err != nil {
+		t.Fatalf("RestoreReviewer: %v", err)
+	}
+	res, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{})
+	if err != nil || res.Created {
+		t.Fatalf("trigger on a reviewed head: created=%v err=%v", res.Created, err)
+	}
+	stopFinishedTwice(t, eng)
+	if launcher.destroyed {
+		t.Fatal("a trigger that started no pass dropped the Resume")
 	}
 }
 

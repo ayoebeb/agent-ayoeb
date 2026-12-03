@@ -199,6 +199,7 @@ const (
 	controllerHandoffInterfaceInterrupt
 	controllerHandoffIdleBranch
 	controllerHandoffHibernate
+	controllerHandoffIdleStop
 )
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
@@ -2487,6 +2488,34 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	}
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
+	return nil
+}
+
+// BeginIdleStop fences intake for a controller that holds no work, so that it
+// can be stopped without losing a message it just accepted. It returns
+// ErrTurnRunning when a turn is running, queued or being sent.
+func (c *Controller) BeginIdleStop(ctx context.Context) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.handoff != controllerHandoffNone {
+		return ErrControllerHandoff
+	}
+	switch c.state {
+	case ports.ChatControllerBusy, ports.ChatControllerRecovering, ports.ChatControllerConnecting:
+		return ErrTurnRunning
+	}
+	if c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.operations != 0 {
+		return ErrTurnRunning
+	}
+	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
+		return ErrTurnRunning
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return fmt.Errorf("check queue before idle stop: %w", err)
+	}
+	c.handoff = controllerHandoffIdleStop
 	return nil
 }
 

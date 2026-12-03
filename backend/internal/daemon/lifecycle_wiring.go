@@ -841,6 +841,10 @@ func (c chatLauncher) InterruptReviewChat(ctx context.Context, reviewID string) 
 	return err
 }
 
+func (c chatLauncher) StopIdleReviewChat(ctx context.Context, reviewID string) (bool, error) {
+	return c.svc.StopIdleForOwner(ctx, domain.ReviewConversationOwner(reviewID))
+}
+
 func (c chatLauncher) StopReviewChat(ctx context.Context, reviewID string) error {
 	return c.svc.StopForOwner(ctx, domain.ReviewConversationOwner(reviewID))
 }

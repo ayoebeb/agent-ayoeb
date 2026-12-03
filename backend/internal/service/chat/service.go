@@ -1929,9 +1929,23 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	if owner.Kind == domain.ConversationOwnerSession {
 		return s.Stop(ctx, domain.SessionID(owner.ID))
 	}
+	_, err := s.stopOwner(ctx, owner, false)
+	return err
+}
+
+// StopIdleForOwner stops a reviewer's controller only when it holds no work,
+// fencing new messages first. It reports whether the controller was stopped.
+func (s *Service) StopIdleForOwner(ctx context.Context, owner domain.ConversationOwner) (bool, error) {
+	if owner.Kind == domain.ConversationOwnerSession {
+		return false, errors.New("idle stop is only for reviewer chats")
+	}
+	return s.stopOwner(ctx, owner, true)
+}
+
+func (s *Service) stopOwner(ctx context.Context, owner domain.ConversationOwner, onlyIdle bool) (bool, error) {
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
-		return err
+		return false, err
 	}
 	defer gate.unlock()
 
@@ -1941,10 +1955,17 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		delete(s.startConfigs, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	if onlyIdle {
+		if err := controller.BeginIdleStop(ctx); errors.Is(err, ErrTurnRunning) || errors.Is(err, ErrControllerHandoff) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
 	}
 	err = controller.Terminate(ctx)
 	select {
@@ -1961,7 +1982,7 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		s.mu.Unlock()
 	default:
 	}
-	return err
+	return err == nil, err
 }
 
 // TerminateAll stops every owned provider on explicit desktop quit.

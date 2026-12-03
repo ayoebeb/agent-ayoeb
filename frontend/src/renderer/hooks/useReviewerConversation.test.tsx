@@ -41,7 +41,7 @@ it("restores the reviewer on its initiating host without resuming the worker", a
 	const { result, rerender } = renderHook(({ hostId }) => useReviewerConversationCommands("same-review", hostId), { initialProps: { hostId: "host-a" }, wrapper });
 	act(() => result.current.resumeAgent("worker-1"));
 	await waitFor(() => expect(result.current.resumingAgent).toBe(true));
-	expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/restore", { params: { path: { sessionId: "worker-1" } } });
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/restore", { params: { path: { sessionId: "worker-1" } }, body: { reviewId: "same-review" } });
 	rerender({ hostId: "host-b" });
 	expect(result.current.resumingAgent).toBe(false);
 	await act(async () => finish({ data: {} }));

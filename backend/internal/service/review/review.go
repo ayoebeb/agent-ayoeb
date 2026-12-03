@@ -74,7 +74,7 @@ type Manager interface {
 	ArchiveReviewer(ctx context.Context, workerID domain.SessionID) error
 	TeardownReviewerTerminal(ctx context.Context, workerID domain.SessionID) error
 	RestoreReviewer(ctx context.Context, workerID domain.SessionID) error
-	ResumeReviewer(ctx context.Context, workerID domain.SessionID) error
+	ResumeReviewer(ctx context.Context, workerID domain.SessionID, reviewID string) error
 	SwitchReviewer(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (reviewcore.SessionReviews, error)
 	ApplyReviewActivitySignal(ctx context.Context, reviewSessionID string, signal ActivitySignal) error
 	Submit(ctx context.Context, workerID domain.SessionID, runID string, verdict domain.ReviewVerdict, body, githubReviewID string) (domain.ReviewRun, error)
@@ -772,14 +772,22 @@ func (s *Service) RestoreReviewer(ctx context.Context, workerID domain.SessionID
 }
 
 // ResumeReviewer relaunches the reviewer a person asked back, also when its
-// review is finished.
-func (s *Service) ResumeReviewer(ctx context.Context, workerID domain.SessionID) error {
-	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, "")
+// review is finished. reviewID is the one they have open, or empty for the
+// worker's preferred reviewer.
+func (s *Service) ResumeReviewer(ctx context.Context, workerID domain.SessionID, reviewID string) error {
+	var harness domain.ReviewerHarness
+	if reviewID != "" {
+		var err error
+		if harness, err = s.engine.ReviewHarness(ctx, workerID, reviewID); err != nil {
+			return err
+		}
+	}
+	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, harness)
 	if err != nil {
 		return err
 	}
 	defer release()
-	_, err = s.engine.RestoreReviewer(ctx, workerID)
+	_, err = s.engine.RestoreReviewer(ctx, workerID, reviewID)
 	return err
 }
 

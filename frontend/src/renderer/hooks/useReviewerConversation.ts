@@ -71,9 +71,10 @@ export function useReviewerConversationCommands(reviewId: string | undefined, ho
 			});
 	}, [hostId, queryClient, reviewId]);
 	const resume = useMutation({
-		mutationFn: async ({ workerSessionId, targetHostId }: { workerSessionId: string; targetReviewId: string; targetHostId?: string }) => {
+		mutationFn: async ({ workerSessionId, targetReviewId, targetHostId }: { workerSessionId: string; targetReviewId: string; targetHostId?: string }) => {
 			const { error } = await clientForSessionHost(targetHostId).POST("/api/v1/sessions/{sessionId}/reviews/restore", {
 				params: { path: { sessionId: workerSessionId } },
+				body: { reviewId: targetReviewId },
 			});
 			if (error) throw error;
 		},

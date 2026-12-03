@@ -433,6 +433,9 @@ func (sqliteReviewChatController) ReviewChatAlive(string) bool                  
 func (sqliteReviewChatController) ReviewChatBusy(string) bool                        { return false }
 func (sqliteReviewChatController) InterruptReviewChat(context.Context, string) error { return nil }
 func (sqliteReviewChatController) StopReviewChat(context.Context, string) error      { return nil }
+func (sqliteReviewChatController) StopIdleReviewChat(context.Context, string) (bool, error) {
+	return true, nil
+}
 
 type fakeLauncher struct {
 	interfaceMode    domain.ReviewerInterfaceMode
@@ -455,6 +458,7 @@ type fakeLauncher struct {
 	gotHandle        string
 	cancelledHandle  string
 	cancelledHarness domain.ReviewerHarness
+	refuseIdleStop   bool
 	destroyed        bool
 	destroyedHandle  string
 	destroyErr       error
@@ -545,6 +549,14 @@ func (f *fakeLauncher) Cancel(_ context.Context, handleID string, harness domain
 	f.cancelledHarness = harness
 	return f.cancelErr
 }
+func (f *fakeLauncher) DestroyIdle(ctx context.Context, handleID string) (bool, error) {
+	if f.refuseIdleStop {
+		return false, nil
+	}
+	err := f.Destroy(ctx, handleID)
+	return err == nil, err
+}
+
 func (f *fakeLauncher) Destroy(_ context.Context, handleID string) error {
 	f.destroyed = true
 	f.destroyedHandle = handleID

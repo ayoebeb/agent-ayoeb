@@ -62,6 +62,8 @@ type Launcher interface {
 	// Destroy tears down a reviewer pane entirely. This is used when the owning
 	// worker session itself is torn down, not for user-facing review cancellation.
 	Destroy(ctx context.Context, handleID string) error
+	// DestroyIdle stops a reviewer unless it holds work, and reports whether it did.
+	DestroyIdle(ctx context.Context, handleID string) (bool, error)
 }
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
@@ -136,6 +138,7 @@ type ReviewerChatController interface {
 	ReviewChatBusy(string) bool
 	InterruptReviewChat(context.Context, string) error
 	StopReviewChat(context.Context, string) error
+	StopIdleReviewChat(ctx context.Context, reviewID string) (bool, error)
 }
 
 const reviewerChatHandlePrefix = "review-chat:"
@@ -980,6 +983,18 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 	default:
 		return fmt.Errorf("reviewer adapter %q returned unsupported cancel mode %q", harness, spec.Mode)
 	}
+}
+
+// DestroyIdle stops a reviewer that has no pass left. A Chat reviewer that
+// holds or is accepting a message is left running and reports false.
+func (l *agentLauncher) DestroyIdle(ctx context.Context, handleID string) (bool, error) {
+	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
+		return l.chat.StopIdleReviewChat(ctx, reviewID)
+	}
+	if err := l.Destroy(ctx, handleID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {

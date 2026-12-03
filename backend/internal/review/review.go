@@ -515,8 +515,6 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
-	e.resumed.Delete(reviewRow.ID)
-
 	var created []domain.ReviewRun
 	type staleSupersede struct {
 		prURL     string
@@ -816,6 +814,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	triggerRuns = append(triggerRuns, runs...)
 	resultRun := launchRun
 	createdFlag := len(created) > 0 || len(restarted) > 0
+	// A pass was dispatched, so a reviewer asked back is an ordinary one again.
+	e.resumed.Delete(reviewRow.ID)
 	return TriggerResult{Run: resultRun, ReviewerHandleID: legacyReviewerHandle(reviewRow), Created: createdFlag, Reviews: reviews, Runs: triggerRuns, CreatedRuns: created, ReviewerSurface: reviewerSurface(reviewRow)}, nil
 }
 
@@ -1070,17 +1070,31 @@ func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.
 // RestoreReviewer relaunches the reviewer a person asked back, when the worker
 // already has review history. It does not create review_run rows or start a
 // review; explicit trigger remains the only path that starts review work.
-func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
-	return e.restoreSelectedReviewer(ctx, workerID, false)
+// reviewID names the reviewer the person has open, which may not be the
+// worker's preferred one; empty means the preferred one.
+func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID, reviewID ...string) (RestoreReviewerResult, error) {
+	return e.restoreSelectedReviewer(ctx, workerID, strings.Join(reviewID, ""), false)
+}
+
+// ReviewHarness returns the harness of one of the worker's reviewers.
+func (e *Engine) ReviewHarness(ctx stdctx.Context, workerID domain.SessionID, reviewID string) (domain.ReviewerHarness, error) {
+	review, ok, err := e.reviewByID(ctx, workerID, reviewID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%w: review %q of worker %q", ErrNotFound, reviewID, workerID)
+	}
+	return review.Harness, nil
 }
 
 // RestoreUnfinishedReviewer relaunches the reviewer of a restored worker only
 // when it still has a pass to finish. A finished review is never restarted.
 func (e *Engine) RestoreUnfinishedReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
-	return e.restoreSelectedReviewer(ctx, workerID, true)
+	return e.restoreSelectedReviewer(ctx, workerID, "", true)
 }
 
-func (e *Engine) restoreSelectedReviewer(ctx stdctx.Context, workerID domain.SessionID, onlyUnfinished bool) (RestoreReviewerResult, error) {
+func (e *Engine) restoreSelectedReviewer(ctx stdctx.Context, workerID domain.SessionID, reviewID string, onlyUnfinished bool) (RestoreReviewerResult, error) {
 	if workerID == "" {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session id is required", ErrInvalid)
 	}
@@ -1102,6 +1116,18 @@ func (e *Engine) restoreSelectedReviewer(ctx stdctx.Context, workerID domain.Ses
 	harness, config, err := e.reviewerSelection(ctx, worker)
 	if err != nil {
 		return RestoreReviewerResult{}, err
+	}
+	if reviewID != "" {
+		open, err := e.ReviewHarness(ctx, workerID, reviewID)
+		if err != nil {
+			return RestoreReviewerResult{}, err
+		}
+		if open != harness {
+			harness = open
+			if config, err = e.reviewerConfigFor(ctx, worker, harness); err != nil {
+				return RestoreReviewerResult{}, err
+			}
+		}
 	}
 	if !onlyUnfinished {
 		review, ok, err := e.store.GetReviewBySessionAndHarness(ctx, workerID, harness)

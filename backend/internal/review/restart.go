@@ -360,10 +360,15 @@ func (e *Engine) stopIfFinished(ctx stdctx.Context, handle domain.ReviewerHandle
 		e.finished[review.ID] = true
 		return nil
 	}
-	if err := e.launcher.Destroy(ctx, review.ReviewerHandleID); err != nil {
+	stopped, err := e.launcher.DestroyIdle(ctx, review.ReviewerHandleID)
+	if err != nil {
 		// Keep it due, so the next call tries again.
 		e.finished[review.ID] = true
 		return err
+	}
+	if !stopped {
+		// A message arrived meanwhile; it settles again from the start.
+		return nil
 	}
 	if err := e.store.ClearReviewerHandleByHarness(ctx, handle.SessionID, review.Harness); err != nil {
 		return err

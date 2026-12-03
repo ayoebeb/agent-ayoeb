@@ -13667,6 +13667,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreReviewRequest'
       responses:
         "200":
           content:
@@ -13674,6 +13679,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreReviewResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -24933,6 +24944,13 @@ components:
       required:
       - path
       - version
+      type: object
+    RestoreReviewRequest:
+      properties:
+        reviewId:
+          description: The reviewer to restore; empty restores the worker's preferred
+            reviewer.
+          type: string
       type: object
     RestoreReviewResponse:
       properties:

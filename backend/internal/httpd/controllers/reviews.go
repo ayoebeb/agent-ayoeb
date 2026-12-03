@@ -75,6 +75,11 @@ type CancelReviewQuery struct {
 	Agent string `query:"agent,omitempty" description:"Cancel only the running reviews of this reviewer harness."`
 }
 
+// RestoreReviewRequest is the optional body of POST /sessions/{sessionId}/reviews/restore.
+type RestoreReviewRequest struct {
+	ReviewID string `json:"reviewId,omitempty" description:"The reviewer to restore; empty restores the worker's preferred reviewer."`
+}
+
 // RestoreReviewResponse is the body of reviewer session restore (200).
 type RestoreReviewResponse struct {
 	ReviewerHandleID string                     `json:"reviewerHandleId"`
@@ -336,7 +341,13 @@ func (c *ReviewsController) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workerID := sessionID(r)
-	if err := c.Svc.ResumeReviewer(r.Context(), workerID); err != nil {
+	// Body is optional: omitting it restores the worker's preferred reviewer.
+	var in RestoreReviewRequest
+	if err := decodeJSON(r, &in); err != nil && !isEmptyBody(err) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if err := c.Svc.ResumeReviewer(r.Context(), workerID, in.ReviewID); err != nil {
 		writeReviewError(w, r, err)
 		return
 	}
