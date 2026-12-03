@@ -133,7 +133,7 @@ ao browser frame <ref|main> [--json]
 ao browser dialog accept [text] [--json]
 ao browser dialog dismiss [--json]
 ao browser dialog status [--json]
-ao browser target [panel|chrome] [--json]
+ao browser target [panel|chrome|brave] [--json]
 ao browser chrome status|setup|remove [--json]
 ```
 
@@ -219,24 +219,29 @@ instead, omit the path and explicitly combine `--base64` with `--json`.
 `ao browser open` requires an explicit HTTP(S) URL or hostname. It does not
 silently search the web and does not allow `file://` or local filesystem paths.
 
-## Chrome mode: the user's own Chrome
+## Chrome mode: the user's own Chrome or Brave
 
 By default `ao browser` drives Orchestrator's Browser panel. A session can instead drive
-the user's own Google Chrome through the Ayo Browser Bridge extension, with the
-user's real sign-ins and a genuine Chrome fingerprint. Use it for sites that
+the user's own Google Chrome or Brave through the Ayo Browser Bridge extension,
+with the user's real sign-ins and a genuine browser fingerprint. Use it for sites that
 need the user's accounts or that challenge embedded browsers (captchas,
 "browser not supported" sign-in pages). Keep using the panel for `ao preview`,
 localhost apps, and anything that does not need the user's identity.
 
 ```bash
 ao browser target          # which browser this session drives
-ao browser target chrome   # switch this session to the user's Chrome
+ao browser target chrome   # switch this session to the user's own browser
+ao browser target brave    # the same, and says if another browser is connected
 ao browser target panel    # switch back
 ```
 
+`chrome` and `brave` select one mode: commands go to whichever browser has the
+extension connected, and only one connects at a time. What is said below about
+Chrome holds for Brave too.
+
 - Chrome mode must be set up once by the user: Settings → Browser → "Agents in
-  your Chrome", or `ao browser chrome setup`, then loading the unpacked
-  extension in `chrome://extensions`. Do not run `chrome setup` or
+  your browser", or `ao browser chrome setup`, then loading the unpacked
+  extension in `chrome://extensions` or `brave://extensions`. Do not run `chrome setup` or
   `chrome remove` unless the user asks; `ao browser chrome status` is safe.
 - The first command from a session opens an Ayo consent window in Chrome. Wait
   for the user; a denial fails with `BROWSER_CHROME_CONSENT_DENIED`, no answer

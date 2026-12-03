@@ -37,7 +37,7 @@ func TestBrowserTargetCommand(t *testing.T) {
 	if !strings.Contains(capture.path, `"action":"target"`) || !strings.Contains(capture.path, `"target":"chrome"`) {
 		t.Fatalf("request = %s", capture.path)
 	}
-	if !strings.Contains(out, "your Chrome (Ayo Browser Bridge), not connected") || !strings.Contains(out, "ao browser chrome setup") {
+	if !strings.Contains(out, "your own browser (Ayo Browser Bridge), not connected") || !strings.Contains(out, "ao browser chrome setup") {
 		t.Fatalf("output = %q", out)
 	}
 
@@ -68,7 +68,7 @@ func TestBrowserChromeSetupAndStatus(t *testing.T) {
 		if enabled {
 			state = `"enabled":true`
 		}
-		_, _ = io.WriteString(w, `{`+state+`,"connected":false,"extensionId":"eefgahhblbmjpccfcnpkhkadgcccnibg","extensionPath":"/home/u/.ao/data/browser-chrome/extension","extensionBundled":true,"hostPath":"/h","channels":[{"name":"Google Chrome","available":true,"registered":`+map[bool]string{true: "true", false: "false"}[enabled]+`,"manifestPath":"/m"},{"name":"Google Chrome Beta","available":false,"registered":false,"manifestPath":"/b"}]}`)
+		_, _ = io.WriteString(w, `{`+state+`,"connected":false,"extensionId":"eefgahhblbmjpccfcnpkhkadgcccnibg","extensionPath":"/home/u/.ao/data/browser-chrome/extension","extensionBundled":true,"hostPath":"/h","browsers":[{"id":"chrome","name":"Google Chrome","extensionsPage":"chrome://extensions","installed":false,"registered":false},{"id":"brave","name":"Brave","extensionsPage":"brave://extensions","installed":true,"registered":`+map[bool]string{true: "true", false: "false"}[enabled]+`}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -78,7 +78,10 @@ func TestBrowserChromeSetupAndStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup: %v stderr=%s", err, errOut)
 	}
-	for _, want := range []string{"Chrome mode: set up", "Google Chrome: registered", "Google Chrome Beta: not installed", "Load unpacked", "/home/u/.ao/data/browser-chrome/extension", "eefgahhblbmjpccfcnpkhkadgcccnibg"} {
+	if strings.Contains(out, "Google Chrome:") {
+		t.Fatalf("a browser that was not detected is listed:\n%s", out)
+	}
+	for _, want := range []string{"Chrome mode: set up", "Brave: not connected", "brave://extensions", "Only one browser is connected at a time", "Load unpacked", "/home/u/.ao/data/browser-chrome/extension", "eefgahhblbmjpccfcnpkhkadgcccnibg"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("setup output missing %q:\n%s", want, out)
 		}
@@ -95,5 +98,35 @@ func TestBrowserChromeSetupAndStatus(t *testing.T) {
 	}
 	if strings.Join(methods, ",") != "POST,DELETE,GET" {
 		t.Fatalf("methods = %v", methods)
+	}
+}
+
+func TestBrowserChromeStatusSendsAnUnregisteredBrowserToSetup(t *testing.T) {
+	status := browserChromeStatusDTO{Enabled: true, ExtensionBundled: true, Browsers: []browserChromeBrowserDTO{
+		{Name: "Brave", ExtensionsPage: "brave://extensions", Installed: true},
+	}}
+	var out strings.Builder
+	if err := writeBrowserChromeStatus(&out, status, http.MethodGet); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Brave: needs setup (run `ao browser chrome setup`)") || strings.Contains(got, "Load unpacked") {
+		t.Fatalf("output = %q", got)
+	}
+}
+
+func TestBrowserTargetNamesTheConnectedBrowser(t *testing.T) {
+	var out strings.Builder
+	if err := writeBrowserTarget(&out, "brave", "chrome", "brave", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "Browser target: your own browser (Ayo Browser Bridge), connected (Brave)\n" {
+		t.Fatalf("output = %q", got)
+	}
+	out.Reset()
+	if err := writeBrowserTarget(&out, "brave", "chrome", "chrome", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "The connected browser is Google Chrome, not Brave") {
+		t.Fatalf("output = %q", got)
 	}
 }

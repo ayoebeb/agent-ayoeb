@@ -1279,7 +1279,7 @@ export interface paths {
         /** Report Chrome mode: native host registration, extension bundle, and connection */
         get: operations["getBrowserChrome"];
         put?: never;
-        /** Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome */
+        /** Enable Chrome mode: install the AO extension bundle and register AO's native host with the user's browsers */
         post: operations["setupBrowserChrome"];
         /** Disable Chrome mode: unregister AO's native host and remove the installed extension bundle */
         delete: operations["removeBrowserChrome"];
@@ -6860,14 +6860,18 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
-        ControllersBrowserChromeChannel: {
-            available: boolean;
-            manifestPath: string;
+        ControllersBrowserChromeBrowser: {
+            connected: boolean;
+            extensionsPage: string;
+            /** @enum {string} */
+            id: "chrome" | "brave";
+            installed: boolean;
+            location: string;
             name: string;
             registered: boolean;
         };
         ControllersBrowserChromeStatusResponse: {
-            channels: components["schemas"]["ControllersBrowserChromeChannel"][];
+            browsers: components["schemas"]["ControllersBrowserChromeBrowser"][];
             clientVersion?: string;
             connected: boolean;
             enabled: boolean;

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserchrome"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -15,6 +16,11 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
+var errChromeNotSetUp = &browserruntime.CommandError{
+	Code:    "BROWSER_CHROME_NOT_SET_UP",
+	Message: "Chrome mode is not set up in Orchestrator",
+}
+
 // chromeMode wires the Chrome extension runtime: its broker, the per-session
 // target store, and the native-host installer.
 type chromeMode struct {
@@ -23,6 +29,8 @@ type chromeMode struct {
 	targets   *browsersvc.TargetStore
 	installer browserchrome.Installer
 	log       *slog.Logger
+	// mu keeps the bridge gate in step with setup and removal.
+	mu sync.Mutex
 }
 
 // newChromeMode prepares Chrome mode. It returns nil (and logs) when the
@@ -71,6 +79,7 @@ func (m *chromeMode) serve(ctx context.Context, runFilePath string) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	m.admit(m.installer.Status().Enabled)
 	endpointPath := m.installer.Paths.Endpoint()
 	if err := browserchrome.WriteEndpoint(endpointPath, browserchrome.Endpoint{
 		Address:  addr,
@@ -110,9 +119,21 @@ func (m *chromeMode) ChromeStatus() controllers.BrowserChromeStatusResponse {
 	return m.response(m.installer.Status())
 }
 
+// admit lets an extension take the bridge only while Chrome mode is set up.
+func (m *chromeMode) admit(enabled bool) {
+	if enabled {
+		m.broker.SetRefusal(nil)
+		return
+	}
+	m.broker.SetRefusal(errChromeNotSetUp)
+}
+
 // SetupChrome implements controllers.BrowserChromeService.
 func (m *chromeMode) SetupChrome() (controllers.BrowserChromeStatusResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	status, err := m.installer.Setup()
+	m.admit(status.Enabled)
 	if err == nil {
 		m.log.Info("browser chrome: enabled", "extensionPath", status.ExtensionPath)
 	}
@@ -121,7 +142,13 @@ func (m *chromeMode) SetupChrome() (controllers.BrowserChromeStatusResponse, err
 
 // RemoveChrome implements controllers.BrowserChromeService.
 func (m *chromeMode) RemoveChrome() (controllers.BrowserChromeStatusResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Closed first: a host already launched must not connect during or after
+	// the removal.
+	m.admit(false)
 	status, err := m.installer.Remove()
+	m.admit(status.Enabled)
 	if err == nil {
 		m.log.Info("browser chrome: disabled")
 	}
@@ -130,9 +157,17 @@ func (m *chromeMode) RemoveChrome() (controllers.BrowserChromeStatusResponse, er
 
 func (m *chromeMode) response(status browserchrome.Status) controllers.BrowserChromeStatusResponse {
 	runtime := m.broker.Status()
-	channels := make([]controllers.BrowserChromeChannel, 0, len(status.Channels))
-	for _, channel := range status.Channels {
-		channels = append(channels, controllers.BrowserChromeChannel(channel))
+	browsers := make([]controllers.BrowserChromeBrowser, 0, len(status.Browsers))
+	for _, browser := range status.Browsers {
+		browsers = append(browsers, controllers.BrowserChromeBrowser{
+			ID:             browser.ID,
+			Name:           browser.Name,
+			ExtensionsPage: browser.ExtensionsPage,
+			Installed:      browser.Installed,
+			Registered:     browser.Registered,
+			Connected:      runtime.Connected && runtime.Browser == browser.ID,
+			Location:       browser.Location,
+		})
 	}
 	return controllers.BrowserChromeStatusResponse{
 		Enabled:          status.Enabled,
@@ -143,6 +178,6 @@ func (m *chromeMode) response(status browserchrome.Status) controllers.BrowserCh
 		ExtensionVersion: status.ExtensionVersion,
 		ClientVersion:    runtime.ClientVersion,
 		HostPath:         status.HostPath,
-		Channels:         channels,
+		Browsers:         browsers,
 	}
 }

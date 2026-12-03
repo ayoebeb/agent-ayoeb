@@ -102,7 +102,7 @@ import {
 } from "./shared/daemon-startup-status";
 import { reloadAppView, toggleAppDevTools } from "./main/app-devtools";
 import { acceptLanguages, applyBrowserIdentity, applyUserAgentFallback } from "./main/browser-identity";
-import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
+import { openChromeExtensionsPage, type ExtensionsBrowser } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
 import {
@@ -3227,8 +3227,8 @@ const dictation = registerDictationIpc(
 ipcMain.handle("app:openExternal", async (_event, url: string) => {
 	await openAllowedAppExternalURL(url, shell);
 });
-ipcMain.handle("app:openChromeExtensions", () =>
-	openChromeExtensionsPage(process.platform, (file, args) => promisify(execFile)(file, args)),
+ipcMain.handle("app:openChromeExtensions", (_event, browser?: ExtensionsBrowser) =>
+	openChromeExtensionsPage(process.platform, (file, args) => promisify(execFile)(file, args), browser),
 );
 
 // Docks under System Settings while Cua Driver's permissions are missing. It is

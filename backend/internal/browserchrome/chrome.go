@@ -1,16 +1,17 @@
 // Package browserchrome connects AO's browser commands to the user's own
-// Google Chrome through the AO Browser Bridge extension.
+// browser (Google Chrome or Brave) through the AO Browser Bridge extension.
 //
 // The extension talks to Chrome Native Messaging host "dev.ao.browser_bridge",
-// which is the `ao browser-host` subcommand started by Chrome. The host relays
-// frames between the extension and a dedicated daemon socket served by a
+// which is the `ao browser-host` subcommand started by the browser. The host
+// relays frames between the extension and a dedicated daemon socket served by a
 // browserruntime.Broker, so the daemon dispatches commands exactly as it does
 // for the Electron Browser panel.
 //
-// Chrome only discovers native messaging hosts through a manifest file in its
-// own per-user directory (or the Windows registry). That manifest is the one
-// file AO writes outside ~/.ao: it is a pointer to the host wrapper under the
-// AO data directory, written only when the user enables Chrome mode and
+// A browser only discovers native messaging hosts through a manifest file in
+// the NativeMessagingHosts directory it reads (or, on Windows, a registry
+// value); the table in browsers.go records which. That manifest or value is the
+// one thing AO writes outside ~/.ao: it is a pointer to the host wrapper under
+// the AO data directory, written only when the user enables Chrome mode and
 // removed when they disable it. Everything else stays under the data directory.
 package browserchrome
 

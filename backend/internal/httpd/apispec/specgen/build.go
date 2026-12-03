@@ -1262,7 +1262,7 @@ func browserOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/browser/chrome", id: "setupBrowserChrome", tag: "browser",
-			summary: "Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome",
+			summary: "Enable Chrome mode: install the AO extension bundle and register AO's native host with the user's browsers",
 			resps: []respUnit{
 				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
 				{http.StatusConflict, envelope.APIError{}},

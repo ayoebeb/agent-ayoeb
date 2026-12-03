@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/browserchrome"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -124,8 +125,13 @@ func (s *Service) target(sessionID domain.SessionID, args map[string]interface{}
 	if requested, ok := args["target"]; ok {
 		target, _ := requested.(string)
 		target = strings.ToLower(strings.TrimSpace(target))
+		// Chrome mode drives whichever browser has the extension connected;
+		// naming that browser selects the same mode.
+		if target == browserchrome.BrowserBrave {
+			target = TargetChrome
+		}
 		if !ValidTarget(target) {
-			return browserruntime.Result{}, apierr.Invalid("INVALID_ARGUMENT", "target must be panel or chrome", nil)
+			return browserruntime.Result{}, apierr.Invalid("INVALID_ARGUMENT", "target must be panel, chrome or brave", nil)
 		}
 		if target == TargetChrome && s.chrome == nil {
 			return browserruntime.Result{}, apierr.Invalid("BROWSER_CHROME_UNAVAILABLE", "Chrome mode is not available in this daemon", nil)
@@ -144,6 +150,7 @@ func (s *Service) target(sessionID domain.SessionID, args map[string]interface{}
 		"connected":     status.Connected,
 		"client":        status.Client,
 		"clientVersion": status.ClientVersion,
+		"browser":       status.Browser,
 	}}, nil
 }
 

@@ -10,10 +10,11 @@ dumps), must resolve under `~/.ao` (overridable via `AO_DATA_DIR`/`AO_RUN_FILE`)
 Never write AO state to `~/Library/Application Support` or any other OS-default
 app-data location. The sole read exception is an explicit user-initiated import
 from a validated Chrome, Firefox, or Safari profile: read known source files
-without modifying them and keep snapshots and results under `~/.ao`. One write exception is Chrome mode's native-messaging host manifest, which Chrome
-only reads from its own `NativeMessagingHosts` directory: written only by an
-explicit `ao browser chrome setup`, removed by `remove`, pointing at a wrapper
-under `~/.ao` and holding no AO state. The other write outside `~/.ao` is Windows toast naming: an unpackaged (dev or daily) run registers its display name and icon once under `HKCU\Software\Classes\AppUserModelId\dev.agent-orchestrator.desktop` (`frontend/src/main/windows-toast-identity.ts`) so Windows labels its toasts "Ayo" instead of "Electron". It holds no AO state, and a packaged build never writes it (its installer shortcut carries the name).
+without modifying them and keep snapshots and results under `~/.ao`. One write exception is Chrome mode's native-messaging host manifest, for Google Chrome
+and Brave, which a browser only reads from the `NativeMessagingHosts` location it
+looks in (a registry value on Windows; Brave uses Chrome's on Windows and macOS):
+written only by an explicit `ao browser chrome setup`, removed by `remove`,
+pointing at a wrapper under `~/.ao` and holding no AO state. The other write outside `~/.ao` is Windows toast naming: an unpackaged (dev or daily) run registers its display name and icon once under `HKCU\Software\Classes\AppUserModelId\dev.agent-orchestrator.desktop` (`frontend/src/main/windows-toast-identity.ts`) so Windows labels its toasts "Ayo" instead of "Electron". It holds no AO state, and a packaged build never writes it (its installer shortcut carries the name).
 `frontend/src/main.ts` pins Electron's `userData` to
 `~/.ao/electron`; do not remove that override. See the hard rule in `AGENTS.md`.
 

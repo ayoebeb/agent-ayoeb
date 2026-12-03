@@ -87,7 +87,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			}
 			target := ""
 			if status.Target == "chrome" {
-				target = ", target: your Chrome"
+				target = ", target: your own browser"
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser runtime: %s (%s%s)\n", state, status.Transport, target)
 			return err

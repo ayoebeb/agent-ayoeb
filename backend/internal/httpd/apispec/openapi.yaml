@@ -3168,7 +3168,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: 'Enable Chrome mode: install the AO extension bundle and register AO''s
-        native host with Chrome'
+        native host with the user''s browsers'
       tags:
       - browser
   /api/v1/browser/commands:
@@ -20199,27 +20199,39 @@ components:
         disabled:
           type: boolean
       type: object
-    ControllersBrowserChromeChannel:
+    ControllersBrowserChromeBrowser:
       properties:
-        available:
+        connected:
           type: boolean
-        manifestPath:
+        extensionsPage:
+          type: string
+        id:
+          enum:
+          - chrome
+          - brave
+          type: string
+        installed:
+          type: boolean
+        location:
           type: string
         name:
           type: string
         registered:
           type: boolean
       required:
+      - id
       - name
-      - available
+      - extensionsPage
+      - installed
       - registered
-      - manifestPath
+      - connected
+      - location
       type: object
     ControllersBrowserChromeStatusResponse:
       properties:
-        channels:
+        browsers:
           items:
-            $ref: '#/components/schemas/ControllersBrowserChromeChannel'
+            $ref: '#/components/schemas/ControllersBrowserChromeBrowser'
           type: array
         clientVersion:
           type: string
@@ -20244,7 +20256,7 @@ components:
       - extensionPath
       - extensionBundled
       - hostPath
-      - channels
+      - browsers
       type: object
     ControllersKeepAwakeStatus:
       properties:

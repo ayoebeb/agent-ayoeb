@@ -1188,16 +1188,22 @@ type BrowserStatusResponse struct {
 	ClientVersion string `json:"clientVersion,omitempty"`
 }
 
-// BrowserChromeChannel is Chrome-mode registration for one Chrome channel.
-type BrowserChromeChannel struct {
-	Name         string `json:"name"`
-	Available    bool   `json:"available"`
-	Registered   bool   `json:"registered"`
-	ManifestPath string `json:"manifestPath"`
+// BrowserChromeBrowser is Chrome-mode registration for one browser.
+type BrowserChromeBrowser struct {
+	ID   string `json:"id" enum:"chrome,brave"`
+	Name string `json:"name"`
+	// ExtensionsPage is where a person loads the unpacked extension.
+	ExtensionsPage string `json:"extensionsPage"`
+	Installed      bool   `json:"installed"`
+	Registered     bool   `json:"registered"`
+	Connected      bool   `json:"connected"`
+	// Location is where this browser looks for AO's host: a registry key or a
+	// manifest file.
+	Location string `json:"location"`
 }
 
 // BrowserChromeStatusResponse describes Chrome mode: whether AO's native host
-// is registered with Chrome, where the unpacked extension is, and whether the
+// is registered with the user's browsers, where the unpacked extension is, and whether the
 // extension is connected right now.
 type BrowserChromeStatusResponse struct {
 	Enabled          bool                   `json:"enabled"`
@@ -1208,7 +1214,7 @@ type BrowserChromeStatusResponse struct {
 	ExtensionVersion string                 `json:"extensionVersion,omitempty"`
 	ClientVersion    string                 `json:"clientVersion,omitempty"`
 	HostPath         string                 `json:"hostPath"`
-	Channels         []BrowserChromeChannel `json:"channels"`
+	Browsers         []BrowserChromeBrowser `json:"browsers"`
 }
 
 // BrowserCommandRequest is the stable daemon-facing command envelope. Action

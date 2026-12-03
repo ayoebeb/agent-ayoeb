@@ -537,3 +537,105 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 		t.Fatalf("connected runtime = %q, want first", got)
 	}
 }
+
+var errTestRefused = &CommandError{Code: "TEST_REFUSED", Message: "closed"}
+
+func TestBrokerRefusalDropsAndRejectsRuntimes(t *testing.T) {
+	broker := New(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	dial := func() (net.Conn, *json.Decoder) {
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := conn.SetDeadline(time.Now().Add(browserRuntimeTestTimeout())); err != nil {
+			t.Fatal(err)
+		}
+		return conn, json.NewDecoder(conn)
+	}
+
+	conn, decoder := dial()
+	handshake(t, json.NewEncoder(conn), decoder, "")
+	waitConnected(t, broker)
+
+	broker.SetRefusal(errTestRefused)
+	if status := broker.Status(); status.Connected {
+		t.Fatalf("status = %#v", status)
+	}
+	var frame wireMessage
+	if err := decoder.Decode(&frame); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after refusal = %#v, %v; want a closed connection", frame, err)
+	}
+
+	late, lateDecoder := dial()
+	if err := json.NewEncoder(late).Encode(wireMessage{Type: "hello", Version: ProtocolVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lateDecoder.Decode(&frame); err != nil || frame.Type != "hello-rejected" || frame.Error == nil || frame.Error.Code != "TEST_REFUSED" {
+		t.Fatalf("reply while closed = %#v, %v", frame, err)
+	}
+
+	broker.SetRefusal(nil)
+	again, againDecoder := dial()
+	handshake(t, json.NewEncoder(again), againDecoder, "")
+	waitConnected(t, broker)
+}
+
+type pausingListener struct {
+	net.Listener
+	accepted chan *pauseAfterFirstWriteConn
+}
+
+func (l pausingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	paused := newPauseAfterFirstWriteConn(conn)
+	l.accepted <- paused
+	return paused, nil
+}
+
+// The bridge closes after hello-ok was sent but before the runtime is published.
+func TestBrokerRefusalDuringHandshakeIsNotPublished(t *testing.T) {
+	broker := New(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := pausingListener{Listener: ln, accepted: make(chan *pauseAfterFirstWriteConn, 1)}
+	go func() { _ = broker.Serve(ctx, listener) }()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(browserRuntimeTestTimeout())); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(conn)
+	handshake(t, json.NewEncoder(conn), decoder, "")
+	paused := <-listener.accepted
+	defer paused.release()
+	<-paused.firstWriteDone
+
+	broker.SetRefusal(errTestRefused)
+	paused.release()
+	var frame wireMessage
+	if err := decoder.Decode(&frame); err != nil || frame.Type != "rejected" || frame.Error == nil || frame.Error.Code != "TEST_REFUSED" {
+		t.Fatalf("frame = %#v, %v; want rejected", frame, err)
+	}
+	if status := broker.Status(); status.Connected {
+		t.Fatalf("status = %#v", status)
+	}
+}
