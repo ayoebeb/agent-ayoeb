@@ -2934,7 +2934,7 @@
 	"settings.storage.cleanup.keptItems": "Se conserva",
 	"settings.storage.cleanup.removeThese": "Eliminar estos",
 	"settings.storage.cleanup.confirmTitle": "¿Eliminar estos?",
-	"settings.storage.cleanup.confirmBody": "Cada archivo se comprueba de nuevo y se conserva si se ha usado desde entonces. Las entradas eliminadas no se pueden recuperar; Go las vuelve a generar cuando las necesita.",
+	"settings.storage.cleanup.confirmBody": "Cada archivo se comprueba de nuevo y se conserva si se ha usado desde entonces. Las entradas eliminadas no se pueden recuperar; Go las vuelve a generar cuando las necesita. AO comprueba cada 2 segundos si hay una compilación de Go, no de forma continua: una compilación que empiece durante la limpieza puede fallar una vez y luego reconstruir.",
 	"settings.storage.cleanup.confirm": "Eliminar",
 	"settings.storage.cleanup.freed": "Liberados unos {{size}}. Registro: {{path}}",
 	"settings.storage.cleanup.result": "Resultado",

@@ -430,9 +430,10 @@ function Set-DailyEnv($cfg, [string]$GoRoot, [string]$NodeDir) {
 	$rest = ($env:Path -split ';') | Where-Object { $_ -and ($prefix -notcontains $_) }
 	$env:Path = (@($prefix) + @($rest)) -join ';'
 	foreach ($k in $cfg.ExtraEnv.Keys) { Set-Item -LiteralPath "Env:$k" -Value $cfg.ExtraEnv[$k] }
-	# The build cache AO owns, the same one sessions get as GOCACHE: the only one
-	# `ao disk clean` may trim.
-	$env:AO_GOCACHE = $env:GOCACHE
+	# AO_GOCACHE names the one build cache `ao disk clean` may trim. Only the
+	# launcher's own: an extraEnv.GOCACHE override may be a shared or unrelated
+	# cache, trimmed only when extraEnv also names it as AO_GOCACHE.
+	if (-not $env:AO_GOCACHE -and $env:GOCACHE -eq $cfg.GoCache) { $env:AO_GOCACHE = $cfg.GoCache }
 }
 
 # The env the INSTALLED app gets on rollback: no dev overrides. A simulation

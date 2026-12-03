@@ -2893,7 +2893,7 @@
 	"settings.storage.cleanup.keptItems": "유지",
 	"settings.storage.cleanup.removeThese": "이 항목 삭제",
 	"settings.storage.cleanup.confirmTitle": "이 항목을 삭제할까요?",
-	"settings.storage.cleanup.confirmBody": "각 파일은 삭제 전에 다시 확인하며, 그 사이 사용된 파일은 남깁니다. 삭제한 항목은 복구할 수 없지만 필요하면 Go가 다시 만듭니다.",
+	"settings.storage.cleanup.confirmBody": "각 파일은 삭제 전에 다시 확인하며, 그 사이 사용된 파일은 남깁니다. 삭제한 항목은 복구할 수 없지만 필요하면 Go가 다시 만듭니다. AO는 Go 빌드 실행 여부를 계속이 아니라 2초마다 확인합니다. 정리 중에 시작한 빌드는 한 번 실패한 뒤 다시 빌드될 수 있습니다.",
 	"settings.storage.cleanup.confirm": "삭제",
 	"settings.storage.cleanup.freed": "약 {{size}}를 확보했습니다. 로그: {{path}}",
 	"settings.storage.cleanup.result": "결과",

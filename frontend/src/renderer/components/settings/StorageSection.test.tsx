@@ -224,6 +224,8 @@ describe("StorageSection", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText("/ao/tools/gocache")).toBeInTheDocument();
+		// Before confirming: what the periodic process check does not cover.
+		expect(within(dialog).getByText(/every 2 seconds, not continuously.*can fail once and then rebuild/)).toBeInTheDocument();
 		expect(within(dialog).queryByText("/ao/tools/other-cache")).not.toBeInTheDocument();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(post).not.toHaveBeenCalled();

@@ -357,7 +357,8 @@ Settings, General, Storage.
 Nothing is cleaned automatically, and the only thing AO can clean is its shared
 Go build cache: the folder the daemon was started with in `AO_GOCACHE` (an
 absolute path). The daily launcher sets it to the same folder it gives sessions
-as `GOCACHE`. Without it there is nothing to trim, and no folder is ever guessed
+as `GOCACHE`; an `extraEnv.GOCACHE` override is not named unless `extraEnv` also
+sets `AO_GOCACHE`. Without it there is nothing to trim, and no folder is ever guessed
 from the data directory. `ao disk clean` is a dry run: it prints what a trim to the size
 limit would remove, and gives the plan an id. `ao disk clean --apply <plan id>`
 (valid for one hour, once) removes only entries of that plan that still pass a
@@ -365,8 +366,8 @@ fresh check, and says what it left and why. Settings, General, Storage shows the
 same plan with a "Remove these" button.
 
 The trim takes the oldest entries first, only plain files at the exact paths Go
-uses, and only while no `go`, `compile`, `link`, `asm`, `vet` or `cgo` process
-runs. An entry with a time in the last 2 hours stays (Go renews it at most hourly,
+uses. It does not remove while a `go`, `compile`, `link`, `asm`, `vet` or `cgo`
+process runs, but it checks for one every 2 seconds, not continuously. An entry with a time in the last 2 hours stays (Go renews it at most hourly,
 so it may be in use), and so does one used since the plan. Builds are not
 otherwise coordinated: one that starts during the trim and loses an entry fails
 once and rebuilds it. Removals go through a handle on the cache folder, so a

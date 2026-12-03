@@ -2893,7 +2893,7 @@
 	"settings.storage.cleanup.keptItems": "Bleibt",
 	"settings.storage.cleanup.removeThese": "Diese entfernen",
 	"settings.storage.cleanup.confirmTitle": "Diese entfernen?",
-	"settings.storage.cleanup.confirmBody": "Jede Datei wird zuvor erneut geprüft und bleibt, wenn sie seitdem benutzt wurde. Entfernte Einträge lassen sich nicht wiederherstellen; Go erzeugt sie bei Bedarf neu.",
+	"settings.storage.cleanup.confirmBody": "Jede Datei wird zuvor erneut geprüft und bleibt, wenn sie seitdem benutzt wurde. Entfernte Einträge lassen sich nicht wiederherstellen; Go erzeugt sie bei Bedarf neu. AO prüft nur alle 2 Sekunden, ob ein Go-Build läuft, nicht durchgehend: Ein Build, der während des Aufräumens startet, kann einmal fehlschlagen und baut dann neu.",
 	"settings.storage.cleanup.confirm": "Entfernen",
 	"settings.storage.cleanup.freed": "Etwa {{size}} freigegeben. Protokoll: {{path}}",
 	"settings.storage.cleanup.result": "Ergebnis",

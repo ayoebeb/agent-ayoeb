@@ -26,6 +26,11 @@ const goCheckEvery = 2 * time.Second
 // just have been. A build that loses an entry anyway fails once and rebuilds it.
 const goCacheRecent = 2 * time.Hour
 
+// periodicCheckNote is what the user is told before applying: nothing holds off
+// a build that starts between two looks at the processes.
+const periodicCheckNote = "AO checks for a running Go build every 2 seconds, not continuously: " +
+	"a build that starts during the trim can fail once and then rebuild"
+
 // noManagedCache is why nothing is trimmed when no cache is configured.
 const noManagedCache = "AO has no Go build cache of its own configured (AO_GOCACHE), so there is nothing it may trim"
 
@@ -134,14 +139,15 @@ func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
 			Reason: "it is over the limit, but every entry that could go was used in the last 2 hours"})
 		return
 	}
-	item.Reason = fmt.Sprintf("Go build cache is %s, over the %s limit: its oldest entries, only while no Go build runs",
+	item.Reason = fmt.Sprintf("Go build cache is %s, over the %s limit: its oldest entries",
 		gigabytes(contents.bytes), gigabytes(limit))
 	if contents.bytes-item.Bytes > limit {
 		item.Reason += "; the rest was used in the last 2 hours and stays, so it remains over the limit"
 	}
 	if running, err := s.goRunning(ctx); err == nil && running != "" {
-		item.Reason += " (one is running now: " + running + ")"
+		item.Reason += " (a Go build is running now, so applying would remove nothing: " + running + ")"
 	}
+	item.Reason += ". " + periodicCheckNote
 	plan.Items = append(plan.Items, item)
 }
 

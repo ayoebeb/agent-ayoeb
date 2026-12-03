@@ -49,3 +49,13 @@ func TestWriteDiskCleanPlanAndResult(t *testing.T) {
 		}
 	}
 }
+
+// The help says, before anyone applies, what the process check does not cover.
+func TestDiskCleanHelpSaysTheGoCheckIsPeriodic(t *testing.T) {
+	help := newDiskCleanCommand(&commandContext{}).Long
+	for _, want := range []string{"every 2 seconds", "not continuously", "can fail once and then rebuild"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("help lacks %q:\n%s", want, help)
+		}
+	}
+}

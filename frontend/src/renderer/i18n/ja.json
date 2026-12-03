@@ -2893,7 +2893,7 @@
 	"settings.storage.cleanup.keptItems": "残すもの",
 	"settings.storage.cleanup.removeThese": "これらを削除",
 	"settings.storage.cleanup.confirmTitle": "これらを削除しますか？",
-	"settings.storage.cleanup.confirmBody": "各ファイルは削除前に再確認され、その後使われたものは残ります。削除した項目は復元できませんが、必要になれば Go が再生成します。",
+	"settings.storage.cleanup.confirmBody": "各ファイルは削除前に再確認され、その後使われたものは残ります。削除した項目は復元できませんが、必要になれば Go が再生成します。AO は Go ビルドの実行を常時ではなく 2 秒ごとに確認します。クリーンアップ中に始まったビルドは一度失敗し、再ビルドになることがあります。",
 	"settings.storage.cleanup.confirm": "削除",
 	"settings.storage.cleanup.freed": "約 {{size}} を解放しました。ログ: {{path}}",
 	"settings.storage.cleanup.result": "結果",

@@ -2934,7 +2934,7 @@
 	"settings.storage.cleanup.keptItems": "Reste",
 	"settings.storage.cleanup.removeThese": "Supprimer ces éléments",
 	"settings.storage.cleanup.confirmTitle": "Supprimer ces éléments ?",
-	"settings.storage.cleanup.confirmBody": "Chaque fichier est d’abord revérifié et reste s’il a servi depuis. Les entrées supprimées ne peuvent pas être restaurées ; Go les recrée au besoin.",
+	"settings.storage.cleanup.confirmBody": "Chaque fichier est d’abord revérifié et reste s’il a servi depuis. Les entrées supprimées ne peuvent pas être restaurées ; Go les recrée au besoin. AO vérifie toutes les 2 secondes si un build Go est en cours, pas en continu : un build lancé pendant le nettoyage peut échouer une fois puis se reconstruire.",
 	"settings.storage.cleanup.confirm": "Supprimer",
 	"settings.storage.cleanup.freed": "Environ {{size}} libérés. Journal : {{path}}",
 	"settings.storage.cleanup.result": "Résultat",

@@ -1865,7 +1865,7 @@
 	"settings.storage.cleanup.keptItems": "Останется",
 	"settings.storage.cleanup.removeThese": "Удалить это",
 	"settings.storage.cleanup.confirmTitle": "Удалить это?",
-	"settings.storage.cleanup.confirmBody": "Перед удалением каждый файл проверяется снова и остаётся, если с тех пор использовался. Удалённые записи не восстановить; Go создаст их заново, когда понадобятся.",
+	"settings.storage.cleanup.confirmBody": "Перед удалением каждый файл проверяется снова и остаётся, если с тех пор использовался. Удалённые записи не восстановить; Go создаст их заново, когда понадобятся. AO проверяет, идёт ли сборка Go, раз в 2 секунды, а не непрерывно: сборка, начатая во время очистки, может один раз завершиться ошибкой и затем пересобраться.",
 	"settings.storage.cleanup.confirm": "Удалить",
 	"settings.storage.cleanup.freed": "Освобождено около {{size}}. Журнал: {{path}}",
 	"settings.storage.cleanup.result": "Результат",

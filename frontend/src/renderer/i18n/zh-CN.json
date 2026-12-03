@@ -2973,7 +2973,7 @@
 	"settings.storage.cleanup.keptItems": "保留",
 	"settings.storage.cleanup.removeThese": "删除这些",
 	"settings.storage.cleanup.confirmTitle": "删除这些内容？",
-	"settings.storage.cleanup.confirmBody": "删除前会再次检查每个文件，此后用过的文件会保留。删除的条目无法恢复；Go 需要时会重新生成。",
+	"settings.storage.cleanup.confirmBody": "删除前会再次检查每个文件，此后用过的文件会保留。删除的条目无法恢复；Go 需要时会重新生成。AO 每 2 秒检查一次是否有 Go 构建在运行，并非持续检查：清理期间开始的构建可能失败一次，然后重新构建。",
 	"settings.storage.cleanup.confirm": "删除",
 	"settings.storage.cleanup.freed": "已释放约 {{size}}。日志：{{path}}",
 	"settings.storage.cleanup.result": "结果",

@@ -2934,7 +2934,7 @@
 	"settings.storage.cleanup.keptItems": "Permanece",
 	"settings.storage.cleanup.removeThese": "Remover estes",
 	"settings.storage.cleanup.confirmTitle": "Remover estes?",
-	"settings.storage.cleanup.confirmBody": "Cada arquivo é verificado novamente e permanece se foi usado desde então. As entradas removidas não podem ser restauradas; o Go as recria quando precisar.",
+	"settings.storage.cleanup.confirmBody": "Cada arquivo é verificado novamente e permanece se foi usado desde então. As entradas removidas não podem ser restauradas; o Go as recria quando precisar. O AO verifica a cada 2 segundos se há um build do Go, não continuamente: um build iniciado durante a limpeza pode falhar uma vez e depois reconstruir.",
 	"settings.storage.cleanup.confirm": "Remover",
 	"settings.storage.cleanup.freed": "Cerca de {{size}} liberados. Registro: {{path}}",
 	"settings.storage.cleanup.result": "Resultado",

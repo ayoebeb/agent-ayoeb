@@ -1806,7 +1806,7 @@
 	"settings.storage.cleanup.keptItems": "Stays",
 	"settings.storage.cleanup.removeThese": "Remove these",
 	"settings.storage.cleanup.confirmTitle": "Remove these?",
-	"settings.storage.cleanup.confirmBody": "Each file is checked again first and stays if it was used since. Removed entries cannot be restored; Go builds them again when it needs them.",
+	"settings.storage.cleanup.confirmBody": "Each file is checked again first and stays if it was used since. Removed entries cannot be restored; Go builds them again when it needs them. AO checks for a running Go build every 2 seconds, not continuously: a build that starts during the cleanup can fail once and then rebuild.",
 	"settings.storage.cleanup.confirm": "Remove",
 	"settings.storage.cleanup.freed": "Freed about {{size}}. Log: {{path}}",
 	"settings.storage.cleanup.result": "What happened",

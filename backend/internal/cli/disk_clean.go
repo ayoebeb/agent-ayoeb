@@ -40,7 +40,9 @@ func newDiskCleanCommand(ctx *commandContext) *cobra.Command {
 			"The plan has an id and can be applied for one hour:\n\n" +
 			"  ao disk clean --apply <plan id>\n\n" +
 			"Applying removes the oldest entries of that plan that were not used since, down to the\n" +
-			"limit, and only while no Go build runs. Each removal is written to disk-cleanup.log in\n" +
+			"limit. It does not remove while a Go build runs, but it checks for one every 2 seconds,\n" +
+			"not continuously: a build that starts during the trim can fail once and then rebuild.\n" +
+			" Each removal is written to disk-cleanup.log in\n" +
 			"AO's data directory before it happens; if that cannot be written, the trim stops.\n" +
 			"Nothing runs by itself, and nothing else on the disk is removed.",
 		Args: noArgs,

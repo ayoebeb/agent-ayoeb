@@ -197,6 +197,12 @@ func TestPlanRemovesNothingAndApplyTrimsTheOldestEntriesToTheLimit(t *testing.T)
 	if len(plan.Items) != 1 || plan.Items[0].Kind != CleanGoCache || plan.Items[0].Count != 4 || plan.FreesBytes != 400 {
 		t.Fatalf("plan: %+v kept %+v", plan.Items, plan.Kept)
 	}
+	// The dry run says what the process check does not cover.
+	for _, want := range []string{"every 2 seconds, not continuously", "can fail once and then rebuild"} {
+		if !strings.Contains(plan.Items[0].Reason, want) {
+			t.Fatalf("reason lacks %q: %s", want, plan.Items[0].Reason)
+		}
+	}
 	f.left(t, 0)
 	if len(f.log(t)) != 0 {
 		t.Fatal("the plan logged something")
