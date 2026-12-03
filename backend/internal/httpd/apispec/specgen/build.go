@@ -669,18 +669,25 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
 	// service/disk — the read-only disk report
-	"DiskState":            "DiskReportState",
-	"DiskReport":           "DiskReport",
-	"DiskWorktree":         "DiskReportWorktree",
-	"DiskTotals":           "DiskReportTotals",
-	"DiskItem":             "DiskReportItem",
-	"DiskDatabase":         "DiskReportDatabase",
-	"DiskTable":            "DiskReportTable",
-	"DiskVolume":           "DiskReportVolume",
-	"DiskGitState":         "DiskReportGitState",
-	"DiskPullRequestState": "DiskReportPullRequest",
-	"DiskSizePart":         "DiskReportSizePart",
-	"DiskLeftover":         "DiskReportLeftover",
+	"DiskState":                          "DiskReportState",
+	"DiskReport":                         "DiskReport",
+	"DiskWorktree":                       "DiskReportWorktree",
+	"DiskTotals":                         "DiskReportTotals",
+	"DiskItem":                           "DiskReportItem",
+	"DiskDatabase":                       "DiskReportDatabase",
+	"DiskTable":                          "DiskReportTable",
+	"DiskVolume":                         "DiskReportVolume",
+	"DiskGitState":                       "DiskReportGitState",
+	"DiskPullRequestState":               "DiskReportPullRequest",
+	"DiskSizePart":                       "DiskReportSizePart",
+	"DiskLeftover":                       "DiskReportLeftover",
+	"DiskCleanState":                     "DiskCleanupState",
+	"DiskCleanPlan":                      "DiskCleanupPlan",
+	"DiskCleanItem":                      "DiskCleanupItem",
+	"DiskCleanKept":                      "DiskCleanupKept",
+	"DiskCleanOutcome":                   "DiskCleanupOutcome",
+	"DiskCleanResult":                    "DiskCleanupResult",
+	"ControllersApplyDiskCleanupRequest": "ApplyDiskCleanupRequest",
 	// httpd/controllers — project cue wire envelopes
 	"ControllersCueIDParam":                "CueIDParam",
 	"ControllersCueProjectIDParam":         "CueProjectIDParam",
@@ -921,6 +928,7 @@ func operations() []operation {
 	ops = append(ops, stagingOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, diskReportOperations()...)
+	ops = append(ops, diskCleanupOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
@@ -1076,6 +1084,45 @@ func reportOperations() []operation {
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
 	}}
+}
+
+// diskCleanupOperations declares the cleanup: a dry-run plan, and applying it.
+// Each is an operation with an id.
+func diskCleanupOperations() []operation {
+	state := func(status int, errorStatuses ...int) []respUnit {
+		resps := make([]respUnit, 0, 2+len(errorStatuses))
+		resps = append(resps, respUnit{status, disk.CleanState{}}, respUnit{http.StatusNotImplemented, envelope.APIError{}})
+		for _, code := range errorStatuses {
+			resps = append(resps, respUnit{code, envelope.APIError{}})
+		}
+		return resps
+	}
+	query := []any{controllers.DiskCleanupOperationQuery{}}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/disk-cleanup", id: "getDiskCleanup", tag: "system",
+			summary:    "Read a cleanup operation by id, or the latest one",
+			pathParams: query,
+			resps:      state(http.StatusOK, http.StatusNotFound),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/disk-cleanup", id: "planDiskCleanup", tag: "system",
+			summary: "List what a cleanup would remove; removes nothing",
+			resps:   state(http.StatusAccepted, http.StatusConflict),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/disk-cleanup/apply", id: "applyDiskCleanup", tag: "system",
+			summary: "Remove the items of a plan that still pass a fresh check",
+			reqBody: controllers.ApplyDiskCleanupRequest{},
+			resps:   state(http.StatusAccepted, http.StatusBadRequest, http.StatusNotFound, http.StatusConflict),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/disk-cleanup", id: "cancelDiskCleanup", tag: "system",
+			summary:    "Stop that operation if it is running; what was removed stays removed",
+			pathParams: query,
+			resps:      state(http.StatusOK, http.StatusBadRequest, http.StatusNotFound),
+		},
+	}
 }
 
 // systemOperations declares the startup requirements gate the desktop loading

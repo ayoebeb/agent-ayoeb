@@ -1,5 +1,6 @@
-// Package disk measures where AO's disk space goes. It only reads: it never
-// deletes, moves or changes a file, a worktree or a repository.
+// Package disk measures where AO's disk space goes, and trims the shared Go
+// build cache when the user asks. The report only reads. Only an applied cleanup
+// plan removes anything (see clean.go).
 package disk
 
 import "time"

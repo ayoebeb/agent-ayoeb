@@ -12,9 +12,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/diskguard"
 )
 
-// Old leftovers are only ever listed. Nothing here removes anything: each one
-// says what a cleanup would do with it, and why it would keep it, so the owner
-// can see the dry run before any cleanup exists.
+// Old leftovers are only ever listed here: each one says what a cleanup would do
+// with it, and why it would keep it. Of these, only the Go build cache is in the
+// cleanup that exists (clean.go); the temp folders and the log are not.
 
 // daemonLogListBytes is the size from which daemon.log is listed.
 const daemonLogListBytes = 50 << 20
@@ -35,8 +35,7 @@ const (
 	LeftoverGoCache       LeftoverKind = "go_cache"
 )
 
-// Cleanup is what a cleanup would do with a leftover. AO has no cleanup; this is
-// the answer it would act on, shown first.
+// Cleanup is what a cleanup would do with a leftover.
 type Cleanup string
 
 // The answers a cleanup would give.

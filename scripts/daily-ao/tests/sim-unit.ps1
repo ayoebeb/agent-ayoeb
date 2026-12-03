@@ -194,6 +194,21 @@ try {
 			Assert-Sim (-not (Test-Path -LiteralPath $protoPs)) "no link for cloudAuthRedirect '$redirect'"
 		}
 	} finally { Remove-Item -LiteralPath $protoPs -Recurse -Force -ErrorAction SilentlyContinue }
+
+	Write-SimStep 'Only the launcher''s own Go build cache is named for cleanup (AO_GOCACHE)'
+	function Get-SimGoEnv([hashtable]$Extra) {
+		$c = Get-DailyConfig -ConfigFile (New-SimConfig $root $Port $url @{ extraEnv = $Extra })
+		$env:AO_GOCACHE = Join-Path $root 'stale-from-the-caller'
+		Set-DailyEnv $c $null $null
+		@{ Own = $c.GoCache; GoCache = $env:GOCACHE; Managed = $env:AO_GOCACHE }
+	}
+	$r = Get-SimGoEnv @{}
+	Assert-Sim ($r.GoCache -eq $r.Own -and $r.Managed -eq $r.Own) 'the launcher''s own cache is named'
+	$shared = Join-Path $root 'shared-gocache'
+	$r = Get-SimGoEnv @{ GOCACHE = $shared }
+	Assert-Sim ($r.GoCache -eq $shared -and -not $r.Managed) 'an extraEnv.GOCACHE override is not named'
+	$r = Get-SimGoEnv @{ GOCACHE = $shared; AO_GOCACHE = $shared }
+	Assert-Sim ($r.GoCache -eq $shared -and $r.Managed -eq $shared) 'unless extraEnv names it for cleanup'
 } finally {
 	foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
 	if (-not $Keep) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

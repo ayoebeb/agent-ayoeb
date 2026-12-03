@@ -80,7 +80,7 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 		return report, err
 	}
 	// Before any git command runs, so the report does not find its own.
-	known.processes, err = listProcesses(ctx)
+	known.processes, err = s.deps.listProcesses(ctx)
 	if err != nil {
 		known.processesUnknown = true
 		warn("running processes could not be listed: %v", err)
@@ -756,6 +756,10 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return no(RuleOrchestrator)
 	case live("agent"):
 		return no(RuleLiveAgent)
+	// A reviewer is kept for an open session on purpose; what the user can act on
+	// is the session, whose end also stops the reviewer.
+	case live("reviewer") && open:
+		return no(RuleSessionOpen)
 	case live("reviewer"):
 		return no(RuleReviewer)
 	case live("terminal"):

@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { StorageCleanup } from "./StorageCleanup";
 import { StorageLimitRows } from "./StorageLimitRows";
 
 const ruleKeys = {
@@ -311,9 +312,9 @@ function ReportBody({ report }: { report: DiskReport }) {
 	);
 }
 
-/** What uses the disk and the limits on it. There is deliberately nothing here that deletes. */
+/** What uses the disk, the limits on it, and a Go cache trim that removes only what is confirmed. */
 export function StorageSection() {
-	const { t, dateTime } = useFormats();
+	const { t, bytes, dateTime } = useFormats();
 	const { state, loading, busy, actionError, loadError, measure, cancel } = useDiskReport();
 	const report = state?.report;
 	const running = state?.running ?? false;
@@ -345,6 +346,7 @@ export function StorageSection() {
 				</Button>
 			</SettingsRow>
 			<StorageLimitRows />
+			<StorageCleanup bytes={bytes} />
 			{report ? <ReportBody report={report} /> : null}
 		</SettingsSection>
 	);

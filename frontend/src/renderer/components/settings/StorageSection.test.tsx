@@ -144,7 +144,7 @@ describe("StorageSection", () => {
 		expect(screen.getByText("NuGet packages")).toBeInTheDocument();
 		expect(screen.getByText("159 GB of 1,000 GB")).toBeInTheDocument();
 
-		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again", "Plan cleanup"]);
 	});
 
 	it("lists leftovers with what a cleanup would remove and what it would keep, and why", async () => {
@@ -174,8 +174,67 @@ describe("StorageSection", () => {
 		expect(screen.getByText("Would remove")).toBeInTheDocument();
 		expect(screen.getByText("Kept: it is under the limit")).toBeInTheDocument();
 		expect(screen.getByText("Shared Go build cache, 3.0 GB of the 10 GB limit")).toBeInTheDocument();
-		// Still nothing here that deletes.
-		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+		// Still nothing here that deletes: planning is a dry run.
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again", "Plan cleanup"]);
+	});
+
+	it("cancels the cleanup it shows by its operation id", async () => {
+		get.mockImplementation(async (path: string) =>
+			path === "/api/v1/disk-cleanup"
+				? { data: { operationId: "op1", running: true, phase: "applying", step: "Go build cache" } }
+				: { data: { running: false } },
+		);
+		del.mockResolvedValue({ data: { operationId: "op1", running: false } });
+		renderSection();
+
+		expect(await screen.findByText("Removing: Go build cache")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(del).toHaveBeenCalledWith("/api/v1/disk-cleanup", { params: { query: { operation: "op1" } } });
+	});
+
+	it("removes only after the confirmation that lists the plan's items", async () => {
+		const plan = {
+			id: "abc123",
+			createdAt: "2026-12-03T12:00:00Z",
+			expiresAt: "2026-12-03T13:00:00Z",
+			freesBytes: 4_600_000_000,
+			logPath: "/ao/data/disk-cleanup.log",
+			items: [{ kind: "go_cache", path: "/ao/tools/gocache", bytes: 4_600_000_000, count: 18, reason: "Over the limit" }],
+			kept: [{ kind: "go_cache", path: "/ao/tools/other-cache", bytes: 1_000, reason: "it is under the limit" }],
+		};
+		get.mockImplementation(async (path: string) =>
+			path === "/api/v1/disk-cleanup" ? { data: { running: false, plan } } : { data: { running: false } },
+		);
+		post.mockResolvedValue({
+			data: {
+				running: false,
+				result: {
+					planId: "abc123",
+					finishedAt: "2026-12-03T12:05:00Z",
+					freedBytes: 0,
+					logPath: "/ao/data/disk-cleanup.log",
+					outcomes: [{ kind: "go_cache", path: "/ao/tools/gocache", removed: false, bytes: 0, count: 0, skipped: "Go is running" }],
+				},
+			},
+		});
+		renderSection();
+
+		expect(await screen.findByText("Would free about 4.6 GB")).toBeInTheDocument();
+		expect(screen.getByText("it is under the limit")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("/ao/tools/gocache")).toBeInTheDocument();
+		// Before confirming: what the periodic process check does not cover.
+		expect(within(dialog).getByText(/every 2 seconds, not continuously.*can fail once and then rebuild/)).toBeInTheDocument();
+		expect(within(dialog).queryByText("/ao/tools/other-cache")).not.toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		expect(post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+		expect(post).toHaveBeenCalledWith("/api/v1/disk-cleanup/apply", { body: { planId: "abc123" } });
+		expect(await screen.findByText("Go is running")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Remove these" })).not.toBeInTheDocument();
 	});
 
 	it("says quietly when the report cannot be loaded, and alerts when measuring fails", async () => {

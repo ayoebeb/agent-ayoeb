@@ -189,6 +189,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao version":                {},
 	"ao notify-user":            {},
 	"ao disk":                   {},
+	"ao disk clean":             {},
 	"ao stand":                  {},
 	"ao stand ls":               {},
 	"ao stand rm":               {},

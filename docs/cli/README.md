@@ -336,11 +336,11 @@ PR actions are available through `ao pr merge` and
 outside the worktrees and what a cleanup would do with each entry: `would remove`,
 or `kept` with the reason. It covers Claude scratch folders of ended sessions
 untouched for 7 days, clones and caches agents left in the temp folder, old
-`ao-*` folders, session temp folders of ended sessions, the shared Go build cache
+`ao-*` folders, session temp folders of ended sessions, AO's own Go build cache (`AO_GOCACHE`)
 set against its size limit (10 GB by default), and `~/.ao/daemon.log` once it is
 50 MB or more (the log the desktop app writes, whatever `AO_DATA_DIR` says).
 
-AO has no cleanup and removes nothing: neither command, nor anything else. A
+Neither command removes anything. A
 folder is listed as `would remove` only when AO made it (a session temp folder)
 or it is an old scratch or test folder, and it holds no git checkout, `.env` or
 local settings or database file, link or junction, and can be read in full. The
@@ -351,6 +351,46 @@ plain file. The temp folder of an ended session is always `kept` for now: the
 session row says it ended, not that its runtime or provider stopped, and AO does
 not record that. Anything else is `kept`, with the reason. The same list is in
 Settings, General, Storage.
+
+### Cleaning up
+
+Nothing is cleaned automatically, and the only thing AO can clean is its shared
+Go build cache: the folder the daemon was started with in `AO_GOCACHE` (an
+absolute path). The daily launcher sets it to the same folder it gives sessions
+as `GOCACHE`; an `extraEnv.GOCACHE` override is not named unless `extraEnv` also
+sets `AO_GOCACHE`. Without it there is nothing to trim, and no folder is ever guessed
+from the data directory. `ao disk clean` is a dry run: it prints what a trim to the size
+limit would remove, and gives the plan an id. `ao disk clean --apply <plan id>`
+(valid for one hour, once) removes only entries of that plan that still pass a
+fresh check, and says what it left and why. Settings, General, Storage shows the
+same plan with a "Remove these" button.
+
+The trim takes the oldest entries first, only plain files at the exact paths Go
+uses. It does not remove while a `go`, `compile`, `link`, `asm`, `vet` or `cgo`
+process runs, but it checks for one every 2 seconds, not continuously. An entry with a time in the last 2 hours stays (Go renews it at most hourly,
+so it may be in use), and so does one used since the plan. Builds are not
+otherwise coordinated: one that starts during the trim and loses an entry fails
+once and rebuilds it. Each removal goes through a handle on the very shard folder
+the scan listed, so a link or another folder swapped in at its name cannot
+redirect it. Also kept: the executable folders Go keeps
+for `go run` and `go tool`. A cache holding anything Go did not name is kept
+whole.
+
+Every removal is written ahead to `<data dir>/disk-cleanup.log`: `removing`, with
+the time, path, size and reason, is flushed to disk before the file goes, and
+`removed` or `not removed` follows. If the log cannot be written, the trim stops.
+
+Worktrees, the database, temp folders and `daemon.log` are only reported.
+
+### What closing a session does
+
+`ao session kill` already removes the session's worktree: it keeps the worktree only when `git status` shows changes or untracked
+files, git has it locked, a shell terminal cannot be closed, or teardown fails.
+Git-ignored files (including `.env` and local settings) go with the directory,
+unpushed commits stay on the branch, and the project's pre-remove commands run
+first. A session that ends because its pull requests merged goes through the same
+path; one that ends because its issue closed keeps its worktree until
+`ao session cleanup`.
 
 Each worker gets `TMP`, `TEMP` and `GOTMPDIR` at `<data dir>/temp/<session>`
 (`GOCACHE` stays shared). That only creates a folder, marked `.ao-session-temp`,

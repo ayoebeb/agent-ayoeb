@@ -33,8 +33,11 @@ type Deps struct {
 	DataDir string
 	Logger  *slog.Logger
 
+	// GoCacheDir is the Go build cache AO owns (config.Config.ManagedGoCache),
+	// the only folder a cleanup removes from; "" means there is none.
+	GoCacheDir string
 	// GoCacheLimitGB is the Go build cache limit the report sets the cache against;
-	// nil or 0 means no limit. Nothing is cleared on its account.
+	// nil or 0 means no limit. Only an applied cleanup plan trims the cache to it.
 	GoCacheLimitGB func(context.Context) (int, error)
 
 	// The rest default to the machine's own.
@@ -45,6 +48,15 @@ type Deps struct {
 
 	// onGit sees the directory of every git command; tests only.
 	onGit func(dir string)
+	// listProcesses defaults to the machine's processes; tests replace it.
+	listProcesses func(context.Context) ([]runningProcess, error)
+	// gigabyte is the unit of the Go cache limit; tests make it small.
+	gigabyte int64
+	// wrapLog replaces the cleanup log's file; tests make it fail.
+	wrapLog func(logFile) logFile
+	// beforeUnlink runs between the last check of an entry and its removal;
+	// tests swap folders there.
+	beforeUnlink func(path string)
 }
 
 // Service runs the report on request, one run at a time, and keeps the last
@@ -57,6 +69,13 @@ type Service struct {
 	state State
 	// current is the run in progress, if any.
 	current *measurement
+	// clean is the cleanup as clients see it; cleanRun is the one in progress.
+	clean    CleanState
+	cleanRun *measurement
+	// operations are the finished ones by id, the last few, so a client reads its
+	// own result after another has started; operationIDs is their order.
+	operations   map[string]CleanState
+	operationIDs []string
 }
 
 // measurement is one run: how to stop it and when it has ended.
@@ -81,6 +100,12 @@ func New(ctx context.Context, deps Deps) *Service {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.gigabyte == 0 {
+		deps.gigabyte = 1 << 30
+	}
+	if deps.listProcesses == nil {
+		deps.listProcesses = listProcesses
 	}
 	return &Service{deps: deps, base: ctx}
 }
