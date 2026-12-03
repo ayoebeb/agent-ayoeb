@@ -167,9 +167,11 @@ type Broker struct {
 	client            string
 	clientVersion     string
 	browser           string
-	verifyPeer        func(net.Conn) error
-	exclusive         bool
-	pongAt            time.Time
+	// refusal, when set, is why no runtime may take the bridge.
+	refusal    *CommandError
+	verifyPeer func(net.Conn) error
+	exclusive  bool
+	pongAt     time.Time
 
 	liveness livenessConfig
 }
@@ -353,8 +355,8 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	}
 	var hello wireMessage
 	_ = json.Unmarshal(helloFrame, &hello) // validated by helloRejection
-	if b.busy() {
-		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: errRuntimeBusy})
+	if rejection := b.admissionError(); rejection != nil {
+		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: rejection})
 		_ = conn.Close()
 		return
 	}
@@ -367,10 +369,11 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	}
 
 	b.mu.Lock()
-	if b.exclusive && b.conn != nil {
-		// Another runtime connected while this one was being accepted.
+	if rejection := b.admissionErrorLocked(); rejection != nil {
+		// Another runtime connected, or the bridge closed, while this one was
+		// being accepted.
 		b.mu.Unlock()
-		frame, _ := json.Marshal(wireMessage{Type: "rejected", Error: errRuntimeBusy})
+		frame, _ := json.Marshal(wireMessage{Type: "rejected", Error: rejection})
 		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 		_, _ = conn.Write(append(frame, '\n'))
 		_ = conn.Close()
@@ -523,11 +526,21 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 
 var errRuntimeBusy = &CommandError{Code: "BROWSER_RUNTIME_BUSY", Message: "Another browser runtime is already connected"}
 
-// busy reports whether an exclusive broker already has a runtime.
-func (b *Broker) busy() bool {
+// admissionError reports why a runtime may not take the bridge, or nil.
+func (b *Broker) admissionError() *CommandError {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.exclusive && b.conn != nil
+	return b.admissionErrorLocked()
+}
+
+func (b *Broker) admissionErrorLocked() *CommandError {
+	switch {
+	case b.refusal != nil:
+		return b.refusal
+	case b.exclusive && b.conn != nil:
+		return errRuntimeBusy
+	}
+	return nil
 }
 
 // helloRejection reports why a runtime's first frame is not an acceptable hello,
@@ -596,13 +609,15 @@ func (b *Broker) resolve(msg wireMessage) {
 	ch <- pendingResult{value: value}
 }
 
-// Disconnect drops the connected runtime, if any. Removing Chrome mode uses it:
-// an already running native host would otherwise keep serving commands.
-func (b *Broker) Disconnect() {
+// SetRefusal closes the bridge for the given reason, dropping the connected
+// runtime, or reopens it with nil. A runtime still in its handshake cannot
+// publish after this returns: publication checks under the same lock.
+func (b *Broker) SetRefusal(reason *CommandError) {
 	b.mu.Lock()
+	b.refusal = reason
 	conn := b.conn
 	b.mu.Unlock()
-	if conn != nil {
+	if reason != nil && conn != nil {
 		b.disconnect(conn, nil)
 	}
 }

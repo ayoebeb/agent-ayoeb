@@ -1682,6 +1682,7 @@
 	"settings.browserChrome.remove": "Удалить",
 	"settings.browserChrome.browser.connected": "Подключено",
 	"settings.browserChrome.browser.notConnected": "Не подключён",
+	"settings.browserChrome.browser.needsSetup": "Требуется настройка",
 	"settings.browserChrome.setupFailed": "Ошибка настройки: {{message}}",
 	"settings.browserChrome.about": "Как это работает",
 	"settings.browserChrome.description": "Агенты могут работать в вашем Google Chrome или Brave под вашими учётными записями через расширение Ayo Browser Bridge. Браузер спрашивает разрешение для каждой сессии, и каждая сессия работает только в своей группе вкладок. При настройке создаётся небольшая запись там, где браузеры её ищут (в Windows и macOS Brave использует расположение Chrome); «Удалить» стирает её. Удалите также расширение в браузере.",

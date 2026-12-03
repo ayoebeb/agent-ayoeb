@@ -161,13 +161,27 @@ export function BrowserChromeSection() {
 			/>
 			{browsers.map((browser) => {
 				const name = browser.name;
-				const loading = status?.enabled && !browser.connected && !unnamedConnection && status.extensionBundled;
+				// Without its own registration this browser cannot reach Ayo yet.
+				const needsSetup = Boolean(status?.enabled) && !browser.registered && !browser.connected;
+				const loading = status?.enabled && browser.registered && !browser.connected && !unnamedConnection && status.extensionBundled;
 				return (
 					<Fragment key={browser.id}>
 						<SettingsRow
 							label={name}
-							description={t(browser.connected ? "settings.browserChrome.browser.connected" : "settings.browserChrome.browser.notConnected")}
-						/>
+							description={t(
+								browser.connected
+									? "settings.browserChrome.browser.connected"
+									: needsSetup
+										? "settings.browserChrome.browser.needsSetup"
+										: "settings.browserChrome.browser.notConnected",
+							)}
+						>
+							{needsSetup ? (
+								<Button disabled={change.isPending} onClick={() => change.mutate(true)} size="sm" type="button" variant="primary">
+									{t("settings.browserChrome.setup")}
+								</Button>
+							) : null}
+						</SettingsRow>
 						{loading ? (
 							<SettingsRow
 								label={t("settings.browserChrome.loadTitle", { browser: name })}

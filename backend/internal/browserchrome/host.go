@@ -157,8 +157,8 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 			}
 			if probe.Type == "rejected" {
 				code, message := "BROWSER_RUNTIME_BUSY", "Another browser or profile is already connected to Orchestrator"
-				if probe.Error != nil {
-					code = probe.Error.Code
+				if probe.Error != nil && probe.Error.Code != code {
+					code, message = probe.Error.Code, probe.Error.Message
 				}
 				_ = writer.write(hostFrame{Type: "error", Code: code, Message: message})
 				done <- errors.New("daemon rejected this runtime")

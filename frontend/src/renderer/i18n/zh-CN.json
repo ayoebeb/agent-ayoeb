@@ -2811,6 +2811,7 @@
 	"settings.browserChrome.remove": "移除",
 	"settings.browserChrome.browser.connected": "已连接",
 	"settings.browserChrome.browser.notConnected": "未连接",
+	"settings.browserChrome.browser.needsSetup": "需要设置",
 	"settings.browserChrome.setupFailed": "设置失败：{{message}}",
 	"settings.browserChrome.about": "工作方式",
 	"settings.browserChrome.description": "智能体可以通过 Ayo Browser Bridge 扩展，在你自己的 Google Chrome 或 Brave 中以你的登录身份浏览。浏览器会就每个会话征求你的许可，且每个会话只在自己的标签页组中工作。设置时会在浏览器查找的位置写入一个很小的条目（在 Windows 和 macOS 上，Brave 使用 Chrome 的位置）；移除时会删除它。也请在浏览器中移除该扩展。",

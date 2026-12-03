@@ -101,6 +101,19 @@ func TestBrowserChromeSetupAndStatus(t *testing.T) {
 	}
 }
 
+func TestBrowserChromeStatusSendsAnUnregisteredBrowserToSetup(t *testing.T) {
+	status := browserChromeStatusDTO{Enabled: true, ExtensionBundled: true, Browsers: []browserChromeBrowserDTO{
+		{Name: "Brave", ExtensionsPage: "brave://extensions", Installed: true},
+	}}
+	var out strings.Builder
+	if err := writeBrowserChromeStatus(&out, status, http.MethodGet); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Brave: needs setup (run `ao browser chrome setup`)") || strings.Contains(got, "Load unpacked") {
+		t.Fatalf("output = %q", got)
+	}
+}
+
 func TestBrowserTargetNamesTheConnectedBrowser(t *testing.T) {
 	var out strings.Builder
 	if err := writeBrowserTarget(&out, "brave", "chrome", "brave", true); err != nil {

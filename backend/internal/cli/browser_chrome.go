@@ -167,21 +167,29 @@ func writeBrowserChromeStatus(out io.Writer, status browserChromeStatusDTO, meth
 		b.WriteString("Extension: not connected\n")
 	}
 	var pages []string
+	needsSetup := false
 	for _, browser := range status.Browsers {
 		if !browser.Installed && !browser.Connected {
 			continue
 		}
 		state := "not connected"
-		if browser.Connected {
+		switch {
+		case browser.Connected:
 			state = "connected"
+		case status.Enabled && !browser.Registered:
+			state = "needs setup (run `ao browser chrome setup`)"
+			needsSetup = true
 		}
-		pages = append(pages, browser.ExtensionsPage+" ("+browser.Name+")")
+		// Load steps only where the browser can already reach Orchestrator.
+		if browser.Registered {
+			pages = append(pages, browser.ExtensionsPage+" ("+browser.Name+")")
+		}
 		fmt.Fprintf(&b, "  %s: %s\n", browser.Name, state)
 	}
 	if method != http.MethodDelete && status.Enabled {
 		if !status.ExtensionBundled {
 			b.WriteString("The extension bundle is missing from this Orchestrator build.\n")
-		} else if !status.Connected {
+		} else if !status.Connected && (len(pages) > 0 || !needsSetup) {
 			if len(pages) == 0 {
 				pages = []string{"your browser's extensions page"}
 			}

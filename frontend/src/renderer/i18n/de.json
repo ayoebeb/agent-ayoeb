@@ -2731,6 +2731,7 @@
 	"settings.browserChrome.remove": "Entfernen",
 	"settings.browserChrome.browser.connected": "Verbunden",
 	"settings.browserChrome.browser.notConnected": "Nicht verbunden",
+	"settings.browserChrome.browser.needsSetup": "Einrichtung nötig",
 	"settings.browserChrome.setupFailed": "Einrichtung fehlgeschlagen: {{message}}",
 	"settings.browserChrome.about": "So funktioniert es",
 	"settings.browserChrome.description": "Agenten können über die Erweiterung Ayo Browser Bridge in deinem eigenen Google Chrome oder Brave surfen, mit deiner Anmeldung. Der Browser fragt dich, ob du jede Sitzung zulässt, und jede Sitzung arbeitet nur in ihrer eigenen Tabgruppe. Beim Einrichten wird ein kleiner Eintrag dort angelegt, wo deine Browser danach suchen (Brave nutzt unter Windows und macOS den Ort von Chrome); Entfernen löscht ihn. Entferne auch die Erweiterung im Browser.",

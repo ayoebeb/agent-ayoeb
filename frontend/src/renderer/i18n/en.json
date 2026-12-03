@@ -1623,6 +1623,7 @@
 	"settings.browserChrome.remove": "Remove",
 	"settings.browserChrome.browser.connected": "Connected",
 	"settings.browserChrome.browser.notConnected": "Not connected",
+	"settings.browserChrome.browser.needsSetup": "Needs setup",
 	"settings.browserChrome.setupFailed": "Setup failed: {{message}}",
 	"settings.browserChrome.about": "How it works",
 	"settings.browserChrome.description": "Agents can browse in your own Google Chrome or Brave, signed in as you, through the Ayo Browser Bridge extension. The browser asks you to allow each session, and each session works only in its own tab group. Setup writes a small entry where your browsers look for it (Brave uses Chrome's location on Windows and macOS); Remove deletes it. Also remove the extension in the browser.",

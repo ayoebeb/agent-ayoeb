@@ -2772,6 +2772,7 @@
 	"settings.browserChrome.remove": "Remover",
 	"settings.browserChrome.browser.connected": "Conectado",
 	"settings.browserChrome.browser.notConnected": "Não conectado",
+	"settings.browserChrome.browser.needsSetup": "Precisa ser configurado",
 	"settings.browserChrome.setupFailed": "Falha na configuração: {{message}}",
 	"settings.browserChrome.about": "Como funciona",
 	"settings.browserChrome.description": "Os agentes podem navegar no seu próprio Google Chrome ou Brave, com a sua conta conectada, pela extensão Ayo Browser Bridge. O navegador pede sua permissão para cada sessão, e cada sessão trabalha somente no próprio grupo de guias. A configuração grava uma pequena entrada onde os navegadores a procuram (o Brave usa o local do Chrome no Windows e no macOS); Remover a apaga. Remova também a extensão no navegador.",

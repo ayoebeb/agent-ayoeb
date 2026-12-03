@@ -122,6 +122,20 @@ describe("BrowserChromeSection", () => {
 		await waitFor(() => expect(remove).toHaveBeenCalledWith("/api/v1/browser/chrome"));
 	});
 
+	it("asks to set up a browser that has no registration yet, without removing the others", async () => {
+		// Linux: Chrome was set up, then Brave appeared.
+		const added = { ...setUp, browsers: [{ ...chrome, registered: true }, brave] };
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: added } as never);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: added } as never);
+		renderSection();
+		expect(await screen.findByText("Needs setup")).toBeInTheDocument();
+		expect(screen.getByText("Load the extension in Google Chrome")).toBeInTheDocument();
+		expect(screen.queryByText("Load the extension in Brave")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/browser/chrome"));
+	});
+
 	it("shows what to do when the browser cannot be opened, and can retry", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: setUp } as never);
 		const openBrowser = vi.spyOn(aoBridge.app, "openChromeExtensions").mockRejectedValue(new Error("no Brave"));

@@ -324,7 +324,7 @@ func TestForeignRegistrationIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestRefreshFollowsTheSameRule(t *testing.T) {
+func TestRefreshRewritesOnlyWhatSetupRegistered(t *testing.T) {
 	installer, reg := platformInstaller(t, "linux", BrowserChrome)
 	// Not enabled: refresh writes nothing.
 	if err := installer.Refresh(); err != nil {
@@ -336,16 +336,33 @@ func TestRefreshFollowsTheSameRule(t *testing.T) {
 	if _, err := installer.Setup(); err != nil {
 		t.Fatal(err)
 	}
-	// Brave is installed afterwards; the next daemon start registers it too.
+	// Brave is installed afterwards: writing into it takes an explicit setup.
 	brave := locationsOf(t, installer, BrowserBrave)[0]
 	if err := os.MkdirAll(filepath.Dir(filepath.Dir(brave.manifest)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(installer.Paths.HostManifestCopy()); err != nil {
 		t.Fatal(err)
 	}
 	if err := installer.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := written(installer, reg), names(locationsOf(t, installer, BrowserChrome, BrowserBrave)); !slices.Equal(got, want) {
+	if got, want := written(installer, reg), names(locationsOf(t, installer, BrowserChrome)); !slices.Equal(got, want) {
 		t.Fatalf("written = %v, want %v", got, want)
+	}
+	if _, err := os.Stat(installer.Paths.HostManifestCopy()); err != nil {
+		t.Fatalf("refresh did not repair AO's own files: %v", err)
+	}
+	status := installer.Status()
+	if !status.Enabled || !status.Browsers[1].Installed || status.Browsers[1].Registered {
+		t.Fatalf("browsers = %#v", status.Browsers)
+	}
+	status, err := installer.Setup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Browsers[1].Registered {
+		t.Fatalf("setup did not register Brave: %#v", status.Browsers)
 	}
 }
 

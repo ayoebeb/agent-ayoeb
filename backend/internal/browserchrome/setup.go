@@ -118,7 +118,7 @@ func (i Installer) Setup() (Status, error) {
 	if len(targets) == 0 {
 		return i.Status(), ErrBrowserNotFound
 	}
-	err := i.register(targets, true)
+	err := i.register(targets)
 	return i.Status(), err
 }
 
@@ -147,9 +147,8 @@ func (i Installer) targets() []location {
 	return distinctLocations(channels)
 }
 
-// register installs AO's files and points the locations at the host. Without
-// overwrite, a location holding someone else's registration is left alone.
-func (i Installer) register(targets []location, overwrite bool) error {
+// register installs AO's files and points the locations at the host.
+func (i Installer) register(targets []location) error {
 	if err := i.install(); err != nil {
 		return err
 	}
@@ -161,9 +160,6 @@ func (i Installer) register(targets []location, overwrite bool) error {
 		return fmt.Errorf("write host manifest: %w", err)
 	}
 	for _, l := range targets {
-		if !overwrite && i.foreign(l) {
-			continue
-		}
 		if err := i.write(l, manifest); err != nil {
 			return fmt.Errorf("register native host at %s: %w", l, err)
 		}
@@ -193,30 +189,8 @@ func (i Installer) owns(l location) bool {
 	return reg != nil && i.ownsRegistration(reg, l.registryKey)
 }
 
-// foreign reports whether something other than this data directory registered
-// at the location.
-func (i Installer) foreign(l location) bool {
-	if i.owns(l) {
-		return false
-	}
-	if l.registryKey == "" {
-		_, err := os.Stat(l.manifest)
-		return err == nil
-	}
-	reg := i.reg()
-	if reg == nil {
-		return false
-	}
-	value, err := reg.Lookup(l.registryKey)
-	return err == nil && value != ""
-}
-
-// unregister removes the location only when AO wrote it for this data
-// directory: the name is shared by every AO install.
+// unregister removes a location AO owns.
 func (i Installer) unregister(l location) error {
-	if !i.owns(l) {
-		return nil
-	}
 	if l.registryKey != "" {
 		return i.reg().Unregister(l.registryKey)
 	}
@@ -226,25 +200,26 @@ func (i Installer) unregister(l location) error {
 	return nil
 }
 
-// enabled reports whether any browser location holds this data directory's
-// registration.
-func (i Installer) enabled() bool {
-	return slices.ContainsFunc(i.browsers(), func(browser Browser) bool {
-		return slices.ContainsFunc(browser.locations(), i.owns)
-	})
+// owned is every location holding this data directory's registration.
+func (i Installer) owned() []location {
+	var channels []Channel
+	for _, browser := range i.browsers() {
+		channels = append(channels, browser.Channels...)
+	}
+	return slices.DeleteFunc(distinctLocations(channels), func(l location) bool { return !i.owns(l) })
 }
 
-// Refresh re-points an existing registration at the current executable and
-// extension bundle, and registers any browser installed since. It does nothing
-// when Chrome mode is not enabled, and never takes over another install's
-// registration.
+// Refresh re-points what AO already registered at the current executable and
+// extension bundle. It creates no registration: a new location, such as a
+// browser installed since, takes an explicit Setup.
 func (i Installer) Refresh() error {
 	registrationMu.Lock()
 	defer registrationMu.Unlock()
-	if !i.enabled() {
+	owned := i.owned()
+	if len(owned) == 0 {
 		return nil
 	}
-	return i.register(i.targets(), false)
+	return i.register(owned)
 }
 
 // Remove unregisters the host everywhere AO registered it and deletes AO's
@@ -253,10 +228,8 @@ func (i Installer) Remove() (Status, error) {
 	registrationMu.Lock()
 	defer registrationMu.Unlock()
 	var errs []error
-	for _, browser := range i.browsers() {
-		for _, l := range browser.locations() {
-			errs = append(errs, i.unregister(l))
-		}
+	for _, l := range i.owned() {
+		errs = append(errs, i.unregister(l))
 	}
 	for _, path := range []string{i.HostPath(), i.Paths.HostManifestCopy()} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {

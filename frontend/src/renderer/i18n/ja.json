@@ -2731,6 +2731,7 @@
 	"settings.browserChrome.remove": "削除",
 	"settings.browserChrome.browser.connected": "接続済み",
 	"settings.browserChrome.browser.notConnected": "未接続",
+	"settings.browserChrome.browser.needsSetup": "設定が必要",
 	"settings.browserChrome.setupFailed": "設定に失敗しました: {{message}}",
 	"settings.browserChrome.about": "仕組み",
 	"settings.browserChrome.description": "エージェントは Ayo Browser Bridge 拡張機能を使い、あなたがログインしたままの Google Chrome または Brave でブラウジングできます。ブラウザーがセッションごとに許可を求め、各セッションは専用のタブグループ内でのみ動作します。設定すると、ブラウザーが参照する場所に小さな登録を書き込みます（Windows と macOS では Brave は Chrome の場所を使います）。削除すると取り除かれます。ブラウザー側の拡張機能も削除してください。",
