@@ -175,7 +175,10 @@ func gigabytes(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30
 // session, set against the user's limit. It is measured already (caches); this
 // only says what a cleanup would do with it.
 func (s *Service) goCacheLeftover(ctx context.Context, report *Report) (Leftover, bool) {
-	dir := filepath.Join(filepath.Dir(s.deps.DataDir), "tools", "gocache")
+	dir := s.deps.GoCacheDir
+	if dir == "" {
+		return Leftover{}, false
+	}
 	var cache *Item
 	for i := range report.Caches {
 		if pathKey(report.Caches[i].Path) == pathKey(dir) {

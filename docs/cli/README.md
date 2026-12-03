@@ -336,7 +336,7 @@ PR actions are available through `ao pr merge` and
 outside the worktrees and what a cleanup would do with each entry: `would remove`,
 or `kept` with the reason. It covers Claude scratch folders of ended sessions
 untouched for 7 days, clones and caches agents left in the temp folder, old
-`ao-*` folders, session temp folders of ended sessions, the shared Go build cache
+`ao-*` folders, session temp folders of ended sessions, AO's own Go build cache (`AO_GOCACHE`)
 set against its size limit (10 GB by default), and `~/.ao/daemon.log` once it is
 50 MB or more (the log the desktop app writes, whatever `AO_DATA_DIR` says).
 
@@ -355,7 +355,10 @@ Settings, General, Storage.
 ### Cleaning up
 
 Nothing is cleaned automatically, and the only thing AO can clean is its shared
-Go build cache. `ao disk clean` is a dry run: it prints what a trim to the size
+Go build cache: the folder the daemon was started with in `AO_GOCACHE` (an
+absolute path). The daily launcher sets it to the same folder it gives sessions
+as `GOCACHE`. Without it there is nothing to trim, and no folder is ever guessed
+from the data directory. `ao disk clean` is a dry run: it prints what a trim to the size
 limit would remove, and gives the plan an id. `ao disk clean --apply <plan id>`
 (valid for one hour, once) removes only entries of that plan that still pass a
 fresh check, and says what it left and why. Settings, General, Storage shows the
@@ -363,7 +366,11 @@ same plan with a "Remove these" button.
 
 The trim takes the oldest entries first, only plain files at the exact paths Go
 uses, and only while no `go`, `compile`, `link`, `asm`, `vet` or `cgo` process
-runs. An entry used since the plan stays, as do the executable folders Go keeps
+runs. An entry with a time in the last 2 hours stays (Go renews it at most hourly,
+so it may be in use), and so does one used since the plan. Builds are not
+otherwise coordinated: one that starts during the trim and loses an entry fails
+once and rebuilds it. Removals go through a handle on the cache folder, so a
+swapped link cannot lead outside it. Also kept: the executable folders Go keeps
 for `go run` and `go tool`. A cache holding anything Go did not name is kept
 whole.
 

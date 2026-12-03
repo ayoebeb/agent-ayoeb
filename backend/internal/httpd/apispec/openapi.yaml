@@ -4045,6 +4045,15 @@ paths:
   /api/v1/disk-cleanup:
     delete:
       operationId: cancelDiskCleanup
+      parameters:
+      - description: Id of the plan or apply operation, as its POST returned it. Required
+          to cancel.
+        in: query
+        name: operation
+        schema:
+          description: Id of the plan or apply operation, as its POST returned it.
+            Required to cancel.
+          type: string
       responses:
         "200":
           content:
@@ -4052,17 +4061,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/DiskCleanupState'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
         "501":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Stop a running plan or cleanup; what was removed stays removed
+      summary: Stop that operation if it is running; what was removed stays removed
       tags:
       - system
     get:
       operationId: getDiskCleanup
+      parameters:
+      - description: Id of the plan or apply operation, as its POST returned it. Required
+          to cancel.
+        in: query
+        name: operation
+        schema:
+          description: Id of the plan or apply operation, as its POST returned it.
+            Required to cancel.
+          type: string
       responses:
         "200":
           content:
@@ -4070,13 +4100,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/DiskCleanupState'
           description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
         "501":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: 'Read the cleanup: what is running, the open plan and the last result'
+      summary: Read a cleanup operation by id, or the latest one
       tags:
       - system
     post:
@@ -4088,6 +4124,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DiskCleanupState'
           description: Accepted
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "501":
           content:
             application/json:
@@ -22258,6 +22300,8 @@ components:
     DiskCleanupState:
       properties:
         error:
+          type: string
+        operationId:
           type: string
         phase:
           enum:

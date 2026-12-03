@@ -1086,34 +1086,39 @@ func reportOperations() []operation {
 }
 
 // diskCleanupOperations declares the cleanup: a dry-run plan, and applying it.
+// Each is an operation with an id.
 func diskCleanupOperations() []operation {
-	state := func(status int) []respUnit {
-		return []respUnit{{status, disk.CleanState{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+	state := func(status int, errorStatuses ...int) []respUnit {
+		resps := []respUnit{{status, disk.CleanState{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+		for _, code := range errorStatuses {
+			resps = append(resps, respUnit{code, envelope.APIError{}})
+		}
+		return resps
 	}
+	query := []any{controllers.DiskCleanupOperationQuery{}}
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/disk-cleanup", id: "getDiskCleanup", tag: "system",
-			summary: "Read the cleanup: what is running, the open plan and the last result",
-			resps:   state(http.StatusOK),
+			summary:    "Read a cleanup operation by id, or the latest one",
+			pathParams: query,
+			resps:      state(http.StatusOK, http.StatusNotFound),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/disk-cleanup", id: "planDiskCleanup", tag: "system",
 			summary: "List what a cleanup would remove; removes nothing",
-			resps:   state(http.StatusAccepted),
+			resps:   state(http.StatusAccepted, http.StatusConflict),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/disk-cleanup/apply", id: "applyDiskCleanup", tag: "system",
 			summary: "Remove the items of a plan that still pass a fresh check",
 			reqBody: controllers.ApplyDiskCleanupRequest{},
-			resps: append(state(http.StatusAccepted),
-				respUnit{http.StatusBadRequest, envelope.APIError{}},
-				respUnit{http.StatusNotFound, envelope.APIError{}},
-				respUnit{http.StatusConflict, envelope.APIError{}}),
+			resps:   state(http.StatusAccepted, http.StatusBadRequest, http.StatusNotFound, http.StatusConflict),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/disk-cleanup", id: "cancelDiskCleanup", tag: "system",
-			summary: "Stop a running plan or cleanup; what was removed stays removed",
-			resps:   state(http.StatusOK),
+			summary:    "Stop that operation if it is running; what was removed stays removed",
+			pathParams: query,
+			resps:      state(http.StatusOK, http.StatusBadRequest, http.StatusNotFound),
 		},
 	}
 }

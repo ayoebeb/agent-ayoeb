@@ -60,7 +60,7 @@ func newTrim(t *testing.T, data string, entries int) *trim {
 		f.paths = append(f.paths, path)
 	}
 	f.service = New(context.Background(), Deps{
-		Store: &fakeStore{}, DataDir: f.data,
+		Store: &fakeStore{}, DataDir: f.data, GoCacheDir: f.dir,
 		Now:            func() time.Time { return f.now },
 		GoCacheLimitGB: func(context.Context) (int, error) { return f.limitGB, nil },
 		listProcesses: func(context.Context) ([]runningProcess, error) {

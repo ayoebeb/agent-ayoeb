@@ -21,9 +21,13 @@ var goBuildTools = map[string]bool{"go": true, "compile": true, "link": true, "a
 // goCheckEvery is how often a running trim looks for Go again.
 const goCheckEvery = 2 * time.Second
 
-func (s *Service) goCacheDir() string {
-	return filepath.Join(filepath.Dir(s.deps.DataDir), "tools", "gocache")
-}
+// goCacheRecent is how long an entry stays after its last time. Go renews an
+// entry's time only when it is over an hour old, so a newer one may be in use or
+// just have been. A build that loses an entry anyway fails once and rebuilds it.
+const goCacheRecent = 2 * time.Hour
+
+// noManagedCache is why nothing is trimmed when no cache is configured.
+const noManagedCache = "AO has no Go build cache of its own configured (AO_GOCACHE), so there is nothing it may trim"
 
 // goRunning names a running Go build process, "" when there is none. A process
 // list that cannot be read is an error, which keeps the cache.
@@ -41,10 +45,35 @@ func (s *Service) goRunning(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// openCacheRoot opens the cache folder for removing, only while it is the real
+// folder at that path: not a link or junction, under a real folder.
+func openCacheRoot(dir string) (*os.Root, string) {
+	if dir == "" {
+		return nil, noManagedCache
+	}
+	if !isPlainDir(filepath.Dir(dir)) || !isPlainDir(dir) {
+		return nil, dir + " is not a real folder (a link or junction is in the way)"
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "it could not be opened: " + err.Error()
+	}
+	opened, errOpened := root.Stat(".")
+	there, errThere := os.Lstat(dir)
+	if errOpened != nil || errThere != nil || !os.SameFile(opened, there) {
+		_ = root.Close()
+		return nil, dir + " changed while it was opened"
+	}
+	return root, ""
+}
+
 // trimmableCache scans the cache and returns its limit, or why it is kept whole.
 func (s *Service) trimmableCache(ctx context.Context) (goCacheContents, int64, string) {
-	dir := s.goCacheDir()
+	dir := s.deps.GoCacheDir
 	none := goCacheContents{}
+	if dir == "" {
+		return none, 0, noManagedCache
+	}
 	if s.deps.GoCacheLimitGB == nil {
 		return none, 0, "no limit is set"
 	}
@@ -77,8 +106,8 @@ func isPlainDir(path string) bool {
 }
 
 func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
-	dir := s.goCacheDir()
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+	dir := s.deps.GoCacheDir
+	if _, err := os.Lstat(dir); dir != "" && errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	contents, limit, kept := s.trimmableCache(ctx)
@@ -91,8 +120,9 @@ func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
 		return cmp.Or(a.modTime.Compare(b.modTime), strings.Compare(a.path, b.path))
 	})
 	item := CleanItem{Kind: CleanGoCache, Path: dir}
+	cutoff := s.deps.Now().Add(-goCacheRecent)
 	for _, file := range contents.files {
-		if contents.bytes-item.Bytes <= limit {
+		if contents.bytes-item.Bytes <= limit || !file.modTime.Before(cutoff) {
 			break
 		}
 		item.files = append(item.files, file)
@@ -100,11 +130,15 @@ func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
 		item.Count++
 	}
 	if item.Count == 0 {
-		plan.Kept = append(plan.Kept, CleanKept{Kind: CleanGoCache, Path: dir, Bytes: contents.bytes, Reason: "no entry in it may be removed"})
+		plan.Kept = append(plan.Kept, CleanKept{Kind: CleanGoCache, Path: dir, Bytes: contents.bytes,
+			Reason: "it is over the limit, but every entry that could go was used in the last 2 hours"})
 		return
 	}
 	item.Reason = fmt.Sprintf("Go build cache is %s, over the %s limit: its oldest entries, only while no Go build runs",
 		gigabytes(contents.bytes), gigabytes(limit))
+	if contents.bytes-item.Bytes > limit {
+		item.Reason += "; the rest was used in the last 2 hours and stays, so it remains over the limit"
+	}
 	if running, err := s.goRunning(ctx); err == nil && running != "" {
 		item.Reason += " (one is running now: " + running + ")"
 	}
@@ -114,6 +148,14 @@ func (s *Service) planGoCache(ctx context.Context, plan *CleanPlan) {
 // applyGoCache removes the plan's cache entries that are still unused since the
 // plan, oldest first, until the cache is within its limit.
 func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanItem, outcome *CleanOutcome) error {
+	// Every removal goes through this handle on the cache folder, which cannot
+	// reach outside it whatever is swapped in below.
+	root, why := openCacheRoot(s.deps.GoCacheDir)
+	if why != "" {
+		outcome.Skipped = why
+		return nil
+	}
+	defer func() { _ = root.Close() }()
 	contents, limit, kept := s.trimmableCache(ctx)
 	if kept != "" {
 		outcome.Skipped = kept
@@ -131,7 +173,6 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 		stopped                     string
 		checked                     time.Time
 		firstFailure                error
-		shards                      = map[string]bool{}
 	)
 	for _, planned := range item.files {
 		if total <= limit {
@@ -146,7 +187,8 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 			gone++
 			continue
 		}
-		if now.size != planned.size || !now.modTime.Equal(planned.modTime) {
+		if now.size != planned.size || !now.modTime.Equal(planned.modTime) ||
+			!now.modTime.Before(s.deps.Now().Add(-goCacheRecent)) {
 			changed++
 			continue
 		}
@@ -161,25 +203,38 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 				break
 			}
 			checked = time.Now()
-			clear(shards)
 		}
-		shard := filepath.Dir(planned.path)
-		plain, known := shards[shard]
-		if !known {
-			plain = isPlainDir(shard)
-			shards[shard] = plain
-		}
-		if !plain {
+		entry, err := filepath.Rel(s.deps.GoCacheDir, planned.path)
+		if err != nil {
 			changed++
 			continue
 		}
-		info, err := os.Lstat(planned.path)
+		// unchanged says the entry is still the plain file the plan saw, in a real
+		// shard folder.
+		unchanged := func() (bool, error) {
+			shard, err := root.Lstat(filepath.Dir(entry))
+			if err != nil || !shard.IsDir() {
+				return false, err
+			}
+			info, err := root.Lstat(entry)
+			if err != nil {
+				return false, err
+			}
+			return info.Mode().IsRegular() && info.Size() == planned.size && info.ModTime().Equal(planned.modTime), nil
+		}
+		same, err := unchanged()
 		if errors.Is(err, fs.ErrNotExist) {
 			total -= now.size
 			gone++
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() || info.Size() != planned.size || !info.ModTime().Equal(planned.modTime) {
+		if err != nil {
+			// A locked file may not even let itself be looked at.
+			failed++
+			firstFailure = cmp.Or(firstFailure, err)
+			continue
+		}
+		if !same {
 			changed++
 			continue
 		}
@@ -188,7 +243,17 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 			outcome.Skipped = err.Error()
 			return err
 		}
-		if err := os.Remove(planned.path); err != nil {
+		// Asked again: the flush above takes time.
+		same, err = unchanged()
+		if same {
+			if s.deps.beforeUnlink != nil {
+				s.deps.beforeUnlink(planned.path)
+			}
+			err = root.Remove(entry)
+		} else if err == nil {
+			err = errors.New("it changed while its record was written")
+		}
+		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				total -= now.size
 				gone++

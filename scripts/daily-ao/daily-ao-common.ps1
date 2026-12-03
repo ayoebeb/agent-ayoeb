@@ -430,6 +430,9 @@ function Set-DailyEnv($cfg, [string]$GoRoot, [string]$NodeDir) {
 	$rest = ($env:Path -split ';') | Where-Object { $_ -and ($prefix -notcontains $_) }
 	$env:Path = (@($prefix) + @($rest)) -join ';'
 	foreach ($k in $cfg.ExtraEnv.Keys) { Set-Item -LiteralPath "Env:$k" -Value $cfg.ExtraEnv[$k] }
+	# The build cache AO owns, the same one sessions get as GOCACHE: the only one
+	# `ao disk clean` may trim.
+	$env:AO_GOCACHE = $env:GOCACHE
 }
 
 # The env the INSTALLED app gets on rollback: no dev overrides. A simulation

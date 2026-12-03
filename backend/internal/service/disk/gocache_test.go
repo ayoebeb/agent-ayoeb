@@ -96,7 +96,7 @@ func TestGoCacheLeftoverIsJudgedAgainstTheLimit(t *testing.T) {
 	goCache(t, dir)
 	limit := 10
 	service := New(context.Background(), Deps{
-		Store: &fakeStore{}, DataDir: data, HomeDir: filepath.Join(root, "home"),
+		Store: &fakeStore{}, DataDir: data, HomeDir: filepath.Join(root, "home"), GoCacheDir: dir,
 		GoCacheLimitGB: func(context.Context) (int, error) { return limit, nil },
 	})
 	report := func(bytes int64, unknown bool) *Report {

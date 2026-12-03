@@ -42,6 +42,7 @@ func (s *Service) cacheLocations() []location {
 		}
 	}
 
+	add("go_build", s.deps.GoCacheDir)
 	add("go_build", env("GOCACHE"))
 	add("go_build", userCache, "go-build")
 	add("go_build", aoHome, "tools", "gocache")

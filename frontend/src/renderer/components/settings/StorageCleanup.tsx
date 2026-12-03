@@ -95,7 +95,7 @@ export function StorageCleanup({ bytes }: { bytes: (value: number) => string }) 
 					variant="outline"
 					size="sm"
 					disabled={cleanup.loading || cleanup.busy}
-					onClick={running ? cleanup.cancel : cleanup.plan}
+					onClick={running ? () => cleanup.cancel(state?.operationId ?? "") : cleanup.plan}
 				>
 					{running ? t("settings.storage.cancel") : t("settings.storage.cleanup.planButton")}
 				</Button>

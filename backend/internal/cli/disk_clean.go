@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"slices"
@@ -33,7 +34,8 @@ func newDiskCleanCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clean",
 		Short: "Show what a trim of the Go build cache would remove, or apply that plan",
-		Long: "Trims AO's shared Go build cache to its size limit (Settings, General, Storage).\n\n" +
+		Long: "Trims AO's shared Go build cache to its size limit (Settings, General, Storage). It is\n" +
+			"the folder the launcher names in AO_GOCACHE; without one there is nothing to trim.\n\n" +
 			"Without flags this is a dry run: it prints what would be removed and removes nothing.\n" +
 			"The plan has an id and can be applied for one hour:\n\n" +
 			"  ao disk clean --apply <plan id>\n\n" +
@@ -46,7 +48,7 @@ func newDiskCleanCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.apply, "apply", "", "Remove the items of this plan that still pass every check")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
-	cmd.Flags().BoolVar(&opts.cancel, "cancel", false, "Stop a running plan or cleanup")
+	cmd.Flags().BoolVar(&opts.cancel, "cancel", false, "Stop the plan or cleanup running now, whoever started it")
 	cmd.MarkFlagsMutuallyExclusive("apply", "cancel")
 	return cmd
 }
@@ -55,10 +57,18 @@ func (c *commandContext) runDiskClean(cmd *cobra.Command, opts diskCleanOptions)
 	ctx := cmd.Context()
 	var state disk.CleanState
 	if opts.cancel {
-		if err := c.deleteJSON(ctx, "disk-cleanup", &state); err != nil {
+		if err := c.getJSON(ctx, "disk-cleanup", &state); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No disk cleanup is running now.")
+		if !state.Running {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No disk cleanup is running.")
+			return err
+		}
+		var stopped disk.CleanState
+		if err := c.deleteJSON(ctx, diskCleanupPath(state.OperationID), &stopped); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Stopped disk cleanup %s.\n", state.OperationID)
 		return err
 	}
 	if opts.apply != "" {
@@ -91,9 +101,6 @@ func (c *commandContext) runDiskClean(cmd *cobra.Command, opts diskCleanOptions)
 	if err := c.postJSON(ctx, "disk-cleanup", nil, &state); err != nil {
 		return err
 	}
-	if state.Running && state.Phase == disk.CleanApplying {
-		return errors.New("a cleanup is running now; try again when it has finished")
-	}
 	state, err := c.waitForDiskCleanup(ctx, cmd.ErrOrStderr(), "Checking the Go build cache; nothing is removed (Ctrl-C cancels)...", state)
 	if err != nil {
 		return err
@@ -109,12 +116,21 @@ func (c *commandContext) runDiskClean(cmd *cobra.Command, opts diskCleanOptions)
 	return writeDiskCleanPlan(cmd.OutOrStdout(), *state.Plan)
 }
 
-// waitForDiskCleanup polls until the run ends. Interrupting the command cancels
-// it.
+// diskCleanupPath addresses one cleanup operation.
+func diskCleanupPath(operation string) string {
+	return "disk-cleanup?operation=" + url.QueryEscape(operation)
+}
+
+// waitForDiskCleanup polls the operation this command started until it ends.
+// Interrupting the command cancels that operation and no other.
 func (c *commandContext) waitForDiskCleanup(ctx context.Context, progress io.Writer, message string, state disk.CleanState) (disk.CleanState, error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
+	operation := state.OperationID
 	if state.Running {
+		if operation == "" {
+			return state, errors.New("the daemon did not name the cleanup operation; update and restart AO")
+		}
 		_, _ = fmt.Fprintln(progress, message)
 	}
 	for state.Running {
@@ -122,7 +138,7 @@ func (c *commandContext) waitForDiskCleanup(ctx context.Context, progress io.Wri
 		case <-ctx.Done():
 		case <-time.After(diskPollInterval):
 			var next disk.CleanState
-			switch err := c.getJSON(ctx, "disk-cleanup", &next); {
+			switch err := c.getJSON(ctx, diskCleanupPath(operation), &next); {
 			case err == nil:
 				state = next
 			case ctx.Err() == nil:
@@ -133,7 +149,7 @@ func (c *commandContext) waitForDiskCleanup(ctx context.Context, progress io.Wri
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
 			defer cancel()
 			var stopped disk.CleanState
-			if err := c.deleteJSON(cleanup, "disk-cleanup", &stopped); err != nil {
+			if err := c.deleteJSON(cleanup, diskCleanupPath(operation), &stopped); err != nil {
 				return stopped, err
 			}
 			return stopped, ctx.Err()

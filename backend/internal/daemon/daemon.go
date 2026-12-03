@@ -1427,7 +1427,7 @@ func Run(buildVersion string) error {
 		LinkPreview:           linkpreviewsvc.New(nil),
 		PreviewServer:         managedPreview,
 		LiveServers:           liveServers,
-		DiskReport: disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log,
+		DiskReport: disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log, GoCacheDir: cfg.ManagedGoCache,
 			GoCacheLimitGB: func(ctx context.Context) (int, error) {
 				settings, err := store.GetAppSettings(ctx)
 				return settings.GoCacheLimitGB, err

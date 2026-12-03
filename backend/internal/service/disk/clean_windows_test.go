@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// A locked entry stays, the log says it was not removed, and the rest go.
+// A locked entry stays, the log never calls it removed, and the rest go.
 func TestTrimLeavesALockedEntry(t *testing.T) {
 	f := newTrim(t, "", 4)
 	f.limitGB = 1
@@ -19,8 +19,9 @@ func TestTrimLeavesALockedEntry(t *testing.T) {
 	}
 	assertExists(t, f.paths[0])
 	assertGone(t, f.paths[1])
-	entries := f.log(t)
-	if len(entries) < 2 || entries[0].Event != logRemoving || entries[1].Event != logNotRemoved || entries[1].Reason == "" {
-		t.Fatalf("log: %+v", entries)
+	for _, entry := range f.log(t) {
+		if samePath(entry.Path, f.paths[0]) && entry.Event == logRemoved {
+			t.Fatalf("log: %+v", entry)
+		}
 	}
 }

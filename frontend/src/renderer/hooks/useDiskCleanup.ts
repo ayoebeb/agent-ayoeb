@@ -10,7 +10,7 @@ export type DiskCleanupKind = components["schemas"]["DiskCleanupItem"]["kind"];
 export const diskCleanupQueryKey = ["disk-cleanup"];
 const runningPollMs = 1_500;
 
-type Action = { type: "plan" } | { type: "apply"; planId: string } | { type: "cancel" };
+type Action = { type: "plan" } | { type: "apply"; planId: string } | { type: "cancel"; operation: string };
 
 /**
  * The daemon's disk cleanup. Reading it starts nothing: `plan` is a dry run, and
@@ -34,7 +34,7 @@ export function useDiskCleanup() {
 					? await apiClient.POST("/api/v1/disk-cleanup")
 					: action.type === "apply"
 						? await apiClient.POST("/api/v1/disk-cleanup/apply", { body: { planId: action.planId } })
-						: await apiClient.DELETE("/api/v1/disk-cleanup");
+						: await apiClient.DELETE("/api/v1/disk-cleanup", { params: { query: { operation: action.operation } } });
 			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
@@ -49,6 +49,6 @@ export function useDiskCleanup() {
 		actionError: change.error?.message ?? null,
 		plan: () => change.mutate({ type: "plan" }),
 		apply: (planId: string) => change.mutate({ type: "apply", planId }),
-		cancel: () => change.mutate({ type: "cancel" }),
+		cancel: (operation: string) => change.mutate({ type: "cancel", operation }),
 	};
 }

@@ -178,6 +178,20 @@ describe("StorageSection", () => {
 		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again", "Plan cleanup"]);
 	});
 
+	it("cancels the cleanup it shows by its operation id", async () => {
+		get.mockImplementation(async (path: string) =>
+			path === "/api/v1/disk-cleanup"
+				? { data: { operationId: "op1", running: true, phase: "applying", step: "Go build cache" } }
+				: { data: { running: false } },
+		);
+		del.mockResolvedValue({ data: { operationId: "op1", running: false } });
+		renderSection();
+
+		expect(await screen.findByText("Removing: Go build cache")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(del).toHaveBeenCalledWith("/api/v1/disk-cleanup", { params: { query: { operation: "op1" } } });
+	});
+
 	it("removes only after the confirmation that lists the plan's items", async () => {
 		const plan = {
 			id: "abc123",

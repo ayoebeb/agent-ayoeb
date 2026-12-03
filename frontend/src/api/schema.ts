@@ -1569,12 +1569,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the cleanup: what is running, the open plan and the last result */
+        /** Read a cleanup operation by id, or the latest one */
         get: operations["getDiskCleanup"];
         put?: never;
         /** List what a cleanup would remove; removes nothing */
         post: operations["planDiskCleanup"];
-        /** Stop a running plan or cleanup; what was removed stays removed */
+        /** Stop that operation if it is running; what was removed stays removed */
         delete: operations["cancelDiskCleanup"];
         options?: never;
         head?: never;
@@ -7621,6 +7621,7 @@ export interface components {
         };
         DiskCleanupState: {
             error?: string;
+            operationId?: string;
             /** @enum {string} */
             phase?: "planning" | "applying";
             plan?: components["schemas"]["DiskCleanupPlan"];
@@ -15914,7 +15915,10 @@ export interface operations {
     };
     getDiskCleanup: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Id of the plan or apply operation, as its POST returned it. Required to cancel. */
+                operation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15928,6 +15932,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */
@@ -15959,6 +15972,15 @@ export interface operations {
                     "application/json": components["schemas"]["DiskCleanupState"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Implemented */
             501: {
                 headers: {
@@ -15972,7 +15994,10 @@ export interface operations {
     };
     cancelDiskCleanup: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Id of the plan or apply operation, as its POST returned it. Required to cancel. */
+                operation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15986,6 +16011,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */

@@ -33,6 +33,9 @@ type Deps struct {
 	DataDir string
 	Logger  *slog.Logger
 
+	// GoCacheDir is the Go build cache AO owns (config.Config.ManagedGoCache),
+	// the only folder a cleanup removes from; "" means there is none.
+	GoCacheDir string
 	// GoCacheLimitGB is the Go build cache limit the report sets the cache against;
 	// nil or 0 means no limit. Only an applied cleanup plan trims the cache to it.
 	GoCacheLimitGB func(context.Context) (int, error)
@@ -51,6 +54,9 @@ type Deps struct {
 	gigabyte int64
 	// wrapLog replaces the cleanup log's file; tests make it fail.
 	wrapLog func(logFile) logFile
+	// beforeUnlink runs between the last check of an entry and its removal;
+	// tests swap folders there.
+	beforeUnlink func(path string)
 }
 
 // Service runs the report on request, one run at a time, and keeps the last
@@ -66,6 +72,10 @@ type Service struct {
 	// clean is the cleanup as clients see it; cleanRun is the one in progress.
 	clean    CleanState
 	cleanRun *measurement
+	// operations are the finished ones by id, the last few, so a client reads its
+	// own result after another has started; operationIDs is their order.
+	operations   map[string]CleanState
+	operationIDs []string
 }
 
 // measurement is one run: how to stop it and when it has ended.

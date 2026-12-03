@@ -152,6 +152,12 @@ type Config struct {
 	// AO_DATA_DIR is explicitly set, that override is also the state root so an
 	// isolated daemon never leaks account state into the default home.
 	StateDir string
+	// ManagedGoCache is the Go build cache AO owns: the folder the launcher hands
+	// to sessions as GOCACHE, named again in AO_GOCACHE. It is the only cache a
+	// disk cleanup may trim. "" (not configured, or not absolute) means none. It
+	// is never derived from DataDir: a data override says nothing about who owns
+	// a folder next to it.
+	ManagedGoCache string
 	// Agent is the compatibility agent adapter id selected by AO_AGENT;
 	// startSession fails fast if no adapter with this id is registered.
 	Agent string
@@ -339,6 +345,10 @@ func Load() (Config, error) {
 	// A missing AO_APP_RUN_ID means nothing is supervising this daemon, so this
 	// boot IS the run: mint an id rather than leaving it empty, which would make
 	// every boot share one run id and defeat orphan detection entirely.
+	if raw := strings.TrimSpace(os.Getenv("AO_GOCACHE")); filepath.IsAbs(raw) {
+		cfg.ManagedGoCache = filepath.Clean(raw)
+	}
+
 	if raw := os.Getenv("AO_APP_RUN_ID"); raw != "" {
 		cfg.AppRunID = raw
 	} else {

@@ -92,9 +92,12 @@ const (
 
 // CleanState is the cleanup as a client sees it.
 type CleanState struct {
-	Running bool       `json:"running"`
-	Phase   CleanPhase `json:"phase,omitempty" enum:"planning,applying"`
-	Step    string     `json:"step,omitempty"`
+	// OperationID names the plan or apply this state is of. A client reads its
+	// own result and cancels only its own run by it.
+	OperationID string     `json:"operationId,omitempty"`
+	Running     bool       `json:"running"`
+	Phase       CleanPhase `json:"phase,omitempty" enum:"planning,applying"`
+	Step        string     `json:"step,omitempty"`
 	// Error is why the last request produced no plan, or stopped early.
 	Error string `json:"error,omitempty"`
 	// Plan is the plan that can still be applied.
@@ -102,41 +105,62 @@ type CleanState struct {
 	Result *CleanResult `json:"result,omitempty"`
 }
 
-// Errors an apply can be refused with.
+// keptOperations is how many finished operations stay readable by id.
+const keptOperations = 20
+
+// Errors a request can be refused with.
 var (
-	ErrCleanBusy    = errors.New("a cleanup is already running")
-	ErrPlanNotFound = errors.New("no such cleanup plan; it was applied, replaced, or the daemon restarted")
-	ErrPlanExpired  = errors.New("the cleanup plan has expired")
+	ErrOperationNotFound = errors.New("no such cleanup operation; it is too old, or the daemon restarted")
+	ErrCleanBusy         = errors.New("a cleanup is already running")
+	ErrPlanNotFound      = errors.New("no such cleanup plan; it was applied, replaced, or the daemon restarted")
+	ErrPlanExpired       = errors.New("the cleanup plan has expired")
 )
 
 // cleanLogPath is the file every removal is written to.
 func (s *Service) cleanLogPath() string { return filepath.Join(s.deps.DataDir, "disk-cleanup.log") }
 
-// CleanState returns what is running, the open plan and the last result.
+// CleanState returns the latest operation: what is running, or the open plan or
+// last result.
 func (s *Service) CleanState() CleanState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state := s.clean
+	return s.openPlanOnly(s.clean)
+}
+
+// CleanOperation returns the state of the operation with this id.
+func (s *Service) CleanOperation(id string) (CleanState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clean.OperationID == id && id != "" {
+		return s.openPlanOnly(s.clean), nil
+	}
+	if state, found := s.operations[id]; found {
+		return s.openPlanOnly(state), nil
+	}
+	return CleanState{}, ErrOperationNotFound
+}
+
+// openPlanOnly hides a plan that can no longer be applied.
+func (s *Service) openPlanOnly(state CleanState) CleanState {
 	if state.Plan != nil && !s.deps.Now().Before(state.Plan.ExpiresAt) {
 		state.Plan = nil
 	}
 	return state
 }
 
-// PlanCleanup builds a plan afresh. It removes nothing. While a cleanup runs it
-// only reports that one.
-func (s *Service) PlanCleanup() CleanState {
+// PlanCleanup builds a plan afresh. It removes nothing. One operation runs at a
+// time, and nobody joins another's.
+func (s *Service) PlanCleanup() (CleanState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.clean.Running {
-		return s.clean
+		return s.clean, ErrCleanBusy
 	}
-	s.clean = CleanState{Running: true, Phase: CleanPlanning, Step: "Go build cache"}
-	s.startClean(func(ctx context.Context) (func(*CleanState), error) {
+	err := s.startClean(CleanPlanning, func(ctx context.Context) (func(*CleanState), error) {
 		plan, err := s.buildPlan(ctx)
 		return func(state *CleanState) { state.Plan = plan }, err
 	})
-	return s.clean
+	return s.clean, err
 }
 
 // ApplyCleanup removes the items of the plan with this id that still pass a
@@ -153,25 +177,28 @@ func (s *Service) ApplyCleanup(planID string) (CleanState, error) {
 		return s.clean, ErrPlanExpired
 	}
 	plan := s.clean.Plan
-	s.clean = CleanState{Running: true, Phase: CleanApplying, Step: "Go build cache"}
-	s.startClean(func(ctx context.Context) (func(*CleanState), error) {
+	err := s.startClean(CleanApplying, func(ctx context.Context) (func(*CleanState), error) {
 		result, err := s.applyPlan(ctx, plan)
 		return func(state *CleanState) { state.Result = result }, err
 	})
-	return s.clean, nil
+	return s.clean, err
 }
 
-// CancelCleanup stops a running plan or apply. What was already removed stays
-// removed and is in the log.
-func (s *Service) CancelCleanup() CleanState {
+// CancelCleanup stops the operation with this id if it is the one running, and
+// returns its state. Another operation is left alone. What was already removed
+// stays removed and is in the log.
+func (s *Service) CancelCleanup(id string) (CleanState, error) {
 	s.mu.Lock()
-	run := s.cleanRun
+	var run *measurement
+	if s.clean.OperationID == id {
+		run = s.cleanRun
+	}
 	s.mu.Unlock()
 	if run != nil {
 		run.cancel()
 		<-run.done
 	}
-	return s.CleanState()
+	return s.CleanOperation(id)
 }
 
 // WaitCleanup blocks until the cleanup running now has ended.
@@ -184,8 +211,14 @@ func (s *Service) WaitCleanup() {
 	}
 }
 
-// startClean runs work in the background. The caller holds s.mu.
-func (s *Service) startClean(work func(context.Context) (func(*CleanState), error)) {
+// startClean runs work in the background as a new operation. The caller holds
+// s.mu.
+func (s *Service) startClean(phase CleanPhase, work func(context.Context) (func(*CleanState), error)) error {
+	id, err := randomID()
+	if err != nil {
+		return err
+	}
+	s.clean = CleanState{OperationID: id, Running: true, Phase: phase, Step: "Go build cache"}
 	ctx, cancel := context.WithCancel(s.base)
 	run := &measurement{cancel: cancel, done: make(chan struct{})}
 	s.cleanRun = run
@@ -200,14 +233,32 @@ func (s *Service) startClean(work func(context.Context) (func(*CleanState), erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.cleanRun = nil
-		next := CleanState{}
+		next := CleanState{OperationID: id}
 		publish(&next)
 		if err != nil {
 			next.Error = err.Error()
 			s.deps.Logger.Warn("disk cleanup failed", "error", err)
 		}
 		s.clean = next
+		if s.operations == nil {
+			s.operations = map[string]CleanState{}
+		}
+		s.operations[id] = next
+		s.operationIDs = append(s.operationIDs, id)
+		if len(s.operationIDs) > keptOperations {
+			delete(s.operations, s.operationIDs[0])
+			s.operationIDs = s.operationIDs[1:]
+		}
 	}()
+	return nil
+}
+
+func randomID() (string, error) {
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return "", fmt.Errorf("make an id: %w", err)
+	}
+	return hex.EncodeToString(id), nil
 }
 
 func (s *Service) buildPlan(ctx context.Context) (*CleanPlan, error) {
@@ -219,11 +270,11 @@ func (s *Service) buildPlan(ctx context.Context) (*CleanPlan, error) {
 	for _, item := range plan.Items {
 		plan.FreesBytes += item.Bytes
 	}
-	id := make([]byte, 6)
-	if _, err := rand.Read(id); err != nil {
-		return nil, fmt.Errorf("make a plan id: %w", err)
+	id, err := randomID()
+	if err != nil {
+		return nil, err
 	}
-	plan.ID = hex.EncodeToString(id)
+	plan.ID = id
 	plan.CreatedAt = s.deps.Now()
 	plan.ExpiresAt = plan.CreatedAt.Add(planTTL)
 	return plan, nil
