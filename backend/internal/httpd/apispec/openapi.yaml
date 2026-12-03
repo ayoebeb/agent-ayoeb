@@ -3104,6 +3104,14 @@ paths:
   /api/v1/browser/chrome:
     delete:
       operationId: removeBrowserChrome
+      parameters:
+      - in: query
+        name: browser
+        schema:
+          enum:
+          - chrome
+          - brave
+          type: string
       responses:
         "200":
           content:
@@ -3111,6 +3119,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "500":
           content:
             application/json:
@@ -3123,8 +3137,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: 'Disable Chrome mode: unregister AO''s native host and remove the installed
-        extension bundle'
+      summary: 'Disable Chrome mode: unregister AO''s native host and, with no browser
+        left, remove the installed extension bundle'
       tags:
       - browser
     get:
@@ -3148,6 +3162,14 @@ paths:
       - browser
     post:
       operationId: setupBrowserChrome
+      parameters:
+      - in: query
+        name: browser
+        schema:
+          enum:
+          - chrome
+          - brave
+          type: string
       responses:
         "200":
           content:
@@ -3155,6 +3177,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "409":
           content:
             application/json:
@@ -3168,7 +3196,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: 'Enable Chrome mode: install the AO extension bundle and register AO''s
-        native host with Chrome'
+        native host with the user''s browsers'
       tags:
       - browser
   /api/v1/browser/commands:
@@ -20199,27 +20227,39 @@ components:
         disabled:
           type: boolean
       type: object
-    ControllersBrowserChromeChannel:
+    ControllersBrowserChromeBrowser:
       properties:
-        available:
+        connected:
           type: boolean
-        manifestPath:
+        extensionsPage:
+          type: string
+        id:
+          enum:
+          - chrome
+          - brave
+          type: string
+        installed:
+          type: boolean
+        location:
           type: string
         name:
           type: string
         registered:
           type: boolean
       required:
+      - id
       - name
-      - available
+      - extensionsPage
+      - installed
       - registered
-      - manifestPath
+      - connected
+      - location
       type: object
     ControllersBrowserChromeStatusResponse:
       properties:
-        channels:
+        browsers:
           items:
-            $ref: '#/components/schemas/ControllersBrowserChromeChannel'
+            $ref: '#/components/schemas/ControllersBrowserChromeBrowser'
           type: array
         clientVersion:
           type: string
@@ -20244,7 +20284,7 @@ components:
       - extensionPath
       - extensionBundled
       - hostPath
-      - channels
+      - browsers
       type: object
     ControllersKeepAwakeStatus:
       properties:

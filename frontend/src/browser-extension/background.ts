@@ -23,6 +23,18 @@ export type BridgeStatus = {
 	activeCommands: number;
 };
 
+type BrowserNavigator = { brave?: unknown; userAgentData?: { brands?: Array<{ brand: string }> } };
+
+/**
+ * Which browser the extension runs in, so AO can say which one is connected.
+ * Brave names itself in the client hint brands; undefined for any other browser.
+ */
+export function detectBrowser(nav: BrowserNavigator | undefined = globalThis.navigator as BrowserNavigator | undefined): "brave" | "chrome" | undefined {
+	const brands = nav?.userAgentData?.brands?.map((entry) => entry.brand) ?? [];
+	if (nav?.brave || brands.includes("Brave")) return "brave";
+	return brands.includes("Google Chrome") ? "chrome" : undefined;
+}
+
 export class Bridge {
 	private port?: Port;
 	private ready = false;
@@ -98,7 +110,7 @@ export class Bridge {
 			const reason = this.chrome.runtime.lastError?.message;
 			if (reason && !this.lastError) {
 				this.lastError = /not found|specified native messaging host/i.test(reason)
-					? { code: "HOST_NOT_INSTALLED", message: "Ayo is not set up for Chrome. Run `ao browser chrome setup`." }
+					? { code: "HOST_NOT_INSTALLED", message: "Ayo is not set up for this browser. Run `ao browser chrome setup`." }
 					: { code: "HOST_DISCONNECTED", message: reason };
 			}
 			this.port = undefined;
@@ -108,7 +120,7 @@ export class Bridge {
 			void this.updateBadge();
 			this.scheduleReconnect();
 		});
-		port.postMessage({ type: "hello", protocol: HOST_PROTOCOL, extensionVersion: this.chrome.runtime.getManifest().version });
+		port.postMessage({ type: "hello", protocol: HOST_PROTOCOL, extensionVersion: this.chrome.runtime.getManifest().version, browser: detectBrowser() });
 	}
 
 	private scheduleReconnect(): void {

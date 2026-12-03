@@ -111,28 +111,36 @@ func (m *chromeMode) ChromeStatus() controllers.BrowserChromeStatusResponse {
 }
 
 // SetupChrome implements controllers.BrowserChromeService.
-func (m *chromeMode) SetupChrome() (controllers.BrowserChromeStatusResponse, error) {
-	status, err := m.installer.Setup()
+func (m *chromeMode) SetupChrome(browsers ...string) (controllers.BrowserChromeStatusResponse, error) {
+	status, err := m.installer.Setup(browsers...)
 	if err == nil {
-		m.log.Info("browser chrome: enabled", "extensionPath", status.ExtensionPath)
+		m.log.Info("browser chrome: enabled", "browsers", browsers, "extensionPath", status.ExtensionPath)
 	}
 	return m.response(status), err
 }
 
 // RemoveChrome implements controllers.BrowserChromeService.
-func (m *chromeMode) RemoveChrome() (controllers.BrowserChromeStatusResponse, error) {
-	status, err := m.installer.Remove()
+func (m *chromeMode) RemoveChrome(browsers ...string) (controllers.BrowserChromeStatusResponse, error) {
+	status, err := m.installer.Remove(browsers...)
 	if err == nil {
-		m.log.Info("browser chrome: disabled")
+		m.log.Info("browser chrome: removed", "browsers", browsers, "stillEnabled", status.Enabled)
 	}
 	return m.response(status), err
 }
 
 func (m *chromeMode) response(status browserchrome.Status) controllers.BrowserChromeStatusResponse {
 	runtime := m.broker.Status()
-	channels := make([]controllers.BrowserChromeChannel, 0, len(status.Channels))
-	for _, channel := range status.Channels {
-		channels = append(channels, controllers.BrowserChromeChannel(channel))
+	browsers := make([]controllers.BrowserChromeBrowser, 0, len(status.Browsers))
+	for _, browser := range status.Browsers {
+		browsers = append(browsers, controllers.BrowserChromeBrowser{
+			ID:             browser.ID,
+			Name:           browser.Name,
+			ExtensionsPage: browser.ExtensionsPage,
+			Installed:      browser.Installed,
+			Registered:     browser.Registered,
+			Connected:      runtime.Connected && runtime.Browser == browser.ID,
+			Location:       browser.Location,
+		})
 	}
 	return controllers.BrowserChromeStatusResponse{
 		Enabled:          status.Enabled,
@@ -143,6 +151,6 @@ func (m *chromeMode) response(status browserchrome.Status) controllers.BrowserCh
 		ExtensionVersion: status.ExtensionVersion,
 		ClientVersion:    runtime.ClientVersion,
 		HostPath:         status.HostPath,
-		Channels:         channels,
+		Browsers:         browsers,
 	}
 }

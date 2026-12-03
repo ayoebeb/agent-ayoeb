@@ -9,22 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
-
-// Browser is one Chrome channel AO can register its native host with.
-type Browser struct {
-	// Name is the user-facing channel name, for example "Google Chrome".
-	Name string
-	// UserDataDir is Chrome's per-user directory. Registration is only
-	// written for channels whose directory exists (the channel is in use).
-	UserDataDir string
-}
-
-// ManifestPath is where this channel looks for AO's host manifest.
-func (b Browser) ManifestPath() string {
-	return filepath.Join(b.UserDataDir, "NativeMessagingHosts", HostName+".json")
-}
 
 // Installer writes and removes Chrome-mode registration.
 type Installer struct {
@@ -34,20 +21,24 @@ type Installer struct {
 	Executable string
 	// ExtensionSource is the bundled unpacked extension shipped with AO.
 	ExtensionSource string
-	// Browsers lists the Chrome channels to register with. Defaults to the
-	// platform's channels under the user's home directory.
+	// Browsers lists the browsers AO can register with. Defaults to the browser
+	// table resolved for this platform and user.
 	Browsers []Browser
 	// registry abstracts the Windows registry for tests; nil uses the
 	// platform implementation.
 	registry hostRegistry
 }
 
-// ChannelStatus reports registration for one Chrome channel.
-type ChannelStatus struct {
-	Name         string `json:"name"`
-	Available    bool   `json:"available"`
-	Registered   bool   `json:"registered"`
-	ManifestPath string `json:"manifestPath"`
+// BrowserStatus reports registration for one browser.
+type BrowserStatus struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	ExtensionsPage string `json:"extensionsPage"`
+	Installed      bool   `json:"installed"`
+	Registered     bool   `json:"registered"`
+	// Location is where this browser looks for AO's host: a registry key or a
+	// manifest file.
+	Location string `json:"location"`
 }
 
 // Status is Chrome mode's installation state.
@@ -58,7 +49,7 @@ type Status struct {
 	ExtensionBundled bool            `json:"extensionBundled"`
 	ExtensionVersion string          `json:"extensionVersion,omitempty"`
 	HostPath         string          `json:"hostPath"`
-	Channels         []ChannelStatus `json:"channels"`
+	Browsers         []BrowserStatus `json:"browsers"`
 }
 
 type hostManifest struct {
@@ -69,13 +60,23 @@ type hostManifest struct {
 	AllowedOrigins []string `json:"allowed_origins"`
 }
 
-// ErrChromeNotFound means no Chrome channel's user data directory exists.
-var ErrChromeNotFound = errors.New("google Chrome user data was not found; open Chrome once, then retry")
+var (
+	// ErrBrowserNotFound means no supported browser is in use on this machine.
+	ErrBrowserNotFound = errors.New("no supported browser was found; open Google Chrome or Brave once, then retry")
+	// ErrUnknownBrowser means the browser id is not in the browser table.
+	ErrUnknownBrowser = errors.New("unknown browser; use chrome or brave")
+)
 
 // DefaultExtensionSource locates the extension bundled next to the daemon:
-// <resources>/daemon/ao → <resources>/browser-extension.
+// <resources>/daemon/ao → <resources>/browser-extension. Windows dev builds
+// (what a run from source uses) nest the binary one level deeper, in
+// <frontend>/daemon/dev-<time>-<pid>/ao.exe (scripts/build-daemon.mjs).
 func DefaultExtensionSource(executable string) string {
-	return filepath.Join(filepath.Dir(filepath.Dir(executable)), "browser-extension")
+	dir := filepath.Dir(executable)
+	if strings.HasPrefix(filepath.Base(dir), "dev-") && filepath.Base(filepath.Dir(dir)) == "daemon" {
+		dir = filepath.Dir(dir)
+	}
+	return filepath.Join(filepath.Dir(dir), "browser-extension")
 }
 
 func (i Installer) browsers() []Browser {
@@ -86,7 +87,16 @@ func (i Installer) browsers() []Browser {
 	if err != nil {
 		return nil
 	}
-	return defaultBrowsers(home)
+	return browsersFor(runtime.GOOS, home, os.Getenv("LOCALAPPDATA"))
+}
+
+func (i Installer) browser(id string) (Browser, error) {
+	for _, browser := range i.browsers() {
+		if browser.ID == id {
+			return browser, nil
+		}
+	}
+	return Browser{}, ErrUnknownBrowser
 }
 
 func (i Installer) reg() hostRegistry {
@@ -96,7 +106,7 @@ func (i Installer) reg() hostRegistry {
 	return platformRegistry()
 }
 
-// HostPath is the wrapper Chrome launches.
+// HostPath is the wrapper the browser launches.
 func (i Installer) HostPath() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(i.Paths.Root, "ao-browser-host.bat")
@@ -105,74 +115,249 @@ func (i Installer) HostPath() string {
 }
 
 // Setup installs the host wrapper and extension under the data directory and
-// registers the host with every Chrome channel in use.
-func (i Installer) Setup() (Status, error) {
+// registers the host with the named browsers, or with every browser in use when
+// none is named. Browsers set up earlier stay set up.
+func (i Installer) Setup(ids ...string) (Status, error) {
 	if i.Executable == "" {
 		return Status{}, errors.New("ao executable is unknown")
 	}
-	registered := 0
-	for _, browser := range i.browsers() {
-		if dirExists(browser.UserDataDir) {
-			registered++
-		}
-	}
-	if registered == 0 && i.reg() == nil {
-		return i.Status(), ErrChromeNotFound
-	}
-	if err := i.install(); err != nil {
-		return i.Status(), err
-	}
-	manifest, err := i.manifestJSON()
+	targets, err := i.setupTargets(ids)
 	if err != nil {
 		return i.Status(), err
 	}
-	if err := writeFileAtomic(i.Paths.HostManifestCopy(), manifest, 0o600); err != nil {
-		return i.Status(), fmt.Errorf("write host manifest: %w", err)
+	// Read before writing: registrations written now must not look earlier.
+	selected := i.selected()
+	if err := i.register(targets, true); err != nil {
+		return i.Status(), err
 	}
-	if reg := i.reg(); reg != nil {
-		if err := reg.Register(HostName, i.Paths.HostManifestCopy()); err != nil {
-			return i.Status(), fmt.Errorf("register native host: %w", err)
+	for _, browser := range targets {
+		if !slices.Contains(selected, browser.ID) {
+			selected = append(selected, browser.ID)
 		}
-		return i.Status(), nil
 	}
-	for _, browser := range i.browsers() {
-		if !dirExists(browser.UserDataDir) {
-			continue
-		}
-		// The single file AO writes outside ~/.ao (see package doc).
-		if err := writeFileAtomic(browser.ManifestPath(), manifest, 0o600); err != nil {
-			return i.Status(), fmt.Errorf("register native host with %s: %w", browser.Name, err)
-		}
+	if err := i.saveSelected(selected); err != nil {
+		return i.Status(), err
 	}
 	return i.Status(), nil
 }
 
+func (i Installer) setupTargets(ids []string) ([]Browser, error) {
+	var targets []Browser
+	for _, id := range ids {
+		browser, err := i.browser(id)
+		if err != nil {
+			return nil, err
+		}
+		if len(browser.writableLocations()) == 0 {
+			return nil, fmt.Errorf("%s was not found; open it once, then retry: %w", browser.Name, ErrBrowserNotFound)
+		}
+		targets = append(targets, browser)
+	}
+	if len(ids) > 0 {
+		return targets, nil
+	}
+	all := i.browsers()
+	for _, browser := range all {
+		if browser.installed() {
+			targets = append(targets, browser)
+		}
+	}
+	// A registry value is harmless without the browser, and detection can miss
+	// an unusual install, so Windows falls back to the first row.
+	if len(targets) == 0 && len(all) > 0 && slices.ContainsFunc(all[0].writableLocations(), func(l location) bool { return l.registryKey != "" }) {
+		targets = all[:1]
+	}
+	if len(targets) == 0 {
+		return nil, ErrBrowserNotFound
+	}
+	return targets, nil
+}
+
+// register installs AO's files and points the browsers at the host. Without
+// overwrite, a location holding someone else's registration is left alone.
+func (i Installer) register(browsers []Browser, overwrite bool) error {
+	if err := i.install(); err != nil {
+		return err
+	}
+	manifest, err := i.manifestJSON()
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(i.Paths.HostManifestCopy(), manifest, 0o600); err != nil {
+		return fmt.Errorf("write host manifest: %w", err)
+	}
+	for _, browser := range browsers {
+		for _, l := range browser.writableLocations() {
+			if !overwrite && i.foreign(l) {
+				continue
+			}
+			if err := i.write(l, manifest); err != nil {
+				return fmt.Errorf("register native host with %s: %w", browser.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// write is the only thing AO puts outside ~/.ao for Chrome mode (see package
+// doc).
+func (i Installer) write(l location, manifest []byte) error {
+	if l.registryKey == "" {
+		return writeFileAtomic(l.manifest, manifest, 0o600)
+	}
+	reg := i.reg()
+	if reg == nil {
+		return errors.New("the Windows registry is not available")
+	}
+	return reg.Register(l.registryKey, i.Paths.HostManifestCopy())
+}
+
+// owns reports whether the location holds this data directory's registration.
+func (i Installer) owns(l location) bool {
+	if l.registryKey == "" {
+		return i.ownsManifest(l.manifest)
+	}
+	reg := i.reg()
+	return reg != nil && i.ownsRegistration(reg, l.registryKey)
+}
+
+// foreign reports whether something other than this data directory registered
+// at the location.
+func (i Installer) foreign(l location) bool {
+	if i.owns(l) {
+		return false
+	}
+	if l.registryKey == "" {
+		_, err := os.Stat(l.manifest)
+		return err == nil
+	}
+	reg := i.reg()
+	if reg == nil {
+		return false
+	}
+	value, err := reg.Lookup(l.registryKey)
+	return err == nil && value != ""
+}
+
+// unregister removes the location only when AO wrote it for this data
+// directory: the name is shared by every AO install.
+func (i Installer) unregister(l location) error {
+	if !i.owns(l) {
+		return nil
+	}
+	if l.registryKey != "" {
+		return i.reg().Unregister(l.registryKey)
+	}
+	if err := os.Remove(l.manifest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+type selection struct {
+	Browsers []string `json:"browsers"`
+}
+
+// selected is the browsers the user set up. Several browsers can share one
+// registration, so the choice is recorded under the data directory.
+func (i Installer) selected() []string {
+	if data, err := os.ReadFile(i.Paths.Selection()); err == nil {
+		var saved selection
+		if json.Unmarshal(data, &saved) == nil && len(saved.Browsers) > 0 {
+			return saved.Browsers
+		}
+	}
+	// A registration from before the choice was recorded: the browsers in use
+	// that read it, or else the first one that does.
+	var owners, inUse []string
+	for _, browser := range i.browsers() {
+		if !slices.ContainsFunc(browser.locations(), i.owns) {
+			continue
+		}
+		owners = append(owners, browser.ID)
+		if browser.installed() {
+			inUse = append(inUse, browser.ID)
+		}
+	}
+	if len(inUse) > 0 {
+		return inUse
+	}
+	if len(owners) > 1 {
+		return owners[:1]
+	}
+	return owners
+}
+
+func (i Installer) saveSelected(ids []string) error {
+	data, err := json.Marshal(selection{Browsers: ids})
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(i.Paths.Selection(), data, 0o600); err != nil {
+		return fmt.Errorf("record browsers: %w", err)
+	}
+	return nil
+}
+
 // Refresh re-points an existing registration at the current executable and
-// extension bundle. It does nothing when Chrome mode is not enabled.
+// extension bundle. It does nothing when Chrome mode is not enabled, never adds
+// a browser, and never takes over another install's registration.
 func (i Installer) Refresh() error {
 	if !i.Status().Enabled {
 		return nil
 	}
-	_, err := i.Setup()
-	return err
+	selected := i.selected()
+	var targets []Browser
+	for _, browser := range i.browsers() {
+		if slices.Contains(selected, browser.ID) {
+			targets = append(targets, browser)
+		}
+	}
+	if err := i.register(targets, false); err != nil {
+		return err
+	}
+	return i.saveSelected(selected)
 }
 
-// Remove unregisters the host and deletes AO's Chrome-mode files.
-func (i Installer) Remove() (Status, error) {
-	var errs []error
-	// Only unregister a registration that points at this data directory's
-	// manifest: the Windows name is shared by every AO install.
-	if reg := i.reg(); reg != nil && i.ownsRegistration(reg) {
-		errs = append(errs, reg.Unregister(HostName))
+// Remove unregisters the named browsers, or all of them when none is named.
+// AO's own files go once no browser is left. A registration that another
+// selected browser reads stays.
+func (i Installer) Remove(ids ...string) (Status, error) {
+	for _, id := range ids {
+		if _, err := i.browser(id); err != nil {
+			return i.Status(), err
+		}
 	}
-	for _, browser := range i.browsers() {
-		if i.ownsManifest(browser.ManifestPath()) {
-			if err := os.Remove(browser.ManifestPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				errs = append(errs, err)
+	var remaining []string
+	if len(ids) > 0 {
+		for _, id := range i.selected() {
+			if !slices.Contains(ids, id) {
+				remaining = append(remaining, id)
 			}
 		}
 	}
-	for _, path := range []string{i.HostPath(), i.Paths.HostManifestCopy()} {
+	var keep []location
+	for _, browser := range i.browsers() {
+		if slices.Contains(remaining, browser.ID) {
+			keep = append(keep, browser.locations()...)
+		}
+	}
+	var errs []error
+	for _, browser := range i.browsers() {
+		if len(remaining) > 0 && !slices.Contains(ids, browser.ID) {
+			continue
+		}
+		for _, l := range browser.locations() {
+			if !slices.Contains(keep, l) {
+				errs = append(errs, i.unregister(l))
+			}
+		}
+	}
+	if len(remaining) > 0 {
+		errs = append(errs, i.saveSelected(remaining))
+		return i.Status(), errors.Join(errs...)
+	}
+	for _, path := range []string{i.HostPath(), i.Paths.HostManifestCopy(), i.Paths.Selection()} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -189,42 +374,38 @@ func (i Installer) Status() Status {
 		ExtensionID:   ExtensionID,
 		ExtensionPath: i.Paths.Extension(),
 		HostPath:      i.HostPath(),
-		Channels:      []ChannelStatus{},
+		Browsers:      []BrowserStatus{},
 	}
 	if version, err := extensionVersion(i.ExtensionSource); err == nil {
 		status.ExtensionBundled = true
 		status.ExtensionVersion = version
 	}
-	if reg := i.reg(); reg != nil {
-		registered := i.ownsRegistration(reg)
-		status.Channels = append(status.Channels, ChannelStatus{
-			Name:         "Google Chrome",
-			Available:    true,
-			Registered:   registered,
-			ManifestPath: i.Paths.HostManifestCopy(),
-		})
-		status.Enabled = registered
-		return status
-	}
+	selected := i.selected()
 	for _, browser := range i.browsers() {
-		registered := i.ownsManifest(browser.ManifestPath())
-		status.Channels = append(status.Channels, ChannelStatus{
-			Name:         browser.Name,
-			Available:    dirExists(browser.UserDataDir),
-			Registered:   registered,
-			ManifestPath: browser.ManifestPath(),
-		})
-		if registered {
-			status.Enabled = true
+		entry := BrowserStatus{
+			ID:             browser.ID,
+			Name:           browser.Name,
+			ExtensionsPage: browser.ExtensionsPage,
+			Installed:      browser.installed(),
+			Registered:     slices.Contains(selected, browser.ID) && slices.ContainsFunc(browser.locations(), i.owns),
 		}
+		locations := browser.writableLocations()
+		if len(locations) == 0 {
+			locations = browser.locations()
+		}
+		if len(locations) > 0 {
+			entry.Location = locations[0].String()
+		}
+		status.Browsers = append(status.Browsers, entry)
+		status.Enabled = status.Enabled || entry.Registered
 	}
 	return status
 }
 
 // ownsRegistration reports whether the registry's AO host entry points at
 // this data directory's manifest.
-func (i Installer) ownsRegistration(reg hostRegistry) bool {
-	path, err := reg.Lookup(HostName)
+func (i Installer) ownsRegistration(reg hostRegistry, keyPath string) bool {
+	path, err := reg.Lookup(keyPath)
 	if err != nil || path == "" {
 		return false
 	}
@@ -377,17 +558,10 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// hostRegistry is the Windows registry's native-host registration.
+// hostRegistry is the Windows registry's native-host registration. Key paths
+// are under HKCU and end in the host name.
 type hostRegistry interface {
-	Register(name, manifestPath string) error
-	Unregister(name string) error
-	Lookup(name string) (string, error)
-}
-
-func browsersUnder(base string, channels ...[2]string) []Browser {
-	out := make([]Browser, 0, len(channels))
-	for _, channel := range channels {
-		out = append(out, Browser{Name: channel[0], UserDataDir: filepath.Join(base, filepath.FromSlash(channel[1]))})
-	}
-	return out
+	Register(keyPath, manifestPath string) error
+	Unregister(keyPath string) error
+	Lookup(keyPath string) (string, error)
 }

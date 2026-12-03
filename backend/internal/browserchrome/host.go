@@ -32,8 +32,10 @@ type hostFrame struct {
 	Type             string `json:"type"`
 	Protocol         int    `json:"protocol,omitempty"`
 	ExtensionVersion string `json:"extensionVersion,omitempty"`
-	Code             string `json:"code,omitempty"`
-	Message          string `json:"message,omitempty"`
+	// Browser is the browser the extension runs in; older extensions omit it.
+	Browser string `json:"browser,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // Dialer connects to the daemon's Chrome runtime address.
@@ -99,6 +101,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 		"token":         endpoint.Token,
 		"client":        Client,
 		"clientVersion": hello.ExtensionVersion,
+		"browser":       hello.Browser,
 	})
 	if err != nil {
 		return err
@@ -110,7 +113,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 64*1024), maxFromExtensionBytes)
 	// The daemon answers every hello: hello-ok, or hello-rejected with a reason
-	// (bad token, protocol mismatch, another Chrome profile already connected).
+	// (bad token, protocol mismatch, another browser or profile already connected).
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if !scanner.Scan() {
 		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "Orchestrator closed the connection"})
@@ -127,7 +130,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 			code, message = reply.Error.Code, reply.Error.Message
 		}
 		if code == "BROWSER_RUNTIME_BUSY" {
-			message = "Another Chrome profile is already connected to Orchestrator"
+			message = "Another browser or profile is already connected to Orchestrator"
 		}
 		_ = writer.write(hostFrame{Type: "error", Code: code, Message: message})
 		return fmt.Errorf("AO rejected the host: %s", code)
@@ -153,7 +156,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 				continue
 			}
 			if probe.Type == "rejected" {
-				code, message := "BROWSER_RUNTIME_BUSY", "Another Chrome profile is already connected to Orchestrator"
+				code, message := "BROWSER_RUNTIME_BUSY", "Another browser or profile is already connected to Orchestrator"
 				if probe.Error != nil {
 					code = probe.Error.Code
 				}

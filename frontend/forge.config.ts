@@ -291,7 +291,6 @@ const config: ForgeConfig = {
 		// pipeline. A source build succeeding is not enough: a missing extraResource
 		// would otherwise publish an app that silently fell back to machine tmux.
 		postPackage: async (_forgeConfig, packageResult) => {
-			if (packageResult.platform !== "darwin" && packageResult.platform !== "linux") return;
 			for (const outputPath of packageResult.outputPaths) {
 				let resourcesPath = path.join(outputPath, "resources");
 				if (packageResult.platform === "darwin") {
@@ -308,6 +307,10 @@ const config: ForgeConfig = {
 					const cloudflaredVersion = spawnSync(cloudflared, ["--version"], { encoding: "utf8", timeout: 10_000 });
 					if (cloudflaredVersion.status !== 0) throw new Error(`packaged cloudflared failed to run at ${cloudflared}: ${cloudflaredVersion.error?.message || cloudflaredVersion.stderr}`);
 				}
+				// Every platform: without it, Chrome mode has nothing to load.
+				const extension = path.join(resourcesPath, "browser-extension", "manifest.json");
+				if (!existsSync(extension)) throw new Error(`packaged browser extension missing from ${extension}`);
+				if (packageResult.platform !== "darwin" && packageResult.platform !== "linux") continue;
 				const binary = path.join(resourcesPath, "tmux", "bin", "tmux");
 				if (!existsSync(binary)) throw new Error(`packaged tmux missing from ${binary}`);
 				const version = spawnSync(binary, ["-V"], { encoding: "utf8" });

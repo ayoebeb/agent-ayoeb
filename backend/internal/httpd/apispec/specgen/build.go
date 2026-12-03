@@ -1262,18 +1262,22 @@ func browserOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/browser/chrome", id: "setupBrowserChrome", tag: "browser",
-			summary: "Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome",
+			summary:    "Enable Chrome mode: install the AO extension bundle and register AO's native host with the user's browsers",
+			pathParams: []any{controllers.BrowserChromeQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/browser/chrome", id: "removeBrowserChrome", tag: "browser",
-			summary: "Disable Chrome mode: unregister AO's native host and remove the installed extension bundle",
+			summary:    "Disable Chrome mode: unregister AO's native host and, with no browser left, remove the installed extension bundle",
+			pathParams: []any{controllers.BrowserChromeQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

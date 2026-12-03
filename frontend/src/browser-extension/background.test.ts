@@ -1,6 +1,15 @@
 import { expect, it, vi } from "vitest";
-import { Bridge } from "./background";
+import { Bridge, detectBrowser } from "./background";
 import type { ChromeApi, Port } from "./chrome-api";
+
+it("tells Brave and Google Chrome apart", () => {
+	const brands = (...names: string[]) => ({ userAgentData: { brands: names.map((brand) => ({ brand })) } });
+	expect(detectBrowser(brands("Chromium", "Brave"))).toBe("brave");
+	expect(detectBrowser({ brave: {} })).toBe("brave");
+	expect(detectBrowser(brands("Chromium", "Google Chrome"))).toBe("chrome");
+	expect(detectBrowser(brands("Chromium"))).toBeUndefined();
+	expect(detectBrowser({})).toBeUndefined();
+});
 
 it("answers broker liveness pings without starting a session command", () => {
 	const bridge = new Bridge({} as ChromeApi);

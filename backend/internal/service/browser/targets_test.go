@@ -83,6 +83,11 @@ func TestServiceRoutesBySessionTarget(t *testing.T) {
 	if len(panel.actions) != 1 || panel.actions[0] != "snapshot" || len(chrome.actions) != 1 || chrome.actions[0] != "click" {
 		t.Fatalf("panel=%v chrome=%v", panel.actions, chrome.actions)
 	}
+	// Naming Brave selects the same mode: whichever browser is connected.
+	result, _, err = service.Execute(ctx, "s1", token, "target", map[string]interface{}{"target": "brave"})
+	if err != nil || result.Value.(map[string]interface{})["target"] != TargetChrome {
+		t.Fatalf("target brave = %#v, %v", result.Value, err)
+	}
 	if _, _, err := service.Execute(ctx, "s1", token, "target", map[string]interface{}{"target": "safari"}); apiErrorCode(err) != "INVALID_ARGUMENT" {
 		t.Fatalf("invalid target error = %v", err)
 	}

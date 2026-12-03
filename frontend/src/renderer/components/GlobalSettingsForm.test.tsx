@@ -369,11 +369,11 @@ describe("GlobalSettingsForm", () => {
 		useUiStore.setState({ openGlobalSettings });
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
-		expect(screen.queryByText("Use agents in my Chrome")).not.toBeInTheDocument();
+		expect(screen.queryByText("Use agents in my browser")).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
-		expect(await screen.findByText("Use agents in my Chrome")).toBeInTheDocument();
-		expect(screen.queryByRole("switch", { name: "Use agents in my Chrome" })).not.toBeInTheDocument();
+		expect(await screen.findByText("Use agents in my browser")).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Use agents in my browser" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Go to" }));
 		expect(openGlobalSettings).toHaveBeenCalledWith("browserProfiles");
 	});

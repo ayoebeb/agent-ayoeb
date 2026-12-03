@@ -1279,9 +1279,9 @@ export interface paths {
         /** Report Chrome mode: native host registration, extension bundle, and connection */
         get: operations["getBrowserChrome"];
         put?: never;
-        /** Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome */
+        /** Enable Chrome mode: install the AO extension bundle and register AO's native host with the user's browsers */
         post: operations["setupBrowserChrome"];
-        /** Disable Chrome mode: unregister AO's native host and remove the installed extension bundle */
+        /** Disable Chrome mode: unregister AO's native host and, with no browser left, remove the installed extension bundle */
         delete: operations["removeBrowserChrome"];
         options?: never;
         head?: never;
@@ -6860,14 +6860,18 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
-        ControllersBrowserChromeChannel: {
-            available: boolean;
-            manifestPath: string;
+        ControllersBrowserChromeBrowser: {
+            connected: boolean;
+            extensionsPage: string;
+            /** @enum {string} */
+            id: "chrome" | "brave";
+            installed: boolean;
+            location: string;
             name: string;
             registered: boolean;
         };
         ControllersBrowserChromeStatusResponse: {
-            channels: components["schemas"]["ControllersBrowserChromeChannel"][];
+            browsers: components["schemas"]["ControllersBrowserChromeBrowser"][];
             clientVersion?: string;
             connected: boolean;
             enabled: boolean;
@@ -14606,7 +14610,9 @@ export interface operations {
     };
     setupBrowserChrome: {
         parameters: {
-            query?: never;
+            query?: {
+                browser?: "chrome" | "brave";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14620,6 +14626,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */
@@ -14644,7 +14659,9 @@ export interface operations {
     };
     removeBrowserChrome: {
         parameters: {
-            query?: never;
+            query?: {
+                browser?: "chrome" | "brave";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14658,6 +14675,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

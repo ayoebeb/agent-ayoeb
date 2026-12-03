@@ -104,6 +104,22 @@ describe("native runtime resources", () => {
 		await expect(hook(config, { platform: "darwin", arch: "arm64", outputPaths: [fixtureDir] })).rejects.toThrow("packaged macOS update helper missing");
 	});
 
+	it.each(["win32", "linux"] as const)("fails packaging on %s when the browser extension was not copied", async (platform) => {
+		mkdirSync(join(fixtureDir, "resources"), { recursive: true });
+		const hook = config.hooks?.postPackage;
+		if (typeof hook !== "function") throw new Error("postPackage hook missing");
+		await expect(hook(config, { platform, arch: "x64", outputPaths: [fixtureDir] })).rejects.toThrow("packaged browser extension missing");
+	});
+
+	it("accepts a Windows package that holds the browser extension", async () => {
+		const extension = join(fixtureDir, "resources", "browser-extension");
+		mkdirSync(extension, { recursive: true });
+		writeFileSync(join(extension, "manifest.json"), "{}");
+		const hook = config.hooks?.postPackage;
+		if (typeof hook !== "function") throw new Error("postPackage hook missing");
+		await expect(hook(config, { platform: "win32", arch: "x64", outputPaths: [fixtureDir] })).resolves.toBeUndefined();
+	});
+
 	it("bundles the native update helper only on macOS", () => {
 		expect(extraResourcesForPlatform("darwin")).toContain("update-helper");
 		for (const platform of ["darwin", "linux", "win32"] as const) {

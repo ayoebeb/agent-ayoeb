@@ -95,6 +95,8 @@ type Status struct {
 	// hello, for example the AO Chrome extension and its version.
 	Client        string
 	ClientVersion string
+	// Browser is the browser the Chrome extension reported it runs in.
+	Browser string
 	// Target is set by the session router: which browser the session uses.
 	Target string
 }
@@ -133,6 +135,7 @@ type wireMessage struct {
 	// Client and ClientVersion are optional hello metadata.
 	Client        string                 `json:"client,omitempty"`
 	ClientVersion string                 `json:"clientVersion,omitempty"`
+	Browser       string                 `json:"browser,omitempty"`
 	RequestID     string                 `json:"requestId,omitempty"`
 	SessionID     domain.SessionID       `json:"sessionId,omitempty"`
 	Action        string                 `json:"action,omitempty"`
@@ -163,6 +166,7 @@ type Broker struct {
 	transport         string
 	client            string
 	clientVersion     string
+	browser           string
 	verifyPeer        func(net.Conn) error
 	exclusive         bool
 	pongAt            time.Time
@@ -233,6 +237,7 @@ func (b *Broker) Status() Status {
 		Transport:     b.transport,
 		Client:        b.client,
 		ClientVersion: b.clientVersion,
+		Browser:       b.browser,
 	}
 }
 
@@ -376,6 +381,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	b.connectedAt = time.Now().UTC()
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
+	b.browser = hello.Browser
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	// A v3 runtime is probed; v2 peers keep their connection but are never pinged.
@@ -600,6 +606,7 @@ func (b *Broker) disconnect(conn net.Conn, cause error) {
 	b.connectedAt = time.Time{}
 	b.client = ""
 	b.clientVersion = ""
+	b.browser = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	b.mu.Unlock()

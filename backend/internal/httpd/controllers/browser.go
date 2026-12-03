@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/browserchrome"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -36,8 +37,10 @@ type BrowserService interface {
 // registration and extension bundle that let sessions use the user's Chrome.
 type BrowserChromeService interface {
 	ChromeStatus() BrowserChromeStatusResponse
-	SetupChrome() (BrowserChromeStatusResponse, error)
-	RemoveChrome() (BrowserChromeStatusResponse, error)
+	// SetupChrome and RemoveChrome act on the named browsers, or on every
+	// browser when none is named.
+	SetupChrome(browsers ...string) (BrowserChromeStatusResponse, error)
+	RemoveChrome(browsers ...string) (BrowserChromeStatusResponse, error)
 }
 
 // BrowserController exposes the loopback-only browser command API.
@@ -68,7 +71,11 @@ func (c *BrowserController) chromeSetup(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/browser/chrome")
 		return
 	}
-	status, err := c.Chrome.SetupChrome()
+	browsers, ok := chromeQueryBrowsers(w, r)
+	if !ok {
+		return
+	}
+	status, err := c.Chrome.SetupChrome(browsers...)
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "BROWSER_CHROME_SETUP_FAILED", err.Error(), nil)
 		return
@@ -81,12 +88,30 @@ func (c *BrowserController) chromeRemove(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/browser/chrome")
 		return
 	}
-	status, err := c.Chrome.RemoveChrome()
+	browsers, ok := chromeQueryBrowsers(w, r)
+	if !ok {
+		return
+	}
+	status, err := c.Chrome.RemoveChrome(browsers...)
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "BROWSER_CHROME_REMOVE_FAILED", err.Error(), nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, status)
+}
+
+// chromeQueryBrowsers reads ?browser=. An unknown id is rejected here, so a
+// typo never falls through to "every browser".
+func chromeQueryBrowsers(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	if !r.URL.Query().Has("browser") {
+		return nil, true
+	}
+	id := r.URL.Query().Get("browser")
+	if !browserchrome.KnownBrowser(id) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "UNKNOWN_BROWSER", browserchrome.ErrUnknownBrowser.Error(), nil)
+		return nil, false
+	}
+	return []string{id}, true
 }
 
 func (c *BrowserController) status(w http.ResponseWriter, r *http.Request) {
