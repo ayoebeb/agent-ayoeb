@@ -347,6 +347,17 @@ func (f *fakeStore) ReviewChatLastActivity(context.Context, string) (time.Time, 
 	return f.chatActivityAt, !f.chatActivityAt.IsZero(), nil
 }
 
+func (f *fakeStore) ListLiveReviewerHandles(context.Context) ([]domain.ReviewerHandle, error) {
+	reviews, err := f.ListReviewsBySession(context.Background(), "")
+	var out []domain.ReviewerHandle
+	for _, r := range reviews {
+		if r.ReviewerHandleID != "" {
+			out = append(out, domain.ReviewerHandle{ReviewID: r.ID, SessionID: r.SessionID, Harness: r.Harness, HandleID: r.ReviewerHandleID})
+		}
+	}
+	return out, err
+}
+
 func (f *fakeStore) ListRecoverableChatReviews(context.Context) ([]domain.Review, error) {
 	return f.recoverableReviews, f.recoverableReviewsErr
 }
@@ -422,6 +433,9 @@ func (sqliteReviewChatController) ReviewChatAlive(string) bool                  
 func (sqliteReviewChatController) ReviewChatBusy(string) bool                        { return false }
 func (sqliteReviewChatController) InterruptReviewChat(context.Context, string) error { return nil }
 func (sqliteReviewChatController) StopReviewChat(context.Context, string) error      { return nil }
+func (sqliteReviewChatController) StopIdleReviewChat(context.Context, string, time.Time) (bool, error) {
+	return true, nil
+}
 
 type fakeLauncher struct {
 	interfaceMode    domain.ReviewerInterfaceMode
@@ -444,6 +458,7 @@ type fakeLauncher struct {
 	gotHandle        string
 	cancelledHandle  string
 	cancelledHarness domain.ReviewerHarness
+	refuseIdleStop   bool
 	destroyed        bool
 	destroyedHandle  string
 	destroyErr       error
@@ -534,6 +549,14 @@ func (f *fakeLauncher) Cancel(_ context.Context, handleID string, harness domain
 	f.cancelledHarness = harness
 	return f.cancelErr
 }
+func (f *fakeLauncher) DestroyIdle(ctx context.Context, handleID string, _ time.Time) (bool, error) {
+	if f.refuseIdleStop {
+		return false, nil
+	}
+	err := f.Destroy(ctx, handleID)
+	return err == nil, err
+}
+
 func (f *fakeLauncher) Destroy(_ context.Context, handleID string) error {
 	f.destroyed = true
 	f.destroyedHandle = handleID

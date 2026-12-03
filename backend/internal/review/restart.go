@@ -309,6 +309,85 @@ func (e *Engine) markReviewerExited(ctx stdctx.Context, workerID domain.SessionI
 	return e.store.UpsertReview(ctx, review)
 }
 
+// reviewerIdleBeforeStop is how long a reviewer with no pass left must have been
+// quiet before its process is stopped, so a person can still ask it something.
+const reviewerIdleBeforeStop = 10 * time.Minute
+
+// StopFinishedReviewers stops the process of every reviewer that has had no pass
+// to finish, and no turn or message, for reviewerIdleBeforeStop. Its review row
+// and conversation stay, so the next trigger or an explicit restore starts it
+// again. Call it from one goroutine.
+func (e *Engine) StopFinishedReviewers(ctx stdctx.Context) error {
+	if e.restartPending.Load() {
+		return nil
+	}
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	handles, err := e.store.ListLiveReviewerHandles(ctx)
+	if err != nil {
+		return err
+	}
+	seen := e.idleSince
+	e.idleSince = make(map[string]time.Time)
+	var failures []error
+	for _, handle := range handles {
+		if err := e.stopIfFinished(ctx, handle, seen[handle.ReviewID]); err != nil {
+			failures = append(failures, fmt.Errorf("stop finished reviewer %s of %s: %w", handle.ReviewID, handle.SessionID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (e *Engine) stopIfFinished(ctx stdctx.Context, handle domain.ReviewerHandle, since time.Time) error {
+	unlock := e.lockWorker(handle.SessionID)
+	defer unlock()
+	review, ok, err := e.reviewByID(ctx, handle.SessionID, handle.ReviewID)
+	if err != nil || !ok || review.ReviewerHandleID == "" {
+		return err
+	}
+	runs, err := e.store.ListReviewRunsBySession(ctx, handle.SessionID)
+	if err != nil {
+		return err
+	}
+	now := e.clock()
+	if reviewRunsContainRunningForReview(runs, review) || e.reviewerMidTurn(review, now) {
+		return nil
+	}
+	if since.IsZero() {
+		since = now
+	}
+	// Kept until the process is gone, so a refused or failed stop stays due.
+	e.idleSince[review.ID] = since
+	if now.Sub(since) < reviewerIdleBeforeStop {
+		return nil
+	}
+	stopped, err := e.launcher.DestroyIdle(ctx, review.ReviewerHandleID, now.Add(-reviewerIdleBeforeStop))
+	if err != nil || !stopped {
+		return err
+	}
+	delete(e.idleSince, review.ID)
+	if err := e.store.ClearReviewerHandleByHarness(ctx, handle.SessionID, review.Harness); err != nil {
+		return err
+	}
+	if review.ReviewerActivityState != domain.ActivityActive {
+		return nil
+	}
+	review.ReviewerHandleID = ""
+	review.ReviewerActivityState = domain.ActivityIdle
+	review.UpdatedAt = now
+	return e.store.UpsertReview(ctx, review)
+}
+
+// reviewerMidTurn reports whether a Chat reviewer is working now, or whether a
+// terminal reviewer reported activity too recently to count as idle.
+func (e *Engine) reviewerMidTurn(review domain.Review, now time.Time) bool {
+	if review.InterfaceMode == domain.ReviewerInterfaceChat {
+		return e.probe != nil && e.probe.Busy(review.ReviewerHandleID)
+	}
+	return now.Sub(review.UpdatedAt) < reviewerIdleBeforeStop
+}
+
 // SweepStalledReviews fails the running passes of every reviewer that showed no
 // activity for ReviewerStallAfter and retries them once on the same heads. It
 // returns the reviewers it gave up on: the retry could not start, or stopped

@@ -398,6 +398,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainProjectConfig":             "ProjectConfig",
 	"DomainTrackerIntakeConfig":       "TrackerIntakeConfig",
 	"ControllersTriggerReviewRequest": "TriggerReviewRequest",
+	"ControllersRestoreReviewRequest": "RestoreReviewRequest",
 	"DomainContainerReapConfig":       "ContainerReapConfig",
 	"DomainAgentConfig":               "AgentConfig",
 	"DomainRoleOverride":              "RoleOverride",
@@ -3241,8 +3242,12 @@ func reviewOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/reviews/restore", id: "restoreReviewSession", tag: "reviews",
 			summary:    "Restore a worker's reviewer terminal session",
 			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.RestoreReviewRequest{},
+			// Optional: an empty body restores the worker's preferred reviewer.
+			optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusOK, controllers.RestoreReviewResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

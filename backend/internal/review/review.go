@@ -80,6 +80,7 @@ type Store interface {
 	ResumePausedReviewRunsByReview(ctx stdctx.Context, reviewID string) (int64, error)
 	FailPausedReviewRunsByReview(ctx stdctx.Context, reviewID, body string) (int64, error)
 	ListRecoverableChatReviews(ctx stdctx.Context) ([]domain.Review, error)
+	ListLiveReviewerHandles(ctx stdctx.Context) ([]domain.ReviewerHandle, error)
 	RecordReviewChatControllerError(ctx stdctx.Context, id, message string, now time.Time) (bool, error)
 	ListRunningReviewRuns(ctx stdctx.Context) ([]domain.ReviewRun, error)
 	RelaunchReviewRun(ctx stdctx.Context, id, batchID, body string) (bool, error)
@@ -145,6 +146,9 @@ type Engine struct {
 	probe          reviewerProbe
 	// watches is the reviewer watchdog's memory, by review id.
 	watches map[string]*reviewerWatch
+	// idleSince is when StopFinishedReviewers first found each live reviewer
+	// done, by review id.
+	idleSince map[string]time.Time
 
 	// triggerMu guards triggerLocks; triggerLocks holds one mutex per worker
 	// session so concurrent Trigger calls for the same worker serialise (see
@@ -978,7 +982,7 @@ func (e *Engine) SwitchReviewer(
 			return SessionReviews{}, err
 		}
 	}
-	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig); err != nil {
+	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig, false); err != nil {
 		return SessionReviews{}, err
 	}
 	return e.listLocked(ctx, workerID, selected)
@@ -1058,11 +1062,34 @@ func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.
 	return nil
 }
 
-// RestoreReviewer relaunches the reviewer terminal for a restored worker when
-// that worker already has review history. It does not create review_run rows or
-// start a review; explicit trigger remains the only path that starts review
-// work.
-func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+// RestoreReviewer relaunches the reviewer a person asked back, when the worker
+// already has review history. It does not create review_run rows or start a
+// review; explicit trigger remains the only path that starts review work.
+// reviewID names the reviewer the person has open, which may not be the
+// worker's preferred one; empty means the preferred one.
+func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID, reviewID ...string) (RestoreReviewerResult, error) {
+	return e.restoreSelectedReviewer(ctx, workerID, strings.Join(reviewID, ""), false)
+}
+
+// ReviewHarness returns the harness of one of the worker's reviewers.
+func (e *Engine) ReviewHarness(ctx stdctx.Context, workerID domain.SessionID, reviewID string) (domain.ReviewerHarness, error) {
+	review, ok, err := e.reviewByID(ctx, workerID, reviewID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%w: review %q of worker %q", ErrNotFound, reviewID, workerID)
+	}
+	return review.Harness, nil
+}
+
+// RestoreUnfinishedReviewer relaunches the reviewer of a restored worker only
+// when it still has a pass to finish. A finished review is never restarted.
+func (e *Engine) RestoreUnfinishedReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+	return e.restoreSelectedReviewer(ctx, workerID, "", true)
+}
+
+func (e *Engine) restoreSelectedReviewer(ctx stdctx.Context, workerID domain.SessionID, reviewID string, onlyUnfinished bool) (RestoreReviewerResult, error) {
 	if workerID == "" {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session id is required", ErrInvalid)
 	}
@@ -1085,7 +1112,19 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
-	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config)
+	if reviewID != "" {
+		open, err := e.ReviewHarness(ctx, workerID, reviewID)
+		if err != nil {
+			return RestoreReviewerResult{}, err
+		}
+		if open != harness {
+			harness = open
+			if config, err = e.reviewerConfigFor(ctx, worker, harness); err != nil {
+				return RestoreReviewerResult{}, err
+			}
+		}
+	}
+	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config, onlyUnfinished)
 }
 
 // RecoverChatReviewers restores each durable chat reviewer by its persisted
@@ -1198,6 +1237,7 @@ func (e *Engine) restoreReviewerLocked(
 	worker domain.SessionRecord,
 	harness domain.ReviewerHarness,
 	config domain.AgentConfig,
+	onlyUnfinished bool,
 ) (RestoreReviewerResult, error) {
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
 	if err != nil {
@@ -1236,6 +1276,9 @@ func (e *Engine) restoreReviewerLocked(
 	}
 	previousRuns := reviewRunsForHarness(runs, harness)
 	if !hasReview && len(previousRuns) == 0 {
+		return RestoreReviewerResult{}, nil
+	}
+	if onlyUnfinished && !slices.ContainsFunc(previousRuns, runInFlight) {
 		return RestoreReviewerResult{}, nil
 	}
 	// An idle restore here would leave a running pass with a reviewer that was

@@ -20,6 +20,7 @@ import (
 )
 
 type fakeReviewService struct {
+	resumedReviewID string
 	// triggeredHarness/config record the override the controller forwarded.
 	triggeredHarness  domain.ReviewerHarness
 	triggeredConfig   domain.AgentConfig
@@ -132,6 +133,11 @@ func (f *fakeReviewService) TeardownReviewerTerminal(context.Context, domain.Ses
 	f.teardown = true
 	f.list.ReviewerHandleID = ""
 	return nil
+}
+
+func (f *fakeReviewService) ResumeReviewer(ctx context.Context, id domain.SessionID, reviewID string) error {
+	f.resumedReviewID = reviewID
+	return f.RestoreReviewer(ctx, id)
 }
 
 func (f *fakeReviewService) RestoreReviewer(context.Context, domain.SessionID) error {
@@ -430,6 +436,16 @@ func TestReviewsRestoreReturnsReviewerHandle(t *testing.T) {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("body missing %s: %s", want, body)
 		}
+	}
+}
+
+func TestReviewsRestorePassesTheOpenReviewID(t *testing.T) {
+	svc := &fakeReviewService{}
+	srv := newReviewTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/mer-1/reviews/restore", `{"reviewId":"rev-7"}`)
+	if status != http.StatusOK || svc.resumedReviewID != "rev-7" {
+		t.Fatalf("status = %d reviewId = %q body=%s", status, svc.resumedReviewID, body)
 	}
 }
 

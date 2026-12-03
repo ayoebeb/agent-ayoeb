@@ -295,6 +295,13 @@ func (c *ConversationsController) reviewSend(w http.ResponseWriter, r *http.Requ
 		text = fmt.Sprintf("Attached %d item(s) for context", len(content))
 	}
 	turn, err := svc.SendForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")), ports.ChatUserMessage{Text: text, Content: content, ClientMessageID: req.ClientMessageID, Origin: domain.MessageOriginHuman})
+	// A reviewer has no interface handoff of its own: a fenced or missing
+	// controller means it was stopped for being idle.
+	if errors.Is(err, chatsvc.ErrNoController) || errors.Is(err, chatsvc.ErrControllerHandoff) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_CONTROLLER_NOT_READY",
+			"The reviewer stopped. Press Resume, then send again.", nil)
+		return
+	}
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
