@@ -10,6 +10,7 @@ import { queryClient } from "./lib/query-client";
 import { mergeUnreadNotification, unreadNotificationsQueryKey } from "./lib/notifications";
 import { playNotificationSound } from "./lib/notification-sound-player";
 import { createAppRouter } from "./router";
+import { dropRecordedMeasures } from "./lib/drop-dev-measures";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
@@ -54,6 +55,8 @@ aoBridge.telemetry.onAnalyticsOptOut((optedOut) => {
 });
 
 if (import.meta.env.DEV) {
+	// The daily app runs this development build for hours at a time.
+	dropRecordedMeasures();
 	const w = window as never as Record<string, unknown>;
 	w.__qc = queryClient;
 	// __testNotif("needs_input") — simulates a real notification:
