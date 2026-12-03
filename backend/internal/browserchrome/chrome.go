@@ -94,9 +94,6 @@ func (p Paths) Endpoint() string { return filepath.Join(p.Root, "endpoint.json")
 // Extension is where the unpacked extension is installed for Chrome to load.
 func (p Paths) Extension() string { return filepath.Join(p.Root, "extension") }
 
-// Selection records which browsers the user set up.
-func (p Paths) Selection() string { return filepath.Join(p.Root, "browsers.json") }
-
 // HostManifestCopy is the manifest file kept under ~/.ao (Windows registers
 // this path; macOS and Linux keep it for status and repair).
 func (p Paths) HostManifestCopy() string { return filepath.Join(p.Root, HostName+".json") }

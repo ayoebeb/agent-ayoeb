@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExtensionIDMatchesManifestKey(t *testing.T) {
@@ -120,11 +121,7 @@ func platformInstaller(t *testing.T, goos string, installed ...string) (Installe
 	reg := &fakeRegistry{values: map[string]string{}}
 	installer.registry = reg
 	for _, id := range installed {
-		browser, err := installer.browser(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stable := browser.Channels[0]
+		stable := locationChannel(t, installer, id)
 		if err := os.MkdirAll(stable.UserDataDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -133,16 +130,6 @@ func platformInstaller(t *testing.T, goos string, installed ...string) (Installe
 		}
 	}
 	return installer, reg
-}
-
-func registeredIDs(status Status) []string {
-	ids := []string{}
-	for _, browser := range status.Browsers {
-		if browser.Registered {
-			ids = append(ids, browser.ID)
-		}
-	}
-	return ids
 }
 
 func TestBrowserTableLocations(t *testing.T) {
@@ -175,7 +162,7 @@ func TestBrowserTableLocations(t *testing.T) {
 			if got := browser.locations()[0].String(); got != locations[browser.ID] {
 				t.Errorf("%s %s location = %q, want %q", goos, browser.ID, got, locations[browser.ID])
 			}
-			if browser.ExtensionsPage != pages[browser.ID] || !KnownBrowser(browser.ID) {
+			if browser.ExtensionsPage != pages[browser.ID] {
 				t.Errorf("%s %s = %#v", goos, browser.ID, browser)
 			}
 		}
@@ -186,28 +173,86 @@ func TestBrowserTableLocations(t *testing.T) {
 	}
 }
 
-func TestSetupAndRemovePerBrowser(t *testing.T) {
+// locationChannel is the named browser's stable channel.
+func locationChannel(t *testing.T, installer Installer, id string) Channel {
+	t.Helper()
+	i := slices.IndexFunc(installer.browsers(), func(b Browser) bool { return b.ID == id })
+	if i < 0 {
+		t.Fatalf("no browser %q", id)
+	}
+	return installer.browsers()[i].Channels[0]
+}
+
+// locationsOf is every location of the named browsers' stable channels, once.
+func locationsOf(t *testing.T, installer Installer, ids ...string) []location {
+	t.Helper()
+	var channels []Channel
+	for _, id := range ids {
+		channels = append(channels, locationChannel(t, installer, id))
+	}
+	return distinctLocations(channels)
+}
+
+// written is every location that holds anything at all.
+func written(installer Installer, reg *fakeRegistry) []string {
+	var out []string
+	for key := range reg.values {
+		out = append(out, `HKCU\`+key)
+	}
+	for _, browser := range installer.browsers() {
+		for _, l := range browser.locations() {
+			if l.manifest == "" || slices.Contains(out, l.manifest) {
+				continue
+			}
+			if _, err := os.Stat(l.manifest); err == nil {
+				out = append(out, l.manifest)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func names(locations []location) []string {
+	var out []string
+	for _, l := range locations {
+		out = append(out, l.String())
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestSetupAndRemoveFollowTheDetectedBrowsers(t *testing.T) {
 	for _, goos := range []string{"windows", "darwin", "linux"} {
-		for _, id := range []string{BrowserChrome, BrowserBrave} {
-			t.Run(goos+"/"+id, func(t *testing.T) {
-				installer, reg := platformInstaller(t, goos, id)
+		for _, detected := range [][]string{{BrowserChrome}, {BrowserBrave}, {BrowserChrome, BrowserBrave}} {
+			t.Run(goos+"/"+strings.Join(detected, "+"), func(t *testing.T) {
+				installer, reg := platformInstaller(t, goos, detected...)
 				status, err := installer.Setup()
 				if err != nil {
 					t.Fatal(err)
 				}
-				// Setup without a name picks exactly the browser in use.
-				if got := registeredIDs(status); !slices.Equal(got, []string{id}) {
-					t.Fatalf("registered = %v", got)
+				want := locationsOf(t, installer, detected...)
+				// Windows and macOS: Chrome and Brave share one location.
+				if goos != "linux" && len(want) != 1 {
+					t.Fatalf("locations = %v", want)
 				}
-				browser, _ := installer.browser(id)
-				l := browser.writableLocations()[0]
-				if goos == "windows" {
-					if reg.values[l.registryKey] != installer.Paths.HostManifestCopy() || len(reg.values) != 1 {
-						t.Fatalf("registry = %#v", reg.values)
+				if got := written(installer, reg); !slices.Equal(got, names(want)) {
+					t.Fatalf("written = %v, want %v", got, names(want))
+				}
+				if !status.Enabled {
+					t.Fatalf("status = %#v", status)
+				}
+				for _, browser := range status.Browsers {
+					if browser.Installed != slices.Contains(detected, browser.ID) {
+						t.Errorf("%s installed = %v", browser.ID, browser.Installed)
 					}
-				} else {
-					if len(reg.values) != 0 {
-						t.Fatalf("registry written on %s: %#v", goos, reg.values)
+					if browser.Installed && !browser.Registered {
+						t.Errorf("%s detected but not registered", browser.ID)
+					}
+				}
+				for _, l := range want {
+					if l.manifest == "" {
+						continue
 					}
 					data, err := os.ReadFile(l.manifest)
 					if err != nil {
@@ -223,14 +268,14 @@ func TestSetupAndRemovePerBrowser(t *testing.T) {
 					}
 				}
 
-				status, err = installer.Remove(id)
+				status, err = installer.Remove()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if status.Enabled || installer.owns(l) || len(reg.values) != 0 {
-					t.Fatalf("remove left status=%#v registry=%#v", status, reg.values)
+				if got := written(installer, reg); status.Enabled || len(got) != 0 {
+					t.Fatalf("remove left status=%#v locations=%v", status, got)
 				}
-				for _, path := range []string{installer.HostPath(), installer.Paths.Selection(), installer.Paths.Extension()} {
+				for _, path := range []string{installer.HostPath(), installer.Paths.HostManifestCopy(), installer.Paths.Extension()} {
 					if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("%s survived remove", path)
 					}
@@ -245,11 +290,10 @@ func TestForeignRegistrationIsLeftAlone(t *testing.T) {
 		for _, id := range []string{BrowserChrome, BrowserBrave} {
 			t.Run(goos+"/"+id, func(t *testing.T) {
 				installer, reg := platformInstaller(t, goos, id)
-				if _, err := installer.Setup(id); err != nil {
+				if _, err := installer.Setup(); err != nil {
 					t.Fatal(err)
 				}
-				browser, _ := installer.browser(id)
-				l := browser.writableLocations()[0]
+				l := locationsOf(t, installer, id)[0]
 				const other = `{"name":"dev.ao.browser_bridge","path":"/elsewhere/host"}`
 				// Another install takes the location over.
 				if goos == "windows" {
@@ -263,7 +307,7 @@ func TestForeignRegistrationIsLeftAlone(t *testing.T) {
 				if err := installer.Refresh(); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := installer.Remove(id); err != nil {
+				if _, err := installer.Remove(); err != nil {
 					t.Fatal(err)
 				}
 				if goos == "windows" {
@@ -280,76 +324,62 @@ func TestForeignRegistrationIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestRemovingOneBrowserKeepsASharedRegistration(t *testing.T) {
-	installer, reg := platformInstaller(t, "windows", BrowserChrome, BrowserBrave)
-	status, err := installer.Setup()
-	if err != nil {
+func TestRefreshFollowsTheSameRule(t *testing.T) {
+	installer, reg := platformInstaller(t, "linux", BrowserChrome)
+	// Not enabled: refresh writes nothing.
+	if err := installer.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if got := registeredIDs(status); !slices.Equal(got, []string{BrowserChrome, BrowserBrave}) {
-		t.Fatalf("registered = %v", got)
+	if got := written(installer, reg); len(got) != 0 {
+		t.Fatalf("refresh enabled Chrome mode: %v", got)
 	}
-	status, err = installer.Remove(BrowserChrome)
-	if err != nil {
+	if _, err := installer.Setup(); err != nil {
 		t.Fatal(err)
 	}
-	if got := registeredIDs(status); !slices.Equal(got, []string{BrowserBrave}) {
-		t.Fatalf("registered = %v", got)
-	}
-	if reg.values[chromeKey] == "" {
-		t.Fatal("removing Chrome removed the key Brave reads")
-	}
-	if _, err := installer.Remove(BrowserBrave); err != nil {
+	// Brave is installed afterwards; the next daemon start registers it too.
+	brave := locationsOf(t, installer, BrowserBrave)[0]
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(brave.manifest)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if len(reg.values) != 0 {
+	if err := installer.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := written(installer, reg), names(locationsOf(t, installer, BrowserChrome, BrowserBrave)); !slices.Equal(got, want) {
+		t.Fatalf("written = %v, want %v", got, want)
+	}
+}
+
+func TestSetupWithoutADetectedBrowser(t *testing.T) {
+	linux, reg := platformInstaller(t, "linux")
+	if _, err := linux.Setup(); !errors.Is(err, ErrBrowserNotFound) {
+		t.Fatalf("error = %v", err)
+	}
+	if got := written(linux, reg); len(got) != 0 {
+		t.Fatalf("setup wrote %v", got)
+	}
+	// Windows has only a registry value to write, so detection is not required.
+	windows, reg := platformInstaller(t, "windows")
+	if _, err := windows.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if reg.values[chromeKey] != windows.Paths.HostManifestCopy() {
 		t.Fatalf("registry = %#v", reg.values)
 	}
 }
 
-func TestRemovingOneBrowserKeepsTheOthersOwnManifest(t *testing.T) {
-	installer, _ := platformInstaller(t, "linux", BrowserChrome, BrowserBrave)
-	if _, err := installer.Setup(BrowserChrome); err != nil {
-		t.Fatal(err)
-	}
-	status, err := installer.Setup(BrowserBrave)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := registeredIDs(status); !slices.Equal(got, []string{BrowserChrome, BrowserBrave}) {
-		t.Fatalf("setting up Brave dropped Chrome: %v", got)
-	}
-	chrome, _ := installer.browser(BrowserChrome)
-	brave, _ := installer.browser(BrowserBrave)
-	if _, err := installer.Remove(BrowserBrave); err != nil {
-		t.Fatal(err)
-	}
-	if !installer.owns(chrome.writableLocations()[0]) || installer.owns(brave.writableLocations()[0]) {
-		t.Fatal("remove did not delete exactly Brave's manifest")
-	}
-	if _, err := os.Stat(installer.HostPath()); err != nil {
-		t.Fatal("the host wrapper Chrome still needs was removed")
-	}
-}
-
-func TestRegistrationFromBeforeBrowserChoiceCountsForTheBrowserInUse(t *testing.T) {
+func TestOldRegistrationCoversBrave(t *testing.T) {
 	// Older AO wrote Chrome's key even with only Brave installed.
 	installer, reg := platformInstaller(t, "windows", BrowserBrave)
 	reg.values[chromeKey] = installer.Paths.HostManifestCopy()
-	if got := registeredIDs(installer.Status()); !slices.Equal(got, []string{BrowserBrave}) {
-		t.Fatalf("registered = %v", got)
+	brave := installer.Status().Browsers[1]
+	if !brave.Installed || !brave.Registered {
+		t.Fatalf("brave = %#v", brave)
 	}
 	if err := installer.Refresh(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(installer.Paths.Extension(), "manifest.json")); err != nil {
 		t.Fatalf("refresh did not install the extension: %v", err)
-	}
-
-	none, reg := platformInstaller(t, "windows")
-	reg.values[chromeKey] = none.Paths.HostManifestCopy()
-	if got := registeredIDs(none.Status()); !slices.Equal(got, []string{BrowserChrome}) {
-		t.Fatalf("registered with no browser detected = %v", got)
 	}
 }
 
@@ -360,50 +390,58 @@ func TestBraveOnAMacIsNotMistakenForChrome(t *testing.T) {
 	}
 	// Setup wrote into Google/Chrome, which does not make Chrome installed.
 	status := installer.Status()
-	if status.Browsers[0].Installed || status.Browsers[0].Registered || !status.Browsers[1].Registered {
+	if status.Browsers[0].Installed || !status.Browsers[1].Installed {
 		t.Fatalf("browsers = %#v", status.Browsers)
 	}
 }
 
-func TestSetupNamedBrowser(t *testing.T) {
-	installer, _ := platformInstaller(t, "linux", BrowserChrome)
-	if _, err := installer.Setup(BrowserBrave); !errors.Is(err, ErrBrowserNotFound) {
-		t.Fatalf("error = %v", err)
-	}
-	brave, _ := installer.browser(BrowserBrave)
-	if _, err := os.Stat(brave.Channels[0].UserDataDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("setup created an unused browser's directory")
-	}
-	if _, err := installer.Setup("netscape"); !errors.Is(err, ErrUnknownBrowser) {
-		t.Fatalf("error = %v", err)
-	}
-	if _, err := installer.Remove("netscape"); !errors.Is(err, ErrUnknownBrowser) {
-		t.Fatalf("error = %v", err)
-	}
-	// Windows has only a registry value to write, so detection is not required.
-	windows, reg := platformInstaller(t, "windows")
-	if _, err := windows.Setup(BrowserBrave); err != nil {
-		t.Fatal(err)
-	}
-	if reg.values[chromeKey] != windows.Paths.HostManifestCopy() {
-		t.Fatalf("registry = %#v", reg.values)
-	}
+// blockingRegistry holds the first write after block is set until release.
+type blockingRegistry struct {
+	*fakeRegistry
+	block            bool
+	entered, release chan struct{}
 }
 
-func TestRefreshAddsNoBrowser(t *testing.T) {
-	installer, _ := platformInstaller(t, "linux", BrowserChrome, BrowserBrave)
-	if _, err := installer.Setup(BrowserChrome); err != nil {
+func (r *blockingRegistry) Register(key, path string) error {
+	if r.block {
+		r.block = false
+		close(r.entered)
+		<-r.release
+	}
+	return r.fakeRegistry.Register(key, path)
+}
+
+func TestRemoveWaitsForARunningRefresh(t *testing.T) {
+	installer, reg := platformInstaller(t, "windows", BrowserBrave)
+	slow := &blockingRegistry{fakeRegistry: reg, entered: make(chan struct{}), release: make(chan struct{})}
+	installer.registry = slow
+	if _, err := installer.Setup(); err != nil {
 		t.Fatal(err)
 	}
-	if err := installer.Refresh(); err != nil {
+	slow.block = true
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- installer.Refresh() }()
+	<-slow.entered
+
+	removed := make(chan error, 1)
+	go func() {
+		_, err := installer.Remove()
+		removed <- err
+	}()
+	select {
+	case <-removed:
+		t.Fatal("remove ran in the middle of a refresh")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(slow.release)
+	if err := <-refreshed; err != nil {
 		t.Fatal(err)
 	}
-	if got := registeredIDs(installer.Status()); !slices.Equal(got, []string{BrowserChrome}) {
-		t.Fatalf("registered = %v", got)
+	if err := <-removed; err != nil {
+		t.Fatal(err)
 	}
-	brave, _ := installer.browser(BrowserBrave)
-	if _, err := os.Stat(brave.writableLocations()[0].manifest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("refresh registered a browser the user did not choose")
+	if len(reg.values) != 0 {
+		t.Fatalf("refresh wrote the registration back: %#v", reg.values)
 	}
 }
 
@@ -494,13 +532,6 @@ func TestRemoveKeepsForeignManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Fatal("remove deleted a manifest AO did not write for this data directory")
-	}
-}
-
-func TestSetupWithoutABrowserFails(t *testing.T) {
-	installer, _ := platformInstaller(t, "linux")
-	if _, err := installer.Setup(); !errors.Is(err, ErrBrowserNotFound) {
-		t.Fatalf("error = %v", err)
 	}
 }
 

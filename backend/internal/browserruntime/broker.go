@@ -596,6 +596,17 @@ func (b *Broker) resolve(msg wireMessage) {
 	ch <- pendingResult{value: value}
 }
 
+// Disconnect drops the connected runtime, if any. Removing Chrome mode uses it:
+// an already running native host would otherwise keep serving commands.
+func (b *Broker) Disconnect() {
+	b.mu.Lock()
+	conn := b.conn
+	b.mu.Unlock()
+	if conn != nil {
+		b.disconnect(conn, nil)
+	}
+}
+
 func (b *Broker) disconnect(conn net.Conn, cause error) {
 	b.mu.Lock()
 	if b.conn != conn {

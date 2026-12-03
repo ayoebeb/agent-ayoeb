@@ -1281,7 +1281,7 @@ export interface paths {
         put?: never;
         /** Enable Chrome mode: install the AO extension bundle and register AO's native host with the user's browsers */
         post: operations["setupBrowserChrome"];
-        /** Disable Chrome mode: unregister AO's native host and, with no browser left, remove the installed extension bundle */
+        /** Disable Chrome mode: unregister AO's native host and remove the installed extension bundle */
         delete: operations["removeBrowserChrome"];
         options?: never;
         head?: never;
@@ -14610,9 +14610,7 @@ export interface operations {
     };
     setupBrowserChrome: {
         parameters: {
-            query?: {
-                browser?: "chrome" | "brave";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -14626,15 +14624,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */
@@ -14659,9 +14648,7 @@ export interface operations {
     };
     removeBrowserChrome: {
         parameters: {
-            query?: {
-                browser?: "chrome" | "brave";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -14675,15 +14662,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

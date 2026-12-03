@@ -50,6 +50,13 @@ const previewStatus: ChromeStatus = {
 	],
 };
 
+// The browsers on this computer. Detection can miss an unusual install; then the
+// ones that can read the registration are listed instead.
+function listedBrowsers(status: ChromeStatus): Browser[] {
+	const detected = status.browsers.filter((browser) => browser.installed || browser.connected);
+	return detected.length > 0 ? detected : status.browsers.filter((browser) => browser.registered);
+}
+
 async function fetchChromeStatus(): Promise<ChromeStatus> {
 	if (usesPreviewWorkspaceData) return previewStatus;
 	const { data, error } = await apiClient.GET("/api/v1/browser/chrome");
@@ -58,9 +65,10 @@ async function fetchChromeStatus(): Promise<ChromeStatus> {
 }
 
 // Chrome mode lets agents browse in the user's own Chrome or Brave through the
-// Ayo Browser Bridge extension. Setup registers AO's native host with one
-// browser and takes the user to its extensions page with the folder path on the
-// clipboard. The browser only lets a person load an unpacked extension, so those
+// Ayo Browser Bridge extension. Setup registers AO's native host (one
+// registration, which browsers on Windows and macOS share) and, with a single
+// browser, takes the user to its extensions page with the folder path on the
+// clipboard. A browser only lets a person load an unpacked extension, so those
 // steps remain.
 export function BrowserChromeSection() {
 	const { t } = useTranslation();
@@ -70,21 +78,23 @@ export function BrowserChromeSection() {
 	const [openFailed, setOpenFailed] = useState<Browser["id"]>();
 	const query = useQuery({ queryKey: browserChromeQueryKey, queryFn: fetchChromeStatus, refetchInterval: 3000 });
 	const change = useMutation({
-		mutationFn: async ({ browser, enable }: { browser: Browser["id"]; enable: boolean }) => {
+		mutationFn: async (enable: boolean) => {
 			if (usesPreviewWorkspaceData) return;
-			const options = { params: { query: { browser } } };
 			const { data, error } = enable
-				? await apiClient.POST("/api/v1/browser/chrome", options)
-				: await apiClient.DELETE("/api/v1/browser/chrome", options);
+				? await apiClient.POST("/api/v1/browser/chrome")
+				: await apiClient.DELETE("/api/v1/browser/chrome");
 			if (error || !data) throw apiErrorException(error);
 			queryClient.setQueryData(browserChromeQueryKey, data);
-			const added = data.browsers.find((entry) => entry.id === browser);
-			if (enable && added && !added.connected && data.extensionBundled) await startLoading(browser, data.extensionPath);
+			const [only, ...others] = listedBrowsers(data);
+			if (enable && !data.connected && data.extensionBundled && only && others.length === 0) {
+				await startLoading(only.id, data.extensionPath);
+			}
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: browserChromeQueryKey }),
 	});
 
 	const status = query.data;
+	const browsers = status ? listedBrowsers(status) : [];
 	const state = !status
 		? ""
 		: !status.enabled
@@ -94,15 +104,6 @@ export function BrowserChromeSection() {
 				: t("settings.browserChrome.status.setUp");
 	// An extension from before it named its browser connects without one.
 	const unnamedConnection = Boolean(status?.connected) && !status?.browsers.some((browser) => browser.connected);
-
-	const browserState = (browser: Browser) =>
-		browser.connected
-			? t("settings.browserChrome.browser.connected")
-			: browser.registered
-				? t("settings.browserChrome.browser.registered")
-				: browser.installed
-					? t("settings.browserChrome.browser.notRegistered")
-					: t("settings.browserChrome.browser.notFound");
 
 	const copyPath = async (browser: Browser["id"], path: string) => {
 		await navigator.clipboard.writeText(path);
@@ -138,27 +139,35 @@ export function BrowserChromeSection() {
 						{query.error ? <span className="mt-1 block text-error">{query.error.message}</span> : null}
 					</>
 				}
+			>
+				<Button
+					disabled={!status || change.isPending}
+					onClick={() => change.mutate(!status?.enabled)}
+					size="sm"
+					type="button"
+					variant={status?.enabled ? "ghost" : "primary"}
+				>
+					{status?.enabled ? t("settings.browserChrome.remove") : t("settings.browserChrome.setup")}
+				</Button>
+			</SettingsRow>
+			<SettingsRow
+				label={t("settings.browserChrome.about")}
+				description={
+					<>
+						<span className="block">{t("settings.browserChrome.description")}</span>
+						<span className="mt-1 block">{t("settings.browserChrome.oneAtATime")}</span>
+					</>
+				}
 			/>
-			<SettingsRow label={t("settings.browserChrome.about")} description={t("settings.browserChrome.description")} />
-			{status?.browsers.map((browser) => {
+			{browsers.map((browser) => {
 				const name = browser.name;
-				const loading = browser.registered && !browser.connected && !unnamedConnection && status.extensionBundled;
+				const loading = status?.enabled && !browser.connected && !unnamedConnection && status.extensionBundled;
 				return (
 					<Fragment key={browser.id}>
-						<SettingsRow label={name} description={browserState(browser)}>
-							{browser.registered || browser.installed ? (
-								<Button
-									aria-label={t(browser.registered ? "settings.browserChrome.removeBrowser" : "settings.browserChrome.setupBrowser", { browser: name })}
-									disabled={change.isPending}
-									onClick={() => change.mutate({ browser: browser.id, enable: !browser.registered })}
-									size="sm"
-									type="button"
-									variant={browser.registered ? "ghost" : "primary"}
-								>
-									{browser.registered ? t("settings.browserChrome.remove") : t("settings.browserChrome.setup")}
-								</Button>
-							) : null}
-						</SettingsRow>
+						<SettingsRow
+							label={name}
+							description={t(browser.connected ? "settings.browserChrome.browser.connected" : "settings.browserChrome.browser.notConnected")}
+						/>
 						{loading ? (
 							<SettingsRow
 								label={t("settings.browserChrome.loadTitle", { browser: name })}

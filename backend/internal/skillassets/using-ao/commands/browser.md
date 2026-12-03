@@ -134,7 +134,7 @@ ao browser dialog accept [text] [--json]
 ao browser dialog dismiss [--json]
 ao browser dialog status [--json]
 ao browser target [panel|chrome|brave] [--json]
-ao browser chrome status|setup|remove [--browser chrome|brave] [--json]
+ao browser chrome status|setup|remove [--json]
 ```
 
 `act`'s `--action` accepts `click` (default), `dblclick`, `focus`, `hover`,

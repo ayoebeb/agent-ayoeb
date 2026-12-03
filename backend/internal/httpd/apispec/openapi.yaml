@@ -3104,14 +3104,6 @@ paths:
   /api/v1/browser/chrome:
     delete:
       operationId: removeBrowserChrome
-      parameters:
-      - in: query
-        name: browser
-        schema:
-          enum:
-          - chrome
-          - brave
-          type: string
       responses:
         "200":
           content:
@@ -3119,12 +3111,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
           description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
         "500":
           content:
             application/json:
@@ -3137,8 +3123,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: 'Disable Chrome mode: unregister AO''s native host and, with no browser
-        left, remove the installed extension bundle'
+      summary: 'Disable Chrome mode: unregister AO''s native host and remove the installed
+        extension bundle'
       tags:
       - browser
     get:
@@ -3162,14 +3148,6 @@ paths:
       - browser
     post:
       operationId: setupBrowserChrome
-      parameters:
-      - in: query
-        name: browser
-        schema:
-          enum:
-          - chrome
-          - brave
-          type: string
       responses:
         "200":
           content:
@@ -3177,12 +3155,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
           description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
         "409":
           content:
             application/json:

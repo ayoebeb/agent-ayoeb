@@ -97,11 +97,6 @@ var browserTable = []browserSpec{
 	},
 }
 
-// KnownBrowser reports whether id names a supported browser.
-func KnownBrowser(id string) bool {
-	return slices.ContainsFunc(browserTable, func(spec browserSpec) bool { return spec.id == id })
-}
-
 // browsersFor resolves the table for one platform.
 func browsersFor(goos, home, localAppData string) []Browser {
 	out := make([]Browser, 0, len(browserTable))
@@ -175,19 +170,6 @@ func (c Channel) location() location {
 // locations is every distinct place this browser looks for AO's host.
 func (b Browser) locations() []location {
 	return distinctLocations(b.Channels)
-}
-
-// writableLocations is where registering this browser writes. A registry key
-// is harmless without the browser; a manifest file is written only for a
-// channel in use, so AO never creates an unused browser's directory.
-func (b Browser) writableLocations() []location {
-	var channels []Channel
-	for _, channel := range b.Channels {
-		if channel.RegistryKey != "" || channel.installed() {
-			channels = append(channels, channel)
-		}
-	}
-	return distinctLocations(channels)
 }
 
 func distinctLocations(channels []Channel) []location {

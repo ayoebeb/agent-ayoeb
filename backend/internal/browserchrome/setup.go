@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Installer writes and removes Chrome-mode registration.
@@ -60,12 +61,12 @@ type hostManifest struct {
 	AllowedOrigins []string `json:"allowed_origins"`
 }
 
-var (
-	// ErrBrowserNotFound means no supported browser is in use on this machine.
-	ErrBrowserNotFound = errors.New("no supported browser was found; open Google Chrome or Brave once, then retry")
-	// ErrUnknownBrowser means the browser id is not in the browser table.
-	ErrUnknownBrowser = errors.New("unknown browser; use chrome or brave")
-)
+// ErrBrowserNotFound means no supported browser is in use on this machine.
+var ErrBrowserNotFound = errors.New("no supported browser was found; open Google Chrome or Brave once, then retry")
+
+// registrationMu serializes Setup, Refresh and Remove, so a refresh that has
+// seen a registration cannot write it back after Remove returns.
+var registrationMu sync.Mutex
 
 // DefaultExtensionSource locates the extension bundled next to the daemon:
 // <resources>/daemon/ao → <resources>/browser-extension. Windows dev builds
@@ -90,15 +91,6 @@ func (i Installer) browsers() []Browser {
 	return browsersFor(runtime.GOOS, home, os.Getenv("LOCALAPPDATA"))
 }
 
-func (i Installer) browser(id string) (Browser, error) {
-	for _, browser := range i.browsers() {
-		if browser.ID == id {
-			return browser, nil
-		}
-	}
-	return Browser{}, ErrUnknownBrowser
-}
-
 func (i Installer) reg() hostRegistry {
 	if i.registry != nil {
 		return i.registry
@@ -115,67 +107,49 @@ func (i Installer) HostPath() string {
 }
 
 // Setup installs the host wrapper and extension under the data directory and
-// registers the host with the named browsers, or with every browser in use when
-// none is named. Browsers set up earlier stay set up.
-func (i Installer) Setup(ids ...string) (Status, error) {
+// registers the host everywhere a detected browser looks for it.
+func (i Installer) Setup() (Status, error) {
+	registrationMu.Lock()
+	defer registrationMu.Unlock()
 	if i.Executable == "" {
 		return Status{}, errors.New("ao executable is unknown")
 	}
-	targets, err := i.setupTargets(ids)
-	if err != nil {
-		return i.Status(), err
+	targets := i.targets()
+	if len(targets) == 0 {
+		return i.Status(), ErrBrowserNotFound
 	}
-	// Read before writing: registrations written now must not look earlier.
-	selected := i.selected()
-	if err := i.register(targets, true); err != nil {
-		return i.Status(), err
-	}
-	for _, browser := range targets {
-		if !slices.Contains(selected, browser.ID) {
-			selected = append(selected, browser.ID)
-		}
-	}
-	if err := i.saveSelected(selected); err != nil {
-		return i.Status(), err
-	}
-	return i.Status(), nil
+	err := i.register(targets, true)
+	return i.Status(), err
 }
 
-func (i Installer) setupTargets(ids []string) ([]Browser, error) {
-	var targets []Browser
-	for _, id := range ids {
-		browser, err := i.browser(id)
-		if err != nil {
-			return nil, err
-		}
-		if len(browser.writableLocations()) == 0 {
-			return nil, fmt.Errorf("%s was not found; open it once, then retry: %w", browser.Name, ErrBrowserNotFound)
-		}
-		targets = append(targets, browser)
-	}
-	if len(ids) > 0 {
-		return targets, nil
-	}
-	all := i.browsers()
-	for _, browser := range all {
-		if browser.installed() {
-			targets = append(targets, browser)
+// targets is every location a detected browser reads, each once. Browsers can
+// share one (Windows and macOS), so there is one registration, not one per
+// browser.
+func (i Installer) targets() []location {
+	browsers := i.browsers()
+	var channels []Channel
+	for _, browser := range browsers {
+		for _, channel := range browser.Channels {
+			if channel.installed() {
+				channels = append(channels, channel)
+			}
 		}
 	}
 	// A registry value is harmless without the browser, and detection can miss
 	// an unusual install, so Windows falls back to the first row.
-	if len(targets) == 0 && len(all) > 0 && slices.ContainsFunc(all[0].writableLocations(), func(l location) bool { return l.registryKey != "" }) {
-		targets = all[:1]
+	if len(channels) == 0 && len(browsers) > 0 {
+		for _, channel := range browsers[0].Channels {
+			if channel.RegistryKey != "" {
+				channels = append(channels, channel)
+			}
+		}
 	}
-	if len(targets) == 0 {
-		return nil, ErrBrowserNotFound
-	}
-	return targets, nil
+	return distinctLocations(channels)
 }
 
-// register installs AO's files and points the browsers at the host. Without
+// register installs AO's files and points the locations at the host. Without
 // overwrite, a location holding someone else's registration is left alone.
-func (i Installer) register(browsers []Browser, overwrite bool) error {
+func (i Installer) register(targets []location, overwrite bool) error {
 	if err := i.install(); err != nil {
 		return err
 	}
@@ -186,14 +160,12 @@ func (i Installer) register(browsers []Browser, overwrite bool) error {
 	if err := writeFileAtomic(i.Paths.HostManifestCopy(), manifest, 0o600); err != nil {
 		return fmt.Errorf("write host manifest: %w", err)
 	}
-	for _, browser := range browsers {
-		for _, l := range browser.writableLocations() {
-			if !overwrite && i.foreign(l) {
-				continue
-			}
-			if err := i.write(l, manifest); err != nil {
-				return fmt.Errorf("register native host with %s: %w", browser.Name, err)
-			}
+	for _, l := range targets {
+		if !overwrite && i.foreign(l) {
+			continue
+		}
+		if err := i.write(l, manifest); err != nil {
+			return fmt.Errorf("register native host at %s: %w", l, err)
 		}
 	}
 	return nil
@@ -254,110 +226,39 @@ func (i Installer) unregister(l location) error {
 	return nil
 }
 
-type selection struct {
-	Browsers []string `json:"browsers"`
-}
-
-// selected is the browsers the user set up. Several browsers can share one
-// registration, so the choice is recorded under the data directory.
-func (i Installer) selected() []string {
-	if data, err := os.ReadFile(i.Paths.Selection()); err == nil {
-		var saved selection
-		if json.Unmarshal(data, &saved) == nil && len(saved.Browsers) > 0 {
-			return saved.Browsers
-		}
-	}
-	// A registration from before the choice was recorded: the browsers in use
-	// that read it, or else the first one that does.
-	var owners, inUse []string
-	for _, browser := range i.browsers() {
-		if !slices.ContainsFunc(browser.locations(), i.owns) {
-			continue
-		}
-		owners = append(owners, browser.ID)
-		if browser.installed() {
-			inUse = append(inUse, browser.ID)
-		}
-	}
-	if len(inUse) > 0 {
-		return inUse
-	}
-	if len(owners) > 1 {
-		return owners[:1]
-	}
-	return owners
-}
-
-func (i Installer) saveSelected(ids []string) error {
-	data, err := json.Marshal(selection{Browsers: ids})
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(i.Paths.Selection(), data, 0o600); err != nil {
-		return fmt.Errorf("record browsers: %w", err)
-	}
-	return nil
+// enabled reports whether any browser location holds this data directory's
+// registration.
+func (i Installer) enabled() bool {
+	return slices.ContainsFunc(i.browsers(), func(browser Browser) bool {
+		return slices.ContainsFunc(browser.locations(), i.owns)
+	})
 }
 
 // Refresh re-points an existing registration at the current executable and
-// extension bundle. It does nothing when Chrome mode is not enabled, never adds
-// a browser, and never takes over another install's registration.
+// extension bundle, and registers any browser installed since. It does nothing
+// when Chrome mode is not enabled, and never takes over another install's
+// registration.
 func (i Installer) Refresh() error {
-	if !i.Status().Enabled {
+	registrationMu.Lock()
+	defer registrationMu.Unlock()
+	if !i.enabled() {
 		return nil
 	}
-	selected := i.selected()
-	var targets []Browser
-	for _, browser := range i.browsers() {
-		if slices.Contains(selected, browser.ID) {
-			targets = append(targets, browser)
-		}
-	}
-	if err := i.register(targets, false); err != nil {
-		return err
-	}
-	return i.saveSelected(selected)
+	return i.register(i.targets(), false)
 }
 
-// Remove unregisters the named browsers, or all of them when none is named.
-// AO's own files go once no browser is left. A registration that another
-// selected browser reads stays.
-func (i Installer) Remove(ids ...string) (Status, error) {
-	for _, id := range ids {
-		if _, err := i.browser(id); err != nil {
-			return i.Status(), err
-		}
-	}
-	var remaining []string
-	if len(ids) > 0 {
-		for _, id := range i.selected() {
-			if !slices.Contains(ids, id) {
-				remaining = append(remaining, id)
-			}
-		}
-	}
-	var keep []location
-	for _, browser := range i.browsers() {
-		if slices.Contains(remaining, browser.ID) {
-			keep = append(keep, browser.locations()...)
-		}
-	}
+// Remove unregisters the host everywhere AO registered it and deletes AO's
+// Chrome-mode files.
+func (i Installer) Remove() (Status, error) {
+	registrationMu.Lock()
+	defer registrationMu.Unlock()
 	var errs []error
 	for _, browser := range i.browsers() {
-		if len(remaining) > 0 && !slices.Contains(ids, browser.ID) {
-			continue
-		}
 		for _, l := range browser.locations() {
-			if !slices.Contains(keep, l) {
-				errs = append(errs, i.unregister(l))
-			}
+			errs = append(errs, i.unregister(l))
 		}
 	}
-	if len(remaining) > 0 {
-		errs = append(errs, i.saveSelected(remaining))
-		return i.Status(), errors.Join(errs...)
-	}
-	for _, path := range []string{i.HostPath(), i.Paths.HostManifestCopy(), i.Paths.Selection()} {
+	for _, path := range []string{i.HostPath(), i.Paths.HostManifestCopy()} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -380,20 +281,15 @@ func (i Installer) Status() Status {
 		status.ExtensionBundled = true
 		status.ExtensionVersion = version
 	}
-	selected := i.selected()
 	for _, browser := range i.browsers() {
 		entry := BrowserStatus{
 			ID:             browser.ID,
 			Name:           browser.Name,
 			ExtensionsPage: browser.ExtensionsPage,
 			Installed:      browser.installed(),
-			Registered:     slices.Contains(selected, browser.ID) && slices.ContainsFunc(browser.locations(), i.owns),
+			Registered:     slices.ContainsFunc(browser.locations(), i.owns),
 		}
-		locations := browser.writableLocations()
-		if len(locations) == 0 {
-			locations = browser.locations()
-		}
-		if len(locations) > 0 {
+		if locations := browser.locations(); len(locations) > 0 {
 			entry.Location = locations[0].String()
 		}
 		status.Browsers = append(status.Browsers, entry)

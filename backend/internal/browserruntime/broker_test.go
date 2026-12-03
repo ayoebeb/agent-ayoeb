@@ -537,3 +537,36 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 		t.Fatalf("connected runtime = %q, want first", got)
 	}
 }
+
+func TestBrokerDisconnectDropsTheRuntime(t *testing.T) {
+	broker := New(nil)
+	broker.Disconnect() // nothing connected
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	decoder := json.NewDecoder(conn)
+	handshake(t, json.NewEncoder(conn), decoder, "")
+	waitConnected(t, broker)
+
+	broker.Disconnect()
+	if status := broker.Status(); status.Connected {
+		t.Fatalf("status = %#v", status)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(browserRuntimeTestTimeout())); err != nil {
+		t.Fatal(err)
+	}
+	var frame wireMessage
+	if err := decoder.Decode(&frame); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after disconnect = %#v, %v; want a closed connection", frame, err)
+	}
+}

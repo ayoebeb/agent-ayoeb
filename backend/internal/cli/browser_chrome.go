@@ -112,26 +112,11 @@ func newBrowserChromeCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 		Short: "Set up, inspect, or remove Chrome mode (agents in your own Chrome or Brave)",
 		Args:  noArgs,
 	}
-	var browsers []string
 	run := func(method string) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, _ []string) error {
-			paths := []string{"/api/v1/browser/chrome"}
-			if method != http.MethodGet && len(browsers) > 0 {
-				paths = paths[:0]
-				for _, id := range browsers {
-					id = strings.ToLower(strings.TrimSpace(id))
-					// Checked up front, so a typo changes no browser at all.
-					if !browserchrome.KnownBrowser(id) {
-						return usageError{browserchrome.ErrUnknownBrowser}
-					}
-					paths = append(paths, "/api/v1/browser/chrome?browser="+id)
-				}
-			}
 			var status browserChromeStatusDTO
-			for _, path := range paths {
-				if err := ctx.doJSONPathWithHeaders(cmd.Context(), method, path, nil, &status, nil); err != nil {
-					return err
-				}
+			if err := ctx.doJSONPathWithHeaders(cmd.Context(), method, "/api/v1/browser/chrome", nil, &status, nil); err != nil {
+				return err
 			}
 			if *jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), status)
@@ -141,42 +126,36 @@ func newBrowserChromeCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
-		Short: "Show which browsers are set up and whether the extension is connected",
+		Short: "Show whether Chrome mode is set up and which browser is connected",
 		Args:  noArgs,
 		RunE:  run(http.MethodGet),
 	})
-	setup := &cobra.Command{
+	cmd.AddCommand(&cobra.Command{
 		Use:   "setup",
 		Short: "Install the Ayo Browser Bridge extension files and register Orchestrator with your browser",
 		Long: "Installs the unpacked Ayo Browser Bridge extension under the\n" +
 			"Orchestrator data directory and registers Orchestrator's native messaging host\n" +
-			"with every supported browser in use (Google Chrome, Brave), or only those named\n" +
-			"with --browser. This writes one small manifest file in the browser's\n" +
-			"NativeMessagingHosts directory (on Windows, a registry value). Then load the\n" +
-			"extension on the browser's extensions page.",
+			"where each supported browser in use (Google Chrome, Brave) looks for it. This\n" +
+			"writes one small manifest file in the NativeMessagingHosts directory the browser\n" +
+			"reads (on Windows, a registry value). Then load the extension on the browser's\n" +
+			"extensions page. Only one browser is connected at a time.",
 		Args: noArgs,
 		RunE: run(http.MethodPost),
-	}
-	remove := &cobra.Command{
+	})
+	cmd.AddCommand(&cobra.Command{
 		Use:   "remove",
-		Short: "Unregister Orchestrator from your browsers; with none left, delete the installed extension files",
+		Short: "Unregister Orchestrator from your browsers and delete the installed extension files",
 		Args:  noArgs,
 		RunE:  run(http.MethodDelete),
-	}
-	for _, sub := range []*cobra.Command{setup, remove} {
-		sub.Flags().StringSliceVar(&browsers, "browser", nil, "chrome or brave (repeatable; default: all)")
-		cmd.AddCommand(sub)
-	}
+	})
 	return cmd
 }
 
 func writeBrowserChromeStatus(out io.Writer, status browserChromeStatusDTO, method string) error {
 	var b strings.Builder
 	switch {
-	case method == http.MethodDelete && !status.Enabled:
-		b.WriteString("Chrome mode removed. Also remove \"Ayo Browser Bridge\" on the browser's extensions page.\n")
 	case method == http.MethodDelete:
-		b.WriteString("Browser removed. Also remove \"Ayo Browser Bridge\" on its extensions page.\n")
+		b.WriteString("Chrome mode removed. Also remove \"Ayo Browser Bridge\" on the browser's extensions page.\n")
 	case status.Enabled:
 		b.WriteString("Chrome mode: set up\n")
 	default:
@@ -189,27 +168,29 @@ func writeBrowserChromeStatus(out io.Writer, status browserChromeStatusDTO, meth
 	}
 	var pages []string
 	for _, browser := range status.Browsers {
-		state := "not found"
-		switch {
-		case browser.Connected:
-			state = "registered, connected"
-		case browser.Registered:
-			state = "registered"
-			pages = append(pages, browser.ExtensionsPage+" ("+browser.Name+")")
-		case browser.Installed:
-			state = "not registered"
+		if !browser.Installed && !browser.Connected {
+			continue
 		}
+		state := "not connected"
+		if browser.Connected {
+			state = "connected"
+		}
+		pages = append(pages, browser.ExtensionsPage+" ("+browser.Name+")")
 		fmt.Fprintf(&b, "  %s: %s\n", browser.Name, state)
 	}
 	if method != http.MethodDelete && status.Enabled {
 		if !status.ExtensionBundled {
 			b.WriteString("The extension bundle is missing from this Orchestrator build.\n")
-		} else if !status.Connected && len(pages) > 0 {
+		} else if !status.Connected {
+			if len(pages) == 0 {
+				pages = []string{"your browser's extensions page"}
+			}
 			fmt.Fprintf(&b, "\nTo finish in your browser:\n"+
 				"  1. Open %s and turn on Developer mode.\n"+
 				"  2. Click \"Load unpacked\" and choose:\n     %s\n"+
 				"  3. Check the extension ID is %s.\n", strings.Join(pages, " or "), status.ExtensionPath, status.ExtensionID)
 		}
+		b.WriteString("Only one browser is connected at a time; to switch, turn the Ayo extension off in the other browser.\n")
 	}
 	_, err := io.WriteString(out, b.String())
 	return err

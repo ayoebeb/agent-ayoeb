@@ -31,13 +31,14 @@ const chrome = {
 	location: "/m",
 };
 const brave = { ...chrome, id: "brave" as const, name: "Brave", extensionsPage: "brave://extensions" };
-const notSetUp = { ...base, enabled: false, connected: false, browsers: [{ ...chrome, installed: false }, brave] };
-const setUp = { ...notSetUp, enabled: true, browsers: [{ ...chrome, installed: false }, { ...brave, registered: true }] };
+const absentChrome = { ...chrome, installed: false };
+const notSetUp = { ...base, enabled: false, connected: false, browsers: [absentChrome, brave] };
+const setUp = { ...notSetUp, enabled: true, browsers: [absentChrome, { ...brave, registered: true }] };
 const connected = {
 	...setUp,
 	connected: true,
 	clientVersion: "0.1.0",
-	browsers: [{ ...chrome, installed: false }, { ...brave, registered: true, connected: true }],
+	browsers: [absentChrome, { ...brave, registered: true, connected: true }],
 };
 
 describe("BrowserChromeSection", () => {
@@ -59,7 +60,7 @@ describe("BrowserChromeSection", () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: connected } as never);
 		renderSection();
 		expect(await screen.findByText("Connected · extension 0.1.0")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Remove Brave" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
 	});
 
 	it("opens the Browser settings and scrolls to the section", async () => {
@@ -75,7 +76,7 @@ describe("BrowserChromeSection", () => {
 		target.remove();
 	});
 
-	it("sets up Brave and shows how to load the extension there", async () => {
+	it("sets up Chrome mode and shows how to load the extension in the detected browser", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: notSetUp } as never);
 		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: setUp } as never);
 		const openBrowser = vi.spyOn(aoBridge.app, "openChromeExtensions").mockResolvedValue(undefined);
@@ -83,34 +84,42 @@ describe("BrowserChromeSection", () => {
 		Object.assign(navigator, { clipboard: { writeText } });
 		renderSection();
 
-		expect(await screen.findByText("Not found on this computer")).toBeInTheDocument();
-		// A browser that is not on this computer offers no setup.
-		expect(screen.queryByRole("button", { name: "Set up Google Chrome" })).not.toBeInTheDocument();
+		expect(await screen.findByText("Not set up")).toBeInTheDocument();
+		expect(screen.getByText(/Only one browser is connected at a time/)).toBeInTheDocument();
+		// Only detected browsers are listed.
+		expect(screen.queryByText("Google Chrome")).not.toBeInTheDocument();
+		expect(screen.queryByText("Load the extension in Brave")).not.toBeInTheDocument();
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: setUp } as never);
-		fireEvent.click(screen.getByRole("button", { name: "Set up Brave" }));
+		fireEvent.click(screen.getByRole("button", { name: "Set up" }));
 
-		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/browser/chrome", { params: { query: { browser: "brave" } } }));
+		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/browser/chrome"));
 		await waitFor(() => expect(openBrowser).toHaveBeenCalledWith("brave"));
 		expect(writeText).toHaveBeenCalledWith(base.extensionPath);
 		expect(await screen.findByText("Set up · extension not connected")).toBeInTheDocument();
-		expect(screen.getByText("Registered · not connected")).toBeInTheDocument();
+		expect(screen.getByText("Not connected")).toBeInTheDocument();
 		expect(screen.getByText("Load the extension in Brave")).toBeInTheDocument();
 		expect(screen.getByText(/open brave:\/\/extensions, turn on Developer mode/)).toBeInTheDocument();
-		expect(screen.queryByText("Load the extension in Google Chrome")).not.toBeInTheDocument();
 		expect(screen.getByText(base.extensionPath)).toBeInTheDocument();
 		expect(screen.getByText(base.extensionId)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Remove Brave" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
 	});
 
-	it("shows each registered browser's own steps and removes only that browser", async () => {
+	it("shows steps per detected browser, opens none by itself, and removes everything at once", async () => {
 		const both = { ...setUp, browsers: [{ ...chrome, registered: true }, { ...brave, registered: true }] };
-		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: both } as never);
-		const remove = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: setUp } as never);
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { ...both, enabled: false } } as never);
+		vi.spyOn(apiClient, "POST").mockResolvedValue({ data: both } as never);
+		const remove = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: notSetUp } as never);
+		const openBrowser = vi.spyOn(aoBridge.app, "openChromeExtensions").mockResolvedValue(undefined);
 		renderSection();
+		await screen.findByText("Not set up");
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: both } as never);
+		fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+
 		expect(await screen.findByText("Load the extension in Google Chrome")).toBeInTheDocument();
 		expect(screen.getByText("Load the extension in Brave")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Remove Google Chrome" }));
-		await waitFor(() => expect(remove).toHaveBeenCalledWith("/api/v1/browser/chrome", { params: { query: { browser: "chrome" } } }));
+		expect(openBrowser).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith("/api/v1/browser/chrome"));
 	});
 
 	it("shows what to do when the browser cannot be opened, and can retry", async () => {
@@ -135,6 +144,7 @@ describe("BrowserChromeSection", () => {
 		renderSection();
 		expect(await screen.findByText("Connected · extension 0.1.0")).toBeInTheDocument();
 		expect(screen.getByText("Connected")).toBeInTheDocument();
+		expect(screen.queryByText("Load the extension in Brave")).not.toBeInTheDocument();
 		expect(screen.queryByText(base.extensionPath)).not.toBeInTheDocument();
 	});
 
@@ -144,8 +154,8 @@ describe("BrowserChromeSection", () => {
 			error: { error: { code: "BROWSER_CHROME_SETUP_FAILED", message: "google Chrome user data was not found" } },
 		} as never);
 		renderSection();
-		await screen.findByText("Not found on this computer");
-		fireEvent.click(screen.getByRole("button", { name: "Set up Brave" }));
+		await screen.findByText("Not set up");
+		fireEvent.click(screen.getByRole("button", { name: "Set up" }));
 		expect(await screen.findByText(/Setup failed:/)).toBeInTheDocument();
 	});
 });

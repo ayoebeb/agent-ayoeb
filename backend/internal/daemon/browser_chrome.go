@@ -111,19 +111,20 @@ func (m *chromeMode) ChromeStatus() controllers.BrowserChromeStatusResponse {
 }
 
 // SetupChrome implements controllers.BrowserChromeService.
-func (m *chromeMode) SetupChrome(browsers ...string) (controllers.BrowserChromeStatusResponse, error) {
-	status, err := m.installer.Setup(browsers...)
+func (m *chromeMode) SetupChrome() (controllers.BrowserChromeStatusResponse, error) {
+	status, err := m.installer.Setup()
 	if err == nil {
-		m.log.Info("browser chrome: enabled", "browsers", browsers, "extensionPath", status.ExtensionPath)
+		m.log.Info("browser chrome: enabled", "extensionPath", status.ExtensionPath)
 	}
 	return m.response(status), err
 }
 
 // RemoveChrome implements controllers.BrowserChromeService.
-func (m *chromeMode) RemoveChrome(browsers ...string) (controllers.BrowserChromeStatusResponse, error) {
-	status, err := m.installer.Remove(browsers...)
+func (m *chromeMode) RemoveChrome() (controllers.BrowserChromeStatusResponse, error) {
+	status, err := m.installer.Remove()
+	m.broker.Disconnect()
 	if err == nil {
-		m.log.Info("browser chrome: removed", "browsers", browsers, "stillEnabled", status.Enabled)
+		m.log.Info("browser chrome: disabled")
 	}
 	return m.response(status), err
 }

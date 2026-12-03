@@ -1202,12 +1202,6 @@ type BrowserChromeBrowser struct {
 	Location string `json:"location"`
 }
 
-// BrowserChromeQuery names one browser for Chrome-mode setup or removal.
-// Omitted means every browser: setup picks those in use, remove takes all.
-type BrowserChromeQuery struct {
-	Browser string `query:"browser,omitempty" enum:"chrome,brave"`
-}
-
 // BrowserChromeStatusResponse describes Chrome mode: whether AO's native host
 // is registered with the user's browsers, where the unpacked extension is, and whether the
 // extension is connected right now.
