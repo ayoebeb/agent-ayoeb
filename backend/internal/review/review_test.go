@@ -433,7 +433,7 @@ func (sqliteReviewChatController) ReviewChatAlive(string) bool                  
 func (sqliteReviewChatController) ReviewChatBusy(string) bool                        { return false }
 func (sqliteReviewChatController) InterruptReviewChat(context.Context, string) error { return nil }
 func (sqliteReviewChatController) StopReviewChat(context.Context, string) error      { return nil }
-func (sqliteReviewChatController) StopIdleReviewChat(context.Context, string) (bool, error) {
+func (sqliteReviewChatController) StopIdleReviewChat(context.Context, string, time.Time) (bool, error) {
 	return true, nil
 }
 
@@ -549,7 +549,7 @@ func (f *fakeLauncher) Cancel(_ context.Context, handleID string, harness domain
 	f.cancelledHarness = harness
 	return f.cancelErr
 }
-func (f *fakeLauncher) DestroyIdle(ctx context.Context, handleID string) (bool, error) {
+func (f *fakeLauncher) DestroyIdle(ctx context.Context, handleID string, _ time.Time) (bool, error) {
 	if f.refuseIdleStop {
 		return false, nil
 	}

@@ -88,6 +88,7 @@ type Store interface {
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
+	LatestConversationTurn(ctx context.Context, conversationID string) (domain.ConversationTurn, error)
 
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
@@ -2491,32 +2492,62 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	return nil
 }
 
-// BeginIdleStop fences intake for a controller that holds no work, so that it
-// can be stopped without losing a message it just accepted. It returns
-// ErrTurnRunning when a turn is running, queued or being sent.
-func (c *Controller) BeginIdleStop(ctx context.Context) error {
+// BeginIdleStop fences intake for a reviewer controller that holds no work and
+// had no turn after idleBefore, so a message either lands first (and keeps the
+// reviewer) or is refused. It reports whether intake is now fenced.
+func (c *Controller) BeginIdleStop(ctx context.Context, idleBefore time.Time) (bool, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.handoff != controllerHandoffNone {
-		return ErrControllerHandoff
-	}
-	switch c.state {
-	case ports.ChatControllerBusy, ports.ChatControllerRecovering, ports.ChatControllerConnecting:
-		return ErrTurnRunning
-	}
-	if c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.operations != 0 {
-		return ErrTurnRunning
+	busy := c.handoff != controllerHandoffNone ||
+		c.state == ports.ChatControllerBusy || c.state == ports.ChatControllerRecovering ||
+		c.state == ports.ChatControllerConnecting ||
+		c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.operations != 0
+	c.mu.Unlock()
+	if busy {
+		return false, nil
 	}
 	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
-		return ErrTurnRunning
+		return false, nil
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return fmt.Errorf("check queue before idle stop: %w", err)
+		return false, fmt.Errorf("check queue before idle stop: %w", err)
+	}
+	if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err != nil || pending {
+		return false, err
+	}
+	turn, err := c.store.LatestConversationTurn(ctx, c.conversation.ID)
+	switch {
+	case errors.Is(err, domain.ErrNoConversationTurn):
+	case err != nil:
+		return false, fmt.Errorf("check latest turn before idle stop: %w", err)
+	case turn.State == domain.TurnStateQueued || turn.State == domain.TurnStateRunning:
+		return false, nil
+	case turn.RequestedAt.After(idleBefore) || (turn.CompletedAt != nil && turn.CompletedAt.After(idleBefore)):
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.handoff != controllerHandoffNone {
+		return false, nil
 	}
 	c.handoff = controllerHandoffIdleStop
-	return nil
+	return true, nil
+}
+
+func (c *Controller) idleStopping() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.handoff == controllerHandoffIdleStop
+}
+
+func (c *Controller) hasStopped() bool {
+	select {
+	case <-c.stopped:
+		return true
+	default:
+		return false
+	}
 }
 
 // AbortHandoff reopens source intake when a drain is cancelled before the source
@@ -3011,19 +3042,23 @@ func (c *Controller) Close(ctx context.Context) error {
 // host. Daemon shutdown uses Close so the host survives; user/session teardown
 // and controller replacement use Terminate.
 func (c *Controller) Terminate(ctx context.Context) error {
+	return c.stopProvider(ctx, func() error {
+		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
+			return terminator.Terminate()
+		}
+		return c.conv.Close()
+	})
+}
+
+// stopProvider closes the controller by running stop once.
+func (c *Controller) stopProvider(ctx context.Context, stop func() error) error {
 	c.mu.Lock()
 	c.explicitClose = true
 	if c.forkCancel != nil {
 		c.forkCancel()
 	}
 	c.mu.Unlock()
-	c.once.Do(func() {
-		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
-			c.closeErr = terminator.Terminate()
-		} else {
-			c.closeErr = c.conv.Close()
-		}
-	})
+	c.once.Do(func() { c.closeErr = stop() })
 	select {
 	case <-c.stopped:
 		return c.closeErr

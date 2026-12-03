@@ -353,9 +353,13 @@ func conversationOwner(cfg StartConfig) domain.ConversationOwner {
 	return domain.SessionConversationOwner(cfg.SessionID)
 }
 
+func reviewHostID(reviewID string) domain.SessionID {
+	return domain.SessionID("review-" + reviewID)
+}
+
 func providerHostID(cfg StartConfig) domain.SessionID {
 	if owner := conversationOwner(cfg); owner.Kind == domain.ConversationOwnerReview {
-		return domain.SessionID("review-" + owner.ID)
+		return reviewHostID(owner.ID)
 	}
 	return cfg.SessionID
 }
@@ -1929,60 +1933,123 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	if owner.Kind == domain.ConversationOwnerSession {
 		return s.Stop(ctx, domain.SessionID(owner.ID))
 	}
-	_, err := s.stopOwner(ctx, owner, false)
-	return err
-}
-
-// StopIdleForOwner stops a reviewer's controller only when it holds no work,
-// fencing new messages first. It reports whether the controller was stopped.
-func (s *Service) StopIdleForOwner(ctx context.Context, owner domain.ConversationOwner) (bool, error) {
-	if owner.Kind == domain.ConversationOwnerSession {
-		return false, errors.New("idle stop is only for reviewer chats")
-	}
-	return s.stopOwner(ctx, owner, true)
-}
-
-func (s *Service) stopOwner(ctx context.Context, owner domain.ConversationOwner, onlyIdle bool) (bool, error) {
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
-		return false, err
+		return err
 	}
 	defer gate.unlock()
 
 	controller, err := s.ControllerForOwner(owner)
 	if errors.Is(err, ErrNoController) {
-		s.mu.Lock()
-		delete(s.startConfigs, owner)
-		delete(s.awakeInterrupted, owner)
-		s.mu.Unlock()
-		return true, nil
+		s.forgetOwner(owner, nil)
+		return nil
 	}
 	if err != nil {
+		return err
+	}
+	err = controller.Terminate(ctx)
+	if controller.hasStopped() {
+		s.forgetOwner(owner, controller)
+	}
+	return err
+}
+
+// forgetOwner drops a typed owner's stopped controller, or only its start
+// intent when controller is nil.
+func (s *Service) forgetOwner(owner domain.ConversationOwner, controller *Controller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if controller != nil {
+		if s.ownerControllers[owner] != controller {
+			return
+		}
+		delete(s.ownerControllers, owner)
+	}
+	delete(s.startConfigs, owner)
+	delete(s.awakeInterrupted, owner)
+}
+
+// StopIdleForOwner stops a reviewer's provider only when it holds no work, had
+// no turn after idleBefore and owns no background process. The provider keeps
+// its native thread, so Resume continues the conversation. It reports true only
+// once the reviewer's persistent host is confirmed gone; until then a later call
+// retries.
+func (s *Service) StopIdleForOwner(ctx context.Context, owner domain.ConversationOwner, idleBefore time.Time) (bool, error) {
+	if owner.Kind != domain.ConversationOwnerReview {
+		return false, errors.New("idle stop is only for reviewer chats")
+	}
+	gate := s.controllerGate(owner)
+	if err := gate.lock(ctx); err != nil {
 		return false, err
 	}
-	if onlyIdle {
-		if err := controller.BeginIdleStop(ctx); errors.Is(err, ErrTurnRunning) || errors.Is(err, ErrControllerHandoff) {
+	controller, err := s.ControllerForOwner(owner)
+	if errors.Is(err, ErrNoController) {
+		defer gate.unlock()
+		// An earlier stop can have detached the controller and left the host running.
+		s.forgetOwner(owner, nil)
+		return s.confirmReviewHostStopped(ctx, owner)
+	}
+	if err != nil {
+		gate.unlock()
+		return false, err
+	}
+	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+	if !ok {
+		gate.unlock()
+		return false, nil
+	}
+	// A stop that already started, and failed, has nothing left to check.
+	if !controller.hasStopped() && !controller.idleStopping() {
+		// Inventory is provider I/O: let messages through and recheck below.
+		release := controller.beginOperation()
+		gate.unlock()
+		ready, err := hibernator.CanHibernate(ctx)
+		release()
+		if err != nil {
+			return false, fmt.Errorf("check reviewer background work: %w", err)
+		}
+		if !ready {
 			return false, nil
-		} else if err != nil {
+		}
+		if err := gate.lock(ctx); err != nil {
+			return false, err
+		}
+		if current, err := s.ControllerForOwner(owner); err != nil || current != controller {
+			gate.unlock()
+			return false, nil
+		}
+		if fenced, err := controller.BeginIdleStop(ctx, idleBefore); err != nil || !fenced {
+			gate.unlock()
 			return false, err
 		}
 	}
-	err = controller.Terminate(ctx)
-	select {
-	case <-controller.stopped:
-		s.mu.Lock()
-		if s.ownerControllers[owner] == controller {
-			delete(s.ownerControllers, owner)
-			delete(s.startConfigs, owner)
-			delete(s.awakeInterrupted, owner)
-			if owner.Kind == domain.ConversationOwnerSession {
-				delete(s.controllers, controller.sessionID)
-			}
+	defer gate.unlock()
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	stopErr := controller.stopProvider(stopCtx, hibernator.Hibernate)
+	if stopped, err := s.confirmReviewHostStopped(ctx, owner); !stopped {
+		if controller.hasStopped() {
+			s.forgetOwner(owner, controller)
 		}
-		s.mu.Unlock()
-	default:
+		return false, errors.Join(stopErr, err)
 	}
-	return err == nil, err
+	if !controller.hasStopped() {
+		return false, errors.Join(stopErr, errors.New("reviewer controller is still stopping"))
+	}
+	s.forgetOwner(owner, controller)
+	return true, nil
+}
+
+func (s *Service) confirmReviewHostStopped(ctx context.Context, owner domain.ConversationOwner) (bool, error) {
+	if s.stopProviderHost == nil {
+		return true, nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.stopProviderHost(ctx, reviewHostID(owner.ID)); err != nil {
+		return false, fmt.Errorf("confirm reviewer host shutdown: %w", err)
+	}
+	return true, nil
 }
 
 // TerminateAll stops every owned provider on explicit desktop quit.

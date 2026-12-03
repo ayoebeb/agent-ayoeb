@@ -16,7 +16,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-func startIdleStopReviewer(t *testing.T, reviewID string) (*chatsvc.Service, *store.Store, *fakeConversation, domain.ConversationOwner) {
+type idleReviewer struct {
+	svc      *chatsvc.Service
+	st       *store.Store
+	provider *hibernationConversation
+	owner    domain.ConversationOwner
+	// hostErr fails the next confirmation that the persistent host exited.
+	hostErr   error
+	hostStops []domain.SessionID
+}
+
+func startIdleStopReviewer(t *testing.T, reviewID string) *idleReviewer {
 	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
@@ -30,35 +40,70 @@ func startIdleStopReviewer(t *testing.T, reviewID string) (*chatsvc.Service, *st
 		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn})
 	}
 	var ids atomic.Uint64
+	r := &idleReviewer{st: st, provider: &hibernationConversation{fakeConversation: provider}}
 	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
 		NewID:   func() string { return fmt.Sprintf("%s-%d", reviewID, ids.Add(1)) },
-		Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}})
+		Drivers: fakeRegistry{driver: fakeDriver{conv: r.provider}},
+		StopProviderHost: func(_ context.Context, id domain.SessionID) error {
+			r.hostStops = append(r.hostStops, id)
+			err := r.hostErr
+			r.hostErr = nil
+			return err
+		}})
 	t.Cleanup(func() { svc.StopAll(context.Background()) })
 	owner := domain.ReviewConversationOwner(reviewID)
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{Owner: owner, SessionID: testSession, ProjectID: testProject,
 		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	return svc, st, provider, owner
+	r.svc, r.owner = svc, owner
+	return r
 }
+
+// quietCutoff counts every turn so far as old enough.
+func quietCutoff() time.Time { return time.Now().Add(time.Hour) }
 
 func TestStopIdleForOwnerKeepsAReviewerThatAcceptedAFollowUp(t *testing.T) {
 	ctx := context.Background()
-	svc, st, _, owner := startIdleStopReviewer(t, "review-followup")
-	if _, err := svc.SendForOwner(ctx, owner, ports.ChatUserMessage{Text: "why did you approve?"}); err != nil {
+	r := startIdleStopReviewer(t, "review-followup")
+	if _, err := r.svc.SendForOwner(ctx, r.owner, ports.ChatUserMessage{Text: "why did you approve?"}); err != nil {
 		t.Fatal(err)
 	}
-	stopped, err := svc.StopIdleForOwner(ctx, owner)
-	if err != nil || stopped || !svc.HasLiveControllerForOwner(owner) {
+	stopped, err := r.svc.StopIdleForOwner(ctx, r.owner, quietCutoff())
+	if err != nil || stopped || !r.svc.HasLiveControllerForOwner(r.owner) {
 		t.Fatalf("idle stop with a running follow-up: stopped=%v err=%v", stopped, err)
 	}
-	conversation, err := st.ConversationForReview(ctx, owner.ID)
+}
+
+func TestStopIdleForOwnerKeepsAReviewerWithARecentTurn(t *testing.T) {
+	ctx := context.Background()
+	r := startIdleStopReviewer(t, "review-recent")
+	turn, err := r.svc.SendForOwner(ctx, r.owner, ports.ChatUserMessage{Text: "and the tests?"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	awaitStoreSnapshot(t, st, conversation.ID, func(s store.ConversationSnapshot) bool {
-		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateCompleted})
+	conversation, err := r.st.ConversationForReview(ctx, r.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitStoreSnapshot(t, r.st, conversation.ID, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
 	})
+	stopped, err := r.svc.StopIdleForOwner(ctx, r.owner, time.Now().Add(-10*time.Minute))
+	if err != nil || stopped {
+		t.Fatalf("idle stop right after a turn: stopped=%v err=%v", stopped, err)
+	}
+}
+
+func TestStopIdleForOwnerKeepsAReviewerWithABackgroundTerminal(t *testing.T) {
+	r := startIdleStopReviewer(t, "review-background")
+	r.provider.backgroundRunning = true
+	stopped, err := r.svc.StopIdleForOwner(context.Background(), r.owner, quietCutoff())
+	if err != nil || stopped || !r.svc.HasLiveControllerForOwner(r.owner) || r.provider.calls.Load() != 0 {
+		t.Fatalf("idle stop with background work: stopped=%v err=%v", stopped, err)
+	}
 }
 
 // Whichever side wins, a follow-up is either refused or kept; it is never
@@ -66,7 +111,7 @@ func TestStopIdleForOwnerKeepsAReviewerThatAcceptedAFollowUp(t *testing.T) {
 func TestStopIdleForOwnerRacingAFollowUpNeverLosesIt(t *testing.T) {
 	for i := range 20 {
 		ctx := context.Background()
-		svc, _, _, owner := startIdleStopReviewer(t, fmt.Sprintf("review-race-%d", i))
+		r := startIdleStopReviewer(t, fmt.Sprintf("review-race-%d", i))
 		var (
 			wg      sync.WaitGroup
 			sendErr error
@@ -76,11 +121,11 @@ func TestStopIdleForOwnerRacingAFollowUpNeverLosesIt(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, sendErr = svc.SendForOwner(ctx, owner, ports.ChatUserMessage{Text: "one more thing"})
+			_, sendErr = r.svc.SendForOwner(ctx, r.owner, ports.ChatUserMessage{Text: "one more thing"})
 		}()
 		go func() {
 			defer wg.Done()
-			stopped, stopErr = svc.StopIdleForOwner(ctx, owner)
+			stopped, stopErr = r.svc.StopIdleForOwner(ctx, r.owner, quietCutoff())
 		}()
 		wg.Wait()
 		if stopErr != nil {
@@ -95,11 +140,32 @@ func TestStopIdleForOwnerRacingAFollowUpNeverLosesIt(t *testing.T) {
 	}
 }
 
-func TestStopIdleForOwnerStopsAnIdleReviewer(t *testing.T) {
+func TestStopIdleForOwnerHibernatesAnIdleReviewer(t *testing.T) {
 	ctx := context.Background()
-	svc, _, _, owner := startIdleStopReviewer(t, "review-idle")
-	stopped, err := svc.StopIdleForOwner(ctx, owner)
-	if err != nil || !stopped || svc.HasLiveControllerForOwner(owner) {
+	r := startIdleStopReviewer(t, "review-idle")
+	stopped, err := r.svc.StopIdleForOwner(ctx, r.owner, quietCutoff())
+	if err != nil || !stopped || r.svc.HasLiveControllerForOwner(r.owner) {
 		t.Fatalf("idle stop: stopped=%v err=%v", stopped, err)
+	}
+	if r.provider.calls.Load() != 1 || len(r.hostStops) != 1 || r.hostStops[0] != "review-review-idle" {
+		t.Fatalf("hibernate calls=%d host stops=%v", r.provider.calls.Load(), r.hostStops)
+	}
+	if _, err := r.svc.SendForOwner(ctx, r.owner, ports.ChatUserMessage{Text: "still there?"}); !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("send after the stop: %v", err)
+	}
+}
+
+func TestStopIdleForOwnerRetriesAHostThatDidNotExit(t *testing.T) {
+	ctx := context.Background()
+	r := startIdleStopReviewer(t, "review-stuck")
+	r.hostErr = errors.New("shutdown handshake timed out")
+	stopped, err := r.svc.StopIdleForOwner(ctx, r.owner, quietCutoff())
+	if err == nil || stopped {
+		t.Fatalf("a host that did not exit counted as stopped: stopped=%v err=%v", stopped, err)
+	}
+	// The controller is already gone; the next sweep still confirms the host.
+	stopped, err = r.svc.StopIdleForOwner(ctx, r.owner, quietCutoff())
+	if err != nil || !stopped || len(r.hostStops) != 2 {
+		t.Fatalf("retry: stopped=%v err=%v host stops=%v", stopped, err, r.hostStops)
 	}
 }

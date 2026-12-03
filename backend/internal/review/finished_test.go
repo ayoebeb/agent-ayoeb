@@ -26,29 +26,32 @@ func finishedReviewFixture(mode domain.ReviewerInterfaceMode, status domain.Revi
 	return store, launcher, newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
 }
 
-func stopFinishedTwice(t *testing.T, eng *Engine) {
+// sweepAt runs one sweep with the clock the given time after the epoch.
+func sweepAt(t *testing.T, eng *Engine, after time.Duration) {
 	t.Helper()
-	for range 2 {
-		if err := eng.StopFinishedReviewers(context.Background()); err != nil {
-			t.Fatalf("StopFinishedReviewers: %v", err)
-		}
+	eng.clock = func() time.Time { return time.Unix(0, 0).Add(after).UTC() }
+	if err := eng.StopFinishedReviewers(context.Background()); err != nil {
+		t.Fatalf("StopFinishedReviewers: %v", err)
 	}
 }
 
-func TestStopFinishedReviewersStopsACompletedReviewOnTheSecondLook(t *testing.T) {
+func sweepPastIdle(t *testing.T, eng *Engine) {
+	t.Helper()
+	sweepAt(t, eng, 0)
+	sweepAt(t, eng, reviewerIdleBeforeStop)
+}
+
+func TestStopFinishedReviewersStopsACompletedReviewAfterTenQuietMinutes(t *testing.T) {
 	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceTUI, domain.ReviewerInterfaceChat} {
 		t.Run(string(mode), func(t *testing.T) {
 			store, launcher, eng := finishedReviewFixture(mode, domain.ReviewRunComplete)
 			handle := store.review.ReviewerHandleID
-			if err := eng.StopFinishedReviewers(context.Background()); err != nil {
-				t.Fatalf("StopFinishedReviewers: %v", err)
-			}
+			sweepAt(t, eng, 0)
+			sweepAt(t, eng, reviewerIdleBeforeStop-time.Second)
 			if launcher.destroyed {
-				t.Fatal("the reviewer was stopped before it could end its turn")
+				t.Fatal("the reviewer was stopped before ten quiet minutes")
 			}
-			if err := eng.StopFinishedReviewers(context.Background()); err != nil {
-				t.Fatalf("StopFinishedReviewers: %v", err)
-			}
+			sweepAt(t, eng, reviewerIdleBeforeStop)
 			if launcher.destroyedHandle != handle || store.review.ReviewerHandleID != "" {
 				t.Fatalf("destroyed %q, stored handle %q", launcher.destroyedHandle, store.review.ReviewerHandleID)
 			}
@@ -63,7 +66,7 @@ func TestStopFinishedReviewersStopsACompletedReviewOnTheSecondLook(t *testing.T)
 func TestStopFinishedReviewersKeepsAReviewerThatTookAMessageMeanwhile(t *testing.T) {
 	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceChat, domain.ReviewRunComplete)
 	launcher.refuseIdleStop = true
-	stopFinishedTwice(t, eng)
+	sweepPastIdle(t, eng)
 	if launcher.destroyed || store.review.ReviewerHandleID == "" {
 		t.Fatalf("refused idle stop still cleared the reviewer: %+v", store.review)
 	}
@@ -86,22 +89,6 @@ func TestRestoreReviewerRestoresTheOpenReviewNotThePreferredOne(t *testing.T) {
 	}
 }
 
-func TestTriggerWithNothingToReviewKeepsAResumedReviewer(t *testing.T) {
-	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceTUI, domain.ReviewRunComplete)
-	store.runs[0].Verdict = domain.VerdictApproved
-	if _, err := eng.RestoreReviewer(context.Background(), "mer-1"); err != nil {
-		t.Fatalf("RestoreReviewer: %v", err)
-	}
-	res, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{})
-	if err != nil || res.Created {
-		t.Fatalf("trigger on a reviewed head: created=%v err=%v", res.Created, err)
-	}
-	stopFinishedTwice(t, eng)
-	if launcher.destroyed {
-		t.Fatal("a trigger that started no pass dropped the Resume")
-	}
-}
-
 func TestStopFinishedReviewersKeepsWorkingReviewers(t *testing.T) {
 	cases := map[string]struct {
 		mode   domain.ReviewerInterfaceMode
@@ -115,7 +102,7 @@ func TestStopFinishedReviewersKeepsWorkingReviewers(t *testing.T) {
 		"terminal turn in progress": {mode: domain.ReviewerInterfaceTUI, status: domain.ReviewRunComplete,
 			setup: func(s *fakeStore, _ *probeLauncher) {
 				s.review.ReviewerActivityState = domain.ActivityActive
-				s.review.UpdatedAt = time.Unix(-1, 0).UTC()
+				s.review.UpdatedAt = time.Unix(0, 0).Add(reviewerIdleBeforeStop - time.Second).UTC()
 			}},
 	}
 	for name, tc := range cases {
@@ -124,7 +111,7 @@ func TestStopFinishedReviewersKeepsWorkingReviewers(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(store, launcher)
 			}
-			stopFinishedTwice(t, eng)
+			sweepPastIdle(t, eng)
 			if launcher.destroyed || store.review.ReviewerHandleID == "" {
 				t.Fatalf("a working reviewer was stopped: %q", launcher.destroyedHandle)
 			}
@@ -135,21 +122,29 @@ func TestStopFinishedReviewersKeepsWorkingReviewers(t *testing.T) {
 func TestStopFinishedReviewersStopsATerminalReviewerThatWentQuietWhileActive(t *testing.T) {
 	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceTUI, domain.ReviewRunComplete)
 	store.review.ReviewerActivityState = domain.ActivityActive
-	store.review.UpdatedAt = time.Unix(0, 0).Add(-reviewerTurnGrace).UTC()
-	stopFinishedTwice(t, eng)
+	store.review.UpdatedAt = time.Unix(0, 0).Add(-reviewerIdleBeforeStop).UTC()
+	sweepPastIdle(t, eng)
 	if !launcher.destroyed || store.review.ReviewerHandleID != "" || store.review.ReviewerActivityState != domain.ActivityIdle {
 		t.Fatalf("quiet reviewer: destroyed=%v review=%+v", launcher.destroyed, store.review)
 	}
 }
 
-func TestStopFinishedReviewersKeepsAReviewerAPersonAskedBack(t *testing.T) {
-	_, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceTUI, domain.ReviewRunComplete)
+func TestRestoredReviewerGetsAFreshQuietPeriod(t *testing.T) {
+	store, launcher, eng := finishedReviewFixture(domain.ReviewerInterfaceChat, domain.ReviewRunComplete)
+	sweepPastIdle(t, eng)
+	if !launcher.destroyed {
+		t.Fatal("setup: the reviewer was not stopped")
+	}
+	launcher.destroyed, launcher.alive = false, false
 	if _, err := eng.RestoreReviewer(context.Background(), "mer-1"); err != nil {
 		t.Fatalf("RestoreReviewer: %v", err)
 	}
-	stopFinishedTwice(t, eng)
+	if store.review.ReviewerHandleID == "" {
+		t.Fatal("setup: Resume stored no handle")
+	}
+	sweepAt(t, eng, reviewerIdleBeforeStop+time.Second)
 	if launcher.destroyed {
-		t.Fatal("a reviewer a person asked back was stopped")
+		t.Fatal("a reviewer was stopped right after Resume")
 	}
 }
 

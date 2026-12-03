@@ -146,12 +146,9 @@ type Engine struct {
 	probe          reviewerProbe
 	// watches is the reviewer watchdog's memory, by review id.
 	watches map[string]*reviewerWatch
-	// finished holds the reviewers the last StopFinishedReviewers call found
+	// idleSince is when StopFinishedReviewers first found each live reviewer
 	// done, by review id.
-	finished map[string]bool
-	// resumed holds the reviewers a person asked back, by review id; they stay
-	// until their next pass or the daemon stops.
-	resumed sync.Map
+	idleSince map[string]time.Time
 
 	// triggerMu guards triggerLocks; triggerLocks holds one mutex per worker
 	// session so concurrent Trigger calls for the same worker serialise (see
@@ -814,8 +811,6 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	triggerRuns = append(triggerRuns, runs...)
 	resultRun := launchRun
 	createdFlag := len(created) > 0 || len(restarted) > 0
-	// A pass was dispatched, so a reviewer asked back is an ordinary one again.
-	e.resumed.Delete(reviewRow.ID)
 	return TriggerResult{Run: resultRun, ReviewerHandleID: legacyReviewerHandle(reviewRow), Created: createdFlag, Reviews: reviews, Runs: triggerRuns, CreatedRuns: created, ReviewerSurface: reviewerSurface(reviewRow)}, nil
 }
 
@@ -1127,15 +1122,6 @@ func (e *Engine) restoreSelectedReviewer(ctx stdctx.Context, workerID domain.Ses
 			if config, err = e.reviewerConfigFor(ctx, worker, harness); err != nil {
 				return RestoreReviewerResult{}, err
 			}
-		}
-	}
-	if !onlyUnfinished {
-		review, ok, err := e.store.GetReviewBySessionAndHarness(ctx, workerID, harness)
-		if err != nil {
-			return RestoreReviewerResult{}, err
-		}
-		if ok {
-			e.resumed.Store(review.ID, true)
 		}
 	}
 	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config, onlyUnfinished)

@@ -22,6 +22,21 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
+func TestReviewMessageToAStoppedReviewerAsksForResume(t *testing.T) {
+	for _, cause := range []error{chatsvc.ErrNoController, chatsvc.ErrControllerHandoff} {
+		server := conversationTestServer(t, &fakeConversationService{reviewErr: cause})
+		response, err := http.Post(server.URL+"/api/v1/reviews/rev-1/conversation/messages", "application/json", strings.NewReader(`{"text":"still there?"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusConflict || !strings.Contains(string(body), "Press Resume") {
+			t.Fatalf("%v: status = %d body = %s", cause, response.StatusCode, body)
+		}
+	}
+}
+
 func conversationTestServer(t *testing.T, service *fakeConversationService) *httptest.Server {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
