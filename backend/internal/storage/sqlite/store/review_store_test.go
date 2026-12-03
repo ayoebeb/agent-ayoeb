@@ -90,7 +90,16 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	if got.InterfaceMode != review.InterfaceMode || got.ReviewerHandleID != review.ReviewerHandleID || got.AgentSessionID != review.AgentSessionID || got.ProviderConversationID != review.ProviderConversationID || got.ControllerGeneration != review.ControllerGeneration || got.ReviewerLaunchID != review.ReviewerLaunchID {
 		t.Fatalf("restored launch = %+v, want %+v", got, review)
 	}
+	// Only a review with a pass to finish is recovered.
 	recoverable, err := s.ListRecoverableChatReviews(ctx)
+	if err != nil || len(recoverable) != 0 {
+		t.Fatalf("recoverable chats without a pass = %+v, err=%v", recoverable, err)
+	}
+	if err := s.InsertReviewRun(ctx, domain.ReviewRun{ID: "run-rollback", ReviewID: review.ID, SessionID: session.ID,
+		Harness: review.Harness, PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunPaused, CreatedAt: now}); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	recoverable, err = s.ListRecoverableChatReviews(ctx)
 	if err != nil || len(recoverable) != 1 || recoverable[0].ID != review.ID {
 		t.Fatalf("recoverable chats = %+v, err=%v", recoverable, err)
 	}

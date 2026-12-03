@@ -309,6 +309,83 @@ func (e *Engine) markReviewerExited(ctx stdctx.Context, workerID domain.SessionI
 	return e.store.UpsertReview(ctx, review)
 }
 
+// reviewerTurnGrace is how long a terminal reviewer that reported itself active
+// and then went quiet is still given to end its turn.
+const reviewerTurnGrace = 5 * time.Minute
+
+// StopFinishedReviewers stops the process of every reviewer with no pass left to
+// finish; its review row and conversation stay, so the next trigger or an
+// explicit restore starts it again. A reviewer is stopped on the second call
+// that finds it done, so it can end its turn first. Call it from one goroutine.
+func (e *Engine) StopFinishedReviewers(ctx stdctx.Context) error {
+	if e.restartPending.Load() {
+		return nil
+	}
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	handles, err := e.store.ListLiveReviewerHandles(ctx)
+	if err != nil {
+		return err
+	}
+	seen := e.finished
+	e.finished = make(map[string]bool)
+	var failures []error
+	for _, handle := range handles {
+		if err := e.stopIfFinished(ctx, handle, seen[handle.ReviewID]); err != nil {
+			failures = append(failures, fmt.Errorf("stop finished reviewer %s of %s: %w", handle.ReviewID, handle.SessionID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (e *Engine) stopIfFinished(ctx stdctx.Context, handle domain.ReviewerHandle, seenBefore bool) error {
+	unlock := e.lockWorker(handle.SessionID)
+	defer unlock()
+	review, ok, err := e.reviewByID(ctx, handle.SessionID, handle.ReviewID)
+	if err != nil || !ok || review.ReviewerHandleID == "" {
+		return err
+	}
+	if _, resumed := e.resumed.Load(review.ID); resumed {
+		return nil
+	}
+	runs, err := e.store.ListReviewRunsBySession(ctx, handle.SessionID)
+	if err != nil {
+		return err
+	}
+	if reviewRunsContainRunningForReview(runs, review) || e.reviewerMidTurn(review) {
+		return nil
+	}
+	if !seenBefore {
+		e.finished[review.ID] = true
+		return nil
+	}
+	if err := e.launcher.Destroy(ctx, review.ReviewerHandleID); err != nil {
+		// Keep it due, so the next call tries again.
+		e.finished[review.ID] = true
+		return err
+	}
+	if err := e.store.ClearReviewerHandleByHarness(ctx, handle.SessionID, review.Harness); err != nil {
+		return err
+	}
+	if review.ReviewerActivityState != domain.ActivityActive {
+		return nil
+	}
+	review.ReviewerHandleID = ""
+	review.ReviewerActivityState = domain.ActivityIdle
+	review.UpdatedAt = e.clock()
+	return e.store.UpsertReview(ctx, review)
+}
+
+// reviewerMidTurn reports whether a reviewer is still working, such as writing
+// its closing message or answering a person.
+func (e *Engine) reviewerMidTurn(review domain.Review) bool {
+	if review.InterfaceMode == domain.ReviewerInterfaceChat {
+		return e.probe != nil && e.probe.Busy(review.ReviewerHandleID)
+	}
+	return review.ReviewerActivityState == domain.ActivityActive && e.clock().Sub(review.UpdatedAt) < reviewerTurnGrace
+}
+
 // SweepStalledReviews fails the running passes of every reviewer that showed no
 // activity for ReviewerStallAfter and retries them once on the same heads. It
 // returns the reviewers it gave up on: the retry could not start, or stopped

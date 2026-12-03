@@ -732,7 +732,9 @@ func (q *Queries) ListPausedReviewRunsByReview(ctx context.Context, reviewID str
 
 const listRecoverableChatReviews = `-- name: ListRecoverableChatReviews :many
 SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
-FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id
+FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != ''
+  AND EXISTS (SELECT 1 FROM review_run WHERE review_run.review_id = review.id AND review_run.status IN ('running', 'paused'))
+ORDER BY updated_at, id
 `
 
 type ListRecoverableChatReviewsRow struct {
@@ -754,6 +756,8 @@ type ListRecoverableChatReviewsRow struct {
 	UpdatedAt              time.Time
 }
 
+// A reviewer chat is recovered, and its persistent provider host kept, only
+// while it still has a pass to finish.
 func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecoverableChatReviewsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecoverableChatReviews)
 	if err != nil {

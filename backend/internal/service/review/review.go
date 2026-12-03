@@ -74,6 +74,7 @@ type Manager interface {
 	ArchiveReviewer(ctx context.Context, workerID domain.SessionID) error
 	TeardownReviewerTerminal(ctx context.Context, workerID domain.SessionID) error
 	RestoreReviewer(ctx context.Context, workerID domain.SessionID) error
+	ResumeReviewer(ctx context.Context, workerID domain.SessionID) error
 	SwitchReviewer(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (reviewcore.SessionReviews, error)
 	ApplyReviewActivitySignal(ctx context.Context, reviewSessionID string, signal ActivitySignal) error
 	Submit(ctx context.Context, workerID domain.SessionID, runID string, verdict domain.ReviewVerdict, body, githubReviewID string) (domain.ReviewRun, error)
@@ -116,12 +117,14 @@ func (s *Service) RecoverRunningReviews(ctx context.Context, stagger time.Durati
 }
 
 // SweepStalledReviews fails and retries once the reviews whose reviewer stopped
-// working, retries the results their worker has not received, and returns the
-// ones to report.
+// working, retries the results their worker has not received, stops the
+// reviewers that are done, and returns the ones to report.
 func (s *Service) SweepStalledReviews(ctx context.Context) ([]reviewcore.StalledReview, error) {
 	stalled, err := s.engine.SweepStalledReviews(ctx)
 	undelivered, deliveryErr := s.retryResultDeliveries(ctx)
-	return append(stalled, undelivered...), errors.Join(err, deliveryErr)
+	// Results are sent from the stored run, so no reviewer is needed for them.
+	stopErr := s.engine.StopFinishedReviewers(ctx)
+	return append(stalled, undelivered...), errors.Join(err, deliveryErr, stopErr)
 }
 
 // RecoverChatReviewers restores durable reviewer-owned Chat controllers after
@@ -756,8 +759,21 @@ func (s *Service) TeardownReviewerTerminal(ctx context.Context, workerID domain.
 	return s.engine.TeardownReviewerTerminal(ctx, workerID)
 }
 
-// RestoreReviewer relaunches an idle reviewer pane after its worker has been restored.
+// RestoreReviewer relaunches, after its worker has been restored, a reviewer
+// that still has a pass to finish.
 func (s *Service) RestoreReviewer(ctx context.Context, workerID domain.SessionID) error {
+	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, "")
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = s.engine.RestoreUnfinishedReviewer(ctx, workerID)
+	return err
+}
+
+// ResumeReviewer relaunches the reviewer a person asked back, also when its
+// review is finished.
+func (s *Service) ResumeReviewer(ctx context.Context, workerID domain.SessionID) error {
 	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, "")
 	if err != nil {
 		return err

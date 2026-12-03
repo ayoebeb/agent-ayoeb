@@ -347,6 +347,17 @@ func (f *fakeStore) ReviewChatLastActivity(context.Context, string) (time.Time, 
 	return f.chatActivityAt, !f.chatActivityAt.IsZero(), nil
 }
 
+func (f *fakeStore) ListLiveReviewerHandles(context.Context) ([]domain.ReviewerHandle, error) {
+	reviews, err := f.ListReviewsBySession(context.Background(), "")
+	var out []domain.ReviewerHandle
+	for _, r := range reviews {
+		if r.ReviewerHandleID != "" {
+			out = append(out, domain.ReviewerHandle{ReviewID: r.ID, SessionID: r.SessionID, Harness: r.Harness, HandleID: r.ReviewerHandleID})
+		}
+	}
+	return out, err
+}
+
 func (f *fakeStore) ListRecoverableChatReviews(context.Context) ([]domain.Review, error) {
 	return f.recoverableReviews, f.recoverableReviewsErr
 }

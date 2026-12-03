@@ -134,6 +134,10 @@ func (f *fakeReviewService) TeardownReviewerTerminal(context.Context, domain.Ses
 	return nil
 }
 
+func (f *fakeReviewService) ResumeReviewer(ctx context.Context, id domain.SessionID) error {
+	return f.RestoreReviewer(ctx, id)
+}
+
 func (f *fakeReviewService) RestoreReviewer(context.Context, domain.SessionID) error {
 	f.restored = true
 	if f.list.ReviewerHandleID == "" {

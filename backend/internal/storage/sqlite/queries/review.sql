@@ -62,8 +62,12 @@ UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interfac
 UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 
 -- name: ListRecoverableChatReviews :many
+-- A reviewer chat is recovered, and its persistent provider host kept, only
+-- while it still has a pass to finish.
 SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
-FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
+FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != ''
+  AND EXISTS (SELECT 1 FROM review_run WHERE review_run.review_id = review.id AND review_run.status IN ('running', 'paused'))
+ORDER BY updated_at, id;
 
 -- name: ClearReviewerHandle :exec
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?;
