@@ -71,34 +71,43 @@ func TestTrimKeepsEntriesUsedInTheLastTwoHours(t *testing.T) {
 // Whatever is swapped in at a shard's name while the trim runs, a removal takes
 // only the file that was checked: nothing outside the cache, and nothing in a
 // folder inside it that the scan never looked at.
+//
+// The hooks run on the cleanup's goroutine, where a test may not fail or skip:
+// everything is prepared here first, and a hook only renames it into place.
 func TestTrimNeverRemovesThroughASwappedShard(t *testing.T) {
-	// replace puts something else at the shard's name, which holds a file with the
-	// planned name, size and time, and returns where that file is afterwards.
-	replacements := map[string]func(t *testing.T, f *trim, shard, name string) (victim string){
-		"a junction out of the cache": func(t *testing.T, f *trim, shard, name string) string {
+	// A replacement is what gets renamed to the shard's name (staged), and where
+	// the file that passes for the planned one is found afterwards (victim).
+	type replacement struct{ staged, victim string }
+	replacements := map[string]func(t *testing.T, f *trim, shard, name string) replacement{
+		"a junction out of the cache": func(t *testing.T, f *trim, shard, name string) replacement {
 			outside := t.TempDir()
 			victim := f.lookalike(t, filepath.Join(outside, name))
-			linkDir(t, outside, shard)
-			return victim
+			staged := filepath.Join(f.dir, "staged")
+			linkDir(t, outside, staged)
+			t.Cleanup(func() { _ = os.Remove(shard) })
+			return replacement{staged, victim}
 		},
-		"a relative link to an unscanned folder in the cache": func(t *testing.T, f *trim, shard, name string) string {
+		"a relative link to an unscanned folder in the cache": func(t *testing.T, f *trim, shard, name string) replacement {
 			victim := f.lookalike(t, filepath.Join(f.dir, "backup", name))
-			if err := os.Symlink("backup", shard); err != nil {
+			// Made beside the shard, so its target means the same once renamed.
+			// Making it is also the check whether this host allows symlinks.
+			staged := filepath.Join(f.dir, "staged")
+			if err := os.Symlink("backup", staged); err != nil {
 				t.Skipf("no symlinks here: %v", err)
 			}
-			t.Cleanup(func() { _ = os.Remove(shard) })
-			return victim
+			t.Cleanup(func() {
+				_ = os.Remove(staged)
+				_ = os.Remove(shard)
+			})
+			return replacement{staged, victim}
 		},
-		"an unscanned folder moved into its place": func(t *testing.T, f *trim, shard, name string) string {
+		"an unscanned folder moved into its place": func(t *testing.T, f *trim, shard, name string) replacement {
 			f.lookalike(t, filepath.Join(f.dir, "backup", name))
-			if err := os.Rename(filepath.Join(f.dir, "backup"), shard); err != nil {
-				t.Fatal(err)
-			}
-			return filepath.Join(shard, name)
+			return replacement{filepath.Join(f.dir, "backup"), filepath.Join(shard, name)}
 		},
 	}
 	const beforeLook, duringRecord, afterCheck = "before the entry is looked at", "while the record is written", "after the last check"
-	for what, replace := range replacements {
+	for what, prepare := range replacements {
 		for _, when := range []string{beforeLook, duringRecord, afterCheck} {
 			t.Run(what+", "+when, func(t *testing.T) {
 				f := newTrim(t, "", 8)
@@ -107,15 +116,17 @@ func TestTrimNeverRemovesThroughASwappedShard(t *testing.T) {
 				target := f.paths[0]
 				shard, name := filepath.Dir(target), filepath.Base(target)
 				moved := filepath.Join(shard+".moved", name)
-				victim := ""
+				with := prepare(t, f, shard, name)
+				var swapped bool
+				var swapErr error
 				swap := func() {
-					if victim != "" {
+					if swapped {
 						return
 					}
-					if err := os.Rename(shard, shard+".moved"); err != nil {
-						t.Fatal(err)
+					swapped = true
+					if swapErr = os.Rename(shard, shard+".moved"); swapErr == nil {
+						swapErr = os.Rename(with.staged, shard)
 					}
-					victim = replace(t, f, shard, name)
 				}
 				switch when {
 				case beforeLook:
@@ -138,10 +149,10 @@ func TestTrimNeverRemovesThroughASwappedShard(t *testing.T) {
 					}
 				}
 				state := f.run(t, plan)
-				if victim == "" || state.Error != "" || state.Result == nil {
-					t.Fatalf("swapped %q: %+v", victim, state)
+				if !swapped || swapErr != nil || state.Error != "" || state.Result == nil {
+					t.Fatalf("swapped %v (%v): %+v", swapped, swapErr, state)
 				}
-				assertExists(t, victim)
+				assertExists(t, with.victim)
 				entries := f.log(t)
 				switch when {
 				case beforeLook:
@@ -173,7 +184,7 @@ func TestTrimNeverRemovesThroughASwappedShard(t *testing.T) {
 // and time.
 func (f *trim) lookalike(t *testing.T, path string) string {
 	t.Helper()
-	info, err := os.Lstat(filepath.Join(filepath.Dir(f.paths[0])+".moved", filepath.Base(f.paths[0])))
+	info, err := os.Lstat(f.paths[0])
 	if err != nil {
 		t.Fatal(err)
 	}

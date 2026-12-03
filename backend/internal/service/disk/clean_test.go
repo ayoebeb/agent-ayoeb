@@ -251,19 +251,26 @@ func TestEveryRemovalIsRecordedBeforeItHappens(t *testing.T) {
 	f.limitGB = 6
 	l := &testLog{}
 	records := 0
+	// Runs on the cleanup's goroutine: it reports with Errorf, which does not stop
+	// that goroutine.
 	l.onWrite = func(entry cleanLogEntry) {
+		_, err := os.Lstat(entry.Path)
 		switch entry.Event {
 		case logRemoving:
-			assertExists(t, entry.Path)
+			if err != nil {
+				t.Errorf("%s was not there when its record was written: %v", entry.Path, err)
+			}
 			if l.synced != records {
-				t.Fatalf("an earlier record was not flushed: %d of %d", l.synced, records)
+				t.Errorf("an earlier record was not flushed: %d of %d", l.synced, records)
 			}
 			records++
 		case logRemoved:
 			if l.synced != records {
-				t.Fatalf("%s was removed before its record was flushed", entry.Path)
+				t.Errorf("%s was removed before its record was flushed", entry.Path)
 			}
-			assertGone(t, entry.Path)
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s is called removed and is still there (%v)", entry.Path, err)
+			}
 		}
 	}
 	f.wrapLog(l)
