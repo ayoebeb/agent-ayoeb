@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -111,6 +112,72 @@ func (w *Workspace) logf(format string, args ...any) {
 		return
 	}
 	w.logger.Warn(fmt.Sprintf(format, args...))
+}
+
+// RemoveClean removes a registered, unlocked, clean worktree on a branch, whole
+// or not at all. Unlike Destroy it never falls back to `git worktree remove`,
+// which deletes file by file and can stop halfway at a locked one: the directory
+// is moved aside first (a file open in it refuses the move), checked where it
+// now is, and put back on any doubt. Unlinking never follows a link or junction.
+// The branch stays. ports.ErrWorkspaceDeferred means the worktree is gone from
+// git but files are left for the sweep at the next start.
+func (w *Workspace) RemoveClean(ctx context.Context, info ports.WorkspaceInfo) error {
+	repo, err := w.repoPathForInfo(info)
+	if err != nil {
+		return err
+	}
+	path, err := w.validateManagedPath(info.Path)
+	if err != nil {
+		return err
+	}
+	unlock, err := repoTeardownLock(repo)
+	if err != nil {
+		return fmt.Errorf("gitworktree: repo path: %w", err)
+	}
+	defer unlock()
+	if err := w.requireReachableRepo(repo); err != nil {
+		return err
+	}
+	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
+	switch {
+	case !conclusive:
+		return errors.New("gitworktree: git could not list its worktrees")
+	case !registered:
+		return fmt.Errorf("gitworktree: %q is not a registered worktree", path)
+	case locked:
+		return fmt.Errorf("gitworktree: refusing to remove %q: %w", path, ports.ErrWorkspaceLocked)
+	}
+	discarded, moved := w.discard(path)
+	if !moved {
+		return fmt.Errorf("gitworktree: %q could not be moved aside; a file in it is open or locked", path)
+	}
+	keep := func(err error) error {
+		w.undiscard(discarded, path)
+		return err
+	}
+	// Explicit flags: a user's status.showUntrackedFiles=no must not hide a file,
+	// and a long path must not be skipped.
+	status, err := w.run(ctx, w.binary, "-c", "core.longpaths=true", "-C", discarded, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return keep(fmt.Errorf("gitworktree: status of %q: %w", path, err))
+	}
+	if strings.TrimSpace(string(status)) != "" {
+		return keep(fmt.Errorf("gitworktree: refusing to remove %q: %w", path, ports.ErrWorkspaceDirty))
+	}
+	if _, err := w.run(ctx, w.binary, "-C", discarded, "symbolic-ref", "-q", "HEAD"); err != nil {
+		return keep(fmt.Errorf("gitworktree: refusing to remove %q: its HEAD is detached or unreadable: %w", path, err))
+	}
+	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
+		return keep(fmt.Errorf("gitworktree: worktree prune: %w", err))
+	}
+	stillRegistered, _, conclusive := w.worktreeRegistration(ctx, repo, path)
+	if conclusive && stillRegistered {
+		return keep(fmt.Errorf("gitworktree: %q is still registered after git worktree prune", path))
+	}
+	if err := removeAllWithRetry(ctx, discarded); err != nil {
+		return fmt.Errorf("gitworktree: remove %q: %w (cause: %w)", discarded, ports.ErrWorkspaceDeferred, err)
+	}
+	return nil
 }
 
 // worktreeRegistration reports whether git still has path registered as a

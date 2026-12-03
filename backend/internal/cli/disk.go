@@ -33,7 +33,8 @@ func newDiskCommand(ctx *commandContext) *cobra.Command {
 		Short: "Show what uses the disk: worktrees, caches and AO's own files (read-only)",
 		Long: "Show what uses the disk: every worktree with its session, git state and why it may or may not go,\n" +
 			"plus package caches, AO's temp leftovers, database, log and artifacts.\n\n" +
-			"Nothing is ever deleted or changed. The daemon measures at low priority and keeps the last report;\n" +
+			"The report deletes and changes nothing; only `ao disk clean --apply` removes anything.\n" +
+			"The daemon measures at low priority and keeps the last report;\n" +
 			"measuring can take several minutes.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.runDisk(cmd, opts) },
@@ -44,6 +45,7 @@ func newDiskCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVarP(&opts.project, "project", "p", "", "Show one project's worktrees only")
 	cmd.Flags().BoolVar(&opts.temp, "temp", false, "List old leftovers (temp folders, the pre-rotation log) and why each is a candidate; nothing is removed")
 	cmd.MarkFlagsMutuallyExclusive("temp", "project")
+	cmd.AddCommand(newDiskCleanCommand(ctx))
 	return cmd
 }
 

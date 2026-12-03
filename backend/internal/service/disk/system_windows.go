@@ -149,7 +149,7 @@ func lowerCommandPriority(cmd *exec.Cmd) {
 }
 
 // listProcesses reads every process's program, working directory and command
-// line. Processes this user cannot open are left out.
+// line. A process this user cannot open is listed by name only.
 func listProcesses(ctx context.Context) ([]runningProcess, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -165,17 +165,18 @@ func listProcesses(ctx context.Context) ([]runningProcess, error) {
 			return nil, err
 		}
 		process := runningProcess{pid: int(entry.ProcessID), name: windows.UTF16ToString(entry.ExeFile[:])}
-		if readProcessPaths(entry.ProcessID, &process) {
-			processes = append(processes, process)
-		}
+		// The paths stay empty when they cannot be read: such a process uses no
+		// directory here, but its name still counts (a Go build, say).
+		readProcessPaths(entry.ProcessID, &process)
+		processes = append(processes, process)
 	}
 	return processes, nil
 }
 
-func readProcessPaths(pid uint32, out *runningProcess) bool {
+func readProcessPaths(pid uint32, out *runningProcess) {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, pid)
 	if err != nil {
-		return false
+		return
 	}
 	defer func() { _ = windows.CloseHandle(handle) }()
 
@@ -183,7 +184,7 @@ func readProcessPaths(pid uint32, out *runningProcess) bool {
 	var length uint32
 	if windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation,
 		unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), &length) != nil || basic.PebBaseAddress == nil {
-		return false
+		return
 	}
 	read := func(address uintptr, into unsafe.Pointer, size uintptr) bool {
 		var n uintptr
@@ -191,11 +192,11 @@ func readProcessPaths(pid uint32, out *runningProcess) bool {
 	}
 	var peb windows.PEB
 	if !read(uintptr(unsafe.Pointer(basic.PebBaseAddress)), unsafe.Pointer(&peb), unsafe.Sizeof(peb)) {
-		return false
+		return
 	}
 	var params windows.RTL_USER_PROCESS_PARAMETERS
 	if !read(uintptr(unsafe.Pointer(peb.ProcessParameters)), unsafe.Pointer(&params), unsafe.Sizeof(params)) {
-		return false
+		return
 	}
 	text := func(s windows.NTUnicodeString) string {
 		if s.Length == 0 || s.Buffer == nil {
@@ -210,5 +211,4 @@ func readProcessPaths(pid uint32, out *runningProcess) bool {
 	out.exe = text(params.ImagePathName)
 	out.cwd = text(params.CurrentDirectory.DosPath)
 	out.commandLine = text(params.CommandLine)
-	return true
 }

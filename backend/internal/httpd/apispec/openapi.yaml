@@ -4042,6 +4042,104 @@ paths:
       summary: Run the developer project-registry import through the daemon store
       tags:
       - dev
+  /api/v1/disk-cleanup:
+    delete:
+      operationId: cancelDiskCleanup
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiskCleanupState'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop a running plan or cleanup; what was removed stays removed
+      tags:
+      - system
+    get:
+      operationId: getDiskCleanup
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiskCleanupState'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read the cleanup: what is running, the open plan and the last result'
+      tags:
+      - system
+    post:
+      operationId: planDiskCleanup
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiskCleanupState'
+          description: Accepted
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Measure and list what a cleanup would remove; removes nothing
+      tags:
+      - system
+  /api/v1/disk-cleanup/apply:
+    post:
+      operationId: applyDiskCleanup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyDiskCleanupRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiskCleanupState'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the items of a plan that still pass a fresh check
+      tags:
+      - system
   /api/v1/disk-report:
     delete:
       operationId: cancelDiskReport
@@ -17817,6 +17915,14 @@ components:
       - cpuPercent
       - cpuMeasured
       type: object
+    ApplyDiskCleanupRequest:
+      properties:
+        planId:
+          description: Id of the plan shown to the user.
+          type: string
+      required:
+      - planId
+      type: object
     ArtifactFileResponse:
       properties:
         fileFingerprint:
@@ -22026,6 +22132,163 @@ components:
           $ref: '#/components/schemas/DevImportProjectsReport'
       required:
       - report
+      type: object
+    DiskCleanupItem:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        count:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - worktree
+          - go_cache
+          - database_events
+          - database_space
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - kind
+      - path
+      - bytes
+      - count
+      - reason
+      type: object
+    DiskCleanupKept:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - worktree
+          - go_cache
+          - database_events
+          - database_space
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - kind
+      - path
+      - bytes
+      - reason
+      type: object
+    DiskCleanupOutcome:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        count:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - worktree
+          - go_cache
+          - database_events
+          - database_space
+          type: string
+        path:
+          type: string
+        removed:
+          type: boolean
+        sessionId:
+          type: string
+        skipped:
+          type: string
+      required:
+      - kind
+      - path
+      - removed
+      - bytes
+      - count
+      type: object
+    DiskCleanupPlan:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        freesBytes:
+          format: int64
+          type: integer
+        id:
+          type: string
+        items:
+          items:
+            $ref: '#/components/schemas/DiskCleanupItem'
+          type: array
+        kept:
+          items:
+            $ref: '#/components/schemas/DiskCleanupKept'
+          type: array
+        logPath:
+          type: string
+      required:
+      - id
+      - createdAt
+      - expiresAt
+      - freesBytes
+      - items
+      - kept
+      - logPath
+      type: object
+    DiskCleanupResult:
+      properties:
+        finishedAt:
+          format: date-time
+          type: string
+        freedBytes:
+          format: int64
+          type: integer
+        logPath:
+          type: string
+        outcomes:
+          items:
+            $ref: '#/components/schemas/DiskCleanupOutcome'
+          type: array
+        planId:
+          type: string
+      required:
+      - planId
+      - finishedAt
+      - freedBytes
+      - outcomes
+      - logPath
+      type: object
+    DiskCleanupState:
+      properties:
+        error:
+          type: string
+        phase:
+          enum:
+          - planning
+          - applying
+          type: string
+        plan:
+          $ref: '#/components/schemas/DiskCleanupPlan'
+        result:
+          $ref: '#/components/schemas/DiskCleanupResult'
+        running:
+          type: boolean
+        step:
+          type: string
+      required:
+      - running
       type: object
     DiskReport:
       properties:

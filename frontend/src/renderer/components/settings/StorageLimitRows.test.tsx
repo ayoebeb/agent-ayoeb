@@ -30,7 +30,7 @@ describe("StorageLimitRows", () => {
 
 	it("says AO removes nothing by itself", () => {
 		render(<StorageLimitRows />);
-		expect(screen.getByText(/Nothing\. The list below shows what a later cleanup would remove/)).toBeInTheDocument();
+		expect(screen.getByText(/Nothing\. A cleanup removes only what you confirm below/)).toBeInTheDocument();
 	});
 
 	it("is hidden on a daemon without the limits", () => {

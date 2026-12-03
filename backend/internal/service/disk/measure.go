@@ -65,7 +65,7 @@ type facts struct {
 
 func (s *Service) measure(ctx context.Context) (Report, error) {
 	started := s.deps.Now()
-	root := filepath.Join(s.deps.DataDir, "worktrees")
+	root := s.worktreeRoot()
 	report := Report{
 		WorktreeRoot: root,
 		Worktrees:    []Worktree{}, Caches: []Item{}, Temp: []Item{}, Data: []Item{}, Leftovers: []Leftover{}, Warnings: []string{},
@@ -80,7 +80,7 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 		return report, err
 	}
 	// Before any git command runs, so the report does not find its own.
-	known.processes, err = listProcesses(ctx)
+	known.processes, err = s.deps.listProcesses(ctx)
 	if err != nil {
 		known.processesUnknown = true
 		warn("running processes could not be listed: %v", err)
@@ -131,6 +131,8 @@ func (s *Service) measure(ctx context.Context) (Report, error) {
 	report.DurationMs = report.GeneratedAt.Sub(started).Milliseconds()
 	return report, ctx.Err()
 }
+
+func (s *Service) worktreeRoot() string { return filepath.Join(s.deps.DataDir, "worktrees") }
 
 func totals(report Report) Totals {
 	var t Totals
@@ -487,7 +489,9 @@ func (s *Service) measureWorktree(ctx context.Context, walk *walker, git *gitRea
 
 	s.attribute(&row, known, c, usage.newest)
 	row.Verdict, row.Rule = verdict(row, missing, known)
-	return row, nil
+	row.keep = s.removalBlock(ctx, known, c, row)
+	row.removable = row.keep == ""
+	return row, ctx.Err()
 }
 
 // ownRepositories are the directories inside tree that hold, or held for a
@@ -756,6 +760,10 @@ func verdict(row Worktree, missing bool, known facts) (Verdict, Rule) {
 		return no(RuleOrchestrator)
 	case live("agent"):
 		return no(RuleLiveAgent)
+	// A reviewer is kept for an open session on purpose; what the user can act on
+	// is the session, whose end also stops the reviewer.
+	case live("reviewer") && open:
+		return no(RuleSessionOpen)
 	case live("reviewer"):
 		return no(RuleReviewer)
 	case live("terminal"):

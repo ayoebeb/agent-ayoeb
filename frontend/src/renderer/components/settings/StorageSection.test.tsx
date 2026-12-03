@@ -144,7 +144,7 @@ describe("StorageSection", () => {
 		expect(screen.getByText("NuGet packages")).toBeInTheDocument();
 		expect(screen.getByText("159 GB of 1,000 GB")).toBeInTheDocument();
 
-		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again", "Plan cleanup"]);
 	});
 
 	it("lists leftovers with what a cleanup would remove and what it would keep, and why", async () => {
@@ -174,8 +174,51 @@ describe("StorageSection", () => {
 		expect(screen.getByText("Would remove")).toBeInTheDocument();
 		expect(screen.getByText("Kept: it is under the limit")).toBeInTheDocument();
 		expect(screen.getByText("Shared Go build cache, 3.0 GB of the 10 GB limit")).toBeInTheDocument();
-		// Still nothing here that deletes.
-		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again"]);
+		// Still nothing here that deletes: planning is a dry run.
+		expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Measure again", "Plan cleanup"]);
+	});
+
+	it("removes only after the confirmation that lists the plan's items", async () => {
+		const plan = {
+			id: "abc123",
+			createdAt: "2026-12-03T12:00:00Z",
+			expiresAt: "2026-12-03T13:00:00Z",
+			freesBytes: 4_600_000_000,
+			logPath: "/ao/data/disk-cleanup.log",
+			items: [{ kind: "go_cache", path: "/ao/tools/gocache", bytes: 4_600_000_000, count: 18, reason: "Over the limit" }],
+			kept: [{ kind: "worktree", path: "/ao/data/worktrees/kassa/kassa-52", bytes: 1_000, reason: "it has untracked files" }],
+		};
+		get.mockImplementation(async (path: string) =>
+			path === "/api/v1/disk-cleanup" ? { data: { running: false, plan } } : { data: { running: false } },
+		);
+		post.mockResolvedValue({
+			data: {
+				running: false,
+				result: {
+					planId: "abc123",
+					finishedAt: "2026-12-03T12:05:00Z",
+					freedBytes: 0,
+					logPath: "/ao/data/disk-cleanup.log",
+					outcomes: [{ kind: "go_cache", path: "/ao/tools/gocache", removed: false, bytes: 0, count: 0, skipped: "Go is running" }],
+				},
+			},
+		});
+		renderSection();
+
+		expect(await screen.findByText("Would free about 4.6 GB")).toBeInTheDocument();
+		expect(screen.getByText("it has untracked files")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("/ao/tools/gocache")).toBeInTheDocument();
+		expect(within(dialog).queryByText("/ao/data/worktrees/kassa/kassa-52")).not.toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		expect(post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Remove these" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+		expect(post).toHaveBeenCalledWith("/api/v1/disk-cleanup/apply", { body: { planId: "abc123" } });
+		expect(await screen.findByText("Go is running")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Remove these" })).not.toBeInTheDocument();
 	});
 
 	it("says quietly when the report cannot be loaded, and alerts when measuring fails", async () => {

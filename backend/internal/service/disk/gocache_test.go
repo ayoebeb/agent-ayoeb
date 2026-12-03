@@ -17,7 +17,7 @@ func goCache(t *testing.T, dir string) string {
 	hash := strings.Repeat("ab", 32)
 	writeFile(t, filepath.Join(dir, "ab", hash+"-a"), 10)
 	writeFile(t, filepath.Join(dir, "ab", hash+"-d"), 10)
-	writeFile(t, filepath.Join(dir, "ff", strings.Repeat("0f", 32)+"-d"), 10)
+	writeFile(t, filepath.Join(dir, "ff", "ff"+strings.Repeat("0f", 31)+"-d"), 10)
 	writeFile(t, filepath.Join(dir, "log.txt"), 5)
 	writeFile(t, filepath.Join(dir, "trim.txt"), 5)
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(goCacheReadme+"\n"), 0o600); err != nil {

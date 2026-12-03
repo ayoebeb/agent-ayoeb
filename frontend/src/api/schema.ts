@@ -1562,6 +1562,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/disk-cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the cleanup: what is running, the open plan and the last result */
+        get: operations["getDiskCleanup"];
+        put?: never;
+        /** Measure and list what a cleanup would remove; removes nothing */
+        post: operations["planDiskCleanup"];
+        /** Stop a running plan or cleanup; what was removed stays removed */
+        delete: operations["cancelDiskCleanup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/disk-cleanup/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the items of a plan that still pass a fresh check */
+        post: operations["applyDiskCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/disk-report": {
         parameters: {
             query?: never;
@@ -5930,6 +5966,10 @@ export interface components {
             reviewers?: components["schemas"]["ControllersReviewerMemoryResponse"][];
             rssBytes: number;
         };
+        ApplyDiskCleanupRequest: {
+            /** @description Id of the plan shown to the user. */
+            planId: string;
+        };
         ArtifactFileResponse: {
             /** @description Hex SHA-256 of the file's content. */
             fileFingerprint: string;
@@ -7528,6 +7568,68 @@ export interface components {
         };
         DevImportProjectsResponse: {
             report: components["schemas"]["DevImportProjectsReport"];
+        };
+        DiskCleanupItem: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            count: number;
+            /** @enum {string} */
+            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            path: string;
+            reason: string;
+            sessionId?: string;
+        };
+        DiskCleanupKept: {
+            /** Format: int64 */
+            bytes: number;
+            /** @enum {string} */
+            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            path: string;
+            reason: string;
+            sessionId?: string;
+        };
+        DiskCleanupOutcome: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            count: number;
+            /** @enum {string} */
+            kind: "worktree" | "go_cache" | "database_events" | "database_space";
+            path: string;
+            removed: boolean;
+            sessionId?: string;
+            skipped?: string;
+        };
+        DiskCleanupPlan: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: int64 */
+            freesBytes: number;
+            id: string;
+            items: components["schemas"]["DiskCleanupItem"][];
+            kept: components["schemas"]["DiskCleanupKept"][];
+            logPath: string;
+        };
+        DiskCleanupResult: {
+            /** Format: date-time */
+            finishedAt: string;
+            /** Format: int64 */
+            freedBytes: number;
+            logPath: string;
+            outcomes: components["schemas"]["DiskCleanupOutcome"][];
+            planId: string;
+        };
+        DiskCleanupState: {
+            error?: string;
+            /** @enum {string} */
+            phase?: "planning" | "applying";
+            plan?: components["schemas"]["DiskCleanupPlan"];
+            result?: components["schemas"]["DiskCleanupResult"];
+            running: boolean;
+            step?: string;
         };
         DiskReport: {
             caches: components["schemas"]["DiskReportItem"][];
@@ -15795,6 +15897,153 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getDiskCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    planDiskCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelDiskCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyDiskCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyDiskCleanupRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskCleanupState"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

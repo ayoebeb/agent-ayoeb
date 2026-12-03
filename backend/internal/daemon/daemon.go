@@ -1428,6 +1428,7 @@ func Run(buildVersion string) error {
 		PreviewServer:         managedPreview,
 		LiveServers:           liveServers,
 		DiskReport: disksvc.New(ctx, disksvc.Deps{Store: store, DataDir: cfg.DataDir, Logger: log,
+			CleanStore: store, RemoveWorkspace: wiredSessMgr.RemoveEndedWorkspace,
 			GoCacheLimitGB: func(ctx context.Context) (int, error) {
 				settings, err := store.GetAppSettings(ctx)
 				return settings.GoCacheLimitGB, err

@@ -668,18 +668,25 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
 	// service/disk — the read-only disk report
-	"DiskState":            "DiskReportState",
-	"DiskReport":           "DiskReport",
-	"DiskWorktree":         "DiskReportWorktree",
-	"DiskTotals":           "DiskReportTotals",
-	"DiskItem":             "DiskReportItem",
-	"DiskDatabase":         "DiskReportDatabase",
-	"DiskTable":            "DiskReportTable",
-	"DiskVolume":           "DiskReportVolume",
-	"DiskGitState":         "DiskReportGitState",
-	"DiskPullRequestState": "DiskReportPullRequest",
-	"DiskSizePart":         "DiskReportSizePart",
-	"DiskLeftover":         "DiskReportLeftover",
+	"DiskState":                          "DiskReportState",
+	"DiskReport":                         "DiskReport",
+	"DiskWorktree":                       "DiskReportWorktree",
+	"DiskTotals":                         "DiskReportTotals",
+	"DiskItem":                           "DiskReportItem",
+	"DiskDatabase":                       "DiskReportDatabase",
+	"DiskTable":                          "DiskReportTable",
+	"DiskVolume":                         "DiskReportVolume",
+	"DiskGitState":                       "DiskReportGitState",
+	"DiskPullRequestState":               "DiskReportPullRequest",
+	"DiskSizePart":                       "DiskReportSizePart",
+	"DiskLeftover":                       "DiskReportLeftover",
+	"DiskCleanState":                     "DiskCleanupState",
+	"DiskCleanPlan":                      "DiskCleanupPlan",
+	"DiskCleanItem":                      "DiskCleanupItem",
+	"DiskCleanKept":                      "DiskCleanupKept",
+	"DiskCleanOutcome":                   "DiskCleanupOutcome",
+	"DiskCleanResult":                    "DiskCleanupResult",
+	"ControllersApplyDiskCleanupRequest": "ApplyDiskCleanupRequest",
 	// httpd/controllers — project cue wire envelopes
 	"ControllersCueIDParam":                "CueIDParam",
 	"ControllersCueProjectIDParam":         "CueProjectIDParam",
@@ -920,6 +927,7 @@ func operations() []operation {
 	ops = append(ops, stagingOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, diskReportOperations()...)
+	ops = append(ops, diskCleanupOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
@@ -1075,6 +1083,39 @@ func reportOperations() []operation {
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
 	}}
+}
+
+// diskCleanupOperations declares the cleanup: a dry-run plan, and applying it.
+func diskCleanupOperations() []operation {
+	state := func(status int) []respUnit {
+		return []respUnit{{status, disk.CleanState{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/disk-cleanup", id: "getDiskCleanup", tag: "system",
+			summary: "Read the cleanup: what is running, the open plan and the last result",
+			resps:   state(http.StatusOK),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/disk-cleanup", id: "planDiskCleanup", tag: "system",
+			summary: "Measure and list what a cleanup would remove; removes nothing",
+			resps:   state(http.StatusAccepted),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/disk-cleanup/apply", id: "applyDiskCleanup", tag: "system",
+			summary: "Remove the items of a plan that still pass a fresh check",
+			reqBody: controllers.ApplyDiskCleanupRequest{},
+			resps: append(state(http.StatusAccepted),
+				respUnit{http.StatusBadRequest, envelope.APIError{}},
+				respUnit{http.StatusNotFound, envelope.APIError{}},
+				respUnit{http.StatusConflict, envelope.APIError{}}),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/disk-cleanup", id: "cancelDiskCleanup", tag: "system",
+			summary: "Stop a running plan or cleanup; what was removed stays removed",
+			resps:   state(http.StatusOK),
+		},
+	}
 }
 
 // systemOperations declares the startup requirements gate the desktop loading
