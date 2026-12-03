@@ -68,52 +68,120 @@ func TestTrimKeepsEntriesUsedInTheLastTwoHours(t *testing.T) {
 	}
 }
 
-// A shard swapped for a link while the trim runs must not lead a removal out of
-// the cache: neither while the record is flushed, nor after the last check.
+// Whatever is swapped in at a shard's name while the trim runs, a removal takes
+// only the file that was checked: nothing outside the cache, and nothing in a
+// folder inside it that the scan never looked at.
 func TestTrimNeverRemovesThroughASwappedShard(t *testing.T) {
-	for _, when := range []string{"while the record is written", "after the last check"} {
-		t.Run(when, func(t *testing.T) {
-			f := newTrim(t, "", 8)
-			f.limitGB = 6
-			plan := f.plan(t)
-			target := f.paths[0]
-			shard := filepath.Dir(target)
+	// replace puts something else at the shard's name, which holds a file with the
+	// planned name, size and time, and returns where that file is afterwards.
+	replacements := map[string]func(t *testing.T, f *trim, shard, name string) (victim string){
+		"a junction out of the cache": func(t *testing.T, f *trim, shard, name string) string {
 			outside := t.TempDir()
-			// The same name outside, which an absolute path would now reach.
-			victim := filepath.Join(outside, filepath.Base(target))
-			writeFile(t, victim, 100)
-			swapped := false
-			swap := func(path string) {
-				if swapped || !samePath(path, target) {
-					return
-				}
-				swapped = true
-				if err := os.Rename(shard, shard+".moved"); err != nil {
-					t.Fatal(err)
-				}
-				linkDir(t, outside, shard)
+			victim := f.lookalike(t, filepath.Join(outside, name))
+			linkDir(t, outside, shard)
+			return victim
+		},
+		"a relative link to an unscanned folder in the cache": func(t *testing.T, f *trim, shard, name string) string {
+			victim := f.lookalike(t, filepath.Join(f.dir, "backup", name))
+			if err := os.Symlink("backup", shard); err != nil {
+				t.Skipf("no symlinks here: %v", err)
 			}
-			if when == "after the last check" {
-				f.service.deps.beforeUnlink = swap
-			} else {
-				f.wrapLog(&testLog{onWrite: func(entry cleanLogEntry) {
-					if entry.Event == logRemoving {
-						swap(entry.Path)
-					}
-				}})
+			t.Cleanup(func() { _ = os.Remove(shard) })
+			return victim
+		},
+		"an unscanned folder moved into its place": func(t *testing.T, f *trim, shard, name string) string {
+			f.lookalike(t, filepath.Join(f.dir, "backup", name))
+			if err := os.Rename(filepath.Join(f.dir, "backup"), shard); err != nil {
+				t.Fatal(err)
 			}
-			state := f.run(t, plan)
-			if !swapped || state.Error != "" || state.Result == nil {
-				t.Fatalf("swapped %v: %+v", swapped, state)
-			}
-			assertExists(t, victim)
-			assertExists(t, filepath.Join(shard+".moved", filepath.Base(target)))
-			entries := f.log(t)
-			if len(entries) < 2 || entries[1].Event != logNotRemoved || entries[1].Reason == "" {
-				t.Fatalf("log: %+v", entries)
-			}
-		})
+			return filepath.Join(shard, name)
+		},
 	}
+	const beforeLook, duringRecord, afterCheck = "before the entry is looked at", "while the record is written", "after the last check"
+	for what, replace := range replacements {
+		for _, when := range []string{beforeLook, duringRecord, afterCheck} {
+			t.Run(what+", "+when, func(t *testing.T) {
+				f := newTrim(t, "", 8)
+				f.limitGB = 6
+				plan := f.plan(t)
+				target := f.paths[0]
+				shard, name := filepath.Dir(target), filepath.Base(target)
+				moved := filepath.Join(shard+".moved", name)
+				victim := ""
+				swap := func() {
+					if victim != "" {
+						return
+					}
+					if err := os.Rename(shard, shard+".moved"); err != nil {
+						t.Fatal(err)
+					}
+					victim = replace(t, f, shard, name)
+				}
+				switch when {
+				case beforeLook:
+					// The process check comes after the scan and before the entry.
+					f.service.deps.listProcesses = func(context.Context) ([]runningProcess, error) {
+						swap()
+						return nil, nil
+					}
+				case duringRecord:
+					f.wrapLog(&testLog{onWrite: func(entry cleanLogEntry) {
+						if entry.Event == logRemoving && samePath(entry.Path, target) {
+							swap()
+						}
+					}})
+				case afterCheck:
+					f.service.deps.beforeUnlink = func(path string) {
+						if samePath(path, target) {
+							swap()
+						}
+					}
+				}
+				state := f.run(t, plan)
+				if victim == "" || state.Error != "" || state.Result == nil {
+					t.Fatalf("swapped %q: %+v", victim, state)
+				}
+				assertExists(t, victim)
+				entries := f.log(t)
+				switch when {
+				case beforeLook:
+					assertExists(t, moved)
+					for _, entry := range entries {
+						if samePath(entry.Path, target) {
+							t.Fatalf("announced a removal in a folder that was swapped: %+v", entry)
+						}
+					}
+				case duringRecord:
+					assertExists(t, moved)
+					if len(entries) < 2 || entries[1].Event != logNotRemoved || entries[1].Reason == "" {
+						t.Fatalf("log: %+v", entries)
+					}
+				case afterCheck:
+					// The removal is bound to the folder that was checked, wherever it
+					// went: the planned file goes, and only that one.
+					assertGone(t, moved)
+					if len(entries) < 2 || entries[1].Event != logRemoved {
+						t.Fatalf("log: %+v", entries)
+					}
+				}
+			})
+		}
+	}
+}
+
+// lookalike writes a file that passes for the first planned entry by name, size
+// and time.
+func (f *trim) lookalike(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Lstat(filepath.Join(filepath.Dir(f.paths[0])+".moved", filepath.Base(f.paths[0])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, int(info.Size()))
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // Every plan and apply has its own id: its result stays readable after others

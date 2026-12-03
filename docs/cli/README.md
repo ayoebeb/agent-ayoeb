@@ -370,8 +370,9 @@ uses. It does not remove while a `go`, `compile`, `link`, `asm`, `vet` or `cgo`
 process runs, but it checks for one every 2 seconds, not continuously. An entry with a time in the last 2 hours stays (Go renews it at most hourly,
 so it may be in use), and so does one used since the plan. Builds are not
 otherwise coordinated: one that starts during the trim and loses an entry fails
-once and rebuilds it. Removals go through a handle on the cache folder, so a
-swapped link cannot lead outside it. Also kept: the executable folders Go keeps
+once and rebuilds it. Each removal goes through a handle on the very shard folder
+the scan listed, so a link or another folder swapped in at its name cannot
+redirect it. Also kept: the executable folders Go keeps
 for `go run` and `go tool`. A cache holding anything Go did not name is kept
 whole.
 

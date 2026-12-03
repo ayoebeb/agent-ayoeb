@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,6 +34,9 @@ type goCacheContents struct {
 	files []goCacheFile
 	// bytes counts every file of the cache, the ones a trim leaves too.
 	bytes int64
+	// shards identify, by name, the very folders that were listed, so a trim can
+	// tell whether a shard's name still leads to the one that was looked at.
+	shards map[string]os.FileInfo
 }
 
 // GoCacheBlock says why the cache in dir could not be trusted to hold only Go's
@@ -53,7 +57,7 @@ func GoCacheBlock(dir string) string {
 // counts against the whole cache: a checkout or .env someone put in there is not
 // Go's.
 func scanGoCache(dir string) (goCacheContents, string) {
-	var found goCacheContents
+	found := goCacheContents{shards: map[string]os.FileInfo{}}
 	refuse := func(why string) (goCacheContents, string) { return goCacheContents{}, why }
 	info, err := os.Lstat(dir)
 	switch {
@@ -94,10 +98,11 @@ func scanGoCache(dir string) (goCacheContents, string) {
 		if !info.IsDir() {
 			return refuse("the shard " + shard + " is a link, junction or file, not a folder")
 		}
-		entries, err := os.ReadDir(shard)
+		folder, entries, err := listShard(shard)
 		if err != nil {
 			return refuse("the shard " + shard + " could not be listed: " + err.Error())
 		}
+		found.shards[prefix] = folder
 		for _, entry := range entries {
 			name := entry.Name()
 			if !goCacheEntry.MatchString(name) || !strings.HasPrefix(name, prefix) {
@@ -128,6 +133,35 @@ func scanGoCache(dir string) (goCacheContents, string) {
 		}
 	}
 	return found, ""
+}
+
+// listShard lists a shard and identifies the folder that was listed. Both come
+// from one open handle: an identity read from the path later could be that of
+// whatever stands there by then.
+func listShard(dir string) (os.FileInfo, []os.DirEntry, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	folder, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	// The open follows a link, so what was opened must be the real folder here.
+	there, err := os.Lstat(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !there.IsDir() || !os.SameFile(there, folder) {
+		return nil, nil, errors.New("it changed while it was read")
+	}
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return folder, entries, nil
 }
 
 // goExecutable sizes the folder Go keeps a cached executable in, which may hold

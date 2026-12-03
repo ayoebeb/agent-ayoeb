@@ -50,6 +50,112 @@ func (s *Service) goRunning(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// entryResult is what happened to one planned entry.
+type entryResult int
+
+const (
+	// entryUntouched: nothing was tried (its record could not be written).
+	entryUntouched entryResult = iota
+	entryRemoved
+	entryGone
+	entryChanged
+	entryFailed
+)
+
+var errShardSwapped = errors.New("its folder is not the one that was checked")
+
+// pinShard opens the shard folder under the cache root and keeps it only if it
+// is the very folder the scan listed. The entry is then looked at and removed
+// through this handle, so nothing swapped in at the shard's name can redirect
+// the removal: not a link out of the cache, nor one to a folder inside it that
+// was never looked at.
+func pinShard(root *os.Root, name string, listed os.FileInfo) (*os.Root, error) {
+	there, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !there.IsDir() {
+		return nil, errShardSwapped
+	}
+	shard, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := shard.Stat(".")
+	if err != nil || listed == nil || !os.SameFile(listed, opened) {
+		_ = shard.Close()
+		return nil, errShardSwapped
+	}
+	return shard, nil
+}
+
+// removeEntry removes one planned entry from the shard folder that was checked,
+// with its record written ahead. cause says why a removal failed; err is set
+// only when the log failed.
+func (s *Service) removeEntry(root *os.Root, log *cleanLog, planned goCacheFile, listed os.FileInfo) (result entryResult, cause, err error) {
+	name, base := filepath.Base(filepath.Dir(planned.path)), filepath.Base(planned.path)
+	shard, cause := pinShard(root, name, listed)
+	switch {
+	case errors.Is(cause, fs.ErrNotExist):
+		return entryGone, nil, nil
+	case errors.Is(cause, errShardSwapped):
+		return entryChanged, nil, nil
+	case cause != nil:
+		return entryFailed, cause, nil
+	}
+	defer func() { _ = shard.Close() }()
+
+	// unchanged says the shard's name still leads to the pinned folder and the
+	// entry in it is still the plain file the plan saw.
+	unchanged := func() (bool, error) {
+		there, err := root.Lstat(name)
+		if err != nil {
+			return false, err
+		}
+		pinned, err := shard.Stat(".")
+		if err != nil || !there.IsDir() || !os.SameFile(there, pinned) {
+			return false, err
+		}
+		info, err := shard.Lstat(base)
+		if err != nil {
+			return false, err
+		}
+		return info.Mode().IsRegular() && info.Size() == planned.size && info.ModTime().Equal(planned.modTime), nil
+	}
+	same, cause := unchanged()
+	switch {
+	case errors.Is(cause, fs.ErrNotExist):
+		return entryGone, nil, nil
+	case cause != nil:
+		// A locked file may not even let itself be looked at.
+		return entryFailed, cause, nil
+	case !same:
+		return entryChanged, nil, nil
+	}
+	const reason = "Go build cache over its limit"
+	if err := log.removing(planned.path, planned.size, reason); err != nil {
+		return entryUntouched, nil, err
+	}
+	// Asked again: the flush above takes time.
+	same, cause = unchanged()
+	if same {
+		if s.deps.beforeUnlink != nil {
+			s.deps.beforeUnlink(planned.path)
+		}
+		cause = shard.Remove(base)
+	} else if cause == nil {
+		cause = errors.New("it changed while its record was written")
+	}
+	if cause != nil {
+		result = entryFailed
+		if errors.Is(cause, fs.ErrNotExist) {
+			result = entryGone
+		}
+		return result, cause, log.append(logNotRemoved, planned.path, planned.size, cause.Error())
+	}
+	return entryRemoved, nil, log.append(logRemoved, planned.path, planned.size, reason)
+}
+
 // openCacheRoot opens the cache folder for removing, only while it is the real
 // folder at that path: not a link or junction, under a real folder.
 func openCacheRoot(dir string) (*os.Root, string) {
@@ -210,74 +316,25 @@ func (s *Service) applyGoCache(ctx context.Context, log *cleanLog, item CleanIte
 			}
 			checked = time.Now()
 		}
-		entry, err := filepath.Rel(s.deps.GoCacheDir, planned.path)
-		if err != nil {
-			changed++
-			continue
-		}
-		// unchanged says the entry is still the plain file the plan saw, in a real
-		// shard folder.
-		unchanged := func() (bool, error) {
-			shard, err := root.Lstat(filepath.Dir(entry))
-			if err != nil || !shard.IsDir() {
-				return false, err
-			}
-			info, err := root.Lstat(entry)
-			if err != nil {
-				return false, err
-			}
-			return info.Mode().IsRegular() && info.Size() == planned.size && info.ModTime().Equal(planned.modTime), nil
-		}
-		same, err := unchanged()
-		if errors.Is(err, fs.ErrNotExist) {
+		result, cause, err := s.removeEntry(root, log, planned, contents.shards[filepath.Base(filepath.Dir(planned.path))])
+		switch result {
+		case entryRemoved:
+			total -= planned.size
+			outcome.Removed = true
+			outcome.Bytes += planned.size
+			outcome.Count++
+		case entryGone:
 			total -= now.size
 			gone++
-			continue
-		}
-		if err != nil {
-			// A locked file may not even let itself be looked at.
-			failed++
-			firstFailure = cmp.Or(firstFailure, err)
-			continue
-		}
-		if !same {
+		case entryChanged:
 			changed++
-			continue
+		case entryFailed:
+			failed++
+			firstFailure = cmp.Or(firstFailure, cause)
+		case entryUntouched:
 		}
-		const reason = "Go build cache over its limit"
-		if err := log.removing(planned.path, planned.size, reason); err != nil {
-			outcome.Skipped = err.Error()
-			return err
-		}
-		// Asked again: the flush above takes time.
-		same, err = unchanged()
-		if same {
-			if s.deps.beforeUnlink != nil {
-				s.deps.beforeUnlink(planned.path)
-			}
-			err = root.Remove(entry)
-		} else if err == nil {
-			err = errors.New("it changed while its record was written")
-		}
+		// Only the log fails this way, and without it nothing more is removed.
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				total -= now.size
-				gone++
-			} else {
-				failed++
-				firstFailure = cmp.Or(firstFailure, err)
-			}
-			if err := log.append(logNotRemoved, planned.path, planned.size, err.Error()); err != nil {
-				outcome.Skipped = err.Error()
-				return err
-			}
-			continue
-		}
-		total -= planned.size
-		outcome.Removed = true
-		outcome.Bytes += planned.size
-		outcome.Count++
-		if err := log.append(logRemoved, planned.path, planned.size, reason); err != nil {
 			outcome.Skipped = err.Error()
 			return err
 		}
