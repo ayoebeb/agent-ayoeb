@@ -104,12 +104,12 @@ function Show-RestartSummary($plan) {
 # This run still has the scripts from before the merge loaded. The app (and the
 # daemon it starts) keep the environment they are launched with, so take over the
 # merged scripts first: otherwise a new Set-DailyEnv variable only arrives at the
-# update after this one.
+# update after this one. The config is not read again: build, launch and readiness
+# must use the same installation, even if the file is edited during the update.
 function Start-UpdatedDailyFrontend($cfg, [string]$GoRoot, [string]$NodeDir) {
 	Sync-DailyScriptsFromCheckout $cfg
 	try {
 		. (Join-Path $cfg.ScriptsDir 'daily-ao-common.ps1')
-		$cfg = Get-DailyConfig -ConfigFile $ConfigFile
 	} catch { Write-Warn2 "bijgewerkte scripts niet geladen; AO start met de vorige: $_" }
 	return Start-DailyFrontendForUser $cfg $GoRoot $NodeDir
 }

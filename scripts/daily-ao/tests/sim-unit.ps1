@@ -226,6 +226,7 @@ try {
 function Start-DailyFrontendForUser($cfg, [string]$GoRoot, [string]$NodeDir) {
 	Set-DailyEnv $cfg $GoRoot $NodeDir
 	& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command '"child=$env:AO_GOCACHE"'
+	"checkout=$($cfg.Checkout)"
 }
 '@
 	}
@@ -233,12 +234,15 @@ function Start-DailyFrontendForUser($cfg, [string]$GoRoot, [string]$NodeDir) {
 	(Get-Content -LiteralPath $installed) | Where-Object { $_ -notmatch '\$env:AO_GOCACHE = ' } | Set-Content -LiteralPath $installed
 	$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptsDir 'update-daily-ao.ps1'), [ref]$null, [ref]$null)
 	$fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-UpdatedDailyFrontend' }, $true)
-	$child = & {
+	# Edited while the update runs: the launch must stay on the same installation.
+	[void](New-SimConfig $root $Port $url @{ checkout = (Join-Path $root 'other-checkout') })
+	$child, $launched = & {
 		. $installed
 		. ([scriptblock]::Create($fn.Extent.Text))
 		Start-UpdatedDailyFrontend $cfgR $null $null
 	}
 	Assert-Sim ($child -eq "child=$($cfgR.GoCache)") "the launched process gets AO_GOCACHE (got '$child')"
+	Assert-Sim ($launched -eq "checkout=$($cfgR.Checkout)") 'the launch keeps the configuration the update started with'
 } finally {
 	foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
 	if (-not $Keep) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
