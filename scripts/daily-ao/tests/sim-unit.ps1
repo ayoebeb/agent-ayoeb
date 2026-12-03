@@ -209,6 +209,40 @@ try {
 	Assert-Sim ($r.GoCache -eq $shared -and -not $r.Managed) 'an extraEnv.GOCACHE override is not named'
 	$r = Get-SimGoEnv @{ GOCACHE = $shared; AO_GOCACHE = $shared }
 	Assert-Sim ($r.GoCache -eq $shared -and $r.Managed -eq $shared) 'unless extraEnv names it for cleanup'
+
+	Write-SimStep 'An update restart launches the app with the merged scripts, not the loaded ones'
+	$checkout = Join-Path $root 'restart-checkout'
+	$checkoutScripts = Join-Path $checkout 'scripts\daily-ao'
+	$ConfigFile = New-SimConfig $root $Port $url @{ checkout = $checkout }
+	$cfgR = Get-DailyConfig -ConfigFile $ConfigFile
+	New-Item -ItemType Directory -Force -Path $checkoutScripts, $cfgR.ScriptsDir | Out-Null
+	Copy-Item -Path (Join-Path $scriptsDir '*.ps1') -Destination $checkoutScripts
+	Copy-Item -Path (Join-Path $scriptsDir '*.ps1') -Destination $cfgR.ScriptsDir
+	# Both versions start a child that only reports what it inherited, instead of
+	# Forge; the installed one is otherwise a version without AO_GOCACHE.
+	foreach ($dir in $checkoutScripts, $cfgR.ScriptsDir) {
+		Add-Content -LiteralPath (Join-Path $dir 'daily-ao-common.ps1') -Value @'
+
+function Start-DailyFrontendForUser($cfg, [string]$GoRoot, [string]$NodeDir) {
+	Set-DailyEnv $cfg $GoRoot $NodeDir
+	& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command '"child=$env:AO_GOCACHE"'
+	"checkout=$($cfg.Checkout)"
+}
+'@
+	}
+	$installed = Join-Path $cfgR.ScriptsDir 'daily-ao-common.ps1'
+	(Get-Content -LiteralPath $installed) | Where-Object { $_ -notmatch '\$env:AO_GOCACHE = ' } | Set-Content -LiteralPath $installed
+	$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptsDir 'update-daily-ao.ps1'), [ref]$null, [ref]$null)
+	$fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-UpdatedDailyFrontend' }, $true)
+	# Edited while the update runs: the launch must stay on the same installation.
+	[void](New-SimConfig $root $Port $url @{ checkout = (Join-Path $root 'other-checkout') })
+	$child, $launched = & {
+		. $installed
+		. ([scriptblock]::Create($fn.Extent.Text))
+		Start-UpdatedDailyFrontend $cfgR $null $null
+	}
+	Assert-Sim ($child -eq "child=$($cfgR.GoCache)") "the launched process gets AO_GOCACHE (got '$child')"
+	Assert-Sim ($launched -eq "checkout=$($cfgR.Checkout)") 'the launch keeps the configuration the update started with'
 } finally {
 	foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
 	if (-not $Keep) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
