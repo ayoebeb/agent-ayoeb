@@ -148,16 +148,21 @@ func (c *commandContext) waitForDiskCleanup(ctx context.Context, progress io.Wri
 			}
 		}
 		if ctx.Err() != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
-			defer cancel()
-			var stopped disk.CleanState
-			if err := c.deleteJSON(cleanup, diskCleanupPath(operation), &stopped); err != nil {
-				return stopped, err
-			}
-			return stopped, ctx.Err()
+			return c.cancelDiskCleanup(ctx, operation)
 		}
 	}
 	return state, nil
+}
+
+// cancelDiskCleanup stops that operation after the command was interrupted.
+func (c *commandContext) cancelDiskCleanup(ctx context.Context, operation string) (disk.CleanState, error) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
+	defer cancel()
+	var stopped disk.CleanState
+	if err := c.deleteJSON(cleanup, diskCleanupPath(operation), &stopped); err != nil {
+		return stopped, err
+	}
+	return stopped, ctx.Err()
 }
 
 var diskCleanKinds = map[disk.CleanKind]string{disk.CleanGoCache: "go build cache"}

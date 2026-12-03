@@ -1089,7 +1089,8 @@ func reportOperations() []operation {
 // Each is an operation with an id.
 func diskCleanupOperations() []operation {
 	state := func(status int, errorStatuses ...int) []respUnit {
-		resps := []respUnit{{status, disk.CleanState{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+		resps := make([]respUnit, 0, 2+len(errorStatuses))
+		resps = append(resps, respUnit{status, disk.CleanState{}}, respUnit{http.StatusNotImplemented, envelope.APIError{}})
 		for _, code := range errorStatuses {
 			resps = append(resps, respUnit{code, envelope.APIError{}})
 		}
