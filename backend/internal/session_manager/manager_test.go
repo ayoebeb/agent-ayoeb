@@ -6348,7 +6348,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true)
+	chatPointer := m.aoSkillPointer(true, false)
 	for _, want := range []string{
 		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
 		"` and use `ao render`. Do not use a built-in visualize skill.",
@@ -6514,7 +6514,7 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			lookPath := func(string) (string, error) { return "/bin/true", nil }
 			m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "", false)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "", false, "")
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6566,7 +6566,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		LookPath:  lookPath,
 	})
 
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", false)
+	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", false, "")
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
@@ -6597,7 +6597,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	if strings.Contains(sp, "html_render") {
 		t.Fatalf("terminal session prompt names html_render:\n%s", sp)
 	}
-	chatPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", true)
+	chatPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", true, "")
 	if err != nil {
 		t.Fatalf("buildSystemPrompt chat: %v", err)
 	}
@@ -6628,7 +6628,7 @@ func TestSystemPrompt_ArtifactRequestedOutput(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput, tc.chat)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput, tc.chat, "")
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6655,7 +6655,7 @@ func TestSystemPrompt_ArtifactRequestedOutputWithoutArtifactDir(t *testing.T) {
 	// No DataDir: artifactPrompt has no directory to name.
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact, false)
+	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact, false, "")
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
@@ -12223,7 +12223,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	remoteGuide := filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser-remote.md"))
 	for _, want := range []string{
 		"Remote Browser panel",
@@ -12243,7 +12243,7 @@ func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
@@ -12362,7 +12362,7 @@ func TestSystemPrompt_CommunicationStyleIsOrchestratorOnly(t *testing.T) {
 			lookPath := func(string) (string, error) { return "/bin/true", nil }
 			m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-2", "", tc.chat)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-2", "", tc.chat, "")
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -12396,5 +12396,42 @@ func TestKill_ReviewerPaneTeardownFailureContinues(t *testing.T) {
 	}
 	if !st.sessions["mer-1"].IsTerminated {
 		t.Fatal("session must be terminated")
+	}
+}
+
+func TestSystemPrompt_ClaudePublishesPagesAsArtifacts(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: lookPath})
+	ctx := context.Background()
+
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		for _, chat := range []bool{true, false} {
+			for _, out := range []domain.RequestedOutput{"", domain.RequestedOutputArtifact} {
+				sp, err := m.buildSystemPrompt(ctx, kind, "mer", "mer-7", out, chat, domain.HarnessClaudeCode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range []string{"## Pages are Claude artifacts", "`Artifact` tool", "`claude-artifacts` MCP tools", "Never write a standalone .html file", "start private"} {
+					if !strings.Contains(sp, want) {
+						t.Errorf("%s chat=%v out=%q: missing %q", kind, chat, out, want)
+					}
+				}
+				for _, bad := range []string{"call `html_preview`, then `html_render`", "goes in the thread with `html_render`", "HTML for visual work", "such as a document, page, dashboard"} {
+					if strings.Contains(sp, bad) {
+						t.Errorf("%s chat=%v out=%q: still contains %q", kind, chat, out, bad)
+					}
+				}
+			}
+		}
+	}
+
+	codex, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", true, domain.HarnessCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(codex, "Claude artifact") || !strings.Contains(codex, "call `html_preview`, then `html_render`") {
+		t.Errorf("codex prompt changed:\n%s", codex)
 	}
 }
