@@ -6491,7 +6491,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat, claude bool) string 
 	}
 	kinds := "a document, page, dashboard, image, video, dataset, or export"
 	if claude {
-		kinds = "an image, PDF, video, dataset, export, or any file in a format the user explicitly asked for, such as plan.md (page-like output whose format was left open is a Claude artifact instead, as described above, never an HTML file here)"
+		kinds = "an image, PDF, video, dataset, export, or any file in a non-HTML format the user explicitly asked for, such as plan.md (page-like output whose format was left open is a Claude artifact instead, as described above, never an HTML file here)"
 	}
 	return "## Session Artifacts\n\n" +
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`.\n\n" +
@@ -6509,7 +6509,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat, claude bool) string 
 // session: pages are Claude artifacts, which start private to the user.
 const claudeArtifactPagesPrompt = "## Pages are Claude artifacts\n\n" +
 	"Publish anything page-like (a report, dashboard, chart, table, diagram, mockup, explainer, or plan) as a Claude artifact with Claude's own artifact tool: the `Artifact` tool, or the `claude-artifacts` MCP tools such as `publish_version` or `publish_files`. Give the user the artifact link. " +
-	"Never write a standalone .html file as a deliverable, and never use `html_preview`, `html_render`, or `ao render` for this. HTML that belongs to a codebase you are working on is not affected. If the user explicitly asks for a file in a specific format, such as a Markdown or PDF file, write that file as asked; the artifact rule covers page-like output whose format was left open. " +
+	"Never write a standalone .html file as a deliverable, and never use `html_preview`, `html_render`, or `ao render` for this. HTML that belongs to a codebase you are working on is not affected. If the user explicitly asks for a file in a specific non-HTML format, such as a Markdown or PDF file, write that file as asked; a request for an HTML file or page is still a Claude artifact; the artifact rule covers page-like output whose format was left open. " +
 	"If you have no artifact tool, search your tools for one first. If there is none, say so in your reply and give the content as text; do not fall back to an HTML file. " +
 	"Artifacts start private to the user. Do not share or publish them publicly."
 
@@ -6522,7 +6522,7 @@ func artifactOutputPromptFor(claude bool) string {
 }
 
 const claudeArtifactOutputPrompt = "## Artifact Output\n\n" +
-	"The initial deliverable for this session is an artifact. If the user asked for a specific file or format, such as plan.md or a PDF, write exactly that file in the session artifact directory; that request takes priority over everything below. " +
+	"The initial deliverable for this session is an artifact. If the user asked for a specific non-HTML file or format, such as plan.md or a PDF, write exactly that file in the session artifact directory; that request takes priority over everything below. A request for an HTML file or page does not count: that is still a Claude artifact, never an HTML file. " +
 	"Otherwise publish visual work such as pages, dashboards, and diagrams, and documents, as a Claude artifact with the `Artifact` tool or the `claude-artifacts` MCP tools, and give the user the link; never as an HTML file. " +
 	"AO lists only files in the session artifact directory, so always also write a Markdown file there with the title, the artifact link when you have one, and the content as Markdown. If you have no artifact tool, say so in your reply and still write that Markdown file as the deliverable. Other non-page deliverables such as images, PDFs, or datasets go in the same directory. " +
 	"Do not commit the deliverable to the git workspace. Do not push or open a PR/MR unless a later direct human instruction or authorized orchestrator scope update explicitly authorizes one in this same session. " +
