@@ -3794,7 +3794,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if !ok {
 		return RestoreResult{}, relaunchFailed("agent adapter", fmt.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
 	}
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false)
+	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false, rec.Harness)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", fmt.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
@@ -6233,7 +6233,7 @@ func appendAttachmentReferences(prompt string, refs []string) string {
 // empty input box rather than receiving an auto-generated kickoff turn.
 func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt, systemPrompt string, err error) {
 	prompt = buildPrompt(cfg)
-	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
+	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat, cfg.Harness)
 	if err != nil {
 		return "", "", err
 	}
@@ -6246,8 +6246,10 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 // that is active now, not the one from its original spawn.
 // buildSystemPrompt assembles the standing instructions. chat says whether the
 // agent runs as a chat session, the only mode with the html tools and ao render.
-// requestedOutput is the deliverable requested at spawn.
-func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
+// requestedOutput is the deliverable requested at spawn. harness picks the page
+// publishing rules: a Claude session publishes pages as Claude artifacts.
+func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool, harness domain.AgentHarness) (string, error) {
+	claude := harness == domain.HarnessClaudeCode
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return "", err
@@ -6304,17 +6306,17 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
 		}
 	}
-	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
+	if pointer := strings.TrimSpace(m.aoSkillPointer(chat, claude)); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
 	}
 	if chat && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir)))
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat, claude)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
+		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPromptFor(claude))
 	}
 	return buildSystemPromptText(cfg), nil
 }
@@ -6327,7 +6329,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 // so the standing prompt stays a short pointer rather than a command dump.
 // aoSkillPointer is the always-on AO guide pointer. The html tools and ao
 // render work only in chat sessions, so only a chat prompt names them.
-func (m *Manager) aoSkillPointer(chat bool) string {
+func (m *Manager) aoSkillPointer(chat, claude bool) string {
 	dir := skillassets.Dir(m.dataDir)
 	skillFile := filepath.ToSlash(filepath.Join(dir, "SKILL.md"))
 	commandsGlob := filepath.ToSlash(filepath.Join(dir, "commands", "*.md"))
@@ -6352,6 +6354,9 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	pointer := "\n\n" + "## Using the ao CLI\n\n" +
 		"When using `ao`, read `" + skillFile + "` and only the relevant file under `" + commandsGlob + "`; do not load unrelated command guides.\n\n" +
 		browserSection
+	if claude {
+		return pointer + "\n\n" + claudeArtifactPagesPrompt
+	}
 	if !chat {
 		return pointer
 	}
@@ -6475,18 +6480,22 @@ func (m *Manager) cleanupArtifactDir(id domain.SessionID) {
 
 // artifactPrompt tells the agent where deliverables go. Only a chat session can
 // show a page in its thread, so only a chat prompt sends charts there.
-func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
+func (m *Manager) artifactPrompt(id domain.SessionID, chat, claude bool) string {
 	dir := filepath.ToSlash(m.artifactDir(id))
 	if dir == "" {
 		return ""
 	}
 	inThread := ""
-	if chat {
+	if chat && !claude {
 		inThread = "In a chat session, a chart, table, or diagram that answers a question goes in the thread with `html_render`, not into this directory.\n\n"
+	}
+	kinds := "a document, page, dashboard, image, video, dataset, or export"
+	if claude {
+		kinds = "an image, PDF, video, dataset, export, or any file in a non-HTML format the user explicitly asked for, such as plan.md (page-like output whose format was left open is a Claude artifact instead, as described above, never an HTML file here)"
 	}
 	return "## Session Artifacts\n\n" +
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`.\n\n" +
-		"Only two kinds of file belong there: a finished deliverable the user asked for or will open directly, such as a document, page, dashboard, image, video, dataset, or export; and files a deliverable needs to work, such as images a page links to. Keep relative links between them intact. " +
+		"Only two kinds of file belong there: a finished deliverable the user asked for or will open directly, such as " + kinds + "; and files a deliverable needs to work, such as images a page links to. Keep relative links between them intact. " +
 		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it: intermediate outputs such as frames or partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable. " +
 		"If a file is neither opened on its own nor needed by a deliverable, it is working material.\n\n" +
 		inThread +
@@ -6495,6 +6504,29 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Saving a file here or attaching it to an Orchestrator report does not authorize external publishing. " +
 		"Only the user publishes an artifact, with Share in the Orchestrator desktop; after that, `ao session get " + string(id) + "` lists each artifact with its public link."
 }
+
+// claudeArtifactPagesPrompt replaces the html_render guidance for a Claude
+// session: pages are Claude artifacts, which start private to the user.
+const claudeArtifactPagesPrompt = "## Pages are Claude artifacts\n\n" +
+	"Publish anything page-like (a report, dashboard, chart, table, diagram, mockup, explainer, or plan) as a Claude artifact with Claude's own artifact tool: the `Artifact` tool, or the `claude-artifacts` MCP tools such as `publish_version` or `publish_files`. Give the user the artifact link. " +
+	"Never write a standalone .html file as a deliverable, and never use `html_preview`, `html_render`, or `ao render` for this. HTML that belongs to a codebase you are working on is not affected. If the user explicitly asks for a file in a specific non-HTML format, such as a Markdown or PDF file, write that file as asked; a request for an HTML file or page is still a Claude artifact; the artifact rule covers page-like output whose format was left open. " +
+	"If you have no artifact tool, search your tools for one first. If there is none, say so in your reply and give the content as text; do not fall back to an HTML file. " +
+	"Artifacts start private to the user. Do not share or publish them publicly."
+
+// artifactOutputPromptFor returns the artifact output section for the harness.
+func artifactOutputPromptFor(claude bool) string {
+	if !claude {
+		return artifactOutputPrompt
+	}
+	return claudeArtifactOutputPrompt
+}
+
+const claudeArtifactOutputPrompt = "## Artifact Output\n\n" +
+	"The initial deliverable for this session is an artifact. If the user asked for a specific non-HTML file or format, such as plan.md or a PDF, write exactly that file in the session artifact directory; that request takes priority over everything below. A request for an HTML file or page does not count: that is still a Claude artifact, never an HTML file. " +
+	"Otherwise publish visual work such as pages, dashboards, and diagrams, and documents, as a Claude artifact with the `Artifact` tool or the `claude-artifacts` MCP tools, and give the user the link; never as an HTML file. " +
+	"AO lists only files in the session artifact directory, so always also write a Markdown file there with the title, the artifact link when you have one, and the content as Markdown. If you have no artifact tool, say so in your reply and still write that Markdown file as the deliverable. Other non-page deliverables such as images, PDFs, or datasets go in the same directory. " +
+	"Do not commit the deliverable to the git workspace. Do not push or open a PR/MR unless a later direct human instruction or authorized orchestrator scope update explicitly authorizes one in this same session. " +
+	"If the artifact request is unclear, ask the user what it should contain before writing it."
 
 // artifactOutputPrompt is added for a session spawned with the artifact output
 // kind.
