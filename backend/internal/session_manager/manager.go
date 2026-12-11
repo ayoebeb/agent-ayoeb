@@ -6522,7 +6522,9 @@ func artifactOutputPromptFor(claude bool) string {
 }
 
 const claudeArtifactOutputPrompt = "## Artifact Output\n\n" +
-	"The initial deliverable for this session is an artifact. Publish visual work such as pages, dashboards, and diagrams, and documents, as a Claude artifact with the `Artifact` tool or the `claude-artifacts` MCP tools, and give the user the link; never as an HTML file. If you have no artifact tool, say so and give the content as text. Non-page deliverables such as images, PDFs, or datasets go in the session artifact directory. AO lists only files in that directory, so after publishing also write a Markdown file there (title, the artifact link, and the content as Markdown) so the deliverable shows in the session Artifacts view. " +
+	"The initial deliverable for this session is an artifact. If the user asked for a specific file or format, such as plan.md or a PDF, write exactly that file in the session artifact directory; that request takes priority over everything below. " +
+	"Otherwise publish visual work such as pages, dashboards, and diagrams, and documents, as a Claude artifact with the `Artifact` tool or the `claude-artifacts` MCP tools, and give the user the link; never as an HTML file. " +
+	"AO lists only files in the session artifact directory, so always also write a Markdown file there with the title, the artifact link when you have one, and the content as Markdown. If you have no artifact tool, say so in your reply and still write that Markdown file as the deliverable. Other non-page deliverables such as images, PDFs, or datasets go in the same directory. " +
 	"Do not commit the deliverable to the git workspace. Do not push or open a PR/MR unless a later direct human instruction or authorized orchestrator scope update explicitly authorizes one in this same session. " +
 	"If the artifact request is unclear, ask the user what it should contain before writing it."
 
