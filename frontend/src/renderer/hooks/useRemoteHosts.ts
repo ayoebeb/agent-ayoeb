@@ -98,10 +98,10 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 	useEffect(() => {
 		if (previousAccount.current !== accountId) {
 			previousAccount.current = accountId;
+			// Hosts paired by address and password belong to no account: their
+			// connections stay open. The refresh below retires only the hosts the
+			// new session no longer lists.
 			refreshGeneration.current++;
-			setHosts([]);
-			setListed(false);
-			for (const hostId of connectedHosts()) void disconnectHost(hostId);
 		}
 		if (enabled) {
 			void refresh();

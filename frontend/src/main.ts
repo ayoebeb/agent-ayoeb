@@ -172,6 +172,7 @@ import {
 	handleCloudDeepLink,
 	getCloudAccessToken,
 	getCloudSession,
+	readCloudAccountId,
 	installCloudIPC,
 	registerCloudProtocol,
 	resolveCloudAuthDir,
@@ -272,10 +273,10 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
-import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
+import { registerRemotesIpc, remotesFilePath, remoteVisibleToAccount } from "./main/remotes-main";
 import { createDailyUpdateController } from "./main/daily-update";
 import { dailyLinkForwardDir, deepLinkHost } from "./main/daily-link-launch";
-import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
+import { readRemotes, sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
 import { createLocalHostIdentity, readRemoteIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
@@ -3702,6 +3703,7 @@ registerRemotesIpc(ipcMain, {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 	},
 	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
+	getLocalAccountId: () => readCloudAccountId(cloudDataDir()),
 	cloudRequest: async (method, path, { body, signal } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
@@ -4275,6 +4277,19 @@ const pendingCloudSignIn = createPendingCloudSignIn();
 
 ipcMain.handle("cloud:takePendingSignIn", () => pendingCloudSignIn.take());
 
+// Hosts paired by address and password belong to no account, so their open
+// connections and streams survive a sign-out or an account switch. Only proxies
+// of hosts the new session cannot see are retired; if the saved list cannot be
+// read, everything is.
+async function retireRemoteProxiesOutsideSession(accountId: string): Promise<void> {
+	try {
+		const keep = new Set((await readRemotes(remotesFilePath())).filter((entry) => remoteVisibleToAccount(entry, accountId)).map((entry) => `${entry.hostId ?? ""}\n${entry.url}`));
+		await remoteRegistry.retain((view) => keep.has(`${view.hostId}\n${view.url}`));
+	} catch {
+		await remoteRegistry.disconnectAll();
+	}
+}
+
 // The account this run last told the renderer about, to notice another one signing in.
 let notifiedCloudUserId: string | undefined;
 
@@ -4289,12 +4304,10 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
+		void retireRemoteProxiesOutsideSession(account?.user.id ?? "");
 	}
 	notifiedCloudUserId = account?.user.id;
-	if (!account) {
-		void remoteRegistry.disconnectAll();
-		void cloudAgentProxy.close();
-	}
+	if (!account) void cloudAgentProxy.close();
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);

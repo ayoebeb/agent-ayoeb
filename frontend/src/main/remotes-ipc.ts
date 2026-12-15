@@ -1,6 +1,7 @@
 import { probeRemote, type RemoteHealth } from "./remote-request";
 import {
 	applyRemoteChanges,
+	holdsAccountToken,
 	readRemotes,
 	removeRemote,
 	updateRemote,
@@ -13,10 +14,12 @@ export type RemoteHostView = {
 	hostId: string;
 	label: string;
 	url: string;
+	/** Imported from the account directory; its credential is the account's, not a password paired here. */
+	accountBound: boolean;
 };
 
 export function toHostViews(entries: RemoteEntry[]): RemoteHostView[] {
-	return entries.map(({ hostId, label, url }) => ({ hostId: hostId ?? "", label, url }));
+	return entries.map((entry) => ({ hostId: entry.hostId ?? "", label: entry.label, url: entry.url, accountBound: holdsAccountToken(entry) }));
 }
 
 export async function findRemote(path: string, url: string, hostId?: string): Promise<RemoteEntry> {

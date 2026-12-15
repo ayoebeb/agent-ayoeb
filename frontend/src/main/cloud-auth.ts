@@ -370,6 +370,15 @@ export async function getCloudSession(
 }
 
 /**
+ * The signed-in account's id from the stored session alone: no WorkOS call and
+ * no wait on a token refresh. "" when signed out. For local ownership checks.
+ */
+export async function readCloudAccountId(dataDir: string): Promise<string> {
+  const store = await readAuthStore(dataDir);
+  return store.session ? publicAccount(store.session).user.id : "";
+}
+
+/**
  * Fast, non-blocking variant of getCloudSession for the renderer's initial
  * mount. Returns the on-disk identity immediately (no WorkOS round-trip), so
  * the sidebar and the create-project Cloud tab render right away instead of

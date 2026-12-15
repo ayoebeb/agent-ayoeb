@@ -18,7 +18,7 @@ import { fetchMobileStatus, mobileStatusQueryKey, relinkThisComputer, rotatePair
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
-type SavedHost = { hostId: string; label: string; url: string };
+type SavedHost = { hostId: string; label: string; url: string; accountBound?: boolean };
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
@@ -52,25 +52,33 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [relinkBusy, setRelinkBusy] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 
+	// The list belongs to the session that read it: an answer that arrives after
+	// the account changed is dropped, and the previous account's list never stays on screen.
+	const accountId = session?.user.id ?? "";
+	const loadGeneration = useRef(0);
 	const load = async () => {
+		const generation = ++loadGeneration.current;
 		setLoading(true);
 		setLoadError("");
 		try {
-			setSaved(await aoBridge.remotes.list());
+			const hosts = await aoBridge.remotes.list();
+			if (generation === loadGeneration.current) setSaved(hosts);
 		} catch (cause) {
-			setLoadError(cause instanceof Error ? cause.message : t("remote.loadHostsFailed"));
+			if (generation === loadGeneration.current) setLoadError(cause instanceof Error ? cause.message : t("remote.loadHostsFailed"));
 		} finally {
-			setLoading(false);
+			if (generation === loadGeneration.current) setLoading(false);
 		}
 	};
 
 	useEffect(() => {
 		// Hosts paired by address and password are saved on this computer and
 		// listed whether or not a vendor account is signed in.
+		setSaved([]);
+		setEditing(null);
 		void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [status]);
+	}, [accountId]);
 
 	const resetForm = () => {
 		setEditing(null);
@@ -102,8 +110,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
 			if (editing?.hostId) await disconnectHost(editing.hostId);
 			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
-			const current = (await aoBridge.remotes.list()).find((item) => item.url === nextUrl);
-			if (current?.hostId && accountSignedIn) await aoBridge.remotes.linkAccountHost(current.url);
 			await load();
 			resetForm();
 			if (!enabled) setEnabled(true);
@@ -121,7 +127,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			if (removed.hostId && accountSignedIn) await deleteAccountRemoteHost(cloudBaseUrl, removed.hostId);
+			// Only a host the account directory lists is removed from it; a pairing made here never touched the vendor.
+			if (removed.hostId && removed.accountBound && accountSignedIn) await deleteAccountRemoteHost(cloudBaseUrl, removed.hostId);
 			await aoBridge.remotes.remove(removed.url);
 			if (removed.hostId) await disconnectHost(removed.hostId);
 			await load();

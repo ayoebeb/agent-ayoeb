@@ -26,6 +26,22 @@ describe("connected remote hosts", () => {
 		expect(closed).toBe(2);
 	});
 
+	it("retires only the proxies the new session cannot see", async () => {
+		const closed: string[] = [];
+		const registry = new RemoteRegistry(async (entry) => ({
+			base: `http://127.0.0.1:7654/${entry.hostId}`,
+			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
+			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, externalUrl: (url) => url, openLoopbackStream: async () => { throw new Error("unused"); },
+			close: async () => { closed.push(entry.url); },
+		}));
+		await registry.connect(workbox);
+		await registry.connect({ hostId: "h_cloud", label: "cloud", url: "https://cloud.example", password: "a".repeat(64) });
+		await registry.retain((view) => view.hostId === workbox.hostId);
+		expect(closed).toEqual(["https://cloud.example"]);
+		expect(registry.connected(workbox)).toMatchObject({ hostId: workbox.hostId });
+	});
+
 	it("keeps two different machines connected at once", async () => {
 		const closed: string[] = [];
 		const registry = new RemoteRegistry(async (entry) => ({

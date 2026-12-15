@@ -102,6 +102,15 @@ export class RemoteRegistry {
 		});
 	}
 
+	/** Retire only the proxies whose host the keep test refuses; the rest, and their open streams, stay. */
+	retain(keep: (view: ConnectedHostView) => boolean): Promise<void> {
+		return this.enqueue(async () => {
+			const retired = [...this.live].filter(([, { view }]) => !keep(view));
+			for (const [url] of retired) this.live.delete(url);
+			await Promise.all(retired.map(([, { proxy }]) => proxy.close()));
+		});
+	}
+
 	closeAll(): Promise<void> {
 		this.closing = true;
 		return this.disconnectAll();

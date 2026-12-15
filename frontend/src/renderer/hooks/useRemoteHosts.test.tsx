@@ -45,17 +45,30 @@ it("does not connect to saved boxes until Remote hosts is enabled", async () => 
 	expect(remotes.connect).not.toHaveBeenCalled();
 });
 
-it("connects locally paired hosts without an account, and keeps them after sign-out", async () => {
+it("connects locally paired hosts without an account, and keeps their connections through sign-in and sign-out", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.status = "unauthenticated";
 	const { result, rerender } = renderHook(() => useRemoteHosts());
 	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
 	account.status = "authenticated";
 	rerender();
-	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
 	account.status = "unauthenticated";
 	rerender();
 	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	// No proxy was closed along the way: the direct pairings belong to no account.
+	expect(remotes.disconnect).not.toHaveBeenCalled();
+});
+
+it("retires only the hosts the new session no longer lists", async () => {
+	useUiStore.setState({ remoteHosts: true });
+	const { result, rerender } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	account.status = "unauthenticated";
+	rerender();
+	await waitFor(() => expect(result.current.hosts.map((host) => host.hostId)).toEqual(["box-a"]));
+	expect(connectedHosts()).toEqual(["box-a"]);
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

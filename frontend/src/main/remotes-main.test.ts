@@ -303,7 +303,7 @@ describe("registerRemotesIpc", () => {
 			const file = await emptyFile();
 			const { ipc, cloudRequest } = register(file);
 			await expect(ipc.invoke("remotes:add", { label: "Study PC", url: "http://100.72.229.52:3333", password: "pairing-code" })).resolves.toBe("online");
-			await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_other_pc", label: "Study PC", url: "http://100.72.229.52:3333" }]);
+			await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_other_pc", label: "Study PC", url: "http://100.72.229.52:3333", accountBound: false }]);
 			const stored = JSON.parse(await readFile(file, "utf8")).remotes;
 			expect(stored).toEqual([{ hostId: "h_other_pc", label: "Study PC", url: "http://100.72.229.52:3333", password: "pairing-code" }]);
 			expect(stored[0]).not.toHaveProperty("accountUserId");
@@ -325,7 +325,7 @@ describe("registerRemotesIpc", () => {
 		it("still lists a hand-paired host an older version stamped with an account", async () => {
 			const file = await tempFile();
 			const { ipc } = register(file, { localIdentity: async () => "h_this_mac" });
-			await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1" }]);
+			await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", accountBound: false }]);
 		});
 
 		it("does not save a host whose pairing code is wrong", async () => {
@@ -344,6 +344,35 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:list")).resolves.toEqual([]);
 			await expect(ipc.invoke("remotes:connect", "https://cloud.example")).rejects.toThrow(/not available/);
 			await expect(ipc.invoke("remotes:remove", "https://cloud.example")).rejects.toThrow(/not available/);
+		});
+
+		const hiddenRow = { hostId: "h_cloud", label: "Cloud", url: "https://cloud.example", password: "a".repeat(64), accountUserId: "user-a" };
+
+		it("keeps another account's hidden row when a local pairing collides with it", async () => {
+			const file = await emptyFile();
+			await writeFile(file, JSON.stringify({ remotes: [hiddenRow] }), "utf8");
+			const before = await readFile(file, "utf8");
+			const sameHost = register(file, { identity: async () => "h_cloud" });
+			await expect(sameHost.ipc.invoke("remotes:add", { label: "Mine", url: "http://100.72.229.52:3333", password: "pw" })).rejects.toThrow(/Another account/);
+			const sameUrl = register(file);
+			await expect(sameUrl.ipc.invoke("remotes:add", { label: "Mine", url: "https://cloud.example", password: "pw" })).rejects.toThrow(/Another account/);
+			expect(await readFile(file, "utf8")).toBe(before);
+		});
+
+		it("refuses to move a visible pairing onto a hidden row's address", async () => {
+			const file = await emptyFile();
+			const { ipc } = register(file);
+			await ipc.invoke("remotes:add", { label: "Study PC", url: "http://100.72.229.52:3333", password: "pw" });
+			const remotes = JSON.parse(await readFile(file, "utf8")).remotes;
+			await writeFile(file, JSON.stringify({ remotes: [...remotes, hiddenRow] }), "utf8");
+			await expect(ipc.invoke("remotes:update", "http://100.72.229.52:3333", { url: "https://cloud.example" })).rejects.toThrow(/Another account/);
+			expect(JSON.parse(await readFile(file, "utf8")).remotes).toContainEqual(hiddenRow);
+		});
+
+		it("reads the account for ownership from disk, without waiting on a session refresh", async () => {
+			const { ipc } = register(await emptyFile(), { getAccountId: () => new Promise<string>(() => undefined), getLocalAccountId: async () => "" });
+			await expect(ipc.invoke("remotes:list")).resolves.toEqual([]);
+			await expect(ipc.invoke("remotes:add", { label: "Study PC", url: "http://100.72.229.52:3333", password: "pw" })).resolves.toBe("online");
 		});
 
 		it("still requires a sign-in for the account directory features", async () => {
@@ -478,7 +507,7 @@ describe("registerRemotesIpc", () => {
 	it("lists hosts without their passwords", async () => {
 		const ipc = fakeIpc();
 		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn });
-		await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1" }]);
+		await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", accountBound: false }]);
 	});
 
 	it("saves a new host only after it answers as a daemon", async () => {
@@ -528,19 +557,19 @@ describe("registerRemotesIpc", () => {
 		});
 		await ipc.invoke("remotes:syncAccountHosts", "user-a");
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([
-			{ hostId: "h_manual", label: "Manual", url: "https://manual.example" },
-			{ hostId: "h_cloud", label: "Cloud", url: "https://cloud.example" },
+			{ hostId: "h_manual", label: "Manual", url: "https://manual.example", accountBound: false },
+			{ hostId: "h_cloud", label: "Cloud", url: "https://cloud.example", accountBound: true },
 		]);
 		listing = cloudListing();
 		await ipc.invoke("remotes:syncAccountHosts", "user-a");
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([
-			{ hostId: "h_manual", label: "Manual", url: "https://manual.example" },
+			{ hostId: "h_manual", label: "Manual", url: "https://manual.example", accountBound: false },
 		]);
 		account = "user-b";
 		listing = cloudListing({ hostId: "h_leak", label: "Leak", url: "https://leak.example" });
 		await expect(ipc.invoke("remotes:syncAccountHosts", "user-a")).rejects.toThrow(/Account changed/);
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([
-			{ hostId: "h_other", label: "Other", url: "https://other.example" },
+			{ hostId: "h_other", label: "Other", url: "https://other.example", accountBound: false },
 		]);
 	});
 
@@ -558,7 +587,7 @@ describe("registerRemotesIpc", () => {
 
 		await ipc.invoke("remotes:syncAccountHosts", "user-a");
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([
-			{ hostId: "h_legacy", label: "Discovered", url: "https://new.example" },
+			{ hostId: "h_legacy", label: "Discovered", url: "https://new.example", accountBound: false },
 		]);
 		const saved = JSON.parse(await readFile(file, "utf8")) as { remotes: Array<{ password: string }> };
 		expect(saved.remotes[0]?.password).toBe("pairing-password");
@@ -649,7 +678,7 @@ describe("registerRemotesIpc", () => {
 		await newer;
 		answers[0](listing("Older"));
 		await older;
-		await expect(ipc.invoke("remotes:list")).resolves.toContainEqual({ hostId: "h_cloud", label: "Newer", url: "https://cloud.example" });
+		await expect(ipc.invoke("remotes:list")).resolves.toContainEqual({ hostId: "h_cloud", label: "Newer", url: "https://cloud.example", accountBound: true });
 	});
 
 	it.each([
@@ -668,8 +697,8 @@ describe("registerRemotesIpc", () => {
 			registerRemotes(ipc.ipcMain, {
 				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn,
 				cloudRequest: cloudListing(
-					{ hostId: "h_paired", label: "Renamed", url: "https://moved.example" },
-					{ hostId: "h_token", label: "Token", url: "https://token.example" },
+					{ hostId: "h_paired", label: "Renamed", url: "https://moved.example", accountBound: false },
+					{ hostId: "h_token", label: "Token", url: "https://token.example", accountBound: false },
 				),
 			});
 			await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);

@@ -47,6 +47,8 @@ export type RemotesIpcDeps = {
 	registry: RemoteRegistry;
 	requireAccount: () => Promise<void>;
 	getAccountId: () => Promise<string>;
+	/** The signed-in account read from disk alone, never waiting on a vendor session refresh. Defaults to getAccountId. */
+	getLocalAccountId?: () => Promise<string>;
 	localIdentity: () => Promise<string | null>;
 	/** An AO Cloud request made with the signed-in session; paths start with /api/cloud/v1. */
 	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<{ status: number; body: string }>;
@@ -60,6 +62,16 @@ class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Ayo identity is unavailable; remote connection is offline"); }
 }
 
+/**
+ * Whether a saved row is available to the session of `account` ("" when signed
+ * out). Rows paired by address and password carry no account. While signed out,
+ * a row an older version stamped with an account but that holds a real password
+ * was paired by hand here, so it is local too.
+ */
+export function remoteVisibleToAccount(entry: RemoteEntry, account: string): boolean {
+	return !entry.accountUserId || entry.accountUserId === account || (!account && !holdsAccountToken(entry));
+}
+
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 /**
@@ -69,7 +81,7 @@ type AccountHost = { hostId: string; label: string; url: string; token: string }
  */
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
-	{ file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
+	{ file, registry, requireAccount, getAccountId, getLocalAccountId = getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
 ): void {
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
@@ -116,7 +128,7 @@ export function registerRemotesIpc(
 	// answers "" when signed out, and only the account-linked features below use
 	// accountID(), which insists on a sign-in.
 	const signedInAccount = async () => {
-		try { return (await getAccountId()) || ""; } catch { return ""; }
+		try { return (await getLocalAccountId()) || ""; } catch { return ""; }
 	};
 	const accountID = async () => {
 		await requireAccount();
@@ -130,9 +142,15 @@ export function registerRemotesIpc(
 		// Hosts paired by address and password carry no account and are always
 		// listed, signed in or not. Directory-imported rows belong to their account
 		// and stay hidden from any other session, including a signed-out one.
-		// While signed out, a row an older version stamped with an account but that
-		// holds a real password was paired by hand here, so it is local too.
-		return entries.filter((item) => !item.accountUserId || item.accountUserId === account || (!account && !holdsAccountToken(item)));
+		return entries.filter((item) => remoteVisibleToAccount(item, account));
+	};
+
+	// A pairing must never overwrite a row that belongs to another session:
+	// saving replaces by address or host id across the whole file, hidden rows included.
+	const refuseHiddenCollision = async (url: string, hostId: string | undefined) => {
+		const visible = new Set((await owned()).map((entry) => entry.url));
+		const collides = (await readRemotes(file)).some((entry) => !visible.has(entry.url) && (entry.url === url || (hostId && entry.hostId === hostId)));
+		if (collides) throw new ExpectedIpcError("Another account already saved this host. Sign in to that account to change it.");
 	};
 
 	ipcMain.handle("remotes:list", () => ordered(async () => {
@@ -154,6 +172,7 @@ export function registerRemotesIpc(
 			return "offline" as RemoteHealth;
 		}
 		refuseSelf(hostId, localHostId);
+		await refuseHiddenCollision(input.url, hostId);
 		// A pairing made here belongs to this computer, not to a vendor account: it
 		// keeps working, and stays listed, when the account signs out.
 		const entry = { label: input.label, url: input.url, password: input.password, hostId };
@@ -170,6 +189,7 @@ export function registerRemotesIpc(
 		const account = await signedInAccount();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host is not available to this session.");
 		const { accountUserId: _ignored, ...editable } = changes;
+		if (editable.url && editable.url !== url) await refuseHiddenCollision(editable.url, undefined);
 		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
