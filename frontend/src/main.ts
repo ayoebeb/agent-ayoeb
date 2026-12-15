@@ -273,7 +273,7 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
-import { registerRemotesIpc, remotesFilePath, remoteVisibleToAccount } from "./main/remotes-main";
+import { directRemotesFilePath, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { createDailyUpdateController } from "./main/daily-update";
 import { dailyLinkForwardDir, deepLinkHost } from "./main/daily-link-launch";
 import { readRemotes, sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
@@ -3698,6 +3698,7 @@ async function issueBrowserProfileTicket(sourceHostId: string, key: string): Pro
 
 registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
+	directFile: directRemotesFilePath(),
 	registry: remoteRegistry,
 	requireAccount: async () => {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
@@ -4277,14 +4278,13 @@ const pendingCloudSignIn = createPendingCloudSignIn();
 
 ipcMain.handle("cloud:takePendingSignIn", () => pendingCloudSignIn.take());
 
-// Hosts paired by address and password belong to no account, so their open
-// connections and streams survive a sign-out or an account switch. Only proxies
-// of hosts the new session cannot see are retired; if the saved list cannot be
-// read, everything is.
-async function retireRemoteProxiesOutsideSession(accountId: string): Promise<void> {
+// Directly paired hosts belong to no account, so their open connections and
+// streams survive a sign-out or an account switch. Every other proxy is the
+// outgoing account's and goes; if the direct list cannot be read, all go.
+async function retireAccountRemoteProxies(): Promise<void> {
 	try {
-		const keep = new Set((await readRemotes(remotesFilePath())).filter((entry) => remoteVisibleToAccount(entry, accountId)).map((entry) => `${entry.hostId ?? ""}\n${entry.url}`));
-		await remoteRegistry.retain((view) => keep.has(`${view.hostId}\n${view.url}`));
+		const direct = new Set((await readRemotes(directRemotesFilePath())).map((entry) => `${entry.hostId ?? ""}\n${entry.url}`));
+		await remoteRegistry.retain((view) => direct.has(`${view.hostId}\n${view.url}`));
 	} catch {
 		await remoteRegistry.disconnectAll();
 	}
@@ -4304,7 +4304,7 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
-		void retireRemoteProxiesOutsideSession(account?.user.id ?? "");
+		void retireAccountRemoteProxies();
 	}
 	notifiedCloudUserId = account?.user.id;
 	if (!account) void cloudAgentProxy.close();

@@ -10,8 +10,6 @@ export type RemoteEntry = {
 	password: string;
 	hostId?: string;
 	accountUserId?: string;
-	/** A direct pairing (real password) whose host the signed-in account's directory also lists; removing it must remove that listing too. */
-	listedByAccount?: boolean;
 	/** An encrypted password this launch could not decrypt, kept so a write does not lose it. */
 	sealedPassword?: string;
 	/** Set beside sealedPassword when that password is the account's token, not a pairing password. */
@@ -158,7 +156,6 @@ export function applyRemoteChanges(entry: RemoteEntry, changes: RemoteChanges): 
 		password: changes.password ?? entry.password,
 		hostId: entry.hostId,
 		accountUserId: changes.accountUserId ?? entry.accountUserId,
-		listedByAccount: changes.listedByAccount ?? entry.listedByAccount,
 		sealedPassword: changes.password === undefined ? entry.sealedPassword : undefined,
 		accountToken: changes.password === undefined ? entry.accountToken : undefined,
 	};
