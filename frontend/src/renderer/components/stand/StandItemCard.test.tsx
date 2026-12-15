@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
@@ -145,6 +145,57 @@ describe("StandItemCard", () => {
 
 		renderCard(item({ id: "kept-draft" }));
 		expect(screen.getByRole("textbox")).toHaveValue("Let me read first");
+	});
+
+	it("sends a pasted screenshot with the written reply, and drops one that is removed", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		await userEvent.type(box, "See the error");
+		const png = new File(["one"], "one.png", { type: "image/png" });
+		const jpg = new File(["two"], "two.jpg", { type: "image/jpeg" });
+		fireEvent.paste(box, { clipboardData: { files: [png, jpg], getData: () => "" } });
+		const list = await screen.findByRole("list", { name: "Pasted images" });
+		await screen.findByRole("button", { name: "Remove two.jpg" });
+
+		await userEvent.click(screen.getByRole("button", { name: "Remove two.jpg" }));
+		expect(list.querySelectorAll("li")).toHaveLength(1);
+
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		expect(mocks.post).toHaveBeenCalledTimes(1);
+		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({
+			kind: "text",
+			text: "See the error",
+			attachments: [{ mimeType: "image/png", data: btoa("one") }],
+		}));
+	});
+
+	it("can send a pasted screenshot without words", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const send = screen.getByRole("button", { name: "Send" });
+		expect(send).toBeDisabled();
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
+		await waitFor(() => expect(send).toBeEnabled());
+		await userEvent.click(send);
+		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "text", text: "", attachments: [{ mimeType: "image/png", data: btoa("x") }] }));
+	});
+
+	it("leaves a text paste alone and ignores files that are not images", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		const text = new File(["note"], "notes.txt", { type: "text/plain" });
+		// A file that is not an image is not claimed.
+		const notClaimed = fireEvent.paste(box, { clipboardData: { files: [text], getData: () => "" } });
+		expect(notClaimed).toBe(true);
+		// An image copied together with text still pastes its text.
+		const withText = fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "some words" } });
+		expect(withText).toBe(true);
+		await userEvent.click(box);
+		await userEvent.paste("plain words");
+		expect(box).toHaveValue("plain words");
+		expect(screen.queryByText("notes.txt")).toBeNull();
 	});
 
 	it("shows the project, age, detail and marks the recommended option", () => {

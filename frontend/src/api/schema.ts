@@ -5944,6 +5944,8 @@ export interface components {
             sessionIds?: string[];
         };
         AnswerStandItemRequest: {
+            /** @description Files sent with a text answer, such as a pasted screenshot. */
+            attachments?: components["schemas"]["AttachmentInput"][];
             /** @enum {string} */
             kind: "option" | "done" | "text";
             /** @description Index of the picked option, for kind option. */

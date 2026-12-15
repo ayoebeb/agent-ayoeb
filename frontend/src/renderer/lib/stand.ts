@@ -5,6 +5,7 @@ import { apiClient } from "./api-client";
 import { userClientHeaders } from "./command-runs";
 import { clientForHost } from "./host-clients";
 import { LOCAL_HOST, type HostId } from "./hosts";
+import type { FileAttachmentPayload } from "../hooks/useFileAttachments";
 
 /**
  * The Stand: what waits on the user and what runs or waits on someone else.
@@ -14,7 +15,7 @@ import { LOCAL_HOST, type HostId } from "./hosts";
 export type StandItem = components["schemas"]["StandItemResponse"] & { hostId: HostId };
 export type StandAutoItem = components["schemas"]["StandAutoItemResponse"] & { hostId: HostId };
 export type StandData = { items: StandItem[]; auto: StandAutoItem[] };
-export type StandAnswer = { kind: "option"; option: number } | { kind: "done" } | { kind: "text"; text: string };
+export type StandAnswer = { kind: "option"; option: number } | { kind: "done" } | { kind: "text"; text: string; attachments?: FileAttachmentPayload[] };
 
 const STAND_QUESTION_ID_PREFIX = "waiting.";
 

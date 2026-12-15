@@ -1,14 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare } from "@/components/app-icons";
+import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
+import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
 import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
+import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -46,9 +48,16 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const [confirming, setConfirming] = useState<Pending>();
 	const draftKey = standItemKey(item);
 	const [draft, setDraftState] = useState(() => replyDrafts.get(draftKey));
+	// Pasted screenshots are the chat composer's attachments: the same reading,
+	// caps and thumbnails, sent with the reply as files the orchestrator can open.
+	const files = useFileAttachments();
+	const clearFiles = files.clear;
 	const setDraft = (next: Draft | undefined) => {
 		if (next) replyDrafts.set(draftKey, next);
-		else replyDrafts.delete(draftKey);
+		else {
+			replyDrafts.delete(draftKey);
+			clearFiles();
+		}
 		setDraftState(next);
 	};
 	const textId = useId();
@@ -60,6 +69,18 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const text = writing ? draft.text : "";
 	// Say why the reply box closed, so typed words do not just vanish.
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
+	// A reply that is gone (closed, or its card replaced) keeps no images.
+	useEffect(() => {
+		if (!writing) clearFiles();
+	}, [writing, clearFiles]);
+	// Only images are claimed from the clipboard; text pastes as it always did.
+	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+		const images = Array.from(event.clipboardData?.files ?? []).filter((file) => isSupportedImageAttachment(file.type));
+		if (images.length === 0) return;
+		if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+		void files.addFiles(images);
+	};
+	const canSend = Boolean(text.trim()) || files.attachments.length > 0;
 	const recommendedFirst = item.options.map((option, index) => ({ ...option, index }));
 
 	const run = async (action: () => Promise<void>) => {
@@ -194,7 +215,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					className="flex flex-col gap-1.5 pl-4"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (text.trim()) void send({ kind: "text", text: text.trim() }, draft.revision);
+						if (canSend) void send({ kind: "text", text: text.trim(), ...(files.attachments.length > 0 ? { attachments: files.toPayload() } : {}) }, draft.revision);
 					}}
 				>
 					<label className="sr-only" htmlFor={textId}>{t("stand.replyLabel", { title: item.title })}</label>
@@ -204,6 +225,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						id={textId}
 						maxLength={2000}
 						onChange={(event) => setDraft({ revision: draft.revision, text: event.target.value })}
+						onPaste={onPaste}
 						onKeyDown={(event) => {
 							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 								event.preventDefault();
@@ -213,8 +235,25 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						placeholder={t("stand.replyPlaceholder")}
 						value={text}
 					/>
+					{files.attachments.length > 0 || files.pendingAttachments.length > 0 ? (
+						<ul aria-label={t("stand.replyAttachments")} className="flex flex-wrap items-center gap-1.5" data-testid="stand-reply-attachments">
+							{files.attachments.map((file) => (
+								<li className="flex items-center gap-1.5 rounded-md bg-background py-0.5 pl-0.5 pr-1" key={file.id}>
+									{file.dataUrl ? <AttachmentThumbnail name={file.name} src={file.dataUrl} /> : null}
+									<span className="max-w-[120px] truncate text-caption text-muted-foreground" title={file.name}>{file.name}</span>
+									<Button aria-label={t("chat.attachment.remove", { name: file.name })} disabled={sending} onClick={() => files.remove(file.id)} size="icon-xs" type="button" variant="destructive-ghost">
+										<X aria-hidden="true" className="size-3" />
+									</Button>
+								</li>
+							))}
+							{files.pendingAttachments.map((file) => (
+								<li aria-label={file.name} className="rounded-md bg-background px-1.5 py-0.5 text-caption text-passive" key={file.id} role="status">{file.name}</li>
+							))}
+						</ul>
+					) : null}
+					{files.error ? <p className="break-words text-caption text-destructive" role="alert">{files.error}</p> : null}
 					<div>
-						<Button disabled={sending || !text.trim()} size="xs" type="submit" variant="secondary">
+						<Button disabled={sending || files.preparing || !canSend} size="xs" type="submit" variant="secondary">
 							{t("stand.send")}
 						</Button>
 					</div>

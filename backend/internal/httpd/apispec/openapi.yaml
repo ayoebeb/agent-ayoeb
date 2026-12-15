@@ -17914,6 +17914,11 @@ components:
       type: object
     AnswerStandItemRequest:
       properties:
+        attachments:
+          description: Files sent with a text answer, such as a pasted screenshot.
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+          type: array
         kind:
           enum:
           - option
