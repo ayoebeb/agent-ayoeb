@@ -3753,7 +3753,7 @@
 	"remote.emptyHosts": "No hosts yet. Add one below.",
 	"remote.editHost": "Edit {{label}}",
 	"remote.removeHost": "Remove {{label}}",
-	"remote.setupHint": "On the other computer, run ao remote-host enable, then ao remote-host status --show-password. It prints the address (a Tailscale 100.x.y.z address or MagicDNS name, or a LAN address) and the connection password. No account is needed.",
+	"remote.setupHint": "On the other computer, run ao remote-host status --show-password. It prints the address (a Tailscale 100.x.y.z address or MagicDNS name, or a LAN address) and the connection password. Only if it says remote access is off, run ao remote-host enable first: that stops the computer's public tunnel, so skip it when remote access is already on. No account is needed.",
 	"remote.keepPassword": "Leave blank to keep the current password",
 	"remote.saving": "Saving…",
 	"remote.saveHost": "Save host",

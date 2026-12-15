@@ -267,6 +267,27 @@ describe("registerRemotesIpc", () => {
 			expect(cloudRequest).not.toHaveBeenCalled();
 		});
 
+		it("carries local address-and-password pairings over from remotes.json once, never vendor rows or account tokens", async () => {
+			const file = await emptyFile();
+			const rows = [
+				{ hostId: "h_lan", label: "LAN PC", url: "http://192.168.1.20:3333", password: "lan-code" },
+				{ label: "Old pairing", url: "http://192.168.1.21:3333", password: "old-code" },
+				{ hostId: "h_vendor", label: "Vendor", url: "https://x.example.test", password: "pw", accountUserId: "user_1" },
+				{ hostId: "h_token", label: "Token", url: "https://y.example.test", password: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+			];
+			await writeFile(file, JSON.stringify({ remotes: rows }), "utf8");
+			await chmod(file, 0o600);
+			const { ipc } = register(file);
+			await expect(ipc.invoke("remotes:list")).resolves.toEqual([
+				{ hostId: "h_lan", label: "LAN PC", url: "http://192.168.1.20:3333" },
+				{ hostId: "", label: "Old pairing", url: "http://192.168.1.21:3333" },
+			]);
+			// Later removals are not undone by a second launch: the direct file now exists.
+			await ipc.invoke("remotes:remove", "http://192.168.1.20:3333");
+			const again = register(file);
+			await expect(again.ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "", label: "Old pairing", url: "http://192.168.1.21:3333" }]);
+			expect(JSON.stringify(JSON.parse(await readFile(directPath(file), "utf8")))).not.toContain("user_1");
+		});
 		it("stores the host list locally, apart from the vendor-account file", async () => {
 			const file = await emptyFile();
 			const { ipc } = register(file);

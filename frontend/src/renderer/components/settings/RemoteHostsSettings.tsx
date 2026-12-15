@@ -1,5 +1,4 @@
 import { Pencil, Server, Trash2 } from "@/components/app-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -11,7 +10,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
-import { fetchMobileStatus, mobileStatusQueryKey, relinkThisComputer, rotatePairingPassword } from "./ConnectMobileContent";
 import { SettingsSection } from "./SettingsSection";
 
 type SavedHost = { hostId: string; label: string; url: string };
@@ -20,7 +18,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
-	const queryClient = useQueryClient();
 	const [saved, setSaved] = useState<SavedHost[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -33,14 +30,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
-	// The label of a host just removed, while offering this computer a new connection password.
-	const [rotationOffer, setRotationOffer] = useState<string | null>(null);
-	const [rotateBusy, setRotateBusy] = useState(false);
-	const [rotateError, setRotateError] = useState("");
-	// The new password is set, but the account still lists this computer with
-	// the old one: why the link failed, until a retry links it.
-	const [relinkError, setRelinkError] = useState("");
-	const [relinkBusy, setRelinkBusy] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 
 	// A list answer that arrives after a newer request started is dropped.
@@ -124,55 +113,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		} finally {
 			setRemoveBusy(false);
 		}
-		// Removing a host here does not take this computer's connection password
-		// back from it: a machine that was ever paired with this computer can
-		// keep using it. While this computer is reachable remotely, offer a new one.
-		const reachable = await fetchMobileStatus().then((mobile) => mobile.enabled === true, () => false);
-		if (reachable) {
-			setRotateError("");
-			setRotationOffer(removed.label);
-		}
-	};
-
-	const relinkOptions = () => ({
-		// No account link: Remote hosts never talk to the vendor.
-		cloudBaseUrl: "",
-		accountId: "",
-		tunnelTimeoutMessage: t("remote.shareThisComputerTimeout"),
-		// Shown outside the offer, which has closed: retrying links again with the new password, never a second one.
-		onLinkError: (cause: unknown) => setRelinkError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")),
-	});
-
-	const rotate = async () => {
-		setRotateBusy(true);
-		setRotateError("");
-		setRelinkError("");
-		try {
-			await rotatePairingPassword({
-				...relinkOptions(),
-				onRotated: () => {
-					// The password changed: the offer is done whatever the link does next.
-					setRotationOffer(null);
-					void queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
-				},
-			});
-		} catch (cause) {
-			setRotateError(cause instanceof Error && cause.message ? cause.message : t("remote.rotatePasswordFailed"));
-		} finally {
-			setRotateBusy(false);
-		}
-	};
-
-	const relink = async () => {
-		setRelinkBusy(true);
-		setRelinkError("");
-		try {
-			await relinkThisComputer(await fetchMobileStatus(), relinkOptions());
-		} catch (cause) {
-			relinkOptions().onLinkError(cause);
-		} finally {
-			setRelinkBusy(false);
-		}
 	};
 
 	return <>
@@ -183,14 +123,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		</SettingsSection>
 
 		<SettingsSection title={t("remote.savedHosts")} grouped>
-			{relinkError ? (
-				<SettingsRow
-					label={t("remote.thisComputer")}
-					description={<span className="block text-pretty text-error" role="alert">{t("remote.rotateRelinkFailed")} {relinkError}</span>}
-				>
-					<Button disabled={relinkBusy} onClick={() => void relink()} size="sm" type="button" variant="quiet">{t("notify.retry")}</Button>
-				</SettingsRow>
-			) : null}
 			{loading && saved.length === 0 ? <div className="settings-row-bar text-sm text-settings-muted" role="status">{t("remote.loadingHosts")}</div> : null}
 			{!loading && saved.length === 0 && !loadError ? <div className="settings-row-bar text-pretty text-sm text-settings-muted">{t("remote.emptyHosts")}</div> : null}
 			{saved.map((host) => (
@@ -256,16 +188,5 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			title={t("remote.removeTitle", { label: confirmingRemoval?.label })}
 		/>
 
-		<ConfirmDialog
-			busy={rotateBusy}
-			cancelLabel={t("remote.rotateAfterRemoveLater")}
-			confirmLabel={t("remote.rotateAfterRemoveConfirm")}
-			description={t("remote.rotateAfterRemoveDescription", { label: rotationOffer ?? "" })}
-			error={rotateError || null}
-			onConfirm={() => void rotate()}
-			onOpenChange={(open) => { if (!open && !rotateBusy) setRotationOffer(null); }}
-			open={rotationOffer !== null}
-			title={t("remote.rotateAfterRemoveTitle")}
-		/>
 	</>;
 }

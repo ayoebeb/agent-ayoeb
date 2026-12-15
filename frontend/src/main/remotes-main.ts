@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -114,9 +115,22 @@ export function registerRemotesIpc(
 	};
 	// Keep edits and connects ordered so an update cannot leave a stale proxy.
 	// ponytail: one queue includes network probes; split by host if five-host setup is too slow.
+	// First start with the direct file: carry over the address-and-password pairings saved in remotes.json before this file existed.
+	let migrated = false;
+	const migrateLocalPairings = async () => {
+		if (migrated) return;
+		migrated = true;
+		if (await stat(directFile).then(() => true, () => false)) return;
+		for (const entry of await readRemotes(file).catch(() => [] as RemoteEntry[])) {
+			// Never the vendor's: account rows and account tokens stay out of the direct store.
+			if (entry.accountUserId || holdsAccountToken(entry)) continue;
+			await addRemote(directFile, { label: entry.label, url: entry.url, password: entry.password, ...(entry.hostId ? { hostId: entry.hostId } : {}), ...(entry.sealedPassword ? { sealedPassword: entry.sealedPassword } : {}) });
+		}
+	};
 	let pending: Promise<void> = Promise.resolve();
 	const ordered = <T>(operation: () => Promise<T>): Promise<T> => {
-		const result = pending.then(operation, operation);
+		const run = async () => { await migrateLocalPairings(); return operation(); };
+		const result = pending.then(run, run);
 		pending = result.then(() => undefined, () => undefined);
 		return result;
 	};
