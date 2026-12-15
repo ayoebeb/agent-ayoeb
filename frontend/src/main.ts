@@ -269,7 +269,7 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
-import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
+import { directRemotesFilePath, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { createDailyUpdateController } from "./main/daily-update";
 import { dailyLinkForwardDir, deepLinkHost } from "./main/daily-link-launch";
 import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
@@ -3635,7 +3635,7 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 	encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 	decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
 } : null);
-void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
+void app.whenReady().then(() => Promise.all([sealSavedPasswords(remotesFilePath()), sealSavedPasswords(directRemotesFilePath())])).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
 // The machine this desktop's daemon answers as; a remote that answers with it is this one.
@@ -3684,6 +3684,7 @@ async function issueBrowserProfileTicket(sourceHostId: string, key: string): Pro
 
 registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
+	directFile: directRemotesFilePath(),
 	registry: remoteRegistry,
 	requireAccount: async () => {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
@@ -4278,10 +4279,8 @@ function notifyRenderersOfCloudSession(
 		void sessionShareUrls.clear().catch(() => undefined);
 	}
 	notifiedCloudUserId = account?.user.id;
-	if (!account) {
-		void remoteRegistry.disconnectAll();
-		void cloudAgentProxy.close();
-	}
+	// Remote hosts are direct hosts with no account: their connections outlive a sign-out.
+	if (!account) void cloudAgentProxy.close();
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);

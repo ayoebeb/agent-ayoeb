@@ -3811,7 +3811,7 @@
 	"remote.emptyHosts": "Todavía no hay hosts. Añade uno abajo.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Eliminar {{label}}",
-	"remote.setupHint": "Ejecuta ao remote-host enable en el otro equipo para obtener su dirección y contraseña de conexión.",
+	"remote.setupHint": "En el otro equipo, ejecuta ao remote-host status --show-password. Muestra la dirección (una dirección Tailscale 100.x.y.z, un nombre MagicDNS o una dirección de red local) y la contraseña de conexión. Solo si el acceso remoto está desactivado, ejecuta antes ao remote-host enable; eso detiene el túnel público del equipo, así que omítelo si el acceso remoto ya está activado. No hace falta cuenta.",
 	"remote.keepPassword": "Déjalo en blanco para conservar la contraseña actual",
 	"remote.saving": "Guardando…",
 	"remote.saveHost": "Guardar host",

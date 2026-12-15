@@ -3747,7 +3747,7 @@
 	"remote.emptyHosts": "Noch keine Hosts. Fügen Sie unten einen hinzu.",
 	"remote.editHost": "{{label}} bearbeiten",
 	"remote.removeHost": "{{label}} entfernen",
-	"remote.setupHint": "Führen Sie ao remote-host enable auf dem anderen Computer aus, um Adresse und Verbindungspasswort zu erhalten.",
+	"remote.setupHint": "Führen Sie auf dem anderen Computer ao remote-host status --show-password aus. Es zeigt die Adresse (Tailscale-Adresse 100.x.y.z, MagicDNS-Name oder LAN-Adresse) und das Verbindungspasswort. Nur wenn der Fernzugriff dort aus ist, führen Sie zuerst ao remote-host enable aus; das beendet den öffentlichen Tunnel, überspringen Sie es also, wenn der Fernzugriff bereits an ist. Ein Konto ist nicht nötig.",
 	"remote.keepPassword": "Leer lassen, um das aktuelle Passwort beizubehalten",
 	"remote.saving": "Wird gespeichert…",
 	"remote.saveHost": "Host speichern",

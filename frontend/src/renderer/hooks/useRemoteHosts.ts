@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../lib/bridge";
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
-import { useCloudSession } from "../lib/cloud-session";
-import { useSettings } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
 
 const HOSTS_CHANGED_EVENT = "ao:remote-hosts-changed";
 const OFFLINE_RETRY_MS = 15_000;
-const ACCOUNT_SYNC_MS = 30_000;
 const NO_HOSTS: RemoteHost[] = [];
 
 function isOfflineError(error: unknown): boolean {
@@ -29,16 +26,9 @@ export type RemoteHost = {
 /** listed: hosts holds the saved list, not the empty one before the first read. */
 export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refresh: () => Promise<void> } {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
-	const { status, session } = useCloudSession();
-	const accountId = session?.user.id ?? "";
-	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const enabled = remoteHostsEnabled;
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
-	const accountRef = useRef(accountId);
-	accountRef.current = accountId;
-	const previousAccount = useRef(accountId);
 	const [hosts, setHosts] = useState<RemoteHost[]>([]);
 	const [listed, setListed] = useState(false);
 	const hostsRef = useRef(hosts);
@@ -50,58 +40,49 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 	const refresh = useCallback(async () => {
 		if (!enabledRef.current) return;
 		const generation = ++refreshGeneration.current;
-		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
-		let saved = await aoBridge.remotes.list();
-		if (cloudBaseUrl) {
-			try {
-				await aoBridge.remotes.syncAccountHosts(accountId);
-				saved = await aoBridge.remotes.list();
-			} catch { /* Cloud outage must not hide locally paired machines. */ }
-		}
-		if (!current()) return;
-		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
-		if (!current()) return;
-		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
-		setListed(true);
-		setHosts((previous) => saved.map((host) => ({
-			...host,
-			status: previous.some((entry) => entry.hostId === host.hostId && entry.url === host.url && entry.status === "connected") ? "connected" : "connecting",
-		})));
-		await Promise.all(saved.map(async (savedHost) => {
-			let status: RemoteHost["status"] = "connected";
-			let failureReason: RemoteHost["failureReason"];
-			let connectedHostId = savedHost.hostId;
-			try {
-				const shouldAdopt = () => current() && savedHostUrls.current.get(savedHost.hostId) === savedHost.url;
-				connectedHostId = (await connectHost(savedHost.url, savedHost.hostId, shouldAdopt)).hostId;
-				if (!shouldAdopt()) {
-					if (savedHostUrls.current.get(savedHost.hostId) !== savedHost.url) await aoBridge.remotes.disconnect(savedHost.url);
-					return;
-				}
-				retryableHosts.current.delete(savedHost.hostId);
-			} catch (error) {
-				status = "offline";
-				if (error instanceof Error && error.message.endsWith(" is unauthorized")) failureReason = "unauthorized";
-				if (error instanceof Error && error.message.endsWith(" is incompatible")) failureReason = "incompatible";
-				if (!current()) return;
-				if (isOfflineError(error)) retryableHosts.current.add(savedHost.hostId);
-				else retryableHosts.current.delete(savedHost.hostId);
-				// A failed reconnect must not leave the old proxy marked connected.
-				try { await disconnectHost(savedHost.hostId); } catch { /* Keep the offline state visible. */ }
-			}
+		const current = () => enabledRef.current && refreshGeneration.current === generation;
+		// One pass: close the hosts this session cannot see, list the rest, connect them.
+		const reconcile = async (saved: Awaited<ReturnType<typeof aoBridge.remotes.list>>) => {
 			if (!current()) return;
-			setHosts((current) => current.map((host) => host.url === savedHost.url && host.hostId === savedHost.hostId ? { ...host, hostId: connectedHostId, status, ...(failureReason ? { failureReason } : {}) } : host));
-		}));
-	}, [cloudBaseUrl, accountId]);
+			await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
+			if (!current()) return;
+			savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
+			setListed(true);
+			setHosts((previous) => saved.map((host) => ({
+				...host,
+				status: previous.some((entry) => entry.hostId === host.hostId && entry.url === host.url && entry.status === "connected") ? "connected" : "connecting",
+			})));
+			await Promise.all(saved.map(async (savedHost) => {
+				let status: RemoteHost["status"] = "connected";
+				let failureReason: RemoteHost["failureReason"];
+				let connectedHostId = savedHost.hostId;
+				try {
+					const shouldAdopt = () => current() && savedHostUrls.current.get(savedHost.hostId) === savedHost.url;
+					connectedHostId = (await connectHost(savedHost.url, savedHost.hostId, shouldAdopt)).hostId;
+					if (!shouldAdopt()) {
+						if (savedHostUrls.current.get(savedHost.hostId) !== savedHost.url) await aoBridge.remotes.disconnect(savedHost.url);
+						return;
+					}
+					retryableHosts.current.delete(savedHost.hostId);
+				} catch (error) {
+					status = "offline";
+					if (error instanceof Error && error.message.endsWith(" is unauthorized")) failureReason = "unauthorized";
+					if (error instanceof Error && error.message.endsWith(" is incompatible")) failureReason = "incompatible";
+					if (!current()) return;
+					if (isOfflineError(error)) retryableHosts.current.add(savedHost.hostId);
+					else retryableHosts.current.delete(savedHost.hostId);
+					// A failed reconnect must not leave the old proxy marked connected.
+					try { await disconnectHost(savedHost.hostId); } catch { /* Keep the offline state visible. */ }
+				}
+				if (!current()) return;
+				setHosts((current) => current.map((host) => host.url === savedHost.url && host.hostId === savedHost.hostId ? { ...host, hostId: connectedHostId, status, ...(failureReason ? { failureReason } : {}) } : host));
+			}));
+		};
+		// Remote hosts are the direct ones: no account, no directory sync.
+		await reconcile(await aoBridge.remotes.list());
+	}, []);
 
 	useEffect(() => {
-		if (previousAccount.current !== accountId) {
-			previousAccount.current = accountId;
-			refreshGeneration.current++;
-			setHosts([]);
-			setListed(false);
-			for (const hostId of connectedHosts()) void disconnectHost(hostId);
-		}
 		if (enabled) {
 			void refresh();
 			return;
@@ -145,11 +126,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 		window.addEventListener(HOSTS_CHANGED_EVENT, onChanged);
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
-	useEffect(() => {
-		if (!enabled || !cloudBaseUrl) return;
-		const timer = setInterval(() => { if (!document.hidden) void refresh(); }, ACCOUNT_SYNC_MS);
-		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, refresh]);
+
 
 	return { hosts: enabled ? hosts : NO_HOSTS, listed: enabled && listed, refresh };
 }

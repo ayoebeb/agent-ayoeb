@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 
-const saved = vi.hoisted(() => ({ entries: [] as Array<{ hostId: string; label: string; url: string }> }));
-const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" }));
+const saved = vi.hoisted(() => ({ entries: [] as Array<{ hostId: string; label: string; url: string; accountBound?: boolean }> }));
+const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", userId: "user-a", cloudUrl: "" }));
+const directory = vi.hoisted(() => ({ delete: vi.fn(async () => undefined) }));
 const remotes = vi.hoisted(() => ({
 	list: vi.fn(async () => saved.entries),
 	add: vi.fn(async ({ label, url }: { label: string; url: string }) => {
@@ -14,15 +15,18 @@ const remotes = vi.hoisted(() => ({
 	connect: vi.fn(async (url: string) => ({ hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000" })),
 	disconnect: vi.fn(async () => undefined),
 	remove: vi.fn(async () => undefined),
+	linkAccountHost: vi.fn(async () => undefined),
 	update: vi.fn(async (_oldUrl: string, changes: { label?: string; url?: string }) => {
 		saved.entries = saved.entries.map((host) => ({ ...host, label: changes.label ?? host.label, url: changes.url ?? host.url }));
 		return "online" as const;
 	}),
 }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes } }));
-vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, signIn: vi.fn() }) }));
+vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, signIn: vi.fn(), session: account.status === "authenticated" ? { user: { id: account.userId } } : null }) }));
+vi.mock("../../lib/account-remote-hosts", () => ({ deleteAccountRemoteHost: directory.delete, listAccountRemoteHosts: vi.fn(async () => []) }));
+vi.mock("./ThisComputerAccess", () => ({ ThisComputerAccess: () => null }));
 vi.mock("../../hooks/useCloudLocalAuth", () => ({ useCloudLocalAuth: () => ({ available: false }) }));
-vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }) }));
+vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));
 
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
@@ -30,6 +34,10 @@ const renderSettings = () => render(<QueryClientProvider client={new QueryClient
 
 afterEach(() => {
 	account.status = "authenticated";
+	account.userId = "user-a";
+	account.cloudUrl = "";
+	directory.delete.mockClear();
+	remotes.linkAccountHost.mockClear();
 	saved.entries = [];
 	useUiStore.setState({ remoteHosts: false });
 	remotes.connect.mockClear();
@@ -39,16 +47,16 @@ afterEach(() => {
 	remotes.remove.mockClear();
 });
 
-it("does not expose saved hosts or pairing controls before account sign-in", () => {
+it("lists saved hosts and offers pairing without a vendor sign-in", async () => {
 	account.status = "unauthenticated";
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://100.72.229.52:3001" }];
 	renderSettings();
-	// The row names the requirement; the action is a short ghost "Sign in".
-	expect(screen.getByText("Orchestrator Cloud")).toBeVisible();
-	expect(screen.getByText("Sign in to connect remote hosts.")).toBeVisible();
-	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
-	expect(remotes.list).not.toHaveBeenCalled();
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(screen.getByRole("textbox", { name: "Address" })).toBeVisible();
+	expect(screen.getByText(/No account is needed/)).toBeVisible();
+	// Nothing in this section asks for the vendor account or links this computer to it.
+	expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+	expect(screen.queryByText("Allow access from your devices")).toBeNull();
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {
@@ -136,4 +144,16 @@ it("requires confirmation before forgetting a host", async () => {
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001"));
 	expect(await screen.findByText("No hosts yet. Add one below.")).toBeVisible();
+});
+
+it("saves a pairing without touching the vendor account, even when signed in", async () => {
+	account.cloudUrl = "https://cloud.example";
+	account.userId = "user-a";
+	renderSettings();
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://100.72.229.52:3001" } });
+	fireEvent.change(screen.getByLabelText("Connection password"), { target: { value: "secret123" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(screen.getByText("Box A")).toBeVisible());
+	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
 });

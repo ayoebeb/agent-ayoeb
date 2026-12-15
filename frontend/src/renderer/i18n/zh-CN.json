@@ -3729,7 +3729,7 @@
 	"remote.emptyHosts": "还没有主机。请在下方添加。",
 	"remote.editHost": "编辑 {{label}}",
 	"remote.removeHost": "移除 {{label}}",
-	"remote.setupHint": "在另一台机器上运行 ao remote-host enable，获取地址和连接密码。",
+	"remote.setupHint": "在另一台机器上运行 ao remote-host status --show-password。它会显示地址(Tailscale 的 100.x.y.z 地址、MagicDNS 名称或局域网地址)和连接密码。仅当远程访问处于关闭状态时,才先运行 ao remote-host enable;该命令会停止这台机器的公共隧道,因此远程访问已开启时请跳过。无需账户。",
 	"remote.keepPassword": "留空则保留当前密码",
 	"remote.saving": "正在保存…",
 	"remote.saveHost": "保存主机",

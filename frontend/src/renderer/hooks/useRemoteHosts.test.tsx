@@ -7,18 +7,21 @@ const remotes = vi.hoisted(() => ({
 	connect: vi.fn(),
 	disconnect: vi.fn(),
 	connected: vi.fn(),
+	syncAccountHosts: vi.fn(),
 }));
-const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" }));
+const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", cloudUrl: "" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: "user-a" } } : null }) }));
-vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));
 
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";
 import { requestRemoteHostsRefresh, useRemoteHosts } from "./useRemoteHosts";
 
 beforeEach(() => {
 	account.status = "authenticated";
+	account.cloudUrl = "";
+	remotes.syncAccountHosts.mockReset().mockResolvedValue(undefined);
 	remotes.list.mockReset().mockResolvedValue([
 		{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" },
 		{ hostId: "box-b", label: "Box B", url: "http://box-b:3001" },
@@ -45,19 +48,27 @@ it("does not connect to saved boxes until Remote hosts is enabled", async () => 
 	expect(remotes.connect).not.toHaveBeenCalled();
 });
 
-it("requires AO sign-in and disconnects remote hosts on sign-out", async () => {
+it("connects locally paired hosts without an account, and keeps their connections through sign-in and sign-out", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.status = "unauthenticated";
 	const { result, rerender } = renderHook(() => useRemoteHosts());
-	expect(result.current.hosts).toEqual([]);
-	expect(remotes.list).not.toHaveBeenCalled();
+	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
 	account.status = "authenticated";
 	rerender();
-	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
 	account.status = "unauthenticated";
 	rerender();
-	await waitFor(() => expect(result.current.hosts).toEqual([]));
-	expect(connectedHosts()).toEqual([]);
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	// No proxy was closed along the way: the direct pairings belong to no account.
+	expect(remotes.disconnect).not.toHaveBeenCalled();
+});
+
+it("never calls the vendor directory sync, even when signed in", async () => {
+	useUiStore.setState({ remoteHosts: true });
+	account.cloudUrl = "https://cloud.example";
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	expect(remotes.syncAccountHosts).not.toHaveBeenCalled();
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

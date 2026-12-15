@@ -62,18 +62,15 @@ function renderWorkspaceSources() {
 	return renderHook(() => ({ hosts: useRemoteHosts(), local: useWorkspaceQuery(), remote: useRemoteWorkspaces() }), { wrapper });
 }
 
-it.each([true, false])("excludes this daemon from remote sidebar data while preserving another host (cloud sync: %s)", async (cloudSync) => {
-	if (!cloudSync) mocks.cloudBaseUrl = "";
-	else mocks.saved.splice(0);
+it("excludes this daemon from remote sidebar data while preserving another host", async () => {
+	mocks.cloudBaseUrl = "";
 	const { result } = renderWorkspaceSources();
 	await waitFor(() => {
 		expect(mocks.remotes.list).toHaveBeenCalled();
-		if (cloudSync) expect(mocks.remotes.syncAccountHosts).toHaveBeenCalled();
 		expect(result.current.local.isSuccess).toBe(true);
 		expect(result.current.hosts.hosts.every((host) => host.status === "connected")).toBe(true);
 		expect(result.current.remote.loadedSessionHostIds).toHaveLength(result.current.hosts.hosts.length);
 	});
-	if (cloudSync) expect(mocks.remotes.syncAccountHosts).toHaveBeenCalledWith("fixture-account");
 	expect(mocks.saved.map((host) => host.hostId)).toEqual([mocks.self.hostId, mocks.other.hostId]);
 	expect.soft(result.current.hosts.hosts.map((host) => host.hostId)).toEqual([mocks.other.hostId]);
 	expect.soft(connectedHosts()).toEqual([mocks.other.hostId]);

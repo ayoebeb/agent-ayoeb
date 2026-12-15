@@ -1,24 +1,16 @@
 import { Pencil, Server, Trash2 } from "@/components/app-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
-import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
-import { useCloudSession } from "../../lib/cloud-session";
-import { deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
-import { useSettings } from "../../hooks/useSettings";
-import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
-import { fetchMobileStatus, mobileStatusQueryKey, relinkThisComputer, rotatePairingPassword } from "./ConnectMobileContent";
 import { SettingsSection } from "./SettingsSection";
-import { ThisComputerAccess } from "./ThisComputerAccess";
 
 type SavedHost = { hostId: string; label: string; url: string };
 
@@ -26,12 +18,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
-	const { status, signIn, session } = useCloudSession();
-	const queryClient = useQueryClient();
-	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
 	const [saved, setSaved] = useState<SavedHost[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -44,34 +30,30 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
-	// The label of a host just removed, while offering this computer a new connection password.
-	const [rotationOffer, setRotationOffer] = useState<string | null>(null);
-	const [rotateBusy, setRotateBusy] = useState(false);
-	const [rotateError, setRotateError] = useState("");
-	// The new password is set, but the account still lists this computer with
-	// the old one: why the link failed, until a retry links it.
-	const [relinkError, setRelinkError] = useState("");
-	const [relinkBusy, setRelinkBusy] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 
+	// A list answer that arrives after a newer request started is dropped.
+	const loadGeneration = useRef(0);
 	const load = async () => {
+		const generation = ++loadGeneration.current;
 		setLoading(true);
 		setLoadError("");
 		try {
-			setSaved(await aoBridge.remotes.list());
+			const hosts = await aoBridge.remotes.list();
+			if (generation === loadGeneration.current) setSaved(hosts);
 		} catch (cause) {
-			setLoadError(cause instanceof Error ? cause.message : t("remote.loadHostsFailed"));
+			if (generation === loadGeneration.current) setLoadError(cause instanceof Error ? cause.message : t("remote.loadHostsFailed"));
 		} finally {
-			setLoading(false);
+			if (generation === loadGeneration.current) setLoading(false);
 		}
 	};
 
 	useEffect(() => {
-		if (status === "authenticated") void load();
-		else setSaved([]);
+		// Hosts paired by address and password are saved on this computer; no account is involved.
+		void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [status]);
+	}, []);
 
 	const resetForm = () => {
 		setEditing(null);
@@ -95,7 +77,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					label: nextLabel,
 					url: nextUrl,
 					...(password ? { password } : {}),
-				})
+				 })
 				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
 			if (health === "offline") throw new Error(t("remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
@@ -103,8 +85,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
 			if (editing?.hostId) await disconnectHost(editing.hostId);
 			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
-			const current = (await aoBridge.remotes.list()).find((item) => item.url === nextUrl);
-			if (current?.hostId && cloudBaseUrl) await aoBridge.remotes.linkAccountHost(current.url);
 			await load();
 			resetForm();
 			if (!enabled) setEnabled(true);
@@ -122,7 +102,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			if (removed.hostId && cloudBaseUrl) await deleteAccountRemoteHost(cloudBaseUrl, removed.hostId);
 			await aoBridge.remotes.remove(removed.url);
 			if (removed.hostId) await disconnectHost(removed.hostId);
 			await load();
@@ -134,65 +113,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		} finally {
 			setRemoveBusy(false);
 		}
-		// Removing a host here does not take this computer's connection password
-		// back from it: a machine that was ever paired with this computer can
-		// keep using it. While this computer is reachable remotely, offer a new one.
-		const reachable = await fetchMobileStatus().then((mobile) => mobile.enabled === true, () => false);
-		if (reachable) {
-			setRotateError("");
-			setRotationOffer(removed.label);
-		}
 	};
-
-	const relinkOptions = () => ({
-		cloudBaseUrl,
-		accountId: session?.user.id ?? "",
-		tunnelTimeoutMessage: t("remote.shareThisComputerTimeout"),
-		// Shown outside the offer, which has closed: retrying links again with the new password, never a second one.
-		onLinkError: (cause: unknown) => setRelinkError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")),
-	});
-
-	const rotate = async () => {
-		setRotateBusy(true);
-		setRotateError("");
-		setRelinkError("");
-		try {
-			await rotatePairingPassword({
-				...relinkOptions(),
-				onRotated: () => {
-					// The password changed: the offer is done whatever the link does next.
-					setRotationOffer(null);
-					void queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
-				},
-			});
-		} catch (cause) {
-			setRotateError(cause instanceof Error && cause.message ? cause.message : t("remote.rotatePasswordFailed"));
-		} finally {
-			setRotateBusy(false);
-		}
-	};
-
-	const relink = async () => {
-		setRelinkBusy(true);
-		setRelinkError("");
-		try {
-			await relinkThisComputer(await fetchMobileStatus(), relinkOptions());
-		} catch (cause) {
-			relinkOptions().onLinkError(cause);
-		} finally {
-			setRelinkBusy(false);
-		}
-	};
-
-	if (status !== "authenticated") return (
-		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
-			<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>{status === "unauthenticated" ? (
-				<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
-					{t("shell.signIn")}
-				</Button>
-			) : null}</SettingsRow>
-		</SettingsSection>
-	);
 
 	return <>
 		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
@@ -201,17 +122,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			</SettingsRow>
 		</SettingsSection>
 
-		<ThisComputerAccess />
-
 		<SettingsSection title={t("remote.savedHosts")} grouped>
-			{relinkError ? (
-				<SettingsRow
-					label={t("remote.thisComputer")}
-					description={<span className="block text-pretty text-error" role="alert">{t("remote.rotateRelinkFailed")} {relinkError}</span>}
-				>
-					<Button disabled={relinkBusy} onClick={() => void relink()} size="sm" type="button" variant="quiet">{t("notify.retry")}</Button>
-				</SettingsRow>
-			) : null}
 			{loading && saved.length === 0 ? <div className="settings-row-bar text-sm text-settings-muted" role="status">{t("remote.loadingHosts")}</div> : null}
 			{!loading && saved.length === 0 && !loadError ? <div className="settings-row-bar text-pretty text-sm text-settings-muted">{t("remote.emptyHosts")}</div> : null}
 			{saved.map((host) => (
@@ -277,16 +188,5 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			title={t("remote.removeTitle", { label: confirmingRemoval?.label })}
 		/>
 
-		<ConfirmDialog
-			busy={rotateBusy}
-			cancelLabel={t("remote.rotateAfterRemoveLater")}
-			confirmLabel={t("remote.rotateAfterRemoveConfirm")}
-			description={t("remote.rotateAfterRemoveDescription", { label: rotationOffer ?? "" })}
-			error={rotateError || null}
-			onConfirm={() => void rotate()}
-			onOpenChange={(open) => { if (!open && !rotateBusy) setRotationOffer(null); }}
-			open={rotationOffer !== null}
-			title={t("remote.rotateAfterRemoveTitle")}
-		/>
 	</>;
 }
