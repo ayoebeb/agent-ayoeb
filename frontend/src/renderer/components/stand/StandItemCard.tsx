@@ -82,7 +82,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		const before = lastImageCount.current;
 		lastImageCount.current = imageCount;
 		const kept = replyDrafts.get(draftKey);
-		if (kept?.revision !== item.revision) return;
+		if (!kept || kept.revision !== item.revision) return;
 		const hadImages = imageCount > 0 ? true : before > 0 ? false : kept.hadImages;
 		if (Boolean(hadImages) === Boolean(kept.hadImages)) return;
 		const next = { ...kept, hadImages };
