@@ -84,10 +84,7 @@ channels omit the first-install DMG.
 
 The conductor chooses asset names. Since OrchestratorInc/ao-releases#50 the
 stable DMG is `Orchestrator-darwin-<arch>.dmg`, and the conductor rejects the old
-`agent-orchestrator-darwin-<arch>.dmg`. After each stable is published,
-`release-latest-guard.yml` fails if an asset linked from `README.md`,
-`translations/` or the docs `InstallDownloads` table is missing. It does not
-check the Grok setup skill, orchestrator.inc or other docs pages.
+`agent-orchestrator-darwin-<arch>.dmg`.
 
 ## Local updater diagnostics
 
