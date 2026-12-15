@@ -1,14 +1,9 @@
-import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOffering, CloudCpOrganization } from "./cloud-cp/types";
-import { paidPlanBadge } from "../hooks/useCloudBilling";
+import type { CloudCpMeResponse, CloudCpOffering, CloudCpOrganization } from "./cloud-cp/types";
 import {
 	ATTACHMENTS_FEATURE,
 	CLOUD_MAX_ATTACHMENT_BYTES,
-	billingModeFromSummary,
-	cachedCloudBillingMode,
-	canManageBilling,
-	cloudMeQueryKey,
+	isOrgAdmin,
 	offeringKindFor,
 	offersProviderChoice,
 	projectSandboxProvider,
@@ -19,15 +14,12 @@ import {
 const user = { id: "u-1", email: "a@example.com", displayName: "A", authProvider: "workos" };
 
 function offering(overrides: Partial<CloudCpOffering>): CloudCpOffering {
-	return { providers: [], defaultProvider: "", billingMode: "self_serve", kind: "none", features: [], ...overrides };
+	return { providers: [], defaultProvider: "", kind: "none", features: [], ...overrides };
 }
 
 function org(id: string, overrides: Partial<CloudCpOrganization> = {}): CloudCpOrganization {
 	return { id, slug: id, displayName: id, role: "owner", ...overrides };
 }
-
-const billing = (overrides: Partial<CloudCpBillingSummary>): CloudCpBillingSummary =>
-	({ enabled: true, exempt: false, plan: "free", entitled: false, ...overrides });
 
 describe("offeringKindFor", () => {
 	it("derives the kind from the providers", () => {
@@ -39,41 +31,26 @@ describe("offeringKindFor", () => {
 	});
 });
 
-describe("billingModeFromSummary", () => {
-	it("prefers the server's billingMode, else reads enabled/exempt", () => {
-		expect(billingModeFromSummary(undefined)).toBeUndefined();
-		expect(billingModeFromSummary(billing({ billingMode: "contract" }))).toBe("contract");
-		expect(billingModeFromSummary(billing({ enabled: false }))).toBe("off");
-		expect(billingModeFromSummary(billing({ exempt: true }))).toBe("contract");
-		expect(billingModeFromSummary(billing({}))).toBe("self_serve");
-	});
-});
-
 describe("resolveCloudOffering", () => {
 	it("uses the server offering when /me carries one", () => {
 		const me: CloudCpMeResponse = {
 			user, organizations: [org("o1")],
-			offering: offering({ providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b" }),
+			offering: offering({ providers: ["coder"], defaultProvider: "coder", kind: "b2b" }),
 		};
-		expect(resolveCloudOffering(me)).toMatchObject({ providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", source: "server" });
+		expect(resolveCloudOffering(me)).toMatchObject({ providers: ["coder"], defaultProvider: "coder", kind: "b2b", source: "server" });
 	});
 
 	it("uses the active org's own offering over the top-level one", () => {
 		const personal = org("personal", { offering: offering({ providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c" }) });
-		const team = org("team", { offering: offering({ providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b" }) });
+		const team = org("team", { offering: offering({ providers: ["coder"], defaultProvider: "coder", kind: "b2b" }) });
 		const me: CloudCpMeResponse = { user, organizations: [personal, team], offering: personal.offering };
 		expect(resolveCloudOffering(me)?.kind).toBe("b2b");
-		expect(resolveCloudOffering(me, undefined, false, "personal")?.kind).toBe("b2c");
+		expect(resolveCloudOffering(me, "personal")?.kind).toBe("b2c");
 	});
 
-	it("falls back to sandboxProviders and the billing summary on an older control plane", () => {
+	it("falls back to sandboxProviders on an older control plane", () => {
 		const me: CloudCpMeResponse = { user, organizations: [org("o1")], sandboxProviders: { available: ["freestyle"], default: "coder" } };
-		const pending = resolveCloudOffering(me);
-		expect(pending).toMatchObject({ providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", source: "fallback" });
-		expect(pending?.billingMode).toBeUndefined();
-		expect(resolveCloudOffering(me, billing({}))?.billingMode).toBe("self_serve");
-		expect(resolveCloudOffering(me, billing({ exempt: true }))?.billingMode).toBe("contract");
-		expect(resolveCloudOffering(me, undefined, true)?.billingMode).toBe("off");
+		expect(resolveCloudOffering(me)).toMatchObject({ providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", source: "fallback" });
 	});
 
 	it("reads customCoder from the server, and from the providers on an older control plane", () => {
@@ -182,31 +159,11 @@ describe("projectSandboxProvider", () => {
 	});
 });
 
-describe("canManageBilling", () => {
+describe("isOrgAdmin", () => {
 	it("allows owners and admins only", () => {
-		expect(canManageBilling({ role: "owner" })).toBe(true);
-		expect(canManageBilling({ role: "admin" })).toBe(true);
-		expect(canManageBilling({ role: "member" })).toBe(false);
-		expect(canManageBilling(undefined)).toBe(false);
-	});
-});
-
-describe("cachedCloudBillingMode", () => {
-	it("reads the /me offering, then a cached billing summary", () => {
-		const client = new QueryClient();
-		expect(cachedCloudBillingMode(client)).toBeUndefined();
-		client.setQueryData(["cloud-billing", "o1"], billing({ exempt: true }));
-		expect(cachedCloudBillingMode(client)).toBe("contract");
-		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
-		expect(cachedCloudBillingMode(client)).toBe("self_serve");
-	});
-});
-
-describe("paidPlanBadge", () => {
-	it("shows no badge outside self-serve billing", () => {
-		const paid = billing({ entitled: true, plan: "starter" });
-		expect(paidPlanBadge(paid)).toBe("Starter");
-		expect(paidPlanBadge({ ...paid, billingMode: "contract" })).toBeNull();
-		expect(paidPlanBadge({ ...paid, exempt: true })).toBeNull();
+		expect(isOrgAdmin({ role: "owner" })).toBe(true);
+		expect(isOrgAdmin({ role: "admin" })).toBe(true);
+		expect(isOrgAdmin({ role: "member" })).toBe(false);
+		expect(isOrgAdmin(undefined)).toBe(false);
 	});
 });

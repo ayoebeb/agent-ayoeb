@@ -1,7 +1,7 @@
 import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
-import { cachedCloudBillingMode, cloudMeQueryKey } from "../cloud-offering";
+import { cloudMeQueryKey } from "../cloud-offering";
 import { appI18n } from "../../i18n";
 import { instrumentCloudClient, reportPlanRefusal } from "../cloud-telemetry";
 import { raceAbort } from "./transport";
@@ -57,33 +57,26 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: ["cloud-org"] });
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
-		onPlanRefused: (code) => reportPlanRefusal(code, openUpgradeAfterPlanRefusal()),
+		onPlanRefused: (code) => reportPlanRefusal(code, showPlanRefusalNotice()),
 	}));
 }
 
-/** How often a plan refusal may open the Upgrade page; retries must not keep reopening it. */
+/** How often a plan refusal may show its notice; retries must not keep repeating it. */
 const PLAN_REFUSAL_COOLDOWN_MS = 60_000;
-let lastUpgradePrompt = 0;
+let lastPlanRefusalNotice = 0;
 
 /**
- * The control plane refused work because of the org's plan. A self-serve org
- * gets its plan refreshed and Settings opened on Upgrade, where the plans and
- * usage explain why. Any other org (contract, billing off, or not yet known)
- * has no plans to buy, so it gets a neutral notice to ask its admin instead.
+ * The control plane refused work because of the org's plan or limits. The
+ * person gets a neutral notice to ask their org admin; there is nothing to buy
+ * in the app.
  */
-export function openUpgradeAfterPlanRefusal(now = Date.now()): boolean {
-	const selfServe = cachedCloudBillingMode(queryClient) === "self_serve";
-	if (selfServe) void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
-	if (now - lastUpgradePrompt < PLAN_REFUSAL_COOLDOWN_MS) return false;
-	lastUpgradePrompt = now;
-	if (selfServe) {
-		useUiStore.getState().openGlobalSettings("billing");
-	} else {
-		useUiStore.getState().showGlobalToast(
-			appI18n.t("cloud.planLimit.title"),
-			appI18n.t("cloud.planLimit.contactAdmin"),
-			{ dedupeKey: "cloud.planLimit" },
-		);
-	}
+export function showPlanRefusalNotice(now = Date.now()): boolean {
+	if (now - lastPlanRefusalNotice < PLAN_REFUSAL_COOLDOWN_MS) return false;
+	lastPlanRefusalNotice = now;
+	useUiStore.getState().showGlobalToast(
+		appI18n.t("cloud.planLimit.title"),
+		appI18n.t("cloud.planLimit.contactAdmin"),
+		{ dedupeKey: "cloud.planLimit" },
+	);
 	return true;
 }

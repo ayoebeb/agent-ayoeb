@@ -1,7 +1,6 @@
 /**
  * PostHog funnel events for AO Cloud (B2C): sign-in, the org's offering, cloud
- * project and session creation with time-to-ready, the Upgrade page, Stripe
- * checkout, plan refusals and limits.
+ * project and session creation with time-to-ready, plan refusals and limits.
  *
  * Every event goes through captureRendererEvent, so the existing opt-out
  * (no telemetry bootstrap means no client), the operator denylist, the
@@ -22,7 +21,6 @@ import { captureRendererEvent, setCloudTelemetryContext } from "./telemetry";
 const pendingSessions = new Map<string, { requestedAt: number; provider: string; kind: string }>();
 /** A pending session is forgotten after this long without becoming ready. */
 const PENDING_SESSION_TTL_MS = 60 * 60_000;
-const PENDING_CHECKOUT_KEY = "ao.telemetry.cloudCheckoutPending";
 
 let reportedOfferings = new Set<string>();
 let defaultProvider = "";
@@ -59,14 +57,13 @@ export function noteCloudSession(
 interface OfferingShape {
 	providers?: unknown;
 	defaultProvider?: unknown;
-	billingMode?: unknown;
 	kind?: unknown;
 }
 
 /**
- * Records the org's offering from /me (contract: `offering` with kind and
- * billingMode; older control planes omit it) and tags every later event and
- * exception with the hashed org id, kind and billing mode.
+ * Records the org's offering from /me (contract: `offering` with kind; older
+ * control planes omit it) and tags every later event and exception with the
+ * hashed org id and kind.
  */
 export function reportCloudOffering(me: CloudCpMeResponse): void {
 	const orgId = me.organizations[0]?.id;
@@ -77,22 +74,16 @@ export function reportCloudOffering(me: CloudCpMeResponse): void {
 	const fallbackDefault = typeof me.sandboxProviders?.default === "string" ? me.sandboxProviders.default : "";
 	defaultProvider = typeof offering.defaultProvider === "string" ? offering.defaultProvider : fallbackDefault;
 	const kind = typeof offering.kind === "string" ? offering.kind : "unknown";
-	const billingMode = typeof offering.billingMode === "string" ? offering.billingMode : "unknown";
-	setCloudTelemetryContext({ orgId, orgKind: kind, billingMode });
-	const key = `${orgId ?? ""}:${kind}:${billingMode}:${defaultProvider}`;
+	setCloudTelemetryContext({ orgId, orgKind: kind });
+	const key = `${orgId ?? ""}:${kind}:${defaultProvider}`;
 	if (reportedOfferings.has(key)) return;
 	reportedOfferings.add(key);
 	void captureRendererEvent("ao.renderer.cloud_offering_resolved", {
 		org_kind: kind,
-		billing_mode: billingMode,
 		default_provider: defaultProvider,
 		provider_count: providers.length,
 		org_count: me.organizations.length,
 	});
-}
-
-export function reportUpgradeViewed(source: string): void {
-	void captureRendererEvent("ao.renderer.cloud_upgrade_viewed", { source });
 }
 
 /** Limit codes are usage or slot ceilings; anything else (PLAN_REQUIRED) is a plan refusal. */
@@ -104,50 +95,10 @@ const LIMIT_CODES = new Set([
 	"WEEKLY_LIMIT_REACHED",
 ]);
 
-/** The control plane refused a request for plan reasons; `shown` is whether Upgrade opened. */
+/** The control plane refused a request for plan reasons; `shown` is whether the notice appeared. */
 export function reportPlanRefusal(code: string, shown: boolean): void {
 	const event = LIMIT_CODES.has(code) ? "ao.renderer.cloud_limit_reached" : "ao.renderer.cloud_plan_refusal_shown";
 	void captureRendererEvent(event, { code, shown });
-}
-
-function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined {
-	try {
-		return window.sessionStorage;
-	} catch {
-		return undefined;
-	}
-}
-
-function markCheckoutPending(plan: string, now: number): void {
-	try {
-		storage()?.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ plan, at: now }));
-	} catch {
-		// Best effort: without storage the completion is simply not reported.
-	}
-}
-
-/** Reports checkout completion the first time a pending checkout's org shows an entitled subscription. */
-export function observeBillingSummary(summary: { entitled?: boolean; subscriptionStatus?: string; plan?: string }): void {
-	let pending: { plan?: string; at?: number } | null = null;
-	try {
-		const raw = storage()?.getItem(PENDING_CHECKOUT_KEY);
-		pending = raw ? (JSON.parse(raw) as { plan?: string; at?: number }) : null;
-	} catch {
-		pending = null;
-	}
-	if (!pending) return;
-	const status = summary.subscriptionStatus ?? "";
-	if (!(summary.entitled && (status === "active" || status === "trialing"))) return;
-	try {
-		storage()?.removeItem(PENDING_CHECKOUT_KEY);
-	} catch {
-		// Ignore: a repeat report is bounded by the rate limiter.
-	}
-	const elapsed = typeof pending.at === "number" ? Math.max(0, Date.now() - pending.at) : undefined;
-	void captureRendererEvent("ao.renderer.cloud_checkout_completed", {
-		plan: summary.plan ?? pending.plan ?? "unknown",
-		...(elapsed === undefined ? {} : { duration_ms: elapsed }),
-	});
 }
 
 function prunePending(now: number): void {
@@ -290,17 +241,6 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 		const response = await client.getSession(orgId, sessionId, options);
 		observeCloudSessions([response.session]);
 		return response;
-	};
-	instrumented.createBillingCheckout = async (orgId, plan, options) => {
-		const response = await client.createBillingCheckout(orgId, plan, options);
-		markCheckoutPending(plan, Date.now());
-		void captureRendererEvent("ao.renderer.cloud_checkout_started", { plan });
-		return response;
-	};
-	instrumented.getBilling = async (orgId, options) => {
-		const summary = await client.getBilling(orgId, options);
-		observeBillingSummary(summary);
-		return summary;
 	};
 	return instrumented;
 }

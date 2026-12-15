@@ -1,37 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
-import { cloudMeQueryKey } from "../cloud-offering";
-import { queryClient } from "../query-client";
-import { cloudCpFetch, openUpgradeAfterPlanRefusal } from "./renderer-client";
+import { cloudCpFetch, showPlanRefusalNotice } from "./renderer-client";
 
-function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
-	queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
-		user: { id: "user-1" },
-		organizations: [],
-		offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode, kind: "b2c", features: [] },
-	});
-}
-
-describe("openUpgradeAfterPlanRefusal", () => {
+describe("showPlanRefusalNotice", () => {
 	let now = 1_000_000_000;
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
-		queryClient.clear();
 		useUiStore.setState({ settingsModal: null, globalToasts: [] });
 		// Each case starts past the previous one's cooldown.
 		now += 10 * 60_000;
 	});
 
-	it("opens Upgrade for a self-serve org", () => {
-		seedBillingMode("self_serve");
-		expect(openUpgradeAfterPlanRefusal(now)).toBe(true);
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
-	});
-
-	it("shows a neutral contact-your-admin notice to a contract org", () => {
-		seedBillingMode("contract");
-		expect(openUpgradeAfterPlanRefusal(now)).toBe(true);
+	it("shows a neutral contact-your-admin notice and never opens a plans page", () => {
+		expect(showPlanRefusalNotice(now)).toBe(true);
 		expect(useUiStore.getState().settingsModal).toBeNull();
 		expect(useUiStore.getState().globalToasts.at(-1)).toMatchObject({
 			title: "Plan limit reached",
@@ -39,9 +21,9 @@ describe("openUpgradeAfterPlanRefusal", () => {
 		});
 	});
 
-	it("never opens Upgrade before the billing mode is known", () => {
-		expect(openUpgradeAfterPlanRefusal(now)).toBe(true);
-		expect(useUiStore.getState().settingsModal).toBeNull();
+	it("does not repeat the notice inside the cooldown", () => {
+		expect(showPlanRefusalNotice(now)).toBe(true);
+		expect(showPlanRefusalNotice(now + 1_000)).toBe(false);
 	});
 });
 

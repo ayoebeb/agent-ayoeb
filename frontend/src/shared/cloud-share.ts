@@ -102,7 +102,7 @@ export type CloudSharePublishResult =
 	| { status: "cancelled" }
 	/** The file changed since it was inspected; nothing was uploaded. Show this inspection instead. */
 	| { status: "changed"; inspection: CloudShareInspection }
-	/** Over the free plan's link limit: offer Upgrade. */
+	/** Over the link limit. */
 	| { status: "limit"; message: string }
 	| { status: "unsupported"; message: string }
 	/** A cloud session's files are shared only by the person who started the session. */

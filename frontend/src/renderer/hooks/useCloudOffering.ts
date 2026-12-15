@@ -1,18 +1,17 @@
 /**
  * The active organization's AO Cloud offering (GET /me `offering`): which
- * sandbox providers it may use, its default provider, its product kind and how
- * it pays. Every B2B/B2C gate in the renderer reads this one hook.
+ * sandbox providers it may use, its default provider and its product kind.
+ * Every B2B/B2C gate in the renderer reads this one hook.
  *
  * A control plane that predates `offering` is read through a fallback: the
- * providers come from `/me` sandboxProviders and the billing mode from the
- * `/billing` summary (enabled/exempt), so the app keeps working against it.
+ * providers come from `/me` sandboxProviders, so the app keeps working against it.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOrganization } from "../lib/cloud-cp/types";
+import type { CloudCpMeResponse, CloudCpOrganization } from "../lib/cloud-cp/types";
 import {
 	CODER_PROVIDER,
-	canManageBilling,
+	isOrgAdmin,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -21,24 +20,20 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 
-export const cloudBillingQueryKey = ["cloud-billing"] as const;
-
 export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "source"> {
 	source: ResolvedCloudOffering["source"] | undefined;
 	/** The org's providers include coder: Coder project options apply. */
 	hasCoder: boolean;
 	/** More than one server-sent provider: a project picks where its sessions run. */
 	offersProviderChoice: boolean;
-	/** Billing UI (plans, usage, plan badge, plan prompts) applies. */
-	selfServeBilling: boolean;
-	/** The signed-in user may buy, change or reset the org's plan. */
-	canManageBilling: boolean;
+	/** The signed-in user is an owner or admin of the org. */
+	isOrgAdmin: boolean;
 	/** Harnesses a session can start in Chat with (`/me` chatHarnesses). */
 	chatHarnesses: string[];
 	org: CloudCpOrganization | undefined;
 	/** Mirrors useCloudCp().ready so callers can gate on one hook. */
 	ready: boolean;
-	/** The offering has resolved (including the fallback's billing read). */
+	/** The offering has resolved. */
 	loaded: boolean;
 	isLoading: boolean;
 	/** `/me` failed; the offering cannot resolve until it is retried. */
@@ -49,7 +44,6 @@ const EMPTY: ResolvedCloudOffering = {
 	providers: [],
 	defaultProvider: "",
 	kind: "none",
-	billingMode: undefined,
 	features: [],
 	maxAttachmentBytes: undefined,
 	customCoder: false,
@@ -76,30 +70,19 @@ export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOff
 		retry: 1,
 		queryFn: ({ signal }) => client.me({ signal }),
 	});
-	// Only an older control plane without `offering` needs /billing to learn the
-	// billing mode. It shares useCloudBilling's cache entry.
-	const needsBillingFallback = resolveCloudOffering(me.data, undefined, false, orgId)?.source === "fallback";
-	const billing = useQuery<CloudCpBillingSummary>({
-		queryKey: [...cloudBillingQueryKey, orgId],
-		enabled: ready && needsBillingFallback && orgId !== "",
-		queryFn: ({ signal }) => client.getBilling(orgId, { signal }),
-		staleTime: 30_000,
-		retry: 1,
-	});
-	const resolved = resolveCloudOffering(me.data, billing.data, billing.isError, orgId || undefined) ?? EMPTY;
-	const loaded = me.data !== undefined && resolved.billingMode !== undefined;
+	const resolved = resolveCloudOffering(me.data, orgId || undefined) ?? EMPTY;
+	const loaded = me.data !== undefined;
 	return {
 		...resolved,
 		source: me.data ? resolved.source : undefined,
 		hasCoder: resolved.providers.includes(CODER_PROVIDER),
 		offersProviderChoice: me.data !== undefined && offersProviderChoice(resolved),
-		selfServeBilling: resolved.billingMode === "self_serve",
-		canManageBilling: canManageBilling(org),
+		isOrgAdmin: isOrgAdmin(org),
 		chatHarnesses: me.data?.chatHarnesses ?? [],
 		org,
 		ready,
 		loaded,
-		isLoading: me.isLoading || (needsBillingFallback && billing.isLoading),
+		isLoading: me.isLoading,
 		isError: me.isError,
 	};
 }

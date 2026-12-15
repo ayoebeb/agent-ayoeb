@@ -515,7 +515,7 @@ function sendIsUncertain(error: unknown): boolean {
 	const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
 	const status = "status" in error && typeof error.status === "number" ? error.status : undefined;
 	if (status !== undefined && (status === 0 || status >= 500)) return true;
-	// A plan's limit has its own message and its Upgrade; any other 429 is retried.
+	// A plan's limit has its own message; any other 429 is retried.
 	if (status === 429) return !(code && PLAN_REFUSAL_CODES.has(code));
 	if (code) return POST_START_ERRORS.has(code);
 	return error.name !== "TaskCreateError";

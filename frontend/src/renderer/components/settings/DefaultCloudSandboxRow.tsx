@@ -76,7 +76,7 @@ function DefaultCloudSandboxRowInner() {
 			setSaving(false);
 		}
 	};
-	const note = error ?? (choice && !offering.canManageBilling ? t("settings.defaultSandbox.adminOnly") : null);
+	const note = error ?? (choice && !offering.isOrgAdmin ? t("settings.defaultSandbox.adminOnly") : null);
 
 	return (
 		<div className="flex w-full flex-col">
@@ -90,7 +90,7 @@ function DefaultCloudSandboxRowInner() {
 					value={offering.defaultProvider || offering.providers[0]}
 					options={options}
 					onChange={(provider) => void change(provider)}
-					disabled={saving || !choice || !offering.canManageBilling}
+					disabled={saving || !choice || !offering.isOrgAdmin}
 				/>
 			</SettingsRow>
 			{note ? (

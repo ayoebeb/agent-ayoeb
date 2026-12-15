@@ -107,7 +107,6 @@ import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from 
 import { relayScrollPhases } from "./main/scroll-phase";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
-	OPEN_SETTINGS_SHORTCUT_CHANNEL,
 	QUIT_CONFIRM_REQUEST_CHANNEL,
 	QUIT_CONFIRM_RESULT_CHANNEL,
 	type QuitConfirmRequest,
@@ -720,8 +719,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // Only the app's single instance claims (or, for a loopback dev build,
-// releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
-// billing returns: a second launch that is about to exit must not change it.
+// releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks:
+// a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
 if (dailyLinkDir) {
 	// Asking for the lock hands this command line to the running daily Ayo (its
@@ -4353,13 +4352,6 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		else pendingShareLink = url;
 		return;
 	}
-	// Stripe Checkout and the Customer Portal return here (via the control
-	// plane's /billing/return page): open Settings on Billing, which re-reads
-	// the plan when it mounts.
-	if (isBillingDeepLink(url)) {
-		getShellWebContents()?.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "billing");
-		return;
-	}
 	try {
 		const result = await handleCloudDeepLink(url, cloudDataDir());
 		if (!result) return;
@@ -4367,15 +4359,6 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	} catch (error) {
 		console.error("WorkOS callback failed:", error);
 		await showCloudSignInFailure(error);
-	}
-}
-
-function isBillingDeepLink(raw: string): boolean {
-	try {
-		const url = new URL(raw);
-		return url.protocol === "ao-app:" && url.hostname === "billing";
-	} catch {
-		return false;
 	}
 }
 

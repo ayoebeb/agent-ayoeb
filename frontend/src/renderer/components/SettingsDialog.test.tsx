@@ -114,10 +114,10 @@ vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: teamsGate.cloudEnabled, localEnabled: true }),
 }));
 
-// The dialog reads the org's offering to gate the Coder and Upgrade pages.
+// The dialog reads the org's offering to gate the Coder page.
 // Nothing resolved here (signed out), so neither page is visible.
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share"], org: { id: "org-1" } } : {}) }),
+	useCloudOffering: () => ({ customCoder: false, ...(teamsGate.cloudEnabled ? { features: ["share"], org: { id: "org-1" } } : {}) }),
 }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => teamsGate.teams }));
 vi.mock("../hooks/useTeams", async (importOriginal) => ({
@@ -488,8 +488,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("diagnostics");
 		expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
 		// The live monitor is a page of its own: the aggregate view never mounts it.
-		expect(globalSettingsItemsFor("all", { cloudEnabled: true, diagnostics: true, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: true, customCoder: false, selfServeBilling: false }).map((item) => item.id)).toContain("diagnostics");
+		expect(globalSettingsItemsFor("all", { cloudEnabled: true, diagnostics: true, customCoder: false }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: true, customCoder: false }).map((item) => item.id)).toContain("diagnostics");
 	});
 
 	it("hides Diagnostics until its toggle is on in Developer mode, falling back to General if asked for", async () => {
@@ -499,7 +499,7 @@ describe("SettingsDialog", () => {
 
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {
@@ -512,33 +512,28 @@ describe("SettingsDialog", () => {
 	});
 
 	describe("offering gates", () => {
-		const pages = (context: { customCoder: boolean; selfServeBilling: boolean; cloudEnabled?: boolean }) =>
+		const pages = (context: { customCoder: boolean; cloudEnabled?: boolean }) =>
 			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, ...context }).map((item) => item.id);
 
-		it("a B2C self-serve org sees Upgrade and no Coder page", () => {
-			expect(pages({ customCoder: false, selfServeBilling: true })).toContain("billing");
-			expect(pages({ customCoder: false, selfServeBilling: true })).not.toContain("coder");
+		it("an org without its own Coder sees no Coder page and no Upgrade page", () => {
+			expect(pages({ customCoder: false })).not.toContain("coder");
+			expect(pages({ customCoder: false })).not.toContain("billing");
 		});
 
-		it("a B2B contract org sees the Coder page and no Upgrade", () => {
-			expect(pages({ customCoder: true, selfServeBilling: false })).toContain("coder");
-			expect(pages({ customCoder: true, selfServeBilling: false })).not.toContain("billing");
+		it("an org with its own Coder sees the Coder page and no Upgrade page", () => {
+			expect(pages({ customCoder: true })).toContain("coder");
+			expect(pages({ customCoder: true })).not.toContain("billing");
 		});
 
-		it("an org on both sees both, and Upgrade only while self-serve", () => {
-			expect(pages({ customCoder: true, selfServeBilling: true })).toEqual(expect.arrayContaining(["coder", "billing"]));
-			expect(pages({ customCoder: true, selfServeBilling: false })).not.toContain("billing");
-		});
-
-		it("shows neither cloud page with cloud off", () => {
-			const ids = pages({ customCoder: true, selfServeBilling: true, cloudEnabled: false });
+		it("shows no cloud page with cloud off", () => {
+			const ids = pages({ customCoder: true, cloudEnabled: false });
 			expect(ids).not.toContain("coder");
 			expect(ids).not.toContain("billing");
 		});
 
 		it("shows Teams only where sharing is on, or for teams the person is in elsewhere", () => {
 			const withTeams = (teams: TeamsPage, cloudEnabled = true) =>
-				visibleGlobalSettings({ cloudEnabled, diagnostics: false, customCoder: false, selfServeBilling: false, teams }).map((item) => item.id);
+				visibleGlobalSettings({ cloudEnabled, diagnostics: false, customCoder: false, teams }).map((item) => item.id);
 			expect(withTeams("manage")).toContain("teams");
 			expect(withTeams("member")).toContain("teams");
 			expect(withTeams("none")).not.toContain("teams");

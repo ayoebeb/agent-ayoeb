@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudSession } from "../lib/cloud-session";
 import { cloudOrgQueryKey } from "../hooks/useCloudOrg";
-import { cloudBillingQueryKey } from "../hooks/useCloudOffering";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
@@ -27,7 +26,6 @@ export function CloudOnboardingGate() {
 		queryClient.removeQueries({ queryKey: cloudSessionsQueryKey });
 		queryClient.removeQueries({ queryKey: cloudOrgQueryKey });
 		queryClient.removeQueries({ queryKey: cloudMeQueryKey });
-		queryClient.removeQueries({ queryKey: cloudBillingQueryKey });
 		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
 		// A chat's events (kept an hour after it closes) and what they hold of
 		// its history: the next account must read its own, which the control

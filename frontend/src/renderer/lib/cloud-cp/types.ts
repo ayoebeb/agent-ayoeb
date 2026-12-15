@@ -47,14 +47,6 @@ export interface CloudCpSandboxProviders {
 }
 
 /**
- * How an organization pays for AO Cloud (`/me` offering.billingMode and
- * `/billing` billingMode): "self_serve" orgs buy plans through Stripe,
- * "contract" orgs are billed outside the app, and "off" means the deployment
- * has no Stripe configured.
- */
-export type CloudCpBillingMode = "self_serve" | "contract" | "off";
-
-/**
  * Which product an organization is on, derived from its allowed providers:
  * coder only is "b2b", freestyle only is "b2c", both is "both", none is "none".
  */
@@ -66,7 +58,6 @@ export interface CloudCpOffering {
 	providers: string[];
 	/** The provider a project uses when it does not pick one; "" for no cloud. */
 	defaultProvider: string;
-	billingMode: CloudCpBillingMode;
 	kind: CloudCpOfferingKind;
 	/** The org's product features and the deployment's own (attachments); empty when none. */
 	features: string[];
@@ -1618,70 +1609,6 @@ export interface CloudCpCreateGitHubProjectRequest {
 	githubRepositoryId: string;
 	displayName?: string;
 	config?: Record<string, unknown>;
-}
-
-/** A billing plan's limits, from the plan's Stripe product metadata. */
-export interface CloudCpPlanLimits {
-	plan: string;
-	maxActiveSandboxes: number;
-	maxRunningSandboxes?: number;
-	orchestratorSlots: number;
-	windowHours: number;
-	windowSessionHours: number;
-	weeklySessionHours: number;
-	manualResetsPerMonth: number;
-}
-
-/** Usage against the plan, in session-minutes of running sandbox time. */
-export interface CloudCpBillingUsage {
-	windowUsedMinutes: number;
-	windowLimitMinutes: number;
-	windowHours: number;
-	windowResetsAt?: string;
-	weeklyUsedMinutes: number;
-	weeklyLimitMinutes: number;
-	weeklyResetsAt?: string;
-	manualResetsAllowed: number;
-	manualResetsUsed: number;
-	manualResetsRenewAt?: string;
-	activeOrchestrators: number;
-	activeWorkers: number;
-	runningOrchestrators: number;
-	runningWorkers: number;
-}
-
-/** GET /orgs/{orgId}/billing */
-export interface CloudCpBillingSummary {
-	/** Stripe is configured on this deployment. */
-	enabled: boolean;
-	exempt: boolean;
-	/** How the org pays; absent on a control plane that predates it. */
-	billingMode?: CloudCpBillingMode;
-	plan: string;
-	subscriptionStatus?: string;
-	entitled: boolean;
-	currentPeriodEnd?: string;
-	/** When a plan set to cancel ends and the org moves to Free; absent while it renews. */
-	cancelAt?: string;
-	limits?: CloudCpPlanLimits;
-	usage?: CloudCpBillingUsage;
-	/** Plans available for checkout, cheapest first. */
-	plans?: CloudCpPlanOffer[];
-}
-
-/** A plan the org can choose, priced from Stripe. Price fields are absent when Stripe could not be read. */
-export interface CloudCpPlanOffer {
-	name: string;
-	id: string;
-	unitAmount?: number;
-	currency?: string;
-	interval?: string;
-	limits?: CloudCpPlanLimits;
-}
-
-/** POST /orgs/{orgId}/billing/checkout and /billing/portal */
-export interface CloudCpBillingLinkResponse {
-	url: string;
 }
 
 // ---------------------------------------------------------------------------

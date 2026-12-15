@@ -59,7 +59,7 @@ beforeEach(() => {
 	mocks.cues.mockResolvedValue({ cues: [] });
 	mocks.me.mockReset();
 	// A B2B org by default: its projects run on Coder.
-	mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
+	mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", kind: "b2b", features: [] } });
 	mocks.localGet.mockImplementation(async (_path: string, options: { params: { path: { agent: string } } }) => ({ data: {
 		agent: options.params.path.agent, selectionMode: "catalog", allowCustom: true,
 		models: ["worker-model", "orchestrator-model", "reviewer-model", "review-codex"].map((id) => ({ id, label: id, efforts: ["low", "high", "max"] })),
@@ -489,7 +489,7 @@ describe("Cloud project Coder template", () => {
 
 	it("shows no Coder settings at all to a B2C org", async () => {
 		mocks.orgCoderConfig = { baseUrl: "https://coder.acme.test" };
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", features: [] } });
 		project.config.coder = { templateId: "tpl-1", workspaceNamePrefix: "legacy" };
 		mount("general");
 		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
@@ -499,20 +499,20 @@ describe("Cloud project Coder template", () => {
 	});
 
 	it("shows Coder settings for a project set up on Coder before projects recorded their provider", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", kind: "both", features: [] } });
 		mount("general");
 		expect(await screen.findByText("Coder template")).toBeInTheDocument();
 	});
 
 	it("shows Coder settings for a project stored on Coder when the org offers both", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", kind: "both", features: [] } });
 		project.config.sandboxProvider = "coder";
 		mount("general");
 		expect(await screen.findByText("Coder template")).toBeInTheDocument();
 	});
 
 	it("hides Coder settings for a project recorded on Freestyle when the org offers both", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", kind: "both", features: [] } });
 		project.config.sandboxProvider = "freestyle";
 		mount("general");
 		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
@@ -593,7 +593,7 @@ describe("Cloud project Coder template options", () => {
 	});
 
 	it("never asks for template options on a non-Coder project", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", kind: "both", features: [] } });
 		project.config.coder = { templateId: "tpl-1" };
 		project.config.sandboxProvider = "freestyle";
 		mount("general");
