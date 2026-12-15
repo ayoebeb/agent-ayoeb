@@ -559,3 +559,34 @@ func TestRetiredHashesAreCapped(t *testing.T) {
 		t.Fatal("the oldest retired password is still recognized")
 	}
 }
+
+// A computer reached over Tailscale (a CGNAT 100.64.0.0/10 source) pairs with
+// the connection password alone: a wrong password is refused, and guessing is
+// locked out after five tries just as on the LAN.
+func TestTailscaleSourceNeedsThePasswordAndIsLockedOutAfterFiveGuesses(t *testing.T) {
+	now := time.Now()
+	h, _ := newAuthUnderTest("secret12", func() time.Time { return now })
+	const tailnet = "100.72.229.52:5555"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, reqFrom(tailnet, ""))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("no password: got %d want 401", w.Code)
+	}
+	for i := 0; i < 5; i++ {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, reqFrom(tailnet, "Bearer wrong"))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("guess %d: got %d want 401", i, w.Code)
+		}
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, reqFrom(tailnet, "Bearer secret12"))
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked source with the right password: got %d want 429", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, reqFrom("100.88.1.2:6666", "Bearer secret12"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("another tailnet device: got %d want 200", w.Code)
+	}
+}

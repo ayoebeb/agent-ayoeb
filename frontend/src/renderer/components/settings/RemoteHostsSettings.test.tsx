@@ -39,16 +39,16 @@ afterEach(() => {
 	remotes.remove.mockClear();
 });
 
-it("does not expose saved hosts or pairing controls before account sign-in", () => {
+it("lists saved hosts and offers pairing without a vendor sign-in", async () => {
 	account.status = "unauthenticated";
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://100.72.229.52:3001" }];
 	renderSettings();
-	// The row names the requirement; the action is a short ghost "Sign in".
-	expect(screen.getByText("Orchestrator Cloud")).toBeVisible();
-	expect(screen.getByText("Sign in to connect remote hosts.")).toBeVisible();
-	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
-	expect(remotes.list).not.toHaveBeenCalled();
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(screen.getByRole("textbox", { name: "Address" })).toBeVisible();
+	expect(screen.getByText(/No account is needed/)).toBeVisible();
+	// Nothing in this section asks for the vendor account or links this computer to it.
+	expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+	expect(screen.queryByText("Allow access from your devices")).toBeNull();
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {

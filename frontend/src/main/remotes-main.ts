@@ -81,8 +81,8 @@ export function registerRemotesIpc(
 		return hostId;
 	};
 	const checkConnectionContext = async (localHostId: string, account: string) => {
-		const [currentLocalHostId, currentAccount] = await Promise.all([localIdentity(), accountID()]);
-		if (currentAccount !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		const [currentLocalHostId, current] = await Promise.all([localIdentity(), signedInAccount()]);
+		if (current !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		if (!currentLocalHostId) throw new LocalIdentityUnavailableError();
 		if (currentLocalHostId !== localHostId) throw new ExpectedIpcError("Local Ayo identity changed; remote connection is offline");
 	};
@@ -112,6 +112,12 @@ export function registerRemotesIpc(
 		pending = result.then(() => undefined, () => undefined);
 		return result;
 	};
+	// Hosts paired here by address and password need no account: the lookup
+	// answers "" when signed out, and only the account-linked features below use
+	// accountID(), which insists on a sign-in.
+	const signedInAccount = async () => {
+		try { return (await getAccountId()) || ""; } catch { return ""; }
+	};
 	const accountID = async () => {
 		await requireAccount();
 		const id = await getAccountId();
@@ -119,22 +125,23 @@ export function registerRemotesIpc(
 		return id;
 	};
 	const owned = async () => {
-		const account = await accountID();
+		const account = await signedInAccount();
 		const entries = await readRemotes(file);
-		if (!account) return entries;
-		// Legacy rows stay local-only: show them without attributing them to the
-		// signed-in account, while keeping other accounts isolated.
-		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
+		// Hosts paired by address and password carry no account and are always
+		// listed, signed in or not. Directory-imported rows belong to their account
+		// and stay hidden from any other session, including a signed-out one.
+		// While signed out, a row an older version stamped with an account but that
+		// holds a real password was paired by hand here, so it is local too.
+		return entries.filter((item) => !item.accountUserId || item.accountUserId === account || (!account && !holdsAccountToken(item)));
 	};
 
 	ipcMain.handle("remotes:list", () => ordered(async () => {
-		await accountID();
 		const localHostId = await localIdentity();
 		const entries = await owned();
 		return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId));
 	}));
 	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => ordered(async () => {
-		const account = await accountID();
+		const account = await signedInAccount();
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(input.hostId, localHostId);
 		// Probe before saving: a host that never answered is worse than no host,
@@ -147,7 +154,9 @@ export function registerRemotesIpc(
 			return "offline" as RemoteHealth;
 		}
 		refuseSelf(hostId, localHostId);
-		const entry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account };
+		// A pairing made here belongs to this computer, not to a vendor account: it
+		// keeps working, and stays listed, when the account signs out.
+		const entry = { label: input.label, url: input.url, password: input.password, hostId };
 		const health = await checkedProbe(entry, account);
 		if (health === "online") {
 			const previous = (await owned()).find((saved) => saved.hostId === hostId);
@@ -158,32 +167,32 @@ export function registerRemotesIpc(
 		return health;
 	}));
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
-		const account = await accountID();
-		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
+		const account = await signedInAccount();
+		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host is not available to this session.");
 		const { accountUserId: _ignored, ...editable } = changes;
 		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
-		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
+		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host is not available to this session.");
 		return removeSavedRemote(file, url, disconnect);
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
-		const account = await accountID();
-		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
+		const account = await signedInAccount();
+		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host is not available to this session.");
 		const entry = await findRemote(file, url, hostId);
 		const localHostId = await localIdentity();
 		refuseSelf(entry.hostId, localHostId);
 		// A local restart must not retire an already verified, unchanged remote proxy.
 		if (!localHostId) {
 			const connected = registry.connected(entry);
-			if (connected && await accountID() === account) return connected;
+			if (connected && await signedInAccount() === account) return connected;
 			throw new LocalIdentityUnavailableError();
 		}
 		let health: RemoteHealth;
 		try { health = await checkedProbe(entry, account); }
 		catch (error) {
 			const connected = registry.connected(entry);
-			if (error instanceof LocalIdentityUnavailableError && connected && await accountID() === account) return connected;
+			if (error instanceof LocalIdentityUnavailableError && connected && await signedInAccount() === account) return connected;
 			throw error;
 		}
 		if (health !== "online") throw new ExpectedIpcError(`host ${url} is ${health}`);
@@ -280,25 +289,24 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
-		const account = await accountID();
+		const account = await signedInAccount();
 		refuseSelf(hostId, await localIdentity());
-		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		if (await signedInAccount() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		return registry.previewUrl(hostId, sessionId, sourceUrl);
 	});
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
-		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
 	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
-		const account = await accountID();
+		const account = await signedInAccount();
 		refuseSelf(hostId, await localIdentity());
-		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		if (await signedInAccount() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		return registry.resolvePreviewUrl(hostId, sessionId, viewedUrl);
 	});
 	ipcMain.handle("remotes:externalUrl", async (_event, hostId: string, url: string) => {
-		const account = await accountID();
+		const account = await signedInAccount();
 		refuseSelf(hostId, await localIdentity());
-		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		if (await signedInAccount() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		return registry.externalUrl(hostId, url);
 	});
 }

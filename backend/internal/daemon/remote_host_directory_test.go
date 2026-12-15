@@ -106,3 +106,45 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 	}
 	waitFor(false)
 }
+
+// A machine reached by address and pairing password (Tailscale or LAN) has no
+// account link. The publisher must not send its address to the vendor, even
+// with a tunnel up and the listener running.
+func TestAddressPublisherSendsNothingWithoutAnAccountLink(t *testing.T) {
+	path := mobilebridge.Path(t.TempDir())
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	lan := func() []string { return []string{"192.168.1.20"} }
+	ts := func() []string { return []string{"100.72.229.52"} }
+	bridge := &controllers.BridgeService{
+		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
+		Tunnel: fakeQuickTunnel{}, PickLANHosts: lan, PickTailscaleHosts: ts,
+	}
+	if address, hash := accountTunnelAddress(bridge); address != "" || hash != "" {
+		t.Fatalf("an unlinked machine has an account address: %q %q", address, hash)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		runRemoteHostAddressPublisher(ctx, bridge, srv.URL, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		close(done)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("publisher contacted the control plane %d times without an account link", hits)
+	}
+}

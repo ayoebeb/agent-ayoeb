@@ -29,11 +29,12 @@ export type RemoteHost = {
 /** listed: hosts holds the saved list, not the empty one before the first read. */
 export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refresh: () => Promise<void> } {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
-	const { status, session } = useCloudSession();
+	const { session } = useCloudSession();
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	// Hosts paired by address and password need no account; only the vendor directory sync does.
+	const enabled = remoteHostsEnabled;
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);
@@ -52,7 +53,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
 		let saved = await aoBridge.remotes.list();
-		if (cloudBaseUrl) {
+		if (cloudBaseUrl && accountId) {
 			try {
 				await aoBridge.remotes.syncAccountHosts(accountId);
 				saved = await aoBridge.remotes.list();
@@ -146,10 +147,10 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
 	useEffect(() => {
-		if (!enabled || !cloudBaseUrl) return;
+		if (!enabled || !cloudBaseUrl || !accountId) return;
 		const timer = setInterval(() => { if (!document.hidden) void refresh(); }, ACCOUNT_SYNC_MS);
 		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, refresh]);
+	}, [enabled, cloudBaseUrl, accountId, refresh]);
 
 	return { hosts: enabled ? hosts : NO_HOSTS, listed: enabled && listed, refresh };
 }
