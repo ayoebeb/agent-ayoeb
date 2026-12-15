@@ -232,3 +232,23 @@ func TestTelemetryIdentityRouteOptsPhoneOutByDefault(t *testing.T) {
 		t.Fatalf("default identity = %#v, want opted out and empty", got)
 	}
 }
+
+// The opt-out must not depend on the identity store: the daemon keeps serving
+// when the identity file is unreadable (no TelemetryIdentity), and the phone
+// still has to be told to stay off.
+func TestTelemetryIdentityRouteOptsPhoneOutWithoutIdentityStore(t *testing.T) {
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{}, ControlDeps{})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3001/api/v1/telemetry/identity", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET identity without a store = %d: %s", rec.Code, rec.Body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["optedOut"] != true || got["distinctId"] != "" || got["installId"] != nil {
+		t.Fatalf("identity without a store = %#v, want opted out and empty", got)
+	}
+}

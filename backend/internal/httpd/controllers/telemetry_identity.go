@@ -28,12 +28,15 @@ func (c *TelemetryIdentityController) Register(r chi.Router) {
 }
 
 func (c *TelemetryIdentityController) get(w http.ResponseWriter, r *http.Request) {
-	if c.Source == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/telemetry/identity")
-		return
-	}
+	// Hard off needs no identity store, so it answers before the store is
+	// consulted: an unreadable identity file must not leave a phone with a 501
+	// (which it reads as "unknown" and keeps sending).
 	if !c.Allow {
 		envelope.WriteJSON(w, http.StatusOK, TelemetryIdentityResponse{OptedOut: true})
+		return
+	}
+	if c.Source == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/telemetry/identity")
 		return
 	}
 	snap := c.Source.Snapshot()
