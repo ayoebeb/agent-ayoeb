@@ -8,7 +8,6 @@ import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
 import { cn } from "../lib/utils";
-import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -136,7 +135,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, child
 		<Popover open={open} onOpenChange={onOpenChange}>
 			<PopoverAnchor asChild>{children}</PopoverAnchor>
 			<PopoverContent align="end" className="w-[min(18.5rem,90vw)] p-3" data-browser-native-overlay="true">
-				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} /> : null}
+				{open ? <SharePanel file={file} name={name} /> : null}
 			</PopoverContent>
 		</Popover>
 	);
@@ -191,7 +190,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false }:
 		<Popover open={open} onOpenChange={setOpen}>
 			{trigger}
 			<PopoverContent align="end" className="w-[min(18.5rem,90vw)] p-3" data-browser-native-overlay="true">
-				{open ? <SharePanel file={file} name={name} onClose={() => setOpen(false)} /> : null}
+				{open ? <SharePanel file={file} name={name} /> : null}
 			</PopoverContent>
 		</Popover>
 	);
@@ -200,15 +199,12 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false }:
 function SharePanel({
 	file,
 	name,
-	onClose,
 }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
-	onClose: () => void;
 }) {
 	const { t } = useTranslation();
 	const { baseUrl, signedIn } = useShareAccess();
-	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const [phase, setPhase] = useState<Phase>({ kind: "loading" });
 	const [copied, setCopied] = useState(false);
 	const shareFile = { ...file, baseUrl };
@@ -369,14 +365,8 @@ function SharePanel({
 		case "limit":
 			return (
 				<>
-					{heading(t("artifacts.share.upgradeTitle"))}
+					{title}
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
-					{footer(
-						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
-							{t("artifacts.share.upgrade")}
-						</Button>,
-					)}
 				</>
 			);
 		case "publish": {

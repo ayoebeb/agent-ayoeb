@@ -9,7 +9,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
-import { CODER_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, isOrgAdmin, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	additionalReposProblem,
 	gitHubFullName,
@@ -47,7 +47,7 @@ function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children
 	// Like Setup and Cleanup, these shape every member's later sessions, so only
 	// owners and admins change them. A role the renderer does not know yet
 	// leaves the decision to the server.
-	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !canManageBilling(org);
+	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !isOrgAdmin(org);
 	const query = useQuery({
 		queryKey: cloudProjectSettingsQueryKey(baseUrl, cloudOrgId, projectId), enabled: ready, retry: false,
 		queryFn: ({ signal }) => client.getProject(cloudOrgId, projectId, { signal }).then((response) => response.project),

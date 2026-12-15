@@ -32,7 +32,6 @@ export type GlobalSettingsSection =
 	| "general"
 	| "harness"
 	| "teams"
-	| "billing"
 	| "remoteHosts"
 	| "coder"
 	| "mobile"

@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 		providers: ["coder", "freestyle"],
 		defaultProvider: "coder",
 		offersProviderChoice: true,
-		canManageBilling: true,
+		isOrgAdmin: true,
 		org: { id: "org-1" } as { id: string } | undefined,
 	},
 	cloudEnabled: true,
@@ -40,7 +40,7 @@ describe("DefaultCloudSandboxRow", () => {
 		mocks.cloudEnabled = true;
 		Object.assign(mocks.offering, {
 			providers: ["coder", "freestyle"], defaultProvider: "coder", offersProviderChoice: true,
-			canManageBilling: true, org: { id: "org-1" },
+			isOrgAdmin: true, org: { id: "org-1" },
 		});
 	});
 
@@ -78,7 +78,7 @@ describe("DefaultCloudSandboxRow", () => {
 	});
 
 	it("is read-only for members who are not admins", () => {
-		mocks.offering.canManageBilling = false;
+		mocks.offering.isOrgAdmin = false;
 		renderRow();
 		expect(screen.getByRole("button", { name: "Default cloud sandbox" })).toBeDisabled();
 		expect(screen.getByText("Only organization admins can change this.")).toBeInTheDocument();

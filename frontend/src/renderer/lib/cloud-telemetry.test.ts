@@ -56,8 +56,6 @@ function fakeClient(overrides: Partial<CloudCpClient> = {}): CloudCpClient {
 		listSessions: vi.fn(async () => ({ items: [], page: { hasMore: false } })),
 		getSession: vi.fn(async () => ({ session: session() })),
 		createGitHubProject: vi.fn(async () => ({ project: { id: "project-9" } })),
-		createBillingCheckout: vi.fn(async () => ({ url: "https://checkout.stripe.test" })),
-		getBilling: vi.fn(async () => ({ enabled: true, exempt: false, plan: "free", entitled: false })),
 		...overrides,
 	} as unknown as CloudCpClient;
 }
@@ -166,17 +164,17 @@ describe("cloud funnel telemetry", () => {
 			user: { id: "u", email: "a@b.c", displayName: "A", authProvider: "workos" },
 			organizations: [{ id: "org-1", slug: "o", displayName: "O", role: "owner" }],
 			sandboxProviders: { available: ["freestyle"], default: "freestyle" },
-			offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] },
+			offering: { providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", features: [] },
 		} as unknown as CloudCpMeResponse;
 		const client = instrumentCloudClient(fakeClient({ me: vi.fn(async () => me) } as Partial<CloudCpClient>));
 		await client.me();
 		await client.me();
 		expect(events()).toEqual(["ao.renderer.cloud_offering_resolved"]);
-		expect(captured[0]?.properties).toMatchObject({ org_kind: "b2c", billing_mode: "self_serve", default_provider: "freestyle", provider_count: 1 });
-		expect(contexts.at(-1)).toEqual({ orgId: "org-1", orgKind: "b2c", billingMode: "self_serve" });
+		expect(captured[0]?.properties).toMatchObject({ org_kind: "b2c", default_provider: "freestyle", provider_count: 1 });
+		expect(contexts.at(-1)).toEqual({ orgId: "org-1", orgKind: "b2c" });
 
 		reportCloudOffering({ ...me, offering: undefined } as unknown as CloudCpMeResponse);
-		expect(captured.at(-1)?.properties).toMatchObject({ org_kind: "unknown", billing_mode: "unknown", default_provider: "freestyle" });
+		expect(captured.at(-1)?.properties).toMatchObject({ org_kind: "unknown", default_provider: "freestyle" });
 
 		// A project created without an explicit provider reports the org default.
 		await client.createGitHubProject("org-1", { githubRepositoryId: "42", displayName: "acme/secret-repo" });
@@ -191,20 +189,6 @@ describe("cloud funnel telemetry", () => {
 			{ event: "ao.renderer.cloud_plan_refusal_shown", properties: { code: "PLAN_REQUIRED", shown: true } },
 			{ event: "ao.renderer.cloud_limit_reached", properties: { code: "WEEKLY_LIMIT_REACHED", shown: false } },
 		]);
-	});
-
-	it("reports checkout completion once the pending checkout's subscription is active", async () => {
-		let summary = { enabled: true, exempt: false, plan: "free", entitled: false } as Record<string, unknown>;
-		const client = instrumentCloudClient(fakeClient({ getBilling: vi.fn(async () => summary) } as unknown as Partial<CloudCpClient>));
-		await client.getBilling("org-1");
-		await client.createBillingCheckout("org-1", "starter");
-		await client.getBilling("org-1");
-		expect(events()).toEqual(["ao.renderer.cloud_checkout_started"]);
-		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "active" };
-		await client.getBilling("org-1");
-		await client.getBilling("org-1");
-		expect(events()).toEqual(["ao.renderer.cloud_checkout_started", "ao.renderer.cloud_checkout_completed"]);
-		expect(captured[1]?.properties).toMatchObject({ plan: "starter" });
 	});
 
 	it("passes other client methods through untouched", async () => {

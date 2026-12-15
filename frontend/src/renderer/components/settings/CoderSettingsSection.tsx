@@ -15,7 +15,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCoderTemplates } from "../../hooks/useCoderTemplates";
 import { orgCoderConfigQueryKey, useOrgCoderConfig } from "../../hooks/useOrgCoderConfig";
-import { canManageBilling, cloudMeQueryKey } from "../../lib/cloud-offering";
+import { isOrgAdmin, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { useCloudSession } from "../../lib/cloud-session";
 import {
 	onboardingFieldErrorClass,
@@ -102,7 +102,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const devEnvDirty = loaded != null && !sameDevEnv(devEnv, devEnvDraftOf(loaded));
 	// The control plane lets only org owners and admins change the connection. A
 	// role the renderer does not know yet leaves the decision to the server.
-	const readOnly = org?.role !== undefined && !canManageBilling(org);
+	const readOnly = org?.role !== undefined && !isOrgAdmin(org);
 	// An org that lost the coder capability keeps the connection its sessions run
 	// on: it can read and remove it, but the control plane refuses a save.
 	const saveAllowed = loaded?.editable !== false;

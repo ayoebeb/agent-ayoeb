@@ -214,13 +214,13 @@ describe("ShareArtifactButton", () => {
 		expect(screen.queryByText(/was unpublished/)).toBeNull();
 	});
 
-	it("offers only Upgrade at the link limit, never unpublishing", async () => {
+	it("says the link limit is reached, with no upgrade offer and never unpublishing", async () => {
 		stub(inspection, { ...links, used: 3 });
 		await openPopover();
-		expect(await screen.findByText("Free plan: up to 3 active links. Upgrade to share more.")).toBeTruthy();
+		expect(await screen.findByText("Limit reached: up to 3 active links.")).toBeTruthy();
 		expect(screen.queryByText(/unpublish/i)).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Upgrade" }));
-		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
+		expect(screen.queryByRole("button", { name: "Upgrade" })).toBeNull();
+		expect(mocks.openSettings).not.toHaveBeenCalled();
 	});
 
 	it("lets a paid plan through at the limit, for a file of any size", async () => {
@@ -232,11 +232,11 @@ describe("ShareArtifactButton", () => {
 	});
 
 	it("shows the server's limit refusal at once, even when another link has the file's name", async () => {
-		stub(inspection, { ...links, used: 3, shares: [{ ...share, id: "other" }] }, { status: "limit", message: "Free plan: up to 3 active links. Upgrade to share more." });
+		stub(inspection, { ...links, used: 3, shares: [{ ...share, id: "other" }] }, { status: "limit", message: "Link limit reached." });
 		await openPopover();
 		await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
-		expect(await screen.findByText("Free plan: up to 3 active links. Upgrade to share more.")).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Upgrade" })).toBeTruthy();
+		expect(await screen.findByText("Limit reached: up to 3 active links.")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Upgrade" })).toBeNull();
 	});
 
 	it("shows the file again, with what it now holds, when it changed since Share opened", async () => {

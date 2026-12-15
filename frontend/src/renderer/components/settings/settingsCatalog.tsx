@@ -1,9 +1,8 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bot, CircleHelp, CreditCard, Keyboard, MousePointerClick, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bot, CircleHelp, Keyboard, MousePointerClick, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
-import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
@@ -57,8 +56,6 @@ type CatalogContext = {
 	diagnostics: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
-	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
-	selfServeBilling: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -109,13 +106,6 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		visible: ({ cloudEnabled, teams }) => cloudEnabled && (teams === "manage" || teams === "member"),
 		pageOnly: true,
 		render: (_t, titleHidden, { teams }) => <TeamsSection titleHidden={titleHidden} manage={teams === "manage"} />,
-	},
-	{
-		id: "billing",
-		icon: CreditCard,
-		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
-		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
 		id: "browserProfiles",

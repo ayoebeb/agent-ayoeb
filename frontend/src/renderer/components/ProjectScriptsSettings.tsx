@@ -13,7 +13,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpProject } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, FREESTYLE_PROVIDER, isOrgAdmin, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, gitHubFullName, parseLocalScriptStep,
 	parseScriptSteps, projectAdditionalRepos, repoDirName, scriptStepTimeoutMinutes, serializeLocalScriptStep, serializeScriptSteps, type ScriptStepDraft,
@@ -87,7 +87,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	// Setup and Cleanup run in every member's later sessions, so only owners and
 	// admins change them (the control plane enforces it too). A role the
 	// renderer does not know yet leaves the decision to the server.
-	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !canManageBilling(org);
+	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !isOrgAdmin(org);
 	const queryKey = cloudProjectSettingsQueryKey(baseUrl, cloudOrgId, projectId);
 	const query = useQuery({
 		queryKey, enabled: ready, retry: false,

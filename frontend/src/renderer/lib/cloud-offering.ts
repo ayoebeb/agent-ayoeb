@@ -1,18 +1,13 @@
 // The active organization's AO Cloud offering, resolved once so every surface
 // gates on the same facts. The control plane is the source of truth (`/me`
 // offering); a control plane that predates it is read through a fallback that
-// derives the same shape from `/me` sandboxProviders and the `/billing` summary.
+// derives the same shape from `/me` sandboxProviders.
 //
 // Gating rules the renderer applies:
 // - Coder-only UI (Coder settings page, template picker, workspace prefix)
 //   appears only when the org's providers include coder.
-// - Billing UI (Upgrade page, plan badge, plan prompts) appears only when the
-//   billing mode is "self_serve".
 
-import type { QueryClient } from "@tanstack/react-query";
 import type {
-	CloudCpBillingMode,
-	CloudCpBillingSummary,
 	CloudCpMeResponse,
 	CloudCpOfferingKind,
 	CloudCpOrganization,
@@ -32,8 +27,6 @@ export interface ResolvedCloudOffering {
 	/** The provider a project uses when it does not pick one; "" for no cloud. */
 	defaultProvider: string;
 	kind: CloudCpOfferingKind;
-	/** Undefined while a fallback still waits on the billing summary. */
-	billingMode: CloudCpBillingMode | undefined;
 	features: string[];
 	/**
 	 * The largest file a Cloud session takes as an attachment; undefined when
@@ -72,14 +65,6 @@ export function offeringKindFor(providers: readonly string[]): CloudCpOfferingKi
 	return providers.length > 0 ? "b2c" : "none";
 }
 
-/** Billing mode from a `/billing` summary, preferring the server's own field. */
-export function billingModeFromSummary(summary: CloudCpBillingSummary | undefined): CloudCpBillingMode | undefined {
-	if (!summary) return undefined;
-	if (summary.billingMode) return summary.billingMode;
-	if (!summary.enabled) return "off";
-	return summary.exempt ? "contract" : "self_serve";
-}
-
 /**
  * The organization every control-plane call is scoped to. /me lists the
  * token's WorkOS org plus any org without a WorkOS link (a personal org),
@@ -102,15 +87,11 @@ export function selectActiveOrganization<T extends Pick<CloudCpOrganization, "id
  * Resolves the offering of the active org (`activeOrgId`, else
  * selectActiveOrganization) from `/me`: the org's own offering, else the
  * top-level one when the org is organizations[0] (which it describes). A
- * control plane that predates offerings falls back to `/me` sandboxProviders
- * plus the `/billing` summary. Returns undefined until `/me` loads.
- * `billingFailed` reads a failed `/billing` fetch as "off" so an older control
- * plane without billing still settles.
+ * control plane that predates offerings falls back to `/me` sandboxProviders.
+ * Returns undefined until `/me` loads.
  */
 export function resolveCloudOffering(
 	me: CloudCpMeResponse | undefined,
-	billing?: CloudCpBillingSummary,
-	billingFailed = false,
 	activeOrgId?: string,
 ): ResolvedCloudOffering | undefined {
 	if (!me) return undefined;
@@ -124,7 +105,6 @@ export function resolveCloudOffering(
 			providers,
 			defaultProvider: offering.defaultProvider || providers[0] || "",
 			kind: offering.kind ?? offeringKindFor(providers),
-			billingMode: offering.billingMode ?? billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 			features: offering.features ?? [],
 			maxAttachmentBytes: offering.features?.includes(ATTACHMENTS_FEATURE)
 				? (offering.maxAttachmentBytes && offering.maxAttachmentBytes > 0 ? offering.maxAttachmentBytes : CLOUD_MAX_ATTACHMENT_BYTES)
@@ -143,7 +123,6 @@ export function resolveCloudOffering(
 		// is not entitled to it; only an allowed provider can be the default.
 		defaultProvider: providers.includes(configuredDefault) ? configuredDefault : providers[0] ?? "",
 		kind: offeringKindFor(providers),
-		billingMode: billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 		features: [],
 		maxAttachmentBytes: undefined,
 		customCoder: providers.includes(CODER_PROVIDER),
@@ -163,8 +142,8 @@ export function offersProviderChoice(offering: Pick<ResolvedCloudOffering, "prov
 	return offering?.source === "server" && offering.providers.length > 1;
 }
 
-/** Org roles that may buy, change or reset a plan (the control plane's RequireOrgAdmin). */
-export function canManageBilling(org: Pick<CloudCpOrganization, "role"> | undefined): boolean {
+/** Org roles that may change org settings (the control plane's RequireOrgAdmin). */
+export function isOrgAdmin(org: Pick<CloudCpOrganization, "role"> | undefined): boolean {
 	return org?.role === "owner" || org?.role === "admin";
 }
 
@@ -187,22 +166,3 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-const cloudBillingQueryPrefix = ["cloud-billing"] as const;
-
-/**
- * The billing mode from the query cache, for code outside React (the plan
- * refusal handler, the settings deep link). Undefined when nothing has loaded
- * yet, which callers treat as "not self-serve" so a B2B user never lands on
- * plans.
- */
-export function cachedCloudBillingMode(queryClient: QueryClient): CloudCpBillingMode | undefined {
-	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: cloudMeQueryKey })) {
-		const resolved = resolveCloudOffering(me);
-		if (resolved?.source === "server" && resolved.billingMode) return resolved.billingMode;
-	}
-	for (const [, summary] of queryClient.getQueriesData<CloudCpBillingSummary>({ queryKey: cloudBillingQueryPrefix })) {
-		const mode = billingModeFromSummary(summary);
-		if (mode) return mode;
-	}
-	return undefined;
-}
