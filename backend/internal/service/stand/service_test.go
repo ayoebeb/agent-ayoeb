@@ -374,10 +374,10 @@ func TestAnswerStagesPastedFilesAndNamesThemInTheMessage(t *testing.T) {
 func TestAnswerWithFilesThatCannotBeStagedStaysOpen(t *testing.T) {
 	f := newFixture(t)
 	stored, _ := f.set(merge())
-	f.sessions.stageErr = refused()
+	f.sessions.stageErr = errors.New("workspace unavailable")
 	in := stand.AnswerInput{Kind: stand.AnswerText, Text: "see", Attachments: []ports.SpawnAttachment{{Ext: ".png", Data: []byte("a")}}, Revision: stored.Revision}
-	if _, err := f.answer("mer", "merge-42", in); err == nil {
-		t.Fatal("want the staging error")
+	if _, err := f.answer("mer", "merge-42", in); err == nil || err.Error() != "workspace unavailable" {
+		t.Fatalf("want the staging error, got %v", err)
 	}
 	if len(f.sessions.sent) != 0 {
 		t.Fatalf("sent = %+v, want nothing", f.sessions.sent)

@@ -167,7 +167,32 @@ describe("StandItemCard", () => {
 			kind: "text",
 			text: "See the error",
 			attachments: [{ mimeType: "image/png", data: btoa("one") }],
-		}));
+		}, "rev-1", { "X-AO-Command-Run-Key": "desktop-key", "X-AO-Attachment-Upload": "1" }));
+	});
+
+	it("does not send on Ctrl+Enter while a pasted screenshot is still being read", async () => {
+		renderCard(item({ id: "shortcut" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		await userEvent.type(box, "Words");
+		fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
+		fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		expect(mocks.post).not.toHaveBeenCalled();
+		await screen.findByRole("button", { name: "Remove s.png" });
+		fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+		expect(mocks.post.mock.calls[0]![1].headers).toMatchObject({ "X-AO-Attachment-Upload": "1" });
+	});
+
+	it("keeps a pasted screenshot when the card leaves the screen and comes back", async () => {
+		const first = renderCard(item({ id: "kept-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "kept.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove kept.png" });
+		first.unmount();
+
+		renderCard(item({ id: "kept-shot" }));
+		expect(screen.getByRole("button", { name: "Remove kept.png" })).toBeInTheDocument();
 	});
 
 	it("can send a pasted screenshot without words", async () => {
@@ -178,7 +203,7 @@ describe("StandItemCard", () => {
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
 		await waitFor(() => expect(send).toBeEnabled());
 		await userEvent.click(send);
-		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "text", text: "", attachments: [{ mimeType: "image/png", data: btoa("x") }] }));
+		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "text", text: "", attachments: [{ mimeType: "image/png", data: btoa("x") }] }, "rev-1", { "X-AO-Command-Run-Key": "desktop-key", "X-AO-Attachment-Upload": "1" }));
 	});
 
 	it("leaves a text paste alone and ignores files that are not images", async () => {

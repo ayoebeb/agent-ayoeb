@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
+import { isSupportedImageAttachment, useFileAttachments, type FileAttachment } from "../../hooks/useFileAttachments";
 import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -17,7 +17,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 type Pending = { answer: StandAnswer; label: string; revision: string };
-type Draft = { revision: string; text: string };
+type Draft = { revision: string; text: string; attachments?: FileAttachment[] };
 
 // A half-written reply outlives its card: opening the explanation behind an item
 // can leave the screen the card is on.
@@ -50,7 +50,16 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const [draft, setDraftState] = useState(() => replyDrafts.get(draftKey));
 	// Pasted screenshots are the chat composer's attachments: the same reading,
 	// caps and thumbnails, sent with the reply as files the orchestrator can open.
-	const files = useFileAttachments();
+	// They stay with the draft, so a card that leaves the screen comes back whole.
+	const keepFiles = useCallback((next: FileAttachment[]) => {
+		const kept = replyDrafts.get(draftKey);
+		if (kept) replyDrafts.set(draftKey, { ...kept, attachments: next });
+		setDraftState((current) => (current ? { ...current, attachments: next } : current));
+	}, [draftKey]);
+	const files = useFileAttachments({
+		initialAttachments: draft?.revision === item.revision ? draft.attachments : undefined,
+		onAttachmentsChange: keepFiles,
+	});
 	const clearFiles = files.clear;
 	const setDraft = (next: Draft | undefined) => {
 		if (next) replyDrafts.set(draftKey, next);
@@ -71,8 +80,8 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	// A reply that is gone (closed, or its card replaced) keeps no images.
 	useEffect(() => {
-		if (!writing) clearFiles();
-	}, [writing, clearFiles]);
+		if (!writing && files.attachments.length > 0) clearFiles();
+	}, [writing, files.attachments.length, clearFiles]);
 	// Only images are claimed from the clipboard; text pastes as it always did.
 	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
 		const images = Array.from(event.clipboardData?.files ?? []).filter((file) => isSupportedImageAttachment(file.type));
@@ -215,7 +224,8 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					className="flex flex-col gap-1.5 pl-4"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (canSend) void send({ kind: "text", text: text.trim(), ...(files.attachments.length > 0 ? { attachments: files.toPayload() } : {}) }, draft.revision);
+						// Ctrl+Enter submits without the button, so its guards live here.
+						if (canSend && !sending && !files.preparing) void send({ kind: "text", text: text.trim(), ...(files.attachments.length > 0 ? { attachments: files.toPayload() } : {}) }, draft.revision);
 					}}
 				>
 					<label className="sr-only" htmlFor={textId}>{t("stand.replyLabel", { title: item.title })}</label>
@@ -224,7 +234,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
 						id={textId}
 						maxLength={2000}
-						onChange={(event) => setDraft({ revision: draft.revision, text: event.target.value })}
+						onChange={(event) => setDraft({ ...draft, text: event.target.value })}
 						onPaste={onPaste}
 						onKeyDown={(event) => {
 							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

@@ -463,17 +463,18 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
 	message := Message(item.Title, answer)
-	var sendErr error
 	if len(in.Attachments) > 0 {
-		var refs []string
-		if refs, sendErr = sessions.StageAttachments(ctx, owner, in.Attachments); sendErr == nil {
-			message = withAttachmentReferences(message, refs)
+		refs, err := sessions.StageAttachments(ctx, owner, in.Attachments)
+		if err != nil {
+			// Nothing was sent, whatever the error is: the card must stay answerable.
+			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
+				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
+			}
+			return domain.StandItem{}, err
 		}
+		message = withAttachmentReferences(message, refs)
 	}
-	if sendErr == nil {
-		sendErr = sessions.SendWithOptions(ctx, owner, message, nil, ports.MessageDeliveryOptions{})
-	}
-	if err := sendErr; err != nil {
+	if err := sessions.SendWithOptions(ctx, owner, message, nil, ports.MessageDeliveryOptions{}); err != nil {
 		if notDelivered(err) {
 			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
 				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)

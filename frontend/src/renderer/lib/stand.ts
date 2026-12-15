@@ -53,7 +53,9 @@ export async function fetchStand(hostId: HostId, projectId?: string): Promise<St
  * its key, or from a paired device; anything else it refuses in its own words.
  */
 export async function answerStandItem(item: StandItem, answer: StandAnswer): Promise<void> {
-	const headers = await userClientHeaders(item.hostId).catch(() => ({}));
+	const userHeaders = await userClientHeaders(item.hostId).catch(() => ({}));
+	// Files make a slow upload: the daemon gives such a request its longer time limit.
+	const headers = answer.kind === "text" && answer.attachments?.length ? { ...userHeaders, "X-AO-Attachment-Upload": "1" } : userHeaders;
 	const { error } = await clientFor(item.hostId).POST("/api/v1/stand/projects/{projectId}/items/{itemId}/answer", {
 		params: { path: { projectId: item.projectId, itemId: item.id } },
 		headers,
