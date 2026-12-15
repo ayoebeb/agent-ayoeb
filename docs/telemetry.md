@@ -1,5 +1,11 @@
 # Product telemetry
 
+> **Ayo: remote telemetry is hard off.** No PostHog key or host and no Sentry DSN are built in, the
+> Privacy toggles are gone, and no environment variable can switch remote export on. Only local event
+> recording remains. The rest of this document describes the original upstream behaviour and is kept
+> until the telemetry code itself is removed.
+
+
 Orchestrator.inc collects limited product-usage and reliability data to learn which parts of
 the app are useful and whether releases are working as expected. If you sign in
 to AO Cloud, Orchestrator.inc sends the email address of that account to PostHog

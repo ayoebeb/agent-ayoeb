@@ -9,8 +9,9 @@ import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
 import type { DesktopTelemetryTransport } from "./desktop-telemetry-controller";
 import { isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
 
-export function electronMainSentryDsn(isDev: boolean): string {
-	return process.env.AO_ELECTRON_SENTRY_DSN ?? (isDev ? "" : DEFAULT_ELECTRON_SENTRY_DSN);
+// Hard off: there is no vendor DSN and no environment override is honored.
+export function electronMainSentryDsn(): string {
+	return DEFAULT_ELECTRON_SENTRY_DSN;
 }
 
 const CAPTURE_KEYS = new Set(["consentGeneration", "kind", "level", "message", "tags", "exception"]);
@@ -154,8 +155,7 @@ function errorTypeOf(error: unknown): string {
 	return error instanceof Error ? safeSentryExceptionType(error.name) : "Error";
 }
 
-export async function initMainSentry(version: string, dataDir: string, cacheRoot: string, isDev = false): Promise<DesktopTelemetryTransport> {
-	const dsn = electronMainSentryDsn(isDev);
+export async function initMainSentry(version: string, dataDir: string, cacheRoot: string, dsn: string = electronMainSentryDsn()): Promise<DesktopTelemetryTransport> {
 	if (!dsn) return { capture: () => undefined, closeAndDrain: async () => undefined, clearCache: async () => undefined };
 	const installId = await loadOrCreateTelemetryInstallId(dataDir);
 	const environment = sentryEnvironment(process.env.AO_TELEMETRY_APP_VERSION ?? version);

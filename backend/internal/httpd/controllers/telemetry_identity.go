@@ -17,6 +17,9 @@ import (
 type TelemetryIdentityController struct {
 	Source           ports.TelemetryIdentityStore
 	LifetimeSessions func(context.Context) (int64, error)
+	// Allow is false in production: remote telemetry is hard off, so a paired
+	// phone is always told it is opted out and sends nothing.
+	Allow bool
 }
 
 // Register mounts the telemetry identity route on the supplied router.
@@ -25,6 +28,13 @@ func (c *TelemetryIdentityController) Register(r chi.Router) {
 }
 
 func (c *TelemetryIdentityController) get(w http.ResponseWriter, r *http.Request) {
+	// Hard off needs no identity store, so it answers before the store is
+	// consulted: an unreadable identity file must not leave a phone with a 501
+	// (which it reads as "unknown" and keeps sending).
+	if !c.Allow {
+		envelope.WriteJSON(w, http.StatusOK, TelemetryIdentityResponse{OptedOut: true})
+		return
+	}
 	if c.Source == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/telemetry/identity")
 		return
