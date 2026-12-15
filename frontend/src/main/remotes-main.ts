@@ -126,9 +126,9 @@ export function registerRemotesIpc(
 		if (!(await stat(file).then(() => true, (error: NodeJS.ErrnoException) => { if (error?.code === "ENOENT") return false; throw error; }))) { migrated = true; return; }
 		const carried: RemoteEntry[] = [];
 		for (const entry of await readRemotes(file)) {
-			// The previous Add host stamped every pairing with the signed-in account, so a stamp alone proves nothing.
-			// A pairing password for a non-vendor address is local; an account token or a vendor tunnel address is not.
-			if (holdsAccountToken(entry) || isVendorTunnel(entry.url)) continue;
+			// Account-stamped rows (the vendor's), account tokens and vendor tunnel addresses (*.useao.dev) stay out.
+			// Known residual: a LAN pairing stamped by the previous Add host is not carried over; re-add it by address and password.
+			if (entry.accountUserId || holdsAccountToken(entry) || isVendorTunnel(entry.url)) continue;
 			carried.push({ label: entry.label, url: entry.url, password: entry.password, ...(entry.hostId ? { hostId: entry.hostId } : {}), ...(entry.sealedPassword ? { sealedPassword: entry.sealedPassword } : {}) });
 		}
 		// One atomic write, so an interruption leaves no partial direct file; done only after it succeeds.
