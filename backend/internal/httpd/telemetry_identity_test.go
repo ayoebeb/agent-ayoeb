@@ -21,8 +21,9 @@ func TestTelemetryIdentityRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{
-		TelemetryIdentity: ident,
-		LifetimeSessions:  func(context.Context) (int64, error) { return 3, nil },
+		TelemetryIdentity:   ident,
+		AllowPhoneTelemetry: true,
+		LifetimeSessions:    func(context.Context) (int64, error) { return 3, nil },
 	}, ControlDeps{})
 
 	post := func(host, origin, body string) int {
@@ -105,7 +106,7 @@ func TestTelemetryIdentityRouteSuppressesPhoneAfterFailedRotation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{TelemetryIdentity: ident}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{TelemetryIdentity: ident, AllowPhoneTelemetry: true}, ControlDeps{})
 	post := func(body string) int {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3001/internal/telemetry/identity", strings.NewReader(body))
 		req.Host = "127.0.0.1:3001"
@@ -166,7 +167,7 @@ func TestTelemetryIdentityRouteRejectsAnOlderSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{TelemetryIdentity: ident}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{TelemetryIdentity: ident, AllowPhoneTelemetry: true}, ControlDeps{})
 	var lastBody string
 	post := func(body string) int {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3001/internal/telemetry/identity", strings.NewReader(body))
@@ -202,5 +203,32 @@ func TestTelemetryIdentityRouteRejectsAnOlderSequence(t *testing.T) {
 	}
 	if got := ident.Snapshot().CloudUserID; got != "" {
 		t.Fatalf("daemon ended on %q, want signed out", got)
+	}
+}
+
+// Remote telemetry is hard off: without AllowPhoneTelemetry a paired phone is
+// told it is opted out and gets no identity, whatever the desktop knows.
+func TestTelemetryIdentityRouteOptsPhoneOutByDefault(t *testing.T) {
+	dir := t.TempDir()
+	ident, err := telemetryadapter.NewIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{
+		TelemetryIdentity: ident,
+		LifetimeSessions:  func(context.Context) (int64, error) { return 3, nil },
+	}, ControlDeps{})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3001/api/v1/telemetry/identity", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET identity = %d: %s", rec.Code, rec.Body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["optedOut"] != true || got["distinctId"] != "" || got["installId"] != nil || got["lifetimeSessions"] != nil || got["cloudUserId"] != nil {
+		t.Fatalf("default identity = %#v, want opted out and empty", got)
 	}
 }

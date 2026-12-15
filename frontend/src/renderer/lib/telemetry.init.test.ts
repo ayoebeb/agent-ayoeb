@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -26,6 +26,50 @@ function mockPosthog() {
 		PostHog: class {},
 	}));
 }
+
+// Production ships no PostHog key or host (shared/posthog-config.ts), so the
+// real config makes initTelemetry return false before it reads the bootstrap.
+// The sender cases below exercise the dormant sender, which still has to behave
+// correctly, so they run against a test-only config.
+function useTestSenderConfig() {
+	vi.doMock("../../shared/posthog-config", () => ({
+		DEFAULT_POSTHOG_PROJECT_KEY: "phc_test_only",
+		DEFAULT_POSTHOG_HOST: "https://posthog.test",
+	}));
+}
+useTestSenderConfig();
+
+describe("initTelemetry hard off (production config)", () => {
+	beforeEach(() => {
+		vi.resetModules();
+		vi.clearAllMocks();
+		vi.doUnmock("../../shared/posthog-config");
+	});
+	afterEach(() => {
+		useTestSenderConfig();
+	});
+
+	it("never reads the bootstrap, loads the SDK or creates a client", async () => {
+		const getBootstrap = vi.fn(async () => ({
+			appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test",
+			disabledEvents: [], eventsEnabled: true, consentGeneration: "generation-1",
+		}));
+		mockPosthog();
+		vi.doMock("./bridge", () => ({
+			aoBridge: { telemetry: { getBootstrap }, updateSettings: { get: vi.fn(async () => ({})) } },
+		}));
+
+		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
+		const { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } = await import("../../shared/posthog-config");
+		expect(DEFAULT_POSTHOG_PROJECT_KEY).toBe("");
+		expect(DEFAULT_POSTHOG_HOST).toBe("");
+		expect(await initTelemetry()).toBe(false);
+		expect(getBootstrap).not.toHaveBeenCalled();
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.capture).not.toHaveBeenCalled();
+	});
+});
 
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
