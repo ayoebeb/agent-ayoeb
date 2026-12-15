@@ -195,6 +195,26 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("button", { name: "Remove kept.png" })).toBeInTheDocument();
 	});
 
+	it("keeps a screenshot that is still being read when the card comes back, and not for a replacement", async () => {
+		const first = renderCard(item({ id: "pending-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "slow.png", { type: "image/png" })], getData: () => "" } });
+		first.unmount();
+		renderCard(item({ id: "pending-shot" }));
+		expect(await screen.findByRole("button", { name: "Remove slow.png" })).toBeInTheDocument();
+	});
+
+	it("never moves a screenshot still being read onto a replacement of the item", async () => {
+		const card = renderCard(item({ id: "replaced-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "old.png", { type: "image/png" })], getData: () => "" } });
+		card.rerender(item({ id: "replaced-shot", revision: "rev-2" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByRole("button", { name: "Remove old.png" })).toBeNull();
+		expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
+	});
+
 	it("can send a pasted screenshot without words", async () => {
 		renderCard(item());
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));

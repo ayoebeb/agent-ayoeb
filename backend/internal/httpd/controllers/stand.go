@@ -344,13 +344,13 @@ type RemoveStandItemResponse struct {
 
 // AnswerStandItemRequest is the user's answer to an item.
 type AnswerStandItemRequest struct {
-	Kind     string `json:"kind" enum:"option,done,text"`
-	Option   int    `json:"option,omitempty" description:"Index of the picked option, for kind option."`
-	Text     string `json:"text,omitempty" description:"The answer, for kind text."`
+	Kind   string `json:"kind" enum:"option,done,text"`
+	Option int    `json:"option,omitempty" description:"Index of the picked option, for kind option."`
+	Text   string `json:"text,omitempty" description:"The answer, for kind text."`
 	// Attachments are pasted files sent with a text answer; the orchestrator
 	// reads them as files, as it does a chat message's attachments.
 	Attachments []AttachmentInput `json:"attachments,omitempty" description:"Files sent with a text answer, such as a pasted screenshot."`
-	Revision string `json:"revision" description:"The revision of the item the user saw; a replaced item is refused."`
+	Revision    string            `json:"revision" description:"The revision of the item the user saw; a replaced item is refused."`
 }
 
 // DismissStandItemRequest is the user removing an item.

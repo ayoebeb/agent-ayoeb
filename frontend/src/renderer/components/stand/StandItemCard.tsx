@@ -51,12 +51,16 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	// Pasted screenshots are the chat composer's attachments: the same reading,
 	// caps and thumbnails, sent with the reply as files the orchestrator can open.
 	// They stay with the draft, so a card that leaves the screen comes back whole.
+	// Work still reading is keyed by the draft and its revision, so it survives the
+	// card leaving the screen and never reaches a replacement of the item.
+	const revision = item.revision;
 	const keepFiles = useCallback((next: FileAttachment[]) => {
 		const kept = replyDrafts.get(draftKey);
-		if (kept) replyDrafts.set(draftKey, { ...kept, attachments: next });
-		setDraftState((current) => (current ? { ...current, attachments: next } : current));
-	}, [draftKey]);
+		if (kept?.revision === revision) replyDrafts.set(draftKey, { ...kept, attachments: next });
+		setDraftState((current) => (current?.revision === revision ? { ...current, attachments: next } : current));
+	}, [draftKey, revision]);
 	const files = useFileAttachments({
+		initialKey: `stand-reply:${draftKey}@${revision}`,
 		initialAttachments: draft?.revision === item.revision ? draft.attachments : undefined,
 		onAttachmentsChange: keepFiles,
 	});
