@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { isSupportedImageAttachment, purgeFileAttachments, useFileAttachments, type FileAttachment } from "../../hooks/useFileAttachments";
+import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
 import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -17,7 +17,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 type Pending = { answer: StandAnswer; label: string; revision: string };
-type Draft = { revision: string; text: string; attachments?: FileAttachment[] };
+type Draft = { revision: string; text: string };
 
 // A half-written reply outlives its card: opening the explanation behind an item
 // can leave the screen the card is on.
@@ -50,28 +50,15 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const [draft, setDraftState] = useState(() => replyDrafts.get(draftKey));
 	// Pasted screenshots are the chat composer's attachments: the same reading,
 	// caps and thumbnails, sent with the reply as files the orchestrator can open.
-	// They stay with the draft, so a card that leaves the screen comes back whole.
-	// Work still reading is keyed by the draft and its revision, so it survives the
-	// card leaving the screen and never reaches a replacement of the item.
-	const revision = item.revision;
-	const keepFiles = useCallback((next: FileAttachment[]) => {
-		const kept = replyDrafts.get(draftKey);
-		if (kept?.revision === revision) replyDrafts.set(draftKey, { ...kept, attachments: next });
-		setDraftState((current) => (current?.revision === revision ? { ...current, attachments: next } : current));
-	}, [draftKey, revision]);
-	const sharedKey = `stand-reply:${draftKey}@${revision}`;
-	const files = useFileAttachments({
-		initialKey: sharedKey,
-		initialAttachments: draft?.revision === item.revision ? draft.attachments : undefined,
-		onAttachmentsChange: keepFiles,
-	});
+	// They live only in the open reply editor: closing it, leaving the screen or a
+	// replaced item drops them and cancels any read still running (the text stays).
+	const files = useFileAttachments();
 	const clearFiles = files.clear;
+	useEffect(() => clearFiles, [clearFiles]);
 	const setDraft = (next: Draft | undefined) => {
 		if (next) replyDrafts.set(draftKey, next);
 		else {
 			replyDrafts.delete(draftKey);
-			// Discarding cancels reads an earlier mount of this card left running.
-			purgeFileAttachments(sharedKey);
 			clearFiles();
 		}
 		setDraftState(next);
@@ -87,19 +74,8 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	// A reply that is gone (closed, or its card replaced) keeps no images.
 	useEffect(() => {
-		if (!writing) {
-			purgeFileAttachments(sharedKey);
-			clearFiles();
-		}
-	}, [writing, sharedKey, clearFiles]);
-	// A replaced item retires the old revision's reads and image bytes; its draft
-	// text stays for the changed-item notice.
-	const previousKey = useRef(sharedKey);
-	useEffect(() => {
-		if (previousKey.current === sharedKey) return;
-		purgeFileAttachments(previousKey.current);
-		previousKey.current = sharedKey;
-	}, [sharedKey]);
+		if (!writing) clearFiles();
+	}, [writing, clearFiles]);
 	// Only images are claimed from the clipboard; text pastes as it always did.
 	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
 		const images = Array.from(event.clipboardData?.files ?? []).filter((file) => isSupportedImageAttachment(file.type));

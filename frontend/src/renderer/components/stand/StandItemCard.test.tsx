@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as fileAttachments from "../../hooks/useFileAttachments";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
@@ -185,70 +184,33 @@ describe("StandItemCard", () => {
 		expect(mocks.post.mock.calls[0]![1].headers).toMatchObject({ "X-AO-Attachment-Upload": "1" });
 	});
 
-	it("keeps a pasted screenshot when the card leaves the screen and comes back", async () => {
-		const first = renderCard(item({ id: "kept-shot" }));
+	it("drops a pasted screenshot when the reply is closed or the card leaves the screen", async () => {
+		const first = renderCard(item({ id: "closed-shot" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "kept.png", { type: "image/png" })], getData: () => "" } });
-		await screen.findByRole("button", { name: "Remove kept.png" });
-		first.unmount();
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "gone.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove gone.png" });
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		expect(screen.queryByRole("button", { name: "Remove gone.png" })).toBeNull();
 
-		renderCard(item({ id: "kept-shot" }));
-		expect(screen.getByRole("button", { name: "Remove kept.png" })).toBeInTheDocument();
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "left.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove left.png" });
+		first.unmount();
+		renderCard(item({ id: "closed-shot" }));
+		expect(screen.queryByRole("button", { name: "Remove left.png" })).toBeNull();
 	});
 
-	it("keeps a screenshot that is still being read when the card comes back, and not for a replacement", async () => {
-		const first = renderCard(item({ id: "pending-shot" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "slow.png", { type: "image/png" })], getData: () => "" } });
-		first.unmount();
-		renderCard(item({ id: "pending-shot" }));
-		expect(await screen.findByRole("button", { name: "Remove slow.png" })).toBeInTheDocument();
-	});
-
-	it("never moves a screenshot still being read onto a replacement of the item", async () => {
+	it("drops a screenshot, finished or still being read, when the item is replaced", async () => {
 		const card = renderCard(item({ id: "replaced-shot" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "old.png", { type: "image/png" })], getData: () => "" } });
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "done.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove done.png" });
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "old.png", { type: "image/png" })], getData: () => "" } });
 		card.rerender(item({ id: "replaced-shot", revision: "rev-2" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(screen.queryByRole("button", { name: "Remove old.png" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /Remove (done|old)\.png/ })).toBeNull();
 		expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
-	});
-
-	it("does not let a read from an earlier mount reappear after the reply was closed", async () => {
-		const finish: Array<() => void> = [];
-		vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) {
-			finish.push(() => {
-				Object.defineProperty(this, "result", { value: "data:image/png;base64,eA==", configurable: true });
-				this.onload?.(new ProgressEvent("load") as ProgressEvent<FileReader>);
-			});
-		});
-		try {
-			const first = renderCard(item({ id: "closed-shot" }));
-			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-			fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "ghost.png", { type: "image/png" })], getData: () => "" } });
-			await waitFor(() => expect(finish).toHaveLength(1));
-			first.unmount();
-			renderCard(item({ id: "closed-shot" }));
-			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-			finish[0]!();
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			expect(screen.queryByRole("button", { name: "Remove ghost.png" })).toBeNull();
-			expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
-		} finally {
-			vi.restoreAllMocks();
-		}
-	});
-
-	it("retires the old revision's attachments when the item is replaced", async () => {
-		const purge = vi.spyOn(fileAttachments, "purgeFileAttachments");
-		const card = renderCard(item({ id: "retired-shot" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-		card.rerender(item({ id: "retired-shot", revision: "rev-2" }));
-		await waitFor(() => expect(purge.mock.calls.some(([key]) => String(key).endsWith("@rev-1"))).toBe(true));
-		purge.mockRestore();
 	});
 
 	it("can send a pasted screenshot without words", async () => {
