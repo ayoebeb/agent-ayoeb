@@ -94,12 +94,12 @@ type APIDeps struct {
 	Telemetry ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
-	TelemetryIdentity        ports.TelemetryIdentityStore
-	LifetimeSessions         func(context.Context) (int64, error)
+	TelemetryIdentity ports.TelemetryIdentityStore
+	LifetimeSessions  func(context.Context) (int64, error)
 	// AllowPhoneTelemetry lets a paired phone adopt the desktop's telemetry
 	// identity. Production never sets it: remote telemetry is hard off, so the
 	// identity route tells every phone it is opted out (PostHog and Sentry).
-	AllowPhoneTelemetry bool
+	AllowPhoneTelemetry      bool
 	Mobile                   *controllers.MobileController
 	BrowserLive              *BrowserLiveHub
 	Browser                  controllers.BrowserService
