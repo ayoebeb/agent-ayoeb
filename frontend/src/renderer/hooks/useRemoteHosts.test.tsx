@@ -7,18 +7,21 @@ const remotes = vi.hoisted(() => ({
 	connect: vi.fn(),
 	disconnect: vi.fn(),
 	connected: vi.fn(),
+	syncAccountHosts: vi.fn(),
 }));
-const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" }));
+const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", cloudUrl: "" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: "user-a" } } : null }) }));
-vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));
 
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";
 import { requestRemoteHostsRefresh, useRemoteHosts } from "./useRemoteHosts";
 
 beforeEach(() => {
 	account.status = "authenticated";
+	account.cloudUrl = "";
+	remotes.syncAccountHosts.mockReset().mockResolvedValue(undefined);
 	remotes.list.mockReset().mockResolvedValue([
 		{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" },
 		{ hostId: "box-b", label: "Box B", url: "http://box-b:3001" },
@@ -58,6 +61,19 @@ it("connects locally paired hosts without an account, and keeps their connection
 	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
 	// No proxy was closed along the way: the direct pairings belong to no account.
 	expect(remotes.disconnect).not.toHaveBeenCalled();
+});
+
+it("hides the outgoing account's hosts before the new directory sync answers", async () => {
+	useUiStore.setState({ remoteHosts: true });
+	account.cloudUrl = "https://cloud.example";
+	const { result, rerender } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	remotes.syncAccountHosts.mockImplementation(() => new Promise(() => undefined)); // a slow Cloud
+	account.status = "unauthenticated";
+	rerender();
+	await waitFor(() => expect(result.current.hosts.map((host) => host.hostId)).toEqual(["box-a"]));
+	expect(connectedHosts()).toEqual(["box-a"]);
 });
 
 it("retires only the hosts the new session no longer lists", async () => {

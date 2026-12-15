@@ -53,6 +53,12 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
 		let saved = await aoBridge.remotes.list();
+		// The local list already says which hosts this session may see: hide and
+		// close the others now, before a slow directory sync is waited for.
+		if (!current()) return;
+		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
+		if (!current()) return;
+		setHosts((previous) => previous.filter((host) => saved.some((item) => item.hostId === host.hostId && item.url === host.url)));
 		if (cloudBaseUrl && accountId) {
 			try {
 				await aoBridge.remotes.syncAccountHosts(accountId);

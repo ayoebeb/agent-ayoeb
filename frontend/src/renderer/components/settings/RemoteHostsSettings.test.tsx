@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 
-const saved = vi.hoisted(() => ({ entries: [] as Array<{ hostId: string; label: string; url: string }> }));
+const saved = vi.hoisted(() => ({ entries: [] as Array<{ hostId: string; label: string; url: string; accountBound?: boolean }> }));
 const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", userId: "user-a", cloudUrl: "" }));
 const directory = vi.hoisted(() => ({ delete: vi.fn(async () => undefined) }));
 const remotes = vi.hoisted(() => ({
@@ -159,7 +159,7 @@ it("saves a pairing without touching the vendor account, even when signed in", a
 
 it("removes a direct pairing without a vendor call, and an account-listed host from the directory too", async () => {
 	account.cloudUrl = "https://cloud.example";
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", accountBound: false }, { hostId: "box-b", label: "Box B", url: "https://box-b.example", accountBound: true }] as typeof saved.entries;
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", accountBound: false }, { hostId: "box-b", label: "Box B", url: "https://box-b.example", accountBound: true }];
 	renderSettings();
 	fireEvent.click(await screen.findByRole("button", { name: "Remove Box A" }));
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -179,4 +179,18 @@ it("drops the previous account's hosts when the account changes", async () => {
 	account.userId = "user-b";
 	view.rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
 	await waitFor(() => expect(screen.queryByText("Box A")).toBeNull());
+});
+
+it("closes a pending removal and clears the form when the account changes", async () => {
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
+	const view = renderSettings();
+	fireEvent.click(await screen.findByRole("button", { name: "Edit Box A" }));
+	fireEvent.change(screen.getByLabelText("Connection password"), { target: { value: "typed" } });
+	fireEvent.click(screen.getByRole("button", { name: "Remove Box A" }));
+	expect(screen.getByText(/Sessions keep running on that host/i)).toBeVisible();
+	account.userId = "user-b";
+	view.rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
+	await waitFor(() => expect(screen.queryByText(/Sessions keep running on that host/i)).toBeNull());
+	expect(screen.getByLabelText("Connection password")).toHaveValue("");
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
 });

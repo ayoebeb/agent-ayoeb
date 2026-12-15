@@ -19,7 +19,7 @@ export type RemoteHostView = {
 };
 
 export function toHostViews(entries: RemoteEntry[]): RemoteHostView[] {
-	return entries.map((entry) => ({ hostId: entry.hostId ?? "", label: entry.label, url: entry.url, accountBound: holdsAccountToken(entry) }));
+	return entries.map((entry) => ({ hostId: entry.hostId ?? "", label: entry.label, url: entry.url, accountBound: holdsAccountToken(entry) || entry.listedByAccount === true }));
 }
 
 export async function findRemote(path: string, url: string, hostId?: string): Promise<RemoteEntry> {

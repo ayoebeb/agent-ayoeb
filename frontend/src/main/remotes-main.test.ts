@@ -115,7 +115,7 @@ describe("registerRemotesIpc", () => {
 		await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([]);
 		expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([
-			{ hostId: "h_workbox", label: "New name", url: "https://rotated.example", password: "old", accountUserId: TEST_ACCOUNT },
+			{ hostId: "h_workbox", label: "New name", url: "http://192.0.2.1:1", password: "old", accountUserId: TEST_ACCOUNT, listedByAccount: true },
 		]);
 	});
 
@@ -587,10 +587,24 @@ describe("registerRemotesIpc", () => {
 
 		await ipc.invoke("remotes:syncAccountHosts", "user-a");
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([
-			{ hostId: "h_legacy", label: "Discovered", url: "https://new.example", accountBound: false },
+			{ hostId: "h_legacy", label: "Discovered", url: "https://old.example", accountBound: true },
 		]);
-		const saved = JSON.parse(await readFile(file, "utf8")) as { remotes: Array<{ password: string }> };
+		const saved = JSON.parse(await readFile(file, "utf8")) as { remotes: Array<{ password: string; url: string; listedByAccount?: boolean }> };
 		expect(saved.remotes[0]?.password).toBe("pairing-password");
+		// The directory's address never replaces the direct one; the row is marked as listed.
+		expect(saved.remotes[0]).toMatchObject({ url: "https://old.example", listedByAccount: true });
+	});
+
+	it("clears the listed mark when the account drops a direct pairing, and keeps the row", async () => {
+		const file = await tempFile();
+		await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_legacy", label: "Old", url: "https://old.example", password: "pairing-password", listedByAccount: true }] }));
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }),
+			requireAccount: signedIn, getAccountId: async () => "user-a", cloudRequest: cloudListing(),
+		});
+		await ipc.invoke("remotes:syncAccountHosts", "user-a");
+		await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_legacy", label: "Old", url: "https://old.example", accountBound: false }]);
 	});
 
 	it("links a paired host to the account without returning its token", async () => {
@@ -697,14 +711,14 @@ describe("registerRemotesIpc", () => {
 			registerRemotes(ipc.ipcMain, {
 				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn,
 				cloudRequest: cloudListing(
-					{ hostId: "h_paired", label: "Renamed", url: "https://moved.example", accountBound: false },
-					{ hostId: "h_token", label: "Token", url: "https://token.example", accountBound: false },
+					{ hostId: "h_paired", label: "Renamed", url: "https://moved.example" },
+					{ hostId: "h_token", label: "Token", url: "https://token.example" },
 				),
 			});
 			await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
 			// Neither password is replaced by the account token, and the host the account dropped goes.
 			expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([
-				{ hostId: "h_paired", label: "Renamed", url: "https://moved.example", sealedPassword: "sealed-pairing", accountUserId: TEST_ACCOUNT },
+				{ hostId: "h_paired", label: "Renamed", url: "https://paired.example", sealedPassword: "sealed-pairing", accountUserId: TEST_ACCOUNT, listedByAccount: true },
 				{ hostId: "h_token", label: "Token", url: "https://token.example", sealedPassword: "sealed-token", accountToken: true, accountUserId: TEST_ACCOUNT },
 			]);
 		} finally {

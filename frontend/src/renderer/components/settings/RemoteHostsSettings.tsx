@@ -74,7 +74,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		// Hosts paired by address and password are saved on this computer and
 		// listed whether or not a vendor account is signed in.
 		setSaved([]);
-		setEditing(null);
+		// A form half filled, or a removal awaiting confirmation, belongs to the account that started it.
+		resetForm();
+		setConfirmingRemoval(null);
+		setRemoveError("");
+		setRotationOffer(null);
 		void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

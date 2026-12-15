@@ -188,7 +188,7 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
 		const account = await signedInAccount();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host is not available to this session.");
-		const { accountUserId: _ignored, ...editable } = changes;
+		const { accountUserId: _ignored, listedByAccount: _alsoIgnored, ...editable } = changes;
 		if (editable.url && editable.url !== url) await refuseHiddenCollision(editable.url, undefined);
 		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 	}));
@@ -242,9 +242,15 @@ export function registerRemotesIpc(
 		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
 		// Keep the original password on the machine that performed pairing; a
 		// Cloud refresh must not replace it with the narrower account token. A
-		// password this launch cannot decrypt is kept the same way.
+		// password this launch cannot decrypt is kept the same way. The address
+		// chosen for the direct pairing (Tailscale, LAN) stays too: the directory
+		// may list a vendor tunnel for the same machine. The row is only marked as
+		// listed, so removing it later also removes the directory listing.
 		if (local && (local.sealedPassword || (local.password && !holdsAccountToken(local)))) {
-			if (local.label !== host.label || local.url !== host.url) await updateRemote(file, local.url, { label: host.label, url: host.url });
+			// A sealed account token it cannot read is still the account's own row.
+			const direct = !holdsAccountToken(local);
+			if (direct && (local.label !== host.label || !local.listedByAccount)) await updateRemote(file, local.url, { label: host.label, listedByAccount: true });
+			else if (!direct && (local.label !== host.label || local.url !== host.url)) await updateRemote(file, local.url, { label: host.label, url: host.url });
 			return;
 		}
 		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account });
@@ -267,8 +273,9 @@ export function registerRemotesIpc(
 			for (const entry of await owned()) {
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
-				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnect);
+				if (entry.hostId && !current.has(entry.hostId)) {
+					if (holdsAccountToken(entry)) await removeSavedRemote(file, entry.url, disconnect);
+					else if (entry.listedByAccount) await updateRemote(file, entry.url, { listedByAccount: false });
 				}
 			}
 		});
