@@ -101,7 +101,7 @@ test('a push that only changes files no heavy lane reads runs only the lanes it 
   const none = { lanes: [], full: false, macos: false, vitest: '' };
   assert.deepEqual(pickLanes(push(['README.md', 'docs/ci.md', 'AGENTS.md', 'CONTRIBUTING.md'])), none);
   assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'])), { ...none, lanes: ['config'] });
-  assert.deepEqual(pickLanes(push(['.github/scripts/pr-review-leaderboard.mjs'])), { ...none, lanes: ['config'] });
+  assert.deepEqual(pickLanes(push(['.github/ISSUE_TEMPLATE/config.yml'])), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['frontend/src/docs/content/a.mdx'])), { ...none, lanes: ['docs'] });
   assert.deepEqual(pickLanes(push(['contracts/cloud/openapi.yaml'])), { ...none, lanes: ['cloud'] });
   assert.deepEqual(pickLanes(push(['packages/mobile/a.ts', 'README.md'])), { ...none, lanes: ['mobile'] });

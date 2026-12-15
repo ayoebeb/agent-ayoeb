@@ -74,6 +74,24 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.lanes), 'mobile')
     uses: ./.github/workflows/mobile.yml
 
+  # The cloud boundary: nothing here may depend on the private control plane
+  # (out-of-tree go.work modules, imports of its module, npm scripts that run
+  # its tree). Cheap, so it runs on every change instead of in a workflow of its
+  # own; cloud-contract-compat compares OpenAPI versions and cannot see these.
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+
+      - name: Check the public boundary
+        run: scripts/check-public-boundary.sh
+
   config:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'config')
@@ -91,7 +109,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, go, cli-e2e, frontend, mobile, config]
+    needs: [changes, go, cli-e2e, frontend, mobile, boundary, config]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
