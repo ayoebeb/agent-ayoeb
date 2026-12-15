@@ -5,7 +5,7 @@ import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare, X } from "@/co
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { isSupportedImageAttachment, useFileAttachments, type FileAttachment } from "../../hooks/useFileAttachments";
+import { isSupportedImageAttachment, purgeFileAttachments, useFileAttachments, type FileAttachment } from "../../hooks/useFileAttachments";
 import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -59,8 +59,9 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		if (kept?.revision === revision) replyDrafts.set(draftKey, { ...kept, attachments: next });
 		setDraftState((current) => (current?.revision === revision ? { ...current, attachments: next } : current));
 	}, [draftKey, revision]);
+	const sharedKey = `stand-reply:${draftKey}@${revision}`;
 	const files = useFileAttachments({
-		initialKey: `stand-reply:${draftKey}@${revision}`,
+		initialKey: sharedKey,
 		initialAttachments: draft?.revision === item.revision ? draft.attachments : undefined,
 		onAttachmentsChange: keepFiles,
 	});
@@ -69,6 +70,8 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		if (next) replyDrafts.set(draftKey, next);
 		else {
 			replyDrafts.delete(draftKey);
+			// Discarding cancels reads an earlier mount of this card left running.
+			purgeFileAttachments(sharedKey);
 			clearFiles();
 		}
 		setDraftState(next);
@@ -84,8 +87,19 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	// A reply that is gone (closed, or its card replaced) keeps no images.
 	useEffect(() => {
-		if (!writing && files.attachments.length > 0) clearFiles();
-	}, [writing, files.attachments.length, clearFiles]);
+		if (!writing) {
+			purgeFileAttachments(sharedKey);
+			clearFiles();
+		}
+	}, [writing, sharedKey, clearFiles]);
+	// A replaced item retires the old revision's reads and image bytes; its draft
+	// text stays for the changed-item notice.
+	const previousKey = useRef(sharedKey);
+	useEffect(() => {
+		if (previousKey.current === sharedKey) return;
+		purgeFileAttachments(previousKey.current);
+		previousKey.current = sharedKey;
+	}, [sharedKey]);
 	// Only images are claimed from the clipboard; text pastes as it always did.
 	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
 		const images = Array.from(event.clipboardData?.files ?? []).filter((file) => isSupportedImageAttachment(file.type));

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as fileAttachments from "../../hooks/useFileAttachments";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
@@ -213,6 +214,41 @@ describe("StandItemCard", () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(screen.queryByRole("button", { name: "Remove old.png" })).toBeNull();
 		expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
+	});
+
+	it("does not let a read from an earlier mount reappear after the reply was closed", async () => {
+		const finish: Array<() => void> = [];
+		vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) {
+			finish.push(() => {
+				Object.defineProperty(this, "result", { value: "data:image/png;base64,eA==", configurable: true });
+				this.onload?.(new ProgressEvent("load") as ProgressEvent<FileReader>);
+			});
+		});
+		try {
+			const first = renderCard(item({ id: "closed-shot" }));
+			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "ghost.png", { type: "image/png" })], getData: () => "" } });
+			await waitFor(() => expect(finish).toHaveLength(1));
+			first.unmount();
+			renderCard(item({ id: "closed-shot" }));
+			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			finish[0]!();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(screen.queryByRole("button", { name: "Remove ghost.png" })).toBeNull();
+			expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
+
+	it("retires the old revision's attachments when the item is replaced", async () => {
+		const purge = vi.spyOn(fileAttachments, "purgeFileAttachments");
+		const card = renderCard(item({ id: "retired-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		card.rerender(item({ id: "retired-shot", revision: "rev-2" }));
+		await waitFor(() => expect(purge.mock.calls.some(([key]) => String(key).endsWith("@rev-1"))).toBe(true));
+		purge.mockRestore();
 	});
 
 	it("can send a pasted screenshot without words", async () => {
