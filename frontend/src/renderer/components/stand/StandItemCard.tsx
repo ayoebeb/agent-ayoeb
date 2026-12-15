@@ -75,7 +75,8 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
 	// Remember that screenshots were pasted, so a draft restored without them says so
 	// instead of letting an incomplete reply go out unnoticed.
-	const imageCount = files.attachments.length;
+	// A screenshot still being read counts: leaving now discards it too.
+	const imageCount = files.attachments.length + files.pendingAttachments.length;
 	const lastImageCount = useRef(0);
 	useEffect(() => {
 		const before = lastImageCount.current;
@@ -88,7 +89,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		replyDrafts.set(draftKey, next);
 		setDraftState(next);
 	}, [imageCount, draftKey, item.revision]);
-	const lostImages = writing && Boolean(draft?.hadImages) && imageCount === 0 && files.pendingAttachments.length === 0;
+	const lostImages = writing && Boolean(draft?.hadImages) && imageCount === 0;
 	// A reply that is gone (closed, or its card replaced) keeps no images.
 	useEffect(() => {
 		if (!writing) clearFiles();

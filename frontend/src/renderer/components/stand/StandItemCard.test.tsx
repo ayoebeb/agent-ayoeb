@@ -217,6 +217,23 @@ describe("StandItemCard", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("says so when navigation interrupts a screenshot that is still being read", async () => {
+		const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(() => {});
+		try {
+			const first = renderCard(item({ id: "pending-lost" }));
+			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			await userEvent.type(screen.getByRole("textbox"), "Words");
+			fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "slow.png", { type: "image/png" })], getData: () => "" } });
+			await waitFor(() => expect(read).toHaveBeenCalled());
+			first.unmount();
+			renderCard(item({ id: "pending-lost" }));
+			expect(screen.getByRole("textbox")).toHaveValue("Words");
+			expect(screen.getByRole("alert")).toHaveTextContent("Paste it again");
+		} finally {
+			read.mockRestore();
+		}
+	});
+
 	it("drops a screenshot, finished or still being read, when the item is replaced", async () => {
 		const card = renderCard(item({ id: "replaced-shot" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
