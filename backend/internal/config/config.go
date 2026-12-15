@@ -52,9 +52,9 @@ const (
 	// daemon validates it at startup, but worker/orchestrator spawns resolve from
 	// explicit requests or project role config instead of falling back to it.
 	DefaultAgent = "claude-code"
-	// DefaultTelemetryPostHogHost is the default PostHog ingestion host when
-	// remote telemetry is enabled and AO_TELEMETRY_POSTHOG_HOST is unset.
-	DefaultTelemetryPostHogHost = "https://us.i.posthog.com"
+	// DefaultTelemetryPostHogHost is empty: this build has no remote telemetry
+	// host. Remote export is hard off (see Load).
+	DefaultTelemetryPostHogHost = ""
 
 	// defaultCloudControlPlaneURL is the control plane a build talks to when no
 	// override is set. Production, now that the hosted offering is live;
@@ -265,9 +265,6 @@ func (c Config) Addr() string {
 //	AO_ALLOWED_ORIGINS   CORS origins, comma-separated (default DefaultAllowedOrigins)
 //	AO_TELEMETRY_EVENTS  local event capture off|on (default off)
 //	AO_TELEMETRY_METRICS local metric capture off|on (default off)
-//	AO_TELEMETRY_REMOTE  remote exporter off|posthog (default off)
-//	AO_TELEMETRY_POSTHOG_KEY   PostHog project key
-//	AO_TELEMETRY_POSTHOG_HOST  PostHog host (default DefaultTelemetryPostHogHost)
 //	AO_TELEMETRY_RETENTION     local event retention (Go duration or days, default 30 days, min 1 day)
 //	AO_GITLAB_ALLOWED_HOSTS    comma-separated self-managed GitLab hosts (each may include :port)
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
@@ -450,28 +447,16 @@ func Load() (Config, error) {
 		}
 		cfg.Telemetry.Metrics = v
 	}
-	if raw := os.Getenv("AO_TELEMETRY_REMOTE"); raw != "" {
-		remote, err := parseTelemetryRemote(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid AO_TELEMETRY_REMOTE %q: %w", raw, err)
-		}
-		cfg.Telemetry.Remote = remote
-	}
-	if raw := os.Getenv("AO_TELEMETRY_POSTHOG_KEY"); raw != "" {
-		cfg.Telemetry.PostHogKey = raw
-	}
-	if raw := os.Getenv("AO_TELEMETRY_POSTHOG_HOST"); raw != "" {
-		cfg.Telemetry.PostHogHost = raw
-	}
+	// Remote export is hard off in every build: AO_TELEMETRY_REMOTE,
+	// AO_TELEMETRY_POSTHOG_KEY and AO_TELEMETRY_POSTHOG_HOST are no longer read,
+	// so no environment can switch the PostHog sink on.
 	if raw := os.Getenv("AO_TELEMETRY_DISABLED_EVENTS"); raw != "" {
 		cfg.Telemetry.DisabledEvents = parseTelemetryDisabledEvents(raw)
 	}
 	if raw := os.Getenv("AO_TELEMETRY_APP_VERSION"); raw != "" {
 		cfg.Telemetry.AppVersion = strings.TrimSpace(raw)
 	}
-	if raw := os.Getenv("AO_SENTRY_DSN"); raw != "" {
-		cfg.Telemetry.SentryDSN = strings.TrimSpace(raw)
-	}
+	// AO_SENTRY_DSN is no longer read: daemon-side Sentry stays a no-op.
 	if raw := os.Getenv("AO_TELEMETRY_RETENTION"); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil {
@@ -612,17 +597,6 @@ func parseToggleEnv(name, raw string) (bool, error) {
 		return false, nil
 	default:
 		return false, fmt.Errorf("%s must be off|on", name)
-	}
-}
-
-func parseTelemetryRemote(raw string) (TelemetryRemote, error) {
-	switch TelemetryRemote(strings.ToLower(strings.TrimSpace(raw))) {
-	case TelemetryRemoteOff:
-		return TelemetryRemoteOff, nil
-	case TelemetryRemotePostHog:
-		return TelemetryRemotePostHog, nil
-	default:
-		return "", fmt.Errorf("must be off|posthog")
 	}
 }
 

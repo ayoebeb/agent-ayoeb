@@ -146,7 +146,8 @@ func TestLoadOverrides(t *testing.T) {
 	if !cfg.Telemetry.EventsExplicit {
 		t.Fatal("Telemetry.EventsExplicit = false for AO_TELEMETRY_EVENTS=on")
 	}
-	if cfg.Telemetry.Remote != TelemetryRemotePostHog || cfg.Telemetry.PostHogKey != "phc_test" || cfg.Telemetry.PostHogHost != "https://eu.i.posthog.com" {
+	// Remote export is hard off: the env above must not switch it on.
+	if cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.PostHogKey != "" || cfg.Telemetry.PostHogHost != "" {
 		t.Fatalf("Telemetry remote = %+v", cfg.Telemetry)
 	}
 }
@@ -170,7 +171,6 @@ func TestLoadInvalid(t *testing.T) {
 		{"wildcard origin", map[string]string{"AO_ALLOWED_ORIGINS": "*"}},
 		{"bad telemetry events", map[string]string{"AO_TELEMETRY_EVENTS": "maybe"}},
 		{"bad telemetry metrics", map[string]string{"AO_TELEMETRY_METRICS": "maybe"}},
-		{"bad telemetry remote", map[string]string{"AO_TELEMETRY_REMOTE": "otlp"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -724,7 +724,7 @@ func TestScrubTelemetryEnvKeepsLoadedConfigAndClearsProcessEnv(t *testing.T) {
 	}
 	ScrubTelemetryEnv()
 
-	if cfg.Telemetry.Remote != TelemetryRemotePostHog || cfg.Telemetry.AppVersion != "0.13.7" || cfg.Telemetry.PostHogKey != "phc_test" || cfg.Telemetry.SentryDSN == "" {
+	if cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.AppVersion != "0.13.7" || cfg.Telemetry.PostHogKey != "" || cfg.Telemetry.SentryDSN != "" {
 		t.Fatalf("loaded config lost telemetry settings: %+v", cfg.Telemetry)
 	}
 	for _, key := range telemetryEnvKeys {
