@@ -76,6 +76,14 @@ it("hides the outgoing account's hosts before the new directory sync answers", a
 	expect(connectedHosts()).toEqual(["box-a"]);
 });
 
+it("connects direct hosts before a stalled directory sync answers", async () => {
+	useUiStore.setState({ remoteHosts: true });
+	account.cloudUrl = "https://cloud.example";
+	remotes.syncAccountHosts.mockImplementation(() => new Promise(() => undefined)); // Cloud never answers
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+});
+
 it("retires only the hosts the new session no longer lists", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	const { result, rerender } = renderHook(() => useRemoteHosts());

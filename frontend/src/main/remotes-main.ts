@@ -69,6 +69,9 @@ class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Ayo identity is unavailable; remote connection is offline"); }
 }
 
+/** The list row a renderer action was made on: which list it came from, and its host id. */
+export type SelectedHost = { hostId: string; accountBound: boolean };
+
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 /**
@@ -137,6 +140,12 @@ export function registerRemotesIpc(
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
 	};
 
+	// Closing a vendor row's proxy must not close the live proxy of a direct host
+	// at the same address or host id: the registry keys proxies by address.
+	const disconnectVendor = (hostId?: string) => async (url: string) => {
+		if ((await readDirect()).some((entry) => entry.url === url || (hostId && entry.hostId === hostId))) return;
+		await disconnect(url);
+	};
 	const readDirect = () => readRemotes(directFile);
 	const directEntry = async (url: string, hostId?: string) => (await readDirect()).find((entry) => entry.url === url && (!hostId || entry.hostId === hostId));
 	const isDirectHost = async (hostId: string) => (await readDirect()).some((entry) => entry.hostId === hostId);
@@ -187,17 +196,28 @@ export function registerRemotesIpc(
 		}
 		return health;
 	}));
-	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
+	// The row the user selected says which list it is in. Both lists can hold a row at one
+	// address, so the address alone never picks the file; a host id, when given, must match too.
+	const selectedList = async (url: string, target: SelectedHost | undefined): Promise<"direct" | "vendor"> => {
+		const direct = await directEntry(url, target?.hostId || undefined);
+		if (target) {
+			if (!target.accountBound && direct) return "direct";
+			if (target.accountBound && (await owned()).some((entry) => entry.url === url && (!target.hostId || entry.hostId === target.hostId))) return "vendor";
+			throw new ExpectedIpcError("That host is no longer saved. Refresh the list and try again.");
+		}
+		return direct ? "direct" : "vendor";
+	};
+	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges, target?: SelectedHost) => ordered(async () => {
 		const { accountUserId: _ignored, ...editable } = changes;
-		if (await directEntry(url)) return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry, null));
+		if (await selectedList(url, target) === "direct") return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry, null));
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
+		return updateSavedRemote(file, url, editable, disconnectVendor(target?.hostId), (entry) => checkedProbe(entry, account));
 	}));
-	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
-		if (await directEntry(url)) return removeSavedRemote(directFile, url, disconnect);
+	ipcMain.handle("remotes:remove", async (_event, url: string, target?: SelectedHost) => ordered(async () => {
+		if (await selectedList(url, target) === "direct") return removeSavedRemote(directFile, url, disconnect);
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		return removeSavedRemote(file, url, disconnect);
+		return removeSavedRemote(file, url, disconnectVendor(target?.hostId));
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
 		const direct = await directEntry(url, hostId);
@@ -273,7 +293,7 @@ export function registerRemotesIpc(
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnect);
+					await removeSavedRemote(file, entry.url, disconnectVendor(entry.hostId));
 				}
 			}
 		});

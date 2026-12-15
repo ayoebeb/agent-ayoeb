@@ -371,6 +371,42 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:add", direct)).resolves.toBe("online");
 		});
 
+		describe("one address in both lists", () => {
+			const shared = "https://shared.example";
+			async function bothLists() {
+				const file = await emptyFile();
+				await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_vendor", label: "Vendor", url: shared, password: "a".repeat(64), accountUserId: "user-a" }] }), "utf8");
+				await writeFile(directPath(file), JSON.stringify({ remotes: [{ hostId: "h_direct", label: "Direct", url: shared, password: "pairing" }] }), "utf8");
+				await chmod(directPath(file), 0o600);
+				const disconnected: string[] = [];
+				const registry = { ...fakeRegistry, disconnect: async (url: string) => { disconnected.push(url); } } as unknown as RemoteRegistry;
+				const { ipc } = register(file, { registry, requireAccount: signedIn, getAccountId: async () => "user-a" });
+				return { file, ipc, disconnected };
+			}
+
+			it("removes the selected row's list, not whichever list holds the address", async () => {
+				const { file, ipc } = await bothLists();
+				await ipc.invoke("remotes:remove", shared, { hostId: "h_vendor", accountBound: true });
+				expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([]);
+				expect(JSON.parse(await readFile(directPath(file), "utf8")).remotes).toHaveLength(1);
+			});
+
+			it("refuses an action whose host id does not match the selected row", async () => {
+				const { file, ipc } = await bothLists();
+				const before = await readFile(directPath(file), "utf8");
+				await expect(ipc.invoke("remotes:remove", shared, { hostId: "h_stale", accountBound: false })).rejects.toThrow(/no longer saved/);
+				await expect(ipc.invoke("remotes:update", shared, { label: "x" }, { hostId: "h_stale", accountBound: false })).rejects.toThrow(/no longer saved/);
+				expect(await readFile(directPath(file), "utf8")).toBe(before);
+			});
+
+			it("keeps the direct proxy open when the directory drops the vendor row", async () => {
+				const { file, ipc, disconnected } = await bothLists();
+				await ipc.invoke("remotes:syncAccountHosts", "user-a");
+				expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([]);
+				expect(disconnected).toEqual([]);
+			});
+		});
+
 		it("still requires a sign-in for vendor hosts and the account directory", async () => {
 			const file = await emptyFile();
 			const { ipc, cloudRequest } = register(file, { registry: dead() });

@@ -106,14 +106,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					label: nextLabel,
 					url: nextUrl,
 					...(password ? { password } : {}),
-				})
+				}, { hostId: editing.hostId, accountBound: editing.accountBound === true })
 				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
 			if (health === "offline") throw new Error(t("remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
 			if (editing?.hostId) await disconnectHost(editing.hostId);
-			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
+			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url, { hostId: "", accountBound: editing.accountBound === true });
 			await load();
 			resetForm();
 			if (!enabled) setEnabled(true);
@@ -133,7 +133,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		try {
 			// Only a host the account directory lists is removed from it; a pairing made here never touched the vendor.
 			if (removed.hostId && removed.accountBound && accountSignedIn) await deleteAccountRemoteHost(cloudBaseUrl, removed.hostId);
-			await aoBridge.remotes.remove(removed.url);
+			await aoBridge.remotes.remove(removed.url, { hostId: removed.hostId, accountBound: removed.accountBound === true });
 			if (removed.hostId) await disconnectHost(removed.hostId);
 			await load();
 			setConfirmingRemoval(null);
@@ -216,7 +216,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			{!loading && saved.length === 0 && !loadError ? <div className="settings-row-bar text-pretty text-sm text-settings-muted">{t("remote.emptyHosts")}</div> : null}
 			{saved.map((host) => (
 				<SettingsRow
-					key={host.url}
+					key={`${host.accountBound ? "account" : "direct"}:${host.url}`}
 					icon={Server}
 					label={host.label}
 					description={host.hostId ? host.url : (

@@ -935,9 +935,9 @@ const api = {
 		// An edit carries only what changed: an omitted password keeps the saved
 		// one, so a rotated credential is fixed without the renderer ever holding
 		// the old one.
-		update: (url: string, changes: { label?: string; url?: string; password?: string }) =>
-			ipcRenderer.invoke("remotes:update", url, changes) as Promise<RemoteHealth>,
-		remove: (url: string) => ipcRenderer.invoke("remotes:remove", url) as Promise<void>,
+		update: (url: string, changes: { label?: string; url?: string; password?: string }, target?: { hostId: string; accountBound: boolean }) =>
+			ipcRenderer.invoke("remotes:update", url, changes, target) as Promise<RemoteHealth>,
+		remove: (url: string, target?: { hostId: string; accountBound: boolean }) => ipcRenderer.invoke("remotes:remove", url, target) as Promise<void>,
 		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId) as Promise<ConnectedHostView>,
 		disconnect: (url: string) => ipcRenderer.invoke("remotes:disconnect", url) as Promise<void>,
 		// The name this machine is listed under on the account's other devices.

@@ -130,7 +130,7 @@ it("edits a saved host without reading or replacing its password", async () => {
 	await waitFor(() => expect(remotes.update).toHaveBeenCalledWith("http://box-a:3001", {
 		label: "Office",
 		url: "http://office:3011",
-	}));
+	}, { hostId: "box-a", accountBound: false }));
 	expect(await screen.findByText("Office")).toBeVisible();
 });
 
@@ -142,7 +142,7 @@ it("requires confirmation before forgetting a host", async () => {
 	expect(remotes.remove).not.toHaveBeenCalled();
 	expect(screen.getByText(/Sessions keep running on that host/i)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001"));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001", { hostId: "box-a", accountBound: false }));
 	expect(await screen.findByText("No hosts yet. Add one below.")).toBeVisible();
 });
 
@@ -163,11 +163,11 @@ it("removes a direct pairing without a vendor call, and an account-listed host f
 	renderSettings();
 	fireEvent.click(await screen.findByRole("button", { name: "Remove Box A" }));
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001"));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001", { hostId: "box-a", accountBound: false }));
 	expect(directory.delete).not.toHaveBeenCalled();
 	fireEvent.click(await screen.findByRole("button", { name: "Remove Box B" }));
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://box-b.example"));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://box-b.example", { hostId: "box-b", accountBound: true }));
 	expect(directory.delete).toHaveBeenCalledWith("https://cloud.example", "box-b");
 });
 

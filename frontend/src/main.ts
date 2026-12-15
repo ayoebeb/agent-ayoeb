@@ -3649,7 +3649,7 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 	encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 	decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
 } : null);
-void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
+void app.whenReady().then(() => Promise.all([sealSavedPasswords(remotesFilePath()), sealSavedPasswords(directRemotesFilePath())])).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
 // The machine this desktop's daemon answers as; a remote that answers with it is this one.

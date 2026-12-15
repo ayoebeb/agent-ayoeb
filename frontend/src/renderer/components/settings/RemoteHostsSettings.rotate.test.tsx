@@ -59,7 +59,7 @@ function renderSettings() {
 async function removeOldLaptop() {
 	fireEvent.click(await screen.findByRole("button", { name: "Remove Old laptop" }));
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://old-laptop.example.test"));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://old-laptop.example.test", { hostId: "h_old_laptop", accountBound: false }));
 }
 
 afterEach(() => {
