@@ -4713,6 +4713,8 @@
 	"stand.draftDropped": "項目が変更されたため、返信は送信されていません。内容を確認して返信し直してください。",
 	"stand.unconfirmed": "配信を確認できません。再送する前にチャットを確認してください。",
 	"stand.send": "送信",
+	"stand.replyAttachments": "貼り付けた画像",
+	"stand.screenshotLost": "貼り付けたスクリーンショットは保持されませんでした。送信する前にもう一度貼り付けてください。",
 	"stand.sending": "送信中…",
 	"stand.failed": "回答を送信できませんでした: {{error}}",
 	"stand.copy": "コピー",

@@ -4713,6 +4713,8 @@
 	"stand.draftDropped": "Dieser Eintrag hat sich geändert, Ihre Antwort wurde nicht gesendet. Bitte prüfen und erneut antworten.",
 	"stand.unconfirmed": "Zustellung nicht bestätigt. Prüfen Sie den Chat, bevor Sie erneut senden.",
 	"stand.send": "Senden",
+	"stand.replyAttachments": "Eingefügte Bilder",
+	"stand.screenshotLost": "Dein eingefügter Screenshot wurde nicht behalten. Füge ihn vor dem Senden erneut ein.",
 	"stand.sending": "Wird gesendet …",
 	"stand.failed": "Antwort konnte nicht gesendet werden: {{error}}",
 	"stand.copy": "Kopieren",

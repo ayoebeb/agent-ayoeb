@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
@@ -145,6 +145,134 @@ describe("StandItemCard", () => {
 
 		renderCard(item({ id: "kept-draft" }));
 		expect(screen.getByRole("textbox")).toHaveValue("Let me read first");
+	});
+
+	it("sends a pasted screenshot with the written reply, and drops one that is removed", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		await userEvent.type(box, "See the error");
+		const png = new File(["one"], "one.png", { type: "image/png" });
+		const jpg = new File(["two"], "two.jpg", { type: "image/jpeg" });
+		fireEvent.paste(box, { clipboardData: { files: [png, jpg], getData: () => "" } });
+		const list = await screen.findByRole("list", { name: "Pasted images" });
+		await screen.findByRole("button", { name: "Remove two.jpg" });
+
+		await userEvent.click(screen.getByRole("button", { name: "Remove two.jpg" }));
+		expect(list.querySelectorAll("li")).toHaveLength(1);
+
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		expect(mocks.post).toHaveBeenCalledTimes(1);
+		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({
+			kind: "text",
+			text: "See the error",
+			attachments: [{ mimeType: "image/png", data: btoa("one") }],
+		}, "rev-1", { "X-AO-Command-Run-Key": "desktop-key", "X-AO-Attachment-Upload": "1" }));
+	});
+
+	it("does not send on Ctrl+Enter while a pasted screenshot is still being read", async () => {
+		renderCard(item({ id: "shortcut" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		await userEvent.type(box, "Words");
+		fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
+		fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		expect(mocks.post).not.toHaveBeenCalled();
+		await screen.findByRole("button", { name: "Remove s.png" });
+		fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+		expect(mocks.post.mock.calls[0]![1].headers).toMatchObject({ "X-AO-Attachment-Upload": "1" });
+	});
+
+	it("drops a pasted screenshot when the reply is closed or the card leaves the screen", async () => {
+		const first = renderCard(item({ id: "closed-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "gone.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove gone.png" });
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		expect(screen.queryByRole("button", { name: "Remove gone.png" })).toBeNull();
+
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "left.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove left.png" });
+		first.unmount();
+		renderCard(item({ id: "closed-shot" }));
+		expect(screen.queryByRole("button", { name: "Remove left.png" })).toBeNull();
+	});
+
+	it("says so when a restored draft lost its pasted screenshot", async () => {
+		const first = renderCard(item({ id: "lost-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "See this");
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "lost.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove lost.png" });
+		first.unmount();
+
+		renderCard(item({ id: "lost-shot" }));
+		expect(screen.getByRole("textbox")).toHaveValue("See this");
+		expect(screen.getByRole("alert")).toHaveTextContent("Paste it again");
+		// Pasting it again, or removing it by hand, clears the notice.
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "again.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove again.png" });
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says so when navigation interrupts a screenshot that is still being read", async () => {
+		const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(() => {});
+		try {
+			const first = renderCard(item({ id: "pending-lost" }));
+			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			await userEvent.type(screen.getByRole("textbox"), "Words");
+			fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "slow.png", { type: "image/png" })], getData: () => "" } });
+			await waitFor(() => expect(read).toHaveBeenCalled());
+			first.unmount();
+			renderCard(item({ id: "pending-lost" }));
+			expect(screen.getByRole("textbox")).toHaveValue("Words");
+			expect(screen.getByRole("alert")).toHaveTextContent("Paste it again");
+		} finally {
+			read.mockRestore();
+		}
+	});
+
+	it("drops a screenshot, finished or still being read, when the item is replaced", async () => {
+		const card = renderCard(item({ id: "replaced-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "done.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove done.png" });
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "old.png", { type: "image/png" })], getData: () => "" } });
+		card.rerender(item({ id: "replaced-shot", revision: "rev-2" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByRole("button", { name: /Remove (done|old)\.png/ })).toBeNull();
+		expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
+	});
+
+	it("can send a pasted screenshot without words", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const send = screen.getByRole("button", { name: "Send" });
+		expect(send).toBeDisabled();
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
+		await waitFor(() => expect(send).toBeEnabled());
+		await userEvent.click(send);
+		expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "text", text: "", attachments: [{ mimeType: "image/png", data: btoa("x") }] }, "rev-1", { "X-AO-Command-Run-Key": "desktop-key", "X-AO-Attachment-Upload": "1" }));
+	});
+
+	it("leaves a text paste alone and ignores files that are not images", async () => {
+		renderCard(item());
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		const box = screen.getByRole("textbox");
+		const text = new File(["note"], "notes.txt", { type: "text/plain" });
+		// A file that is not an image is not claimed.
+		const notClaimed = fireEvent.paste(box, { clipboardData: { files: [text], getData: () => "" } });
+		expect(notClaimed).toBe(true);
+		// An image copied together with text still pastes its text.
+		const withText = fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "some words" } });
+		expect(withText).toBe(true);
+		await userEvent.click(box);
+		await userEvent.paste("plain words");
+		expect(box).toHaveValue("plain words");
+		expect(screen.queryByText("notes.txt")).toBeNull();
 	});
 
 	it("shows the project, age, detail and marks the recommended option", () => {

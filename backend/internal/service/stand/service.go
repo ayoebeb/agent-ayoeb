@@ -93,6 +93,9 @@ type Store interface {
 type Sessions interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+	// StageAttachments writes the owner's pasted files into the session's
+	// workspace, as a chat message's attachments are, and returns their paths.
+	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
 }
 
 // Learner hears the owner's decisions on cards, so Autopilot can learn from
@@ -364,6 +367,8 @@ type AnswerInput struct {
 	// Option is the index of the picked option.
 	Option int
 	Text   string
+	// Attachments are files (pasted screenshots) that travel with a text answer.
+	Attachments []ports.SpawnAttachment
 	// Revision is the version of the item the owner saw. Only that version is
 	// answered.
 	Revision string
@@ -372,6 +377,25 @@ type AnswerInput struct {
 // Message is the line an answer reaches the orchestrator as.
 func Message(title, answer string) string {
 	return fmt.Sprintf("Antwoord op '%s': %s", title, answer)
+}
+
+// attachmentsOnlyAnswer is the answer of a reply that is only pasted files.
+const attachmentsOnlyAnswer = "(bijlage)"
+
+// withAttachmentReferences names staged files the way a chat message does, so the
+// orchestrator reads them from its workspace.
+func withAttachmentReferences(message string, refs []string) string {
+	if len(refs) == 0 {
+		return message
+	}
+	var b strings.Builder
+	b.WriteString(message)
+	b.WriteString("\n\nAttached files (read these files in the workspace for context):")
+	for _, ref := range refs {
+		b.WriteString("\n- ")
+		b.WriteString(ref)
+	}
+	return b.String()
 }
 
 func changedItem() error {
@@ -438,7 +462,19 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
-	if err := sessions.SendWithOptions(ctx, owner, Message(item.Title, answer), nil, ports.MessageDeliveryOptions{}); err != nil {
+	message := Message(item.Title, answer)
+	if len(in.Attachments) > 0 {
+		refs, err := sessions.StageAttachments(ctx, owner, in.Attachments)
+		if err != nil {
+			// Nothing was sent, whatever the error is: the card must stay answerable.
+			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
+				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
+			}
+			return domain.StandItem{}, err
+		}
+		message = withAttachmentReferences(message, refs)
+	}
+	if err := sessions.SendWithOptions(ctx, owner, message, nil, ports.MessageDeliveryOptions{}); err != nil {
 		if notDelivered(err) {
 			if releaseErr := s.store.ReleaseStandClaim(context.WithoutCancel(ctx), project, id, in.Revision, token); releaseErr != nil {
 				slog.Default().Warn("stand: release unsent answer", "project", project, "item", id, "err", releaseErr)
@@ -799,6 +835,9 @@ func answerText(item domain.StandItem, in AnswerInput) (string, error) {
 		return DoneAnswer, nil
 	case AnswerText:
 		text := block(in.Text)
+		if text == "" && len(in.Attachments) > 0 {
+			return attachmentsOnlyAnswer, nil
+		}
 		if text == "" {
 			return "", apierr.Invalid("STAND_ANSWER_REQUIRED", "Write an answer first", nil)
 		}

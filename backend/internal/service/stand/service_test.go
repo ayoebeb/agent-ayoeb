@@ -30,6 +30,9 @@ type fakeSessions struct {
 	views   []domain.Session
 	sent    []sentMessage
 	sendErr error
+	// staged records the files staged for a delivery; stageErr fails staging.
+	staged   [][]ports.SpawnAttachment
+	stageErr error
 	// onSend runs inside a delivery, to change the Stand while it is under way.
 	onSend   func() error
 	attempts int
@@ -43,6 +46,18 @@ func (f *fakeSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeSessions) StageAttachments(_ context.Context, _ domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error) {
+	if f.stageErr != nil {
+		return nil, f.stageErr
+	}
+	f.staged = append(f.staged, attachments)
+	refs := make([]string, len(attachments))
+	for i, a := range attachments {
+		refs[i] = fmt.Sprintf(".ao/attachments/shot-%d%s", i, a.Ext)
+	}
+	return refs, nil
 }
 
 func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
@@ -323,6 +338,53 @@ func TestAnswerSendsTheOwnersWordsOnce(t *testing.T) {
 				t.Fatalf("sent twice: %+v", f.sessions.sent)
 			}
 		})
+	}
+}
+
+func TestAnswerStagesPastedFilesAndNamesThemInTheMessage(t *testing.T) {
+	shots := []ports.SpawnAttachment{{Ext: ".png", Data: []byte("a")}, {Ext: ".png", Data: []byte("b")}}
+	for name, tc := range map[string]struct {
+		text, answer string
+	}{
+		"with words":  {" Look at this ", "Look at this"},
+		"files alone": {"", "(bijlage)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			stored, _ := f.set(merge())
+			item, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerText, Text: tc.text, Attachments: shots, Revision: stored.Revision})
+			if err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			want := "Antwoord op 'Merge the invoice export?': " + tc.answer +
+				"\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/shot-0.png\n- .ao/attachments/shot-1.png"
+			if len(f.sessions.sent) != 1 || f.sessions.sent[0].message != want {
+				t.Fatalf("sent = %+v, want %q", f.sessions.sent, want)
+			}
+			if len(f.sessions.staged) != 1 || len(f.sessions.staged[0]) != 2 {
+				t.Fatalf("staged = %+v", f.sessions.staged)
+			}
+			if item.Answer != tc.answer {
+				t.Fatalf("answer = %q", item.Answer)
+			}
+		})
+	}
+}
+
+func TestAnswerWithFilesThatCannotBeStagedStaysOpen(t *testing.T) {
+	f := newFixture(t)
+	stored, _ := f.set(merge())
+	f.sessions.stageErr = errors.New("workspace unavailable")
+	in := stand.AnswerInput{Kind: stand.AnswerText, Text: "see", Attachments: []ports.SpawnAttachment{{Ext: ".png", Data: []byte("a")}}, Revision: stored.Revision}
+	if _, err := f.answer("mer", "merge-42", in); err == nil || err.Error() != "workspace unavailable" {
+		t.Fatalf("want the staging error, got %v", err)
+	}
+	if len(f.sessions.sent) != 0 {
+		t.Fatalf("sent = %+v, want nothing", f.sessions.sent)
+	}
+	f.sessions.stageErr = nil
+	if _, err := f.answer("mer", "merge-42", in); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 }
 

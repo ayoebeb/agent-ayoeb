@@ -4826,6 +4826,8 @@
 	"stand.draftDropped": "Cet élément a changé, votre réponse n’a pas été envoyée. Vérifiez-le puis répondez à nouveau.",
 	"stand.unconfirmed": "Envoi non confirmé. Vérifiez la discussion avant de renvoyer.",
 	"stand.send": "Envoyer",
+	"stand.replyAttachments": "Images collées",
+	"stand.screenshotLost": "Votre capture collée n’a pas été conservée. Collez-la à nouveau avant d’envoyer.",
 	"stand.sending": "Envoi…",
 	"stand.failed": "Impossible d’envoyer votre réponse : {{error}}",
 	"stand.copy": "Copier",

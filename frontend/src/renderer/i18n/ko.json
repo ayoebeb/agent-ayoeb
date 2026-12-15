@@ -4713,6 +4713,8 @@
 	"stand.draftDropped": "항목이 변경되어 답장을 보내지 않았습니다. 확인한 뒤 다시 답장하세요.",
 	"stand.unconfirmed": "전달이 확인되지 않았습니다. 다시 보내기 전에 채팅을 확인하세요.",
 	"stand.send": "보내기",
+	"stand.replyAttachments": "붙여넣은 이미지",
+	"stand.screenshotLost": "붙여넣은 스크린샷이 유지되지 않았습니다. 보내기 전에 다시 붙여넣으세요.",
 	"stand.sending": "보내는 중…",
 	"stand.failed": "답변을 보내지 못했습니다: {{error}}",
 	"stand.copy": "복사",
