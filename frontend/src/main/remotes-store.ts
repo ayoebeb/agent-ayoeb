@@ -130,6 +130,18 @@ function serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
 	return queued;
 }
 
+/**
+ * Creates `path` with `entries` in one atomic write, unless it already exists.
+ * Returns whether it wrote. A partial file can never be left behind.
+ */
+export async function importRemotes(path: string, entries: RemoteEntry[]): Promise<boolean> {
+	return serializeMutation(async () => {
+		if (await stat(path).then(() => true, () => false)) return false;
+		await writeRemotes(path, entries);
+		return true;
+	});
+}
+
 export async function addRemote(path: string, entry: RemoteEntry): Promise<void> {
 	return serializeMutation(async () => {
 		const existing = await readRemotes(path);

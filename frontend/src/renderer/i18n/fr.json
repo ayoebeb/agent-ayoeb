@@ -3834,7 +3834,7 @@
 	"remote.emptyHosts": "Aucun hôte pour le moment. Ajoutez-en un ci-dessous.",
 	"remote.editHost": "Modifier {{label}}",
 	"remote.removeHost": "Supprimer {{label}}",
-	"remote.setupHint": "Exécutez ao remote-host enable sur l’autre machine pour obtenir son adresse et son mot de passe de connexion.",
+	"remote.setupHint": "Sur l’autre machine, exécutez ao remote-host status --show-password. La commande affiche l’adresse (adresse Tailscale 100.x.y.z, nom MagicDNS ou adresse du réseau local) et le mot de passe de connexion. Uniquement si l’accès à distance y est désactivé, exécutez d’abord ao remote-host enable ; cela arrête le tunnel public de la machine, donc ignorez-le si l’accès à distance est déjà activé. Aucun compte n’est nécessaire.",
 	"remote.keepPassword": "Laissez vide pour conserver le mot de passe actuel",
 	"remote.saving": "Enregistrement…",
 	"remote.saveHost": "Enregistrer l’hôte",

@@ -3770,7 +3770,7 @@
 	"remote.emptyHosts": "호스트가 없습니다. 아래에서 추가하세요.",
 	"remote.editHost": "{{label}} 편집",
 	"remote.removeHost": "{{label}} 제거",
-	"remote.setupHint": "다른 컴퓨터에서 ao remote-host enable을 실행해 주소와 연결 비밀번호를 확인하세요.",
+	"remote.setupHint": "다른 컴퓨터에서 ao remote-host status --show-password를 실행하세요. 주소(Tailscale 100.x.y.z 주소, MagicDNS 이름 또는 LAN 주소)와 연결 비밀번호가 표시됩니다. 원격 접속이 꺼져 있을 때만 먼저 ao remote-host enable을 실행하세요. 이 명령은 컴퓨터의 공개 터널을 중지하므로 원격 접속이 이미 켜져 있다면 건너뛰세요. 계정은 필요하지 않습니다.",
 	"remote.keepPassword": "비워 두면 현재 비밀번호 유지",
 	"remote.saving": "저장 중…",
 	"remote.saveHost": "호스트 저장",

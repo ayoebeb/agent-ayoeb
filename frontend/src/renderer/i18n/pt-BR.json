@@ -3834,7 +3834,7 @@
 	"remote.emptyHosts": "Ainda não há hosts. Adicione um abaixo.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Remover {{label}}",
-	"remote.setupHint": "Execute ao remote-host enable na outra máquina para obter o endereço e a senha de conexão.",
+	"remote.setupHint": "Na outra máquina, execute ao remote-host status --show-password. Ele mostra o endereço (um endereço Tailscale 100.x.y.z, um nome MagicDNS ou um endereço da rede local) e a senha de conexão. Somente se o acesso remoto estiver desativado, execute antes ao remote-host enable; isso interrompe o túnel público da máquina, então pule esse passo se o acesso remoto já estiver ativado. Não é preciso conta.",
 	"remote.keepPassword": "Deixe em branco para manter a senha atual",
 	"remote.saving": "Salvando…",
 	"remote.saveHost": "Salvar host",

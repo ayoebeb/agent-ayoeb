@@ -3770,7 +3770,7 @@
 	"remote.emptyHosts": "ホストがありません。下から追加してください。",
 	"remote.editHost": "{{label}} を編集",
 	"remote.removeHost": "{{label}} を削除",
-	"remote.setupHint": "別のマシンで ao remote-host enable を実行し、アドレスと接続パスワードを取得してください。",
+	"remote.setupHint": "別のマシンで ao remote-host status --show-password を実行します。アドレス(Tailscale の 100.x.y.z アドレス、MagicDNS 名、または LAN アドレス)と接続パスワードが表示されます。リモートアクセスがオフの場合のみ、先に ao remote-host enable を実行してください。このコマンドはマシンの公開トンネルを停止するため、リモートアクセスがすでにオンなら実行しないでください。アカウントは不要です。",
 	"remote.keepPassword": "空欄なら現在のパスワードを維持",
 	"remote.saving": "保存中…",
 	"remote.saveHost": "ホストを保存",

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, probeRemote, readRemoteIdentity, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, addRemote, holdsAccountToken, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { ACCOUNT_TOKEN, addRemote, holdsAccountToken, importRemotes, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { ExpectedIpcError } from "./main-error-capture";
 
 // An isolated desktop run must not read or write the real user's credentials.
@@ -120,16 +120,21 @@ export function registerRemotesIpc(
 	let migrated = false;
 	const migrateLocalPairings = async () => {
 		if (migrated) return;
-		migrated = true;
-		if (await stat(directFile).then(() => true, () => false)) return;
-		for (const entry of await readRemotes(file).catch(() => [] as RemoteEntry[])) {
-			// Never the vendor's: account rows and account tokens stay out of the direct store.
-			// Nor a vendor tunnel address (*.useao.dev).
-			if (entry.accountUserId || holdsAccountToken(entry) || isVendorTunnel(entry.url)) continue;
-			await addRemote(directFile, { label: entry.label, url: entry.url, password: entry.password, ...(entry.hostId ? { hostId: entry.hostId } : {}), ...(entry.sealedPassword ? { sealedPassword: entry.sealedPassword } : {}) });
+		if (await stat(directFile).then(() => true, () => false)) { migrated = true; return; }
+		// A missing legacy file means nothing to carry over; any other failure (permissions, bad JSON) is
+		// reported and retried on the next call, never taken for an empty list.
+		if (!(await stat(file).then(() => true, (error: NodeJS.ErrnoException) => { if (error?.code === "ENOENT") return false; throw error; }))) { migrated = true; return; }
+		const carried: RemoteEntry[] = [];
+		for (const entry of await readRemotes(file)) {
+			// The previous Add host stamped every pairing with the signed-in account, so a stamp alone proves nothing.
+			// A pairing password for a non-vendor address is local; an account token or a vendor tunnel address is not.
+			if (holdsAccountToken(entry) || isVendorTunnel(entry.url)) continue;
+			carried.push({ label: entry.label, url: entry.url, password: entry.password, ...(entry.hostId ? { hostId: entry.hostId } : {}), ...(entry.sealedPassword ? { sealedPassword: entry.sealedPassword } : {}) });
 		}
-	};
-	let pending: Promise<void> = Promise.resolve();
+		// One atomic write, so an interruption leaves no partial direct file; done only after it succeeds.
+		if (carried.length > 0) await importRemotes(directFile, carried);
+		migrated = true;
+	};	let pending: Promise<void> = Promise.resolve();
 	const ordered = <T>(operation: () => Promise<T>): Promise<T> => {
 		const run = async () => { await migrateLocalPairings(); return operation(); };
 		const result = pending.then(run, run);
