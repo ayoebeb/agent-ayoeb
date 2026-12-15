@@ -273,6 +273,7 @@ describe("registerRemotesIpc", () => {
 				{ hostId: "h_lan", label: "LAN PC", url: "http://192.168.1.20:3333", password: "lan-code" },
 				{ label: "Old pairing", url: "http://192.168.1.21:3333", password: "old-code" },
 				{ hostId: "h_vendor", label: "Vendor", url: "https://x.example.test", password: "pw", accountUserId: "user_1" },
+				{ hostId: "h_tunnel", label: "Tunnel", url: "https://abc.useao.dev", password: "tunnel-pw" },
 				{ hostId: "h_token", label: "Token", url: "https://y.example.test", password: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
 			];
 			await writeFile(file, JSON.stringify({ remotes: rows }), "utf8");

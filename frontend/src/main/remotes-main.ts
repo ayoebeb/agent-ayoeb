@@ -116,6 +116,7 @@ export function registerRemotesIpc(
 	// Keep edits and connects ordered so an update cannot leave a stale proxy.
 	// ponytail: one queue includes network probes; split by host if five-host setup is too slow.
 	// First start with the direct file: carry over the address-and-password pairings saved in remotes.json before this file existed.
+	const isVendorTunnel = (url: string) => { try { const host = new URL(url).hostname; return host === "useao.dev" || host.endsWith(".useao.dev"); } catch { return false; } };
 	let migrated = false;
 	const migrateLocalPairings = async () => {
 		if (migrated) return;
@@ -123,7 +124,8 @@ export function registerRemotesIpc(
 		if (await stat(directFile).then(() => true, () => false)) return;
 		for (const entry of await readRemotes(file).catch(() => [] as RemoteEntry[])) {
 			// Never the vendor's: account rows and account tokens stay out of the direct store.
-			if (entry.accountUserId || holdsAccountToken(entry)) continue;
+			// Nor a vendor tunnel address (*.useao.dev).
+			if (entry.accountUserId || holdsAccountToken(entry) || isVendorTunnel(entry.url)) continue;
 			await addRemote(directFile, { label: entry.label, url: entry.url, password: entry.password, ...(entry.hostId ? { hostId: entry.hostId } : {}), ...(entry.sealedPassword ? { sealedPassword: entry.sealedPassword } : {}) });
 		}
 	};
