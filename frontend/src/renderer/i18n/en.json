@@ -4772,6 +4772,7 @@
 	"stand.unconfirmed": "Delivery not confirmed. Check the chat before sending it again.",
 	"stand.send": "Send",
 	"stand.replyAttachments": "Pasted images",
+	"stand.screenshotLost": "Your pasted screenshot was not kept. Paste it again before sending.",
 	"stand.sending": "Sending…",
 	"stand.failed": "Could not send your answer: {{error}}",
 	"stand.copy": "Copy",

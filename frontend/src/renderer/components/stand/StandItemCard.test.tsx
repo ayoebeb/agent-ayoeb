@@ -200,6 +200,23 @@ describe("StandItemCard", () => {
 		expect(screen.queryByRole("button", { name: "Remove left.png" })).toBeNull();
 	});
 
+	it("says so when a restored draft lost its pasted screenshot", async () => {
+		const first = renderCard(item({ id: "lost-shot" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await userEvent.type(screen.getByRole("textbox"), "See this");
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "lost.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove lost.png" });
+		first.unmount();
+
+		renderCard(item({ id: "lost-shot" }));
+		expect(screen.getByRole("textbox")).toHaveValue("See this");
+		expect(screen.getByRole("alert")).toHaveTextContent("Paste it again");
+		// Pasting it again, or removing it by hand, clears the notice.
+		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "again.png", { type: "image/png" })], getData: () => "" } });
+		await screen.findByRole("button", { name: "Remove again.png" });
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
 	it("drops a screenshot, finished or still being read, when the item is replaced", async () => {
 		const card = renderCard(item({ id: "replaced-shot" }));
 		await userEvent.click(screen.getByRole("button", { name: "Reply" }));

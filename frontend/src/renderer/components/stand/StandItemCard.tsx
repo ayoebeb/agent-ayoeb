@@ -17,7 +17,8 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 type Pending = { answer: StandAnswer; label: string; revision: string };
-type Draft = { revision: string; text: string };
+/** hadImages: the reply had pasted screenshots, which a restored draft does not keep. */
+type Draft = { revision: string; text: string; hadImages?: boolean };
 
 // A half-written reply outlives its card: opening the explanation behind an item
 // can leave the screen the card is on.
@@ -72,6 +73,22 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 	const text = writing ? draft.text : "";
 	// Say why the reply box closed, so typed words do not just vanish.
 	const droppedDraft = !writing && Boolean(draft?.text.trim());
+	// Remember that screenshots were pasted, so a draft restored without them says so
+	// instead of letting an incomplete reply go out unnoticed.
+	const imageCount = files.attachments.length;
+	const lastImageCount = useRef(0);
+	useEffect(() => {
+		const before = lastImageCount.current;
+		lastImageCount.current = imageCount;
+		const kept = replyDrafts.get(draftKey);
+		if (kept?.revision !== item.revision) return;
+		const hadImages = imageCount > 0 ? true : before > 0 ? false : kept.hadImages;
+		if (Boolean(hadImages) === Boolean(kept.hadImages)) return;
+		const next = { ...kept, hadImages };
+		replyDrafts.set(draftKey, next);
+		setDraftState(next);
+	}, [imageCount, draftKey, item.revision]);
+	const lostImages = writing && Boolean(draft?.hadImages) && imageCount === 0 && files.pendingAttachments.length === 0;
 	// A reply that is gone (closed, or its card replaced) keeps no images.
 	useEffect(() => {
 		if (!writing) clearFiles();
@@ -255,6 +272,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 							))}
 						</ul>
 					) : null}
+					{lostImages ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.screenshotLost")}</p> : null}
 					{files.error ? <p className="break-words text-caption text-destructive" role="alert">{files.error}</p> : null}
 					<div>
 						<Button disabled={sending || files.preparing || !canSend} size="xs" type="submit" variant="secondary">
