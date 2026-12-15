@@ -63,36 +63,12 @@ it("connects locally paired hosts without an account, and keeps their connection
 	expect(remotes.disconnect).not.toHaveBeenCalled();
 });
 
-it("hides the outgoing account's hosts before the new directory sync answers", async () => {
+it("never calls the vendor directory sync, even when signed in", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.cloudUrl = "https://cloud.example";
-	const { result, rerender } = renderHook(() => useRemoteHosts());
-	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
-	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
-	remotes.syncAccountHosts.mockImplementation(() => new Promise(() => undefined)); // a slow Cloud
-	account.status = "unauthenticated";
-	rerender();
-	await waitFor(() => expect(result.current.hosts.map((host) => host.hostId)).toEqual(["box-a"]));
-	expect(connectedHosts()).toEqual(["box-a"]);
-});
-
-it("connects direct hosts before a stalled directory sync answers", async () => {
-	useUiStore.setState({ remoteHosts: true });
-	account.cloudUrl = "https://cloud.example";
-	remotes.syncAccountHosts.mockImplementation(() => new Promise(() => undefined)); // Cloud never answers
 	const { result } = renderHook(() => useRemoteHosts());
 	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
-});
-
-it("retires only the hosts the new session no longer lists", async () => {
-	useUiStore.setState({ remoteHosts: true });
-	const { result, rerender } = renderHook(() => useRemoteHosts());
-	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
-	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
-	account.status = "unauthenticated";
-	rerender();
-	await waitFor(() => expect(result.current.hosts.map((host) => host.hostId)).toEqual(["box-a"]));
-	expect(connectedHosts()).toEqual(["box-a"]);
+	expect(remotes.syncAccountHosts).not.toHaveBeenCalled();
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

@@ -5,9 +5,6 @@ import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
-import { useCloudSession } from "../../lib/cloud-session";
-import { deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
-import { useSettings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -16,20 +13,14 @@ import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { fetchMobileStatus, mobileStatusQueryKey, relinkThisComputer, rotatePairingPassword } from "./ConnectMobileContent";
 import { SettingsSection } from "./SettingsSection";
-import { ThisComputerAccess } from "./ThisComputerAccess";
 
-type SavedHost = { hostId: string; label: string; url: string; accountBound?: boolean };
+type SavedHost = { hostId: string; label: string; url: string };
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
-	const { status, session } = useCloudSession();
 	const queryClient = useQueryClient();
-	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	// The vendor-account features (linking this computer to an account) show only while signed in.
-	const accountSignedIn = status === "authenticated" && Boolean(cloudBaseUrl);
 	const [saved, setSaved] = useState<SavedHost[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -52,9 +43,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [relinkBusy, setRelinkBusy] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 
-	// The list belongs to the session that read it: an answer that arrives after
-	// the account changed is dropped, and the previous account's list never stays on screen.
-	const accountId = session?.user.id ?? "";
+	// A list answer that arrives after a newer request started is dropped.
 	const loadGeneration = useRef(0);
 	const load = async () => {
 		const generation = ++loadGeneration.current;
@@ -71,18 +60,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	};
 
 	useEffect(() => {
-		// Hosts paired by address and password are saved on this computer and
-		// listed whether or not a vendor account is signed in.
-		setSaved([]);
-		// A form half filled, or a removal awaiting confirmation, belongs to the account that started it.
-		resetForm();
-		setConfirmingRemoval(null);
-		setRemoveError("");
-		setRotationOffer(null);
+		// Hosts paired by address and password are saved on this computer; no account is involved.
 		void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [accountId]);
+	}, []);
 
 	const resetForm = () => {
 		setEditing(null);
@@ -106,14 +88,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					label: nextLabel,
 					url: nextUrl,
 					...(password ? { password } : {}),
-				}, { hostId: editing.hostId, accountBound: editing.accountBound === true })
+				 })
 				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
 			if (health === "offline") throw new Error(t("remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
 			if (health === "incompatible") throw new Error(t("remote.hostIncompatible"));
 			if (editing?.hostId) await disconnectHost(editing.hostId);
-			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url, { hostId: "", accountBound: editing.accountBound === true });
+			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
 			await load();
 			resetForm();
 			if (!enabled) setEnabled(true);
@@ -131,9 +113,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			// Only a host the account directory lists is removed from it; a pairing made here never touched the vendor.
-			if (removed.hostId && removed.accountBound && accountSignedIn) await deleteAccountRemoteHost(cloudBaseUrl, removed.hostId);
-			await aoBridge.remotes.remove(removed.url, { hostId: removed.hostId, accountBound: removed.accountBound === true });
+			await aoBridge.remotes.remove(removed.url);
 			if (removed.hostId) await disconnectHost(removed.hostId);
 			await load();
 			setConfirmingRemoval(null);
@@ -155,8 +135,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	};
 
 	const relinkOptions = () => ({
-		cloudBaseUrl,
-		accountId: session?.user.id ?? "",
+		// No account link: Remote hosts never talk to the vendor.
+		cloudBaseUrl: "",
+		accountId: "",
 		tunnelTimeoutMessage: t("remote.shareThisComputerTimeout"),
 		// Shown outside the offer, which has closed: retrying links again with the new password, never a second one.
 		onLinkError: (cause: unknown) => setRelinkError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")),
@@ -201,8 +182,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			</SettingsRow>
 		</SettingsSection>
 
-		{accountSignedIn ? <ThisComputerAccess /> : null}
-
 		<SettingsSection title={t("remote.savedHosts")} grouped>
 			{relinkError ? (
 				<SettingsRow
@@ -216,7 +195,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			{!loading && saved.length === 0 && !loadError ? <div className="settings-row-bar text-pretty text-sm text-settings-muted">{t("remote.emptyHosts")}</div> : null}
 			{saved.map((host) => (
 				<SettingsRow
-					key={`${host.accountBound ? "account" : "direct"}:${host.url}`}
+					key={host.url}
 					icon={Server}
 					label={host.label}
 					description={host.hostId ? host.url : (

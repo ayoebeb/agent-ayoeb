@@ -49,10 +49,8 @@ type IpcMainLike = {
 
 export type RemotesIpcDeps = {
 	file: string;
-	/** Hosts paired by address and password. A file of their own: vendor sync, sign-in, sign-out and account switches never read or change it. Defaults to direct-remotes.json beside `file`. */
+	/** The hosts Remote hosts shows and connects: paired by address and password, with no account. Defaults to direct-remotes.json beside `file`. */
 	directFile?: string;
-	/** The signed-in account read from disk alone, never waiting on a session refresh. Defaults to getAccountId. */
-	getLocalAccountId?: () => Promise<string>;
 	registry: RemoteRegistry;
 	requireAccount: () => Promise<void>;
 	getAccountId: () => Promise<string>;
@@ -69,9 +67,6 @@ class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Ayo identity is unavailable; remote connection is offline"); }
 }
 
-/** The list row a renderer action was made on: which list it came from, and its host id. */
-export type SelectedHost = { hostId: string; accountBound: boolean };
-
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 /**
@@ -81,7 +76,7 @@ type AccountHost = { hostId: string; label: string; url: string; token: string }
  */
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
-	{ file, directFile = path.join(path.dirname(file), "direct-remotes.json"), registry, requireAccount, getAccountId, getLocalAccountId = getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
+	{ file, directFile = path.join(path.dirname(file), "direct-remotes.json"), registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
 ): void {
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
@@ -140,39 +135,13 @@ export function registerRemotesIpc(
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
 	};
 
-	// Closing a vendor row's proxy must not close the live proxy of a direct host
-	// at the same address or host id: the registry keys proxies by address.
-	const disconnectVendor = (hostId?: string) => async (url: string) => {
-		if ((await readDirect()).some((entry) => entry.url === url || (hostId && entry.hostId === hostId))) return;
-		await disconnect(url);
-	};
-	const readDirect = () => readRemotes(directFile);
-	const directEntry = async (url: string, hostId?: string) => (await readDirect()).find((entry) => entry.url === url && (!hostId || entry.hostId === hostId));
-	const isDirectHost = async (hostId: string) => (await readDirect()).some((entry) => entry.hostId === hostId);
-	// The vendor rows of the signed-in account, from disk: none when signed out.
-	const accountRows = async () => {
-		const account = await getLocalAccountId().catch(() => "");
-		if (!account) return [];
-		return (await readRemotes(file)).filter((item) => !item.accountUserId || item.accountUserId === account);
-	};
-	// A direct host needs no account; any other host needs a sign-in, checked again after the awaits.
-	const hostGuard = async (hostId: string) => {
-		const direct = await isDirectHost(hostId);
-		const account = direct ? null : await accountID();
-		refuseSelf(hostId, await localIdentity());
-		if (account !== null && await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
-	};
-
+	// Remote hosts are direct hosts only: paired by address and password, saved in
+	// the direct file, with no account. The vendor-account list in remotes.json is
+	// not read here; the sync and link handlers below are kept as they were.
 	ipcMain.handle("remotes:list", () => ordered(async () => {
 		const localHostId = await localIdentity();
-		const direct = await readDirect();
-		const taken = new Set(direct.map((entry) => entry.hostId));
-		// One machine is listed once: where both lists name it, the direct pairing shows.
-		const vendor = (await accountRows()).filter((entry) => !entry.hostId || !taken.has(entry.hostId));
-		const visible = (entry: RemoteEntry) => !localHostId || entry.hostId !== localHostId;
-		return [...toHostViews(direct.filter(visible), false), ...toHostViews(vendor.filter(visible), true)];
+		return toHostViews((await readRemotes(directFile)).filter((entry) => !localHostId || entry.hostId !== localHostId));
 	}));
-	// Adding saves a direct host: by address and password, in the direct file, with no account.
 	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => ordered(async () => {
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(input.hostId, localHostId);
@@ -189,55 +158,34 @@ export function registerRemotesIpc(
 		const entry = { label: input.label, url: input.url, password: input.password, hostId };
 		const health = await checkedProbe(entry, null);
 		if (health === "online") {
-			const previous = (await readDirect()).find((saved) => saved.hostId === hostId);
+			const previous = (await readRemotes(directFile)).find((saved) => saved.hostId === hostId);
 			await addRemote(directFile, entry);
 			if (previous && previous.url !== entry.url) await disconnect(previous.url);
 			await disconnect(entry.url);
 		}
 		return health;
 	}));
-	// The row the user selected says which list it is in. Both lists can hold a row at one
-	// address, so the address alone never picks the file; a host id, when given, must match too.
-	const selectedList = async (url: string, target: SelectedHost | undefined): Promise<"direct" | "vendor"> => {
-		const direct = await directEntry(url, target?.hostId || undefined);
-		if (target) {
-			if (!target.accountBound && direct) return "direct";
-			if (target.accountBound && (await owned()).some((entry) => entry.url === url && (!target.hostId || entry.hostId === target.hostId))) return "vendor";
-			throw new ExpectedIpcError("That host is no longer saved. Refresh the list and try again.");
-		}
-		return direct ? "direct" : "vendor";
-	};
-	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges, target?: SelectedHost) => ordered(async () => {
+	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
 		const { accountUserId: _ignored, ...editable } = changes;
-		if (await selectedList(url, target) === "direct") return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry, null));
-		const account = await accountID();
-		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		return updateSavedRemote(file, url, editable, disconnectVendor(target?.hostId), (entry) => checkedProbe(entry, account));
+		await findRemote(directFile, url);
+		return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry, null));
 	}));
-	ipcMain.handle("remotes:remove", async (_event, url: string, target?: SelectedHost) => ordered(async () => {
-		if (await selectedList(url, target) === "direct") return removeSavedRemote(directFile, url, disconnect);
-		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		return removeSavedRemote(file, url, disconnectVendor(target?.hostId));
-	}));
+	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => removeSavedRemote(directFile, url, disconnect)));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
-		const direct = await directEntry(url, hostId);
-		const account = direct ? null : await accountID();
-		if (!direct && !(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
-		const entry = direct ?? await findRemote(file, url, hostId);
-		const sameAccount = async () => account === null || await accountID() === account;
+		const entry = await findRemote(directFile, url, hostId);
 		const localHostId = await localIdentity();
 		refuseSelf(entry.hostId, localHostId);
 		// A local restart must not retire an already verified, unchanged remote proxy.
 		if (!localHostId) {
 			const connected = registry.connected(entry);
-			if (connected && await sameAccount()) return connected;
+			if (connected) return connected;
 			throw new LocalIdentityUnavailableError();
 		}
 		let health: RemoteHealth;
-		try { health = await checkedProbe(entry, account); }
+		try { health = await checkedProbe(entry, null); }
 		catch (error) {
 			const connected = registry.connected(entry);
-			if (error instanceof LocalIdentityUnavailableError && connected && await sameAccount()) return connected;
+			if (error instanceof LocalIdentityUnavailableError && connected) return connected;
 			throw error;
 		}
 		if (health !== "online") throw new ExpectedIpcError(`host ${url} is ${health}`);
@@ -293,7 +241,7 @@ export function registerRemotesIpc(
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnectVendor(entry.hostId));
+					await removeSavedRemote(file, entry.url, disconnect);
 				}
 			}
 		});
@@ -334,19 +282,18 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
-		await hostGuard(hostId);
+		refuseSelf(hostId, await localIdentity());
 		return registry.previewUrl(hostId, sessionId, sourceUrl);
 	});
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
-		if (!(await isDirectHost(hostId))) await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
 	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
-		await hostGuard(hostId);
+		refuseSelf(hostId, await localIdentity());
 		return registry.resolvePreviewUrl(hostId, sessionId, viewedUrl);
 	});
 	ipcMain.handle("remotes:externalUrl", async (_event, hostId: string, url: string) => {
-		await hostGuard(hostId);
+		refuseSelf(hostId, await localIdentity());
 		return registry.externalUrl(hostId, url);
 	});
 }

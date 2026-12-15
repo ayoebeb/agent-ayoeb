@@ -130,7 +130,7 @@ it("edits a saved host without reading or replacing its password", async () => {
 	await waitFor(() => expect(remotes.update).toHaveBeenCalledWith("http://box-a:3001", {
 		label: "Office",
 		url: "http://office:3011",
-	}, { hostId: "box-a", accountBound: false }));
+	}));
 	expect(await screen.findByText("Office")).toBeVisible();
 });
 
@@ -142,12 +142,13 @@ it("requires confirmation before forgetting a host", async () => {
 	expect(remotes.remove).not.toHaveBeenCalled();
 	expect(screen.getByText(/Sessions keep running on that host/i)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001", { hostId: "box-a", accountBound: false }));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001"));
 	expect(await screen.findByText("No hosts yet. Add one below.")).toBeVisible();
 });
 
 it("saves a pairing without touching the vendor account, even when signed in", async () => {
 	account.cloudUrl = "https://cloud.example";
+	account.userId = "user-a";
 	renderSettings();
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Box A" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://100.72.229.52:3001" } });
@@ -155,42 +156,4 @@ it("saves a pairing without touching the vendor account, even when signed in", a
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(screen.getByText("Box A")).toBeVisible());
 	expect(remotes.linkAccountHost).not.toHaveBeenCalled();
-});
-
-it("removes a direct pairing without a vendor call, and an account-listed host from the directory too", async () => {
-	account.cloudUrl = "https://cloud.example";
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", accountBound: false }, { hostId: "box-b", label: "Box B", url: "https://box-b.example", accountBound: true }];
-	renderSettings();
-	fireEvent.click(await screen.findByRole("button", { name: "Remove Box A" }));
-	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("http://box-a:3001", { hostId: "box-a", accountBound: false }));
-	expect(directory.delete).not.toHaveBeenCalled();
-	fireEvent.click(await screen.findByRole("button", { name: "Remove Box B" }));
-	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://box-b.example", { hostId: "box-b", accountBound: true }));
-	expect(directory.delete).toHaveBeenCalledWith("https://cloud.example", "box-b");
-});
-
-it("drops the previous account's hosts when the account changes", async () => {
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
-	const view = renderSettings();
-	await screen.findByText("Box A");
-	remotes.list.mockImplementationOnce(() => new Promise(() => undefined));
-	account.userId = "user-b";
-	view.rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
-	await waitFor(() => expect(screen.queryByText("Box A")).toBeNull());
-});
-
-it("closes a pending removal and clears the form when the account changes", async () => {
-	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
-	const view = renderSettings();
-	fireEvent.click(await screen.findByRole("button", { name: "Edit Box A" }));
-	fireEvent.change(screen.getByLabelText("Connection password"), { target: { value: "typed" } });
-	fireEvent.click(screen.getByRole("button", { name: "Remove Box A" }));
-	expect(screen.getByText(/Sessions keep running on that host/i)).toBeVisible();
-	account.userId = "user-b";
-	view.rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
-	await waitFor(() => expect(screen.queryByText(/Sessions keep running on that host/i)).toBeNull());
-	expect(screen.getByLabelText("Connection password")).toHaveValue("");
-	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
 });

@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../lib/bridge";
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
-import { useCloudSession } from "../lib/cloud-session";
-import { useSettings } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
 
 const HOSTS_CHANGED_EVENT = "ao:remote-hosts-changed";
 const OFFLINE_RETRY_MS = 15_000;
-const ACCOUNT_SYNC_MS = 30_000;
 const NO_HOSTS: RemoteHost[] = [];
 
 function isOfflineError(error: unknown): boolean {
@@ -29,17 +26,9 @@ export type RemoteHost = {
 /** listed: hosts holds the saved list, not the empty one before the first read. */
 export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refresh: () => Promise<void> } {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
-	const { session } = useCloudSession();
-	const accountId = session?.user.id ?? "";
-	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	// Hosts paired by address and password need no account; only the vendor directory sync does.
 	const enabled = remoteHostsEnabled;
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
-	const accountRef = useRef(accountId);
-	accountRef.current = accountId;
-	const previousAccount = useRef(accountId);
 	const [hosts, setHosts] = useState<RemoteHost[]>([]);
 	const [listed, setListed] = useState(false);
 	const hostsRef = useRef(hosts);
@@ -51,7 +40,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 	const refresh = useCallback(async () => {
 		if (!enabledRef.current) return;
 		const generation = ++refreshGeneration.current;
-		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
+		const current = () => enabledRef.current && refreshGeneration.current === generation;
 		// One pass: close the hosts this session cannot see, list the rest, connect them.
 		const reconcile = async (saved: Awaited<ReturnType<typeof aoBridge.remotes.list>>) => {
 			if (!current()) return;
@@ -89,35 +78,11 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 				setHosts((current) => current.map((host) => host.url === savedHost.url && host.hostId === savedHost.hostId ? { ...host, hostId: connectedHostId, status, ...(failureReason ? { failureReason } : {}) } : host));
 			}));
 		};
-		// Directly paired hosts come first: the local list is applied and connected
-		// at once, so a slow or stalled vendor directory never delays them. The
-		// directory sync then adds or retires vendor hosts when it answers.
-		const first = await aoBridge.remotes.list();
-		const connecting = reconcile(first);
-		connecting.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
-		if (cloudBaseUrl && accountId) {
-			try {
-				await aoBridge.remotes.syncAccountHosts(accountId);
-				const next = await aoBridge.remotes.list();
-				const key = (hosts: typeof first) => hosts.map((host) => `${host.hostId}\n${host.url}`).sort().join("\n");
-				if (key(next) !== key(first)) {
-					await connecting;
-					await reconcile(next);
-					return;
-				}
-			} catch { /* Cloud outage must not hide locally paired machines. */ }
-		}
-		await connecting;
-	}, [cloudBaseUrl, accountId]);
+		// Remote hosts are the direct ones: no account, no directory sync.
+		await reconcile(await aoBridge.remotes.list());
+	}, []);
 
 	useEffect(() => {
-		if (previousAccount.current !== accountId) {
-			previousAccount.current = accountId;
-			// Hosts paired by address and password belong to no account: their
-			// connections stay open. The refresh below retires only the hosts the
-			// new session no longer lists.
-			refreshGeneration.current++;
-		}
 		if (enabled) {
 			void refresh();
 			return;
@@ -161,11 +126,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; refres
 		window.addEventListener(HOSTS_CHANGED_EVENT, onChanged);
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
-	useEffect(() => {
-		if (!enabled || !cloudBaseUrl || !accountId) return;
-		const timer = setInterval(() => { if (!document.hidden) void refresh(); }, ACCOUNT_SYNC_MS);
-		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, accountId, refresh]);
+
 
 	return { hosts: enabled ? hosts : NO_HOSTS, listed: enabled && listed, refresh };
 }

@@ -22,7 +22,7 @@ const dropped = () => vi.fn<(url: string) => Promise<void>>().mockResolvedValue(
 describe("toHostViews", () => {
 	it("strips the password before anything crosses to the renderer", () => {
 		const views = toHostViews([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:3011", password: "supersecret" }]);
-		expect(views).toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:3011", accountBound: false }]);
+		expect(views).toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:3011" }]);
 		expect(JSON.stringify(views)).not.toContain("supersecret");
 	});
 });

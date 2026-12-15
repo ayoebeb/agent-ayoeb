@@ -13,12 +13,10 @@ export type RemoteHostView = {
 	hostId: string;
 	label: string;
 	url: string;
-	/** Listed through the vendor account rather than paired directly by address and password. */
-	accountBound: boolean;
 };
 
-export function toHostViews(entries: RemoteEntry[], accountBound = false): RemoteHostView[] {
-	return entries.map(({ hostId, label, url }) => ({ hostId: hostId ?? "", label, url, accountBound }));
+export function toHostViews(entries: RemoteEntry[]): RemoteHostView[] {
+	return entries.map(({ hostId, label, url }) => ({ hostId: hostId ?? "", label, url }));
 }
 
 export async function findRemote(path: string, url: string, hostId?: string): Promise<RemoteEntry> {

@@ -59,7 +59,7 @@ function renderSettings() {
 async function removeOldLaptop() {
 	fireEvent.click(await screen.findByRole("button", { name: "Remove Old laptop" }));
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
-	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://old-laptop.example.test", { hostId: "h_old_laptop", accountBound: false }));
+	await waitFor(() => expect(remotes.remove).toHaveBeenCalledWith("https://old-laptop.example.test"));
 }
 
 afterEach(() => {
@@ -79,8 +79,8 @@ it("offers a new connection password after a host is removed, and changes it in 
 	fireEvent.click(within(offer).getByRole("button", { name: "Change password" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(posted()).toEqual(["/api/v1/mobile/regenerate"]);
-	// The new password revoked the account link; this computer is listed again with it.
-	expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_1", "h_this", "pw-2", { ifListed: true });
+	// Remote hosts never talk to the vendor, so rotating the password links nothing.
+	expect(linkThisComputer).not.toHaveBeenCalled();
 });
 
 it("keeps the old password when the owner chooses Not now", async () => {
@@ -100,27 +100,6 @@ it("does not offer a new password when this computer is not reachable remotely",
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	expect(screen.queryByRole("dialog", { name: "Change this computer's connection password?" })).toBeNull();
 	expect(posted()).not.toContain("/api/v1/mobile/regenerate");
-});
-
-it("says when the account link fails after the new password, and retries the link without changing the password again", async () => {
-	vi.mocked(linkThisComputer).mockRejectedValueOnce(new Error("AO Cloud host sync failed (502)."));
-	renderSettings();
-	await removeOldLaptop();
-	const offer = await screen.findByRole("dialog", { name: "Change this computer's connection password?" });
-	fireEvent.click(within(offer).getByRole("button", { name: "Change password" }));
-
-	// The password did change, so the offer closes; the failed link is shown in the section.
-	const alert = await screen.findByRole("alert");
-	expect(alert).toHaveTextContent("The new password is set, but this computer could not be linked to your Ayo account again");
-	expect(alert).toHaveTextContent("AO Cloud host sync failed (502).");
-	expect(screen.queryByRole("dialog")).toBeNull();
-	expect(posted()).toEqual(["/api/v1/mobile/regenerate"]);
-
-	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-	await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-	expect(linkThisComputer).toHaveBeenCalledTimes(2);
-	expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_1", "h_this", "pw-2", { ifListed: true });
-	expect(posted()).toEqual(["/api/v1/mobile/regenerate"]);
 });
 
 it("explains a failed change and keeps the offer open to try again", async () => {
