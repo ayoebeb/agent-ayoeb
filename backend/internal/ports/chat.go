@@ -358,6 +358,9 @@ type ChatResumeConfig struct {
 	ProviderIDsScoped      bool
 	SessionID              domain.SessionID
 	ProviderConversationID string
+	// Unarchive asks a driver that archives conversations to take
+	// ProviderConversationID out of the archive before reloading it.
+	Unarchive bool
 	// FreshIfMissing lets a driver that had to reload ProviderConversationID
 	// start a fresh provider conversation when the provider reports it does not
 	// exist. Callers set it only with durable proof that the conversation never
@@ -1240,6 +1243,12 @@ type ChatProviderPreserver interface {
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
 	Terminate() error
+}
+
+// ChatConversationArchiver is implemented by conversations whose provider can
+// put them away in its own history, out of the user's list of chats.
+type ChatConversationArchiver interface {
+	ArchiveConversation(ctx context.Context) error
 }
 
 // ChatProviderHibernator stops the controller and provider process while

@@ -924,6 +924,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
 			FreshIfMissing:         freshIfMissing,
+			Unarchive:              owner.Kind == domain.ConversationOwnerReview,
 			HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered,
 			DataDir:                cfg.DataDir,
 			WorkspacePath:          cfg.WorkspacePath,
@@ -1947,11 +1948,29 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	if err != nil {
 		return err
 	}
+	if owner.Kind == domain.ConversationOwnerReview && !controller.hasStopped() {
+		s.archiveReviewerConversation(ctx, owner, controller)
+	}
 	err = controller.Terminate(ctx)
 	if controller.hasStopped() {
 		s.forgetOwner(owner, controller)
 	}
 	return err
+}
+
+// archiveReviewerConversation puts a reviewer's provider conversation away
+// before its provider is stopped, so finished reviews do not pile up among the
+// user's own chats. The next resume unarchives it. It never blocks the stop.
+func (s *Service) archiveReviewerConversation(ctx context.Context, owner domain.ConversationOwner, controller *Controller) {
+	archiver, ok := controller.conv.(ports.ChatConversationArchiver)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := archiver.ArchiveConversation(ctx); err != nil {
+		s.log.Warn("could not archive reviewer chat thread", "review", owner.ID, "error", err)
+	}
 }
 
 // forgetOwner drops a typed owner's stopped controller, or only its start
@@ -2026,7 +2045,10 @@ func (s *Service) StopIdleForOwner(ctx context.Context, owner domain.Conversatio
 	defer gate.unlock()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	stopErr := controller.stopProvider(stopCtx, hibernator.Hibernate)
+	stopErr := controller.stopProvider(stopCtx, func() error {
+		s.archiveReviewerConversation(stopCtx, owner, controller)
+		return hibernator.Hibernate()
+	})
 	if stopped, err := s.confirmReviewHostStopped(ctx, owner); !stopped {
 		if controller.hasStopped() {
 			s.forgetOwner(owner, controller)

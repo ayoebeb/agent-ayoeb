@@ -422,6 +422,11 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		ReasoningEffort string  `json:"reasoningEffort"`
 		ServiceTier     *string `json:"serviceTier"`
 	}
+	if cfg.Unarchive {
+		// thread/resume refuses an archived thread. A thread that is not archived
+		// refuses this instead, and any other problem is the resume's to report.
+		_ = conv.conn.request(resumeCtx, "thread/unarchive", map[string]any{"threadId": cfg.ProviderConversationID}, nil)
+	}
 	err = conv.conn.request(resumeCtx, "thread/resume", params, &resp)
 	if err != nil && cfg.FreshIfMissing && codexThreadMissing(err) {
 		// The caller proved the thread never had a turn (a switch target that
