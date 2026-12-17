@@ -9799,6 +9799,11 @@ export interface components {
             group: "you" | "others";
             /** @description The orchestrator's slug, unique per project. Ids starting with "waiting." are the questions of ao notify-user --waiting, one per orchestrator. */
             id: string;
+            /**
+             * Format: date-time
+             * @description When the user last said this version is still needed. Absent until then.
+             */
+            keptAt?: null | string;
             /** @description An http, https or ao:// address, or empty. */
             link: string;
             options: components["schemas"]["StandOptionResponse"][];

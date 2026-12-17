@@ -234,6 +234,10 @@ func standItemResponse(item domain.StandItem, projectName string, remote bool) S
 		at := item.AnsweredAt
 		out.AnsweredAt = &at
 	}
+	if !item.KeptAt.IsZero() {
+		at := item.KeptAt
+		out.KeptAt = &at
+	}
 	return out
 }
 
@@ -281,6 +285,7 @@ type StandItemResponse struct {
 	AnsweredAt  *time.Time            `json:"answeredAt,omitempty"`
 	CreatedAt   time.Time             `json:"createdAt"`
 	UpdatedAt   time.Time             `json:"updatedAt"`
+	KeptAt      *time.Time            `json:"keptAt,omitempty" description:"When the user last said this version is still needed. Absent until then."`
 	Revision    string                `json:"revision" description:"This version of the item; send it back with an answer or a dismissal."`
 	Unconfirmed bool                  `json:"unconfirmed" description:"Sending the answer did not return successfully, so it may not have arrived; it is not sent again."`
 	Category    string                `json:"category,omitempty" enum:"decide,test,do,later,info" description:"What the item asks of the user. Absent for an item set without one; clients then derive it."`

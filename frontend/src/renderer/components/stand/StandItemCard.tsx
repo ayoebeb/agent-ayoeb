@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
@@ -46,11 +46,11 @@ type MenuEntry = { key: string; label: string; onSelect: () => void };
  * performed here. An answered card stays, collapsed, until its orchestrator
  * updates or removes it, the user dismisses it, or it expires.
  */
-export function StandItemCard({ item, now, copies = 1, highlighted = false, showProject = false, hostLabel }: {
+export function StandItemCard({ item, now, duplicates = [], highlighted = false, showProject = false, hostLabel }: {
 	item: StandItem;
 	now: number;
-	/** How many open items this card stands for. */
-	copies?: number;
+	/** The cards (`<li>`) of other open items that say the same, shown when this one is opened. */
+	duplicates?: ReactElement[];
 	/** The one card under "Do now". */
 	highlighted?: boolean;
 	/** Name the project, for a list that spans several. */
@@ -198,10 +198,33 @@ export function StandItemCard({ item, now, copies = 1, highlighted = false, show
 	const meta = [
 		hostLabel,
 		t(`crew.age.${age.unit}`, { count: age.count }),
-		copies > 1 ? t("stand.copies", { count: copies }) : undefined,
+		duplicates.length > 0 ? t("stand.copies", { count: duplicates.length + 1 }) : undefined,
 		due ? t(isStandAwaitingDue(item, now) ? "stand.comesBack" : "stand.due", { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(due) }) : undefined,
 		stale ? t("stand.staleQuestion") : undefined,
 	].filter(Boolean).join(" · ");
+	const moreMenu = (entries: MenuEntry[]) => (
+		<DropdownMenu modal={false}>
+			<DropdownMenuTrigger asChild>
+				<Button aria-label={t("stand.moreFor", { title: item.title })} className="shrink-0" disabled={sending} size="icon-xs" variant="quiet">
+					<Ellipsis aria-hidden="true" />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent
+				align="end"
+				className="max-w-72"
+				// "Reply" opens a text box that takes the focus; the menu must not take it back.
+				onCloseAutoFocus={(event) => {
+					if (writing) event.preventDefault();
+				}}
+			>
+				{entries.map((entry) => (
+					<DropdownMenuItem key={entry.key} onSelect={entry.onSelect}>
+						<span className="min-w-0 break-words">{entry.label}</span>
+					</DropdownMenuItem>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
 
 	return (
 		<li
@@ -240,13 +263,16 @@ export function StandItemCard({ item, now, copies = 1, highlighted = false, show
 						{t("stand.dismiss")}
 					</Button>
 				) : stale && !writing ? (
-					<div className="flex flex-wrap gap-1.5">
+					// Asking whether it is still needed takes nothing away: the answers are
+					// in the menu, also for a computer whose build cannot keep an item.
+					<div className="flex flex-wrap items-center gap-1.5">
 						<Button disabled={sending} onClick={() => void run(() => keepStandItem(item))} size="xs" variant="secondary">
 							{t("stand.keep")}
 						</Button>
 						<Button disabled={sending} onClick={dismiss} size="xs" variant="ghost">
 							{t("stand.remove")}
 						</Button>
+						{moreMenu([...(primary && primary.key !== "dismiss" ? [primary] : []), ...menu.filter((entry) => entry.key !== "dismiss")])}
 					</div>
 				) : (
 					<div className="flex min-w-0 max-w-full items-center gap-1.5">
@@ -263,27 +289,7 @@ export function StandItemCard({ item, now, copies = 1, highlighted = false, show
 								{primary.label}
 							</Button>
 						) : null}
-						<DropdownMenu modal={false}>
-							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("stand.moreFor", { title: item.title })} className="shrink-0" disabled={sending} size="icon-xs" variant="quiet">
-									<Ellipsis aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="end"
-								className="max-w-72"
-								// "Reply" opens a text box that takes the focus; the menu must not take it back.
-								onCloseAutoFocus={(event) => {
-									if (writing) event.preventDefault();
-								}}
-							>
-								{menu.map((entry) => (
-									<DropdownMenuItem key={entry.key} onSelect={entry.onSelect}>
-										<span className="min-w-0 break-words">{entry.label}</span>
-									</DropdownMenuItem>
-								))}
-							</DropdownMenuContent>
-						</DropdownMenu>
+						{moreMenu(menu)}
 					</div>
 				)}
 			</div>
@@ -298,6 +304,9 @@ export function StandItemCard({ item, now, copies = 1, highlighted = false, show
 						{t("stand.openExplanation")}
 					</Button>
 				</div>
+			) : null}
+			{expanded && duplicates.length > 0 ? (
+				<ul className="flex min-w-0 flex-col gap-1.5" data-testid="stand-duplicates">{duplicates}</ul>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
 

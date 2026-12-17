@@ -134,13 +134,13 @@ func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID,
 
 // DeleteStandItem removes one version of an item and reports whether it was
 // still there.
-// TouchStandItem moves one version's update time, and reports whether that
-// version is still there.
+// TouchStandItem records when the user kept one version, and reports whether
+// that version is still there.
 func (s *Store) TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.TouchStandItem(ctx, gen.TouchStandItemParams{
-		ProjectID: string(project), ItemID: id, Revision: revision, UpdatedAt: at,
+		ProjectID: string(project), ItemID: id, Revision: revision, KeptAt: sql.NullTime{Time: at, Valid: true},
 	})
 	if err != nil {
 		return false, fmt.Errorf("touch stand item %s/%s: %w", project, id, err)
@@ -267,6 +267,7 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		SourceTurnID:    row.SourceTurnID,
 		Answer:          row.Answer,
 		AnsweredAt:      timeFromNull(row.AnsweredAt),
+		KeptAt:          timeFromNull(row.KeptAt),
 		CreatedAt:       row.CreatedAt,
 		UpdatedAt:       row.UpdatedAt,
 		Revision:        row.Revision,

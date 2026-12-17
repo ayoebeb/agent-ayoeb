@@ -69,7 +69,7 @@ describe("dedupeStandItems", () => {
 				item("new", { title: "  merge   the EXPORT ", sessionId: "b", projectId: "q" }),
 			]),
 		);
-		expect(entries.map(({ item, copies }) => [item.id, copies])).toEqual([["new", 2]]);
+		expect(entries.map(({ item, duplicates }) => [item.id, duplicates.map((each) => each.id)])).toEqual([["new", ["old"]]]);
 	});
 
 	it("joins items with the same link", () => {
@@ -78,7 +78,7 @@ describe("dedupeStandItems", () => {
 			item("b", { link: "https://github.com/o/r/pull/4/" }),
 			item("c", { link: "https://github.com/o/r/pull/5" }),
 		]);
-		expect(entries.map(({ item, copies }) => [item.id, copies])).toEqual([["a", 2], ["c", 1]]);
+		expect(entries.map(({ item, duplicates }) => [item.id, duplicates.map((each) => each.id)])).toEqual([["a", ["b"]], ["c", []]]);
 	});
 
 	it("does not treat two items without a link as the same", () => {
@@ -87,6 +87,36 @@ describe("dedupeStandItems", () => {
 
 	it("keeps what waits on the user apart from what runs elsewhere", () => {
 		expect(dedupeStandItems([item("a", { title: "Release" }), item("b", { title: "Release", group: "others" })])).toHaveLength(2);
+	});
+
+	it("never hides a decision behind a newer item of another section", () => {
+		const link = "https://github.com/o/r/pull/4";
+		const items = sortStandItems([
+			item("news", { category: "info", link }),
+			item("merge", { category: "decide", link, updatedAt: ago(DAY) }),
+		]);
+		expect(dedupeStandItems(items).map(({ item }) => item.id)).toEqual(["news", "merge"]);
+		expect(standWaitingCount({ items, auto: [] })).toBe(1);
+	});
+
+	it("keeps each decision of another project or computer inside the card", () => {
+		const items = [
+			item("here", { category: "decide", title: "Merge?" }),
+			item("project", { category: "decide", title: "Merge?", projectId: "q" }),
+			item("computer", { category: "decide", title: "Merge?", hostId: "box" as StandItem["hostId"] }),
+		];
+		const entries = dedupeStandItems(items);
+		expect(entries).toHaveLength(1);
+		expect([entries[0]!.item, ...entries[0]!.duplicates]).toEqual(items);
+		expect(standWaitingCount({ items, auto: [] })).toBe(1);
+	});
+
+	it("does not fold an open item into one whose answer may not have arrived", () => {
+		const items = sortStandItems([
+			item("unconfirmed", { title: "Merge?", answer: "Yes", answeredAt: ago(0), unconfirmed: true }),
+			item("open", { category: "info", title: "Merge?", updatedAt: ago(DAY) }),
+		]);
+		expect(dedupeStandItems(items)).toHaveLength(2);
 	});
 
 	it("never hides an open item behind an answered one", () => {
@@ -110,6 +140,11 @@ describe("stale and due", () => {
 	it("is stale after three days without an update", () => {
 		expect(isStandItemStale(item("a", { updatedAt: ago(3 * DAY - 1000) }), NOW)).toBe(false);
 		expect(isStandItemStale(item("a", { updatedAt: ago(3 * DAY) }), NOW)).toBe(true);
+	});
+
+	it("counts the three days from when the user last kept it", () => {
+		expect(isStandItemStale(item("a", { updatedAt: ago(9 * DAY), keptAt: ago(DAY) }), NOW)).toBe(false);
+		expect(isStandItemStale(item("a", { updatedAt: ago(9 * DAY), keptAt: ago(3 * DAY) }), NOW)).toBe(true);
 	});
 
 	it("is not stale once answered", () => {

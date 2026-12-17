@@ -27828,6 +27828,13 @@ components:
           description: The orchestrator's slug, unique per project. Ids starting with
             "waiting." are the questions of ao notify-user --waiting, one per orchestrator.
           type: string
+        keptAt:
+          description: When the user last said this version is still needed. Absent
+            until then.
+          format: date-time
+          type:
+          - "null"
+          - string
         link:
           description: An http, https or ao:// address, or empty.
           type: string

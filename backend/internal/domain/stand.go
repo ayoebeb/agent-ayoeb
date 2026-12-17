@@ -99,6 +99,8 @@ type StandItem struct {
 	AnsweredAt time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// KeptAt is when the user last said this version is still needed, or zero.
+	KeptAt time.Time
 	// Revision names this version of the item. Every replacement gets a new one,
 	// and an answer names the version it answers.
 	Revision string

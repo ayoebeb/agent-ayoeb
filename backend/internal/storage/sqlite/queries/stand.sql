@@ -35,6 +35,7 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     answered_at = NULL,
     unconfirmed = 0,
     claim_token = '',
+    kept_at = NULL,
     updated_at = excluded.updated_at,
     revision = excluded.revision,
     source_session_id = excluded.source_session_id,
@@ -42,9 +43,10 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
 RETURNING *;
 
 -- The user says an open card is still needed: it counts as fresh again, and stays
--- the same version.
+-- the same version. updated_at stays the time the card was written, which is how
+-- its explanation is found in chat.
 -- name: TouchStandItem :execrows
-UPDATE stand_items SET updated_at = sqlc.arg(updated_at)
+UPDATE stand_items SET kept_at = sqlc.arg(kept_at)
 WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision);

@@ -119,35 +119,37 @@ export function standCategory(item: StandItem): StandCategory {
 	return "info";
 }
 
-/** One card of the Stand: an item, and how many items it stands for. */
-export type StandEntry = { item: StandItem; copies: number };
+/** One card of the Stand: an item, and the other open items shown inside it. */
+export type StandEntry = { item: StandItem; duplicates: StandItem[] };
 
 const normalizedTitle = (title: string) => title.toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
 
 /**
- * Open items that say the same thing (same title, or same link) become one card:
- * the newest one, with the number it stands for. Only the view collapses; the
- * others are still stored, and show again once that card is answered or gone.
- * Takes the items as sortStandItems orders them.
+ * Unanswered items of one section that say the same thing (same title, or same
+ * link) become one card: the newest one, with the others inside it, where each
+ * can still be answered. Items of different sections stay apart, so news about a
+ * pull request never hides the decision to merge it. Takes the items as
+ * sortStandItems orders them.
  */
 export function dedupeStandItems(items: StandItem[]): StandEntry[] {
 	const entries: StandEntry[] = [];
 	const seen = new Map<string, StandEntry>();
 	for (const item of items) {
-		if (!stillWaits(item)) {
-			entries.push({ item, copies: 1 });
+		if (item.answeredAt) {
+			entries.push({ item, duplicates: [] });
 			continue;
 		}
+		const section = item.group === "you" ? standCategory(item) : item.group;
 		const title = normalizedTitle(item.title);
 		const link = item.link.replace(/\/+$/, "");
 		const keys = [
-			...(title ? [`${item.group}\ntitle\n${title}`] : []),
-			...(link ? [`${item.group}\nlink\n${link}`] : []),
+			...(title ? [`${section}\ntitle\n${title}`] : []),
+			...(link ? [`${section}\nlink\n${link}`] : []),
 		];
 		let entry = keys.map((key) => seen.get(key)).find(Boolean);
-		if (entry) entry.copies += 1;
+		if (entry) entry.duplicates.push(item);
 		else {
-			entry = { item, copies: 1 };
+			entry = { item, duplicates: [] };
 			entries.push(entry);
 		}
 		for (const key of keys) if (!seen.has(key)) seen.set(key, entry);
@@ -180,7 +182,7 @@ export function isStandAwaitingDue(item: StandItem, now: number): boolean {
 export function isStandItemStale(item: StandItem, now: number): boolean {
 	if (item.answeredAt || isStandAwaitingDue(item, now)) return false;
 	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
-	const since = Math.max(Date.parse(item.updatedAt), due?.getTime() ?? 0);
+	const since = Math.max(Date.parse(item.updatedAt), item.keptAt ? Date.parse(item.keptAt) : 0, due?.getTime() ?? 0);
 	return now - since >= STALE_AFTER_DAYS * 86_400_000;
 }
 

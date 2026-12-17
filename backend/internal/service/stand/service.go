@@ -525,8 +525,8 @@ func (s *Service) Dismiss(ctx context.Context, project domain.ProjectID, id, rev
 	return apierr.NotFound("STAND_ITEM_NOT_FOUND", "This item is no longer on the Stand")
 }
 
-// Keep records that the user still needs the version of an item they saw: its
-// update time becomes now. Nothing is sent to the orchestrator.
+// Keep records that the user still needs the version of an item they saw. The
+// time it was written stays. Nothing is sent to the orchestrator.
 func (s *Service) Keep(ctx context.Context, project domain.ProjectID, id, revision string) error {
 	if revision == "" {
 		return apierr.Invalid("STAND_REVISION_REQUIRED", "Say which version of the item is kept", nil)

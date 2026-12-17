@@ -334,14 +334,19 @@ func TestKeepTouchesTheVersionTheOwnerSaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := f.card("login")
-	if !kept.UpdatedAt.Equal(f.now.UTC().Truncate(time.Millisecond)) || kept.Revision != item.Revision || !kept.CreatedAt.Equal(item.CreatedAt) {
-		t.Fatalf("kept %+v, want only updatedAt moved to %v", kept, f.now)
+	// updatedAt locates the explanation in chat, so keeping must not move it.
+	if !kept.KeptAt.Equal(f.now) || !kept.UpdatedAt.Equal(item.UpdatedAt) || kept.Revision != item.Revision || !kept.CreatedAt.Equal(item.CreatedAt) {
+		t.Fatalf("kept %+v, want only keptAt set to %v", kept, f.now)
 	}
 	if err := f.svc.Keep(context.Background(), item.ProjectID, "login", "another"); err == nil {
 		t.Fatal("kept a version the owner did not see")
 	}
 	if err := f.svc.Keep(context.Background(), item.ProjectID, "gone", "r1"); err == nil {
 		t.Fatal("kept an item that is not there")
+	}
+	f.set(stand.SetInput{ID: "login", Group: domain.StandGroupYou, Title: "Sign in again"})
+	if rewritten := f.card("login"); !rewritten.KeptAt.IsZero() {
+		t.Fatalf("a new version is still marked kept at %v", rewritten.KeptAt)
 	}
 }
 

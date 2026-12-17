@@ -1003,6 +1003,7 @@ type StandItem struct {
 	SourceTurnID    string
 	Category        string
 	DueDate         string
+	KeptAt          sql.NullTime
 }
 
 type TelemetryEvent struct {

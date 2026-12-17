@@ -50,8 +50,19 @@ export function StandBoard({ items, auto, now, showProject, hostLabel, empty, de
 	const autoRow = (item: StandAutoItem) => (
 		<StandAutoRow hostLabel={hostLabel(item.hostId)} item={item} key={standAutoKey(item)} now={now} showProject={showProject} />
 	);
-	const card = ({ item, copies }: StandEntry, highlighted = false) => (
-		<StandItemCard copies={copies} highlighted={highlighted} hostLabel={hostLabel(item.hostId)} item={item} key={standItemKey(item)} now={now} showProject={showProject} />
+	const card = ({ item, duplicates }: StandEntry, highlighted = false) => (
+		<StandItemCard
+			// They can be of other projects, so each names its own.
+			duplicates={duplicates.map((other) => (
+				<StandItemCard hostLabel={hostLabel(other.hostId)} item={other} key={standItemKey(other)} now={now} showProject />
+			))}
+			highlighted={highlighted}
+			hostLabel={hostLabel(item.hostId)}
+			item={item}
+			key={standItemKey(item)}
+			now={now}
+			showProject={showProject}
+		/>
 	);
 
 	const derived = [...auto.filter((item) => item.group === "you").map(autoRow), ...decisionRows];

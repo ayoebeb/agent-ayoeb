@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
 import { useUiStore } from "../../stores/ui-store";
@@ -77,7 +78,7 @@ async function choose(label: string) {
 /** Opens the card, which shows its explanation text, command and link. */
 const expand = () => userEvent.click(screen.getByRole("button", { name: /^Merge the invoice export\?/, expanded: false }));
 
-function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number } = {}) {
+function renderCard(value: StandItem, props: { showProject?: boolean; duplicates?: ReactElement[] } = {}) {
 	const client = new QueryClient();
 	const view = (next: StandItem) => (
 		<QueryClientProvider client={client}>
@@ -317,22 +318,57 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
 	});
 
-	it("says how many items a card stands for", () => {
-		renderCard(item(), { copies: 2 });
+	it("says how many items a card stands for, and lets each of them be answered", async () => {
+		const other = item({ id: "merge-venus", projectId: "venus", projectName: "Venus", revision: "rev-9" });
+		renderCard(item(), { duplicates: [<StandItemCard item={other} key="other" now={NOW} showProject />] });
 		expect(screen.getByTestId("stand-meta")).toHaveTextContent("2×");
+		expect(screen.queryByTestId("stand-duplicates")).toBeNull();
+
+		await userEvent.click(screen.getAllByRole("button", { name: /^Merge the invoice export\?/, expanded: false })[0]!);
+		const inside = within(screen.getByTestId("stand-duplicates"));
+		expect(inside.getByTestId("stand-project")).toHaveTextContent("Venus");
+		await userEvent.click(inside.getByRole("button", { name: "Merge now" }));
+		await waitFor(() => expect(mocks.post.mock.calls).toEqual([[
+			"/api/v1/stand/projects/{projectId}/items/{itemId}/answer",
+			{ params: { path: { projectId: "venus", itemId: "merge-venus" } }, headers: { "X-AO-Command-Run-Key": "desktop-key" }, body: { kind: "option", option: 0, revision: "rev-9" } },
+		]]));
 	});
 
 	describe("an item nobody touched for three days", () => {
 		const stale = (over: Partial<StandItem> = {}) => item({ updatedAt: "2026-11-27T11:00:00Z", ...over });
 
-		it("asks whether it is still needed, with those two buttons only", () => {
+		it("asks whether it is still needed, with those two buttons and the menu", () => {
 			renderCard(stale());
 			expect(screen.getByTestId("stand-item")).toHaveAttribute("data-stale");
 			expect(screen.getByTestId("stand-meta")).toHaveTextContent("Still needed?");
 			expect(screen.getByRole("button", { name: "Yes, keep" })).toBeEnabled();
 			expect(screen.getByRole("button", { name: "Remove it" })).toBeEnabled();
-			expect(screen.queryByRole("button", { name: /More options/ })).toBeNull();
+			expect(screen.getByRole("button", { name: /More options/ })).toBeEnabled();
 			expect(screen.queryByRole("button", { name: "Merge now" })).toBeNull();
+		});
+
+		it.each(["Merge now", "Wait", "Done", "Reply"])("still offers %s", async (label) => {
+			renderCard(stale({ id: `stale-${label}` }));
+			await userEvent.click(screen.getByRole("button", { name: /More options/ }));
+			expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();
+		});
+
+		it("can be answered on a linked computer whose build cannot keep an item", async () => {
+			mocks.hostPost.mockImplementation((path: string) =>
+				Promise.resolve(path.endsWith("/keep") ? { error: { code: "ROUTE_NOT_FOUND", message: "no such route" } } : { error: undefined }),
+			);
+			renderCard(stale({ hostId: "box" }));
+			await userEvent.click(screen.getByRole("button", { name: "Yes, keep" }));
+			expect(await screen.findByRole("alert")).toHaveTextContent("no such route");
+			await choose("Wait");
+			await waitFor(() => expect(mocks.hostPost).toHaveBeenLastCalledWith(...answerRequest({ kind: "option", option: 1 }, "rev-1", {})));
+			expect(mocks.post).not.toHaveBeenCalled();
+		});
+
+		it("is fresh again once the user kept it", () => {
+			renderCard(stale({ keptAt: "2026-11-30T11:00:00Z" }));
+			expect(screen.getByTestId("stand-item")).not.toHaveAttribute("data-stale");
+			expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled();
 		});
 
 		it.each([
