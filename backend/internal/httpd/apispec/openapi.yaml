@@ -16339,6 +16339,72 @@ paths:
       summary: Remove a Stand item on the user's behalf
       tags:
       - notifications
+  /api/v1/stand/projects/{projectId}/items/{itemId}/keep:
+    post:
+      operationId: keepStandItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeepStandItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeepStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark a Stand item as still needed on the user's behalf
+      tags:
+      - notifications
   /api/v1/stand/sessions/{sessionId}/items/{itemId}:
     delete:
       operationId: removeStandItem
@@ -23605,6 +23671,21 @@ components:
       - accountId
       - displayName
       type: object
+    KeepStandItemRequest:
+      properties:
+        revision:
+          description: The revision of the item the user saw; a replaced item is refused.
+          type: string
+      required:
+      - revision
+      type: object
+    KeepStandItemResponse:
+      properties:
+        kept:
+          type: boolean
+      required:
+      - kept
+      type: object
     KillReviewResponse:
       properties:
         reviewerHandleId:
@@ -26752,11 +26833,22 @@ components:
       type: object
     SetStandItemRequest:
       properties:
+        category:
+          enum:
+          - decide
+          - test
+          - do
+          - later
+          - info
+          type: string
         command:
           type: string
         confirm:
           type: boolean
         detail:
+          type: string
+        due:
+          description: YYYY-MM-DD, for an item of group you.
           type: string
         group:
           enum:
@@ -27700,6 +27792,16 @@ components:
           type:
           - "null"
           - string
+        category:
+          description: What the item asks of the user. Absent for an item set without
+            one; clients then derive it.
+          enum:
+          - decide
+          - test
+          - do
+          - later
+          - info
+          type: string
         command:
           description: Text the user can copy. AO never runs it.
           type: string
@@ -27710,6 +27812,10 @@ components:
           format: date-time
           type: string
         detail:
+          type: string
+        due:
+          description: The day (YYYY-MM-DD) an item set aside comes back. Absent without
+            one.
           type: string
         group:
           description: 'you: waits on the user. others: runs, or waits on someone
@@ -27722,6 +27828,13 @@ components:
           description: The orchestrator's slug, unique per project. Ids starting with
             "waiting." are the questions of ao notify-user --waiting, one per orchestrator.
           type: string
+        keptAt:
+          description: When the user last said this version is still needed. Absent
+            until then.
+          format: date-time
+          type:
+          - "null"
+          - string
         link:
           description: An http, https or ao:// address, or empty.
           type: string

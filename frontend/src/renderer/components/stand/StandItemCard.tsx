@@ -1,20 +1,33 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Copy, ExternalLink, MessageSquare, X } from "@/components/app-icons";
+import { AlertTriangle, Check, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
 import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
-import { answerStandItem, dismissStandItem, isStandQuestion, refreshStand, standItemKey, stillWaits, type StandAnswer, type StandItem } from "../../lib/stand";
+import {
+	answerStandItem,
+	dismissStandItem,
+	isStandAwaitingDue,
+	isStandItemStale,
+	isStandQuestion,
+	keepStandItem,
+	refreshStand,
+	standCategory,
+	standDueDate,
+	standItemKey,
+	type StandAnswer,
+	type StandItem,
+} from "../../lib/stand";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 type Pending = { answer: StandAnswer; label: string; revision: string };
 /** hadImages: the reply had pasted screenshots, which a restored draft does not keep. */
@@ -24,21 +37,42 @@ type Draft = { revision: string; text: string; hadImages?: boolean };
 // can leave the screen the card is on.
 const replyDrafts = new Map<string, Draft>();
 
+type MenuEntry = { key: string; label: string; onSelect: () => void };
+
 /**
- * One thing that waits on the user. An answer button only sends the answer to the
- * orchestrator that asked; nothing the item describes is performed here. An
- * answered card stays, collapsed, until its orchestrator updates or removes it,
- * the user dismisses it, or it expires.
+ * One thing that waits on the user: a title, a line of meta, one button and a
+ * menu with the rest; the explanation opens on a click. An answer button only
+ * sends the answer to the orchestrator that asked; nothing the item describes is
+ * performed here. An answered card stays, collapsed, until its orchestrator
+ * updates or removes it, the user dismisses it, or it expires.
  */
-export function StandItemCard({ item, now, showProject = false, hostLabel }: {
+export function StandItemCard({ item, now, copies = 1, nested = false, opened: openedByList, onOpenedChange, onBusyChange, highlighted = false, showProject = false, hostLabel }: {
 	item: StandItem;
 	now: number;
+	/** How many open items this card stands for; the list shows the others while it is opened. */
+	copies?: number;
+	/** One of those others. */
+	nested?: boolean;
+	/** For a list that keeps which cards are opened; without it the card does. */
+	opened?: boolean;
+	onOpenedChange?: (opened: boolean) => void;
+	/** Called while a reply or a confirmation is open, which a list must not move or hide. */
+	onBusyChange?: (busy: boolean) => void;
+	/** The one card under "Do now". */
+	highlighted?: boolean;
 	/** Name the project, for a list that spans several. */
 	showProject?: boolean;
 	/** The linked computer the item is from. */
 	hostLabel?: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
+	const [ownOpened, setOwnOpened] = useState(false);
+	const opened = openedByList ?? ownOpened;
+	const setOpened = (next: boolean) => {
+		setOwnOpened(next);
+		onOpenedChange?.(next);
+	};
+	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
 	const openExplanation = useOpenStandExplanation();
 	const queryClient = useQueryClient();
 	const [sending, setSending] = useState(false);
@@ -102,7 +136,16 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		void files.addFiles(images);
 	};
 	const canSend = Boolean(text.trim()) || files.attachments.length > 0;
-	const recommendedFirst = item.options.map((option, index) => ({ ...option, index }));
+	const busy = !answered && (writing || Boolean(pending));
+	const reportBusy = useRef(onBusyChange);
+	reportBusy.current = onBusyChange;
+	useEffect(() => {
+		if (!busy) return;
+		reportBusy.current?.(true);
+		return () => reportBusy.current?.(false);
+	}, [busy]);
+	const stale = isStandItemStale(item, now);
+	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
 
 	const run = async (action: () => Promise<void>) => {
 		setSending(true);
@@ -119,11 +162,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		}
 	};
 	const send = (answer: StandAnswer, revision: string) => run(() => answerStandItem({ ...item, revision }, answer));
-	const dismiss = (
-		<Button aria-label={t("stand.dismissItem", { title: item.title })} disabled={sending} onClick={() => void run(() => dismissStandItem(item))} size="xs" variant="quiet">
-			{t("stand.dismiss")}
-		</Button>
-	);
+	const dismiss = () => void run(() => dismissStandItem(item));
 	// --confirm items show what will be sent before a button sends it. Words the
 	// user typed and sent themselves need no second step.
 	const pick = (answer: StandAnswer, label: string) => {
@@ -132,51 +171,164 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 		else void send(answer, item.revision);
 	};
 
+	// One button on the card, everything else in the menu. The button is the
+	// orchestrator's recommendation, else its first choice, else the one thing the
+	// item offers.
+	const reply: MenuEntry = {
+		key: "reply",
+		label: t("stand.reply"),
+		onSelect: () => setDraft(writing ? undefined : { revision: item.revision, text: "" }),
+	};
+	const option = (entry: { label: string }, index: number): MenuEntry => ({
+		key: `option-${index}`,
+		label: entry.label,
+		onSelect: () => pick({ kind: "option", option: index }, entry.label),
+	});
+	// The question of notify-user is answered in words: "done" would not answer it.
+	const done: MenuEntry[] = isStandQuestion(item) ? [] : [{ key: "done", label: t("stand.done"), onSelect: () => pick({ kind: "done" }, t("stand.done")) }];
+	const dismissEntry: MenuEntry = { key: "dismiss", label: t("stand.dismiss"), onSelect: dismiss };
+	const copy: MenuEntry[] = item.command
+		? [{
+			key: "copy",
+			label: t("stand.copyCommand"),
+			onSelect: () => {
+				// The opened card shows the command, with what was copied.
+				setOpened(true);
+				void aoBridge.clipboard.writeText(item.command).catch(() => undefined);
+			},
+		}]
+		: [];
+	const link: MenuEntry[] = item.link ? [{ key: "link", label: t("stand.openLink"), onSelect: () => openLink(item.link) }] : [];
+	const all = [...item.options.map(option), reply, ...done, ...copy, ...link, dismissEntry];
+	const recommended = item.options.findIndex((entry) => entry.recommended);
+	const primaryKey = item.options.length > 0
+		? `option-${Math.max(recommended, 0)}`
+		: isStandQuestion(item) ? "reply"
+		: copy.length > 0 ? "copy"
+		: link.length > 0 ? "link"
+		: standCategory(item) === "info" ? "dismiss"
+		: "done";
+	const primary = all.find((entry) => entry.key === primaryKey);
+	const menu: MenuEntry[] = [
+		...all.filter((entry) => entry.key !== primaryKey),
+		{ key: "explanation", label: t("stand.openExplanation"), onSelect: () => openExplanation(item) },
+	];
+	// A started reply or confirmation shows what it is about.
+	const expanded = opened || writing || Boolean(pending);
+	const meta = [
+		hostLabel,
+		t(`crew.age.${age.unit}`, { count: age.count }),
+		copies > 1 ? t("stand.copies", { count: copies }) : undefined,
+		due ? t(isStandAwaitingDue(item, now) ? "stand.comesBack" : "stand.due", { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(due) }) : undefined,
+	].filter(Boolean).join(" · ");
+	const moreMenu = (entries: MenuEntry[]) => (
+		<DropdownMenu modal={false}>
+			<DropdownMenuTrigger asChild>
+				<Button aria-label={t("stand.moreFor", { title: item.title })} className="shrink-0" disabled={sending} size="icon-xs" variant="quiet">
+					<Ellipsis aria-hidden="true" />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent
+				align="end"
+				className="max-w-72"
+				// "Reply" opens a text box that takes the focus; the menu must not take it back.
+				onCloseAutoFocus={(event) => {
+					if (writing) event.preventDefault();
+				}}
+			>
+				{entries.map((entry) => (
+					<DropdownMenuItem key={entry.key} onSelect={entry.onSelect}>
+						<span className="min-w-0 break-words">{entry.label}</span>
+					</DropdownMenuItem>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+
 	return (
 		<li
-			className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-interactive-hover px-3 py-2.5"
+			className={cn(
+				"flex min-w-0 flex-col gap-2 rounded-lg border border-transparent bg-interactive-hover px-3 py-2.5",
+				stale && "border-dashed border-border bg-transparent",
+				highlighted && "border-accent bg-interactive-active py-3",
+				nested && "ml-3",
+			)}
 			data-item-id={item.id}
+			data-stale={stale || undefined}
 			data-testid="stand-item"
 		>
-			<div className="flex min-w-0 items-start gap-2">
-				<span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", stillWaits(item) ? "bg-status-needs-you" : "bg-muted-foreground")} />
+			<div className="flex min-w-0 flex-wrap items-center gap-2">
 				<Pressable
-					className="min-w-0 flex-1 break-words text-left text-control font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-					onClick={() => openExplanation(item)}
+					aria-expanded={expanded}
+					className="min-w-0 flex-[999_1_10rem] text-left focus-visible:outline-2 focus-visible:outline-ring"
+					onClick={() => setOpened(!opened)}
 				>
-					{item.title}
+					<span
+						className={cn(
+							"block text-control font-medium",
+							highlighted || expanded ? "break-words" : "truncate",
+							stale ? "text-muted-foreground" : "text-foreground",
+						)}
+						title={item.title}
+					>
+						{item.title}
+					</span>
+					<span className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-passive">
+						{showProject && item.projectName ? <Badge className="min-w-0 max-w-[50%]" data-testid="stand-project"><span className="truncate">{item.projectName}</span></Badge> : null}
+						<span className="min-w-0 truncate tabular-nums" data-testid="stand-meta">{meta}</span>
+					</span>
 				</Pressable>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							aria-label={t("stand.openExplanationFor", { title: item.title })}
-							className="-mt-0.5 shrink-0"
-							onClick={() => openExplanation(item)}
-							size="icon-xs"
-							variant="quiet"
-						>
-							<MessageSquare />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("stand.openExplanation")}</TooltipContent>
-				</Tooltip>
+				{pending ? null : answered ? (
+					<Button aria-label={t("stand.dismissItem", { title: item.title })} disabled={sending} onClick={dismiss} size="xs" variant="quiet">
+						{t("stand.dismiss")}
+					</Button>
+				) : (
+					<div className="flex min-w-0 max-w-full items-center gap-1.5">
+						{primary ? (
+							<Button
+								aria-expanded={primary.key === "reply" ? writing : undefined}
+								className="h-auto min-h-6 min-w-0 shrink whitespace-normal py-0.5 text-left"
+								data-recommended={recommended >= 0 || undefined}
+								disabled={sending}
+								onClick={primary.onSelect}
+								size="xs"
+								variant={primary.key === "dismiss" ? "quiet" : "accent"}
+							>
+								{primary.label}
+							</Button>
+						) : null}
+						{moreMenu(menu)}
+					</div>
+				)}
 			</div>
-			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-4 text-caption text-passive">
-				{showProject && item.projectName ? <Badge className="max-w-full" data-testid="stand-project"><span className="truncate">{item.projectName}</span></Badge> : null}
-				{hostLabel ? <span className="min-w-0 truncate">{hostLabel}</span> : null}
-				{item.who ? <span className="min-w-0 truncate">{item.who}</span> : null}
-				<span className="tabular-nums">{t(`crew.age.${age.unit}`, { count: age.count })}</span>
-			</div>
-			{answered ? null : (
-				<>
-					{item.detail ? <p className="whitespace-pre-line break-words pl-4 text-sm text-muted-foreground">{item.detail}</p> : null}
+			{/* An extra line: the card keeps its normal answers, also on a computer whose build cannot keep an item. */}
+			{stale && !writing && !pending ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="stand-stale">
+					<span className="text-caption text-muted-foreground">{t("stand.staleQuestion")}</span>
+					<Button disabled={sending} onClick={() => void run(() => keepStandItem(item))} size="xs" variant="secondary">
+						{t("stand.keep")}
+					</Button>
+					<Button disabled={sending} onClick={dismiss} size="xs" variant="ghost">
+						{t("stand.remove")}
+					</Button>
+				</div>
+			) : null}
+			{expanded && !answered ? (
+				<div className="flex min-w-0 flex-col items-start gap-1.5" data-testid="stand-details">
+					{item.detail ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}
+					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} /> : null}
 					{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
-				</>
-			)}
+					<Button className="h-auto px-0" onClick={() => openExplanation(item)} size="xs" variant="link">
+						<MessageSquare aria-hidden="true" className="shrink-0" />
+						{t("stand.openExplanation")}
+					</Button>
+				</div>
+			) : null}
+			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
 
 			{answered ? (
-				<div className="flex flex-col gap-1 pl-4" data-testid="stand-answered" role="status">
+				<div className="flex flex-col gap-1" data-testid="stand-answered" role="status">
 					<p className="flex items-start gap-1.5 text-sm text-foreground">
 						{item.unconfirmed ? (
 							<AlertTriangle aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-status-in-review" />
@@ -186,10 +338,9 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						<span className="min-w-0 break-words">{t("stand.answered", { answer: item.answer })}</span>
 					</p>
 					{item.unconfirmed ? <p className="break-words text-caption text-muted-foreground">{t("stand.unconfirmed")}</p> : null}
-					<div>{dismiss}</div>
 				</div>
 			) : pending ? (
-				<div className="flex flex-col gap-1.5 pl-4" data-testid="stand-confirm">
+				<div className="flex flex-col gap-1.5" data-testid="stand-confirm">
 					<p className="break-words text-sm font-medium text-foreground">{t("stand.confirmQuestion", { answer: pending.label })}</p>
 					<div className="flex flex-wrap gap-1.5">
 						<Button disabled={sending} onClick={() => void send(pending.answer, pending.revision)} size="xs" variant="accent">
@@ -200,40 +351,12 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 						</Button>
 					</div>
 				</div>
-			) : (
-				<div className="flex flex-wrap items-center gap-1.5 pl-4">
-					{recommendedFirst.map((option) => (
-						<Button
-							className="h-auto min-h-6 max-w-full whitespace-normal py-0.5 text-left"
-							data-recommended={option.recommended || undefined}
-							disabled={sending}
-							key={option.index}
-							onClick={() => pick({ kind: "option", option: option.index }, option.label)}
-							size="xs"
-							variant={option.recommended ? "accent" : "secondary"}
-						>
-							{option.label}
-							{option.recommended ? <span className="font-normal opacity-80">· {t("stand.recommended")}</span> : null}
-						</Button>
-					))}
-					{/* The question of notify-user is answered in words: "done" would not answer it. */}
-					{!isStandQuestion(item) ? (
-						<Button disabled={sending} onClick={() => pick({ kind: "done" }, t("stand.done"))} size="xs" variant="ghost">
-							{t("stand.done")}
-						</Button>
-					) : null}
-					<Button aria-expanded={writing} disabled={sending} onClick={() => setDraft(writing ? undefined : { revision: item.revision, text: "" })} size="xs" variant="ghost">
-						{t("stand.reply")}
-					</Button>
-					{dismiss}
-					{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
-				</div>
-			)}
+			) : null}
 
-			{droppedDraft && !answered ? <p className="pl-4 text-caption text-destructive" role="alert">{t("stand.draftDropped")}</p> : null}
+			{droppedDraft && !answered ? <p className="text-caption text-destructive" role="alert">{t("stand.draftDropped")}</p> : null}
 			{writing && !answered && !pending ? (
 				<form
-					className="flex flex-col gap-1.5 pl-4"
+					className="flex flex-col gap-1.5"
 					onSubmit={(event) => {
 						event.preventDefault();
 						// Ctrl+Enter submits without the button, so its guards live here.
@@ -282,7 +405,7 @@ export function StandItemCard({ item, now, showProject = false, hostLabel }: {
 					</div>
 				</form>
 			) : null}
-			{error ? <p className="break-words pl-4 text-caption text-destructive" role="alert">{t("stand.failed", { error })}</p> : null}
+			{error ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.failed", { error })}</p> : null}
 		</li>
 	);
 }
@@ -304,7 +427,7 @@ function CopyableCommand({ command }: { command: string }) {
 		reset.current = window.setTimeout(() => setCopied(false), 2000);
 	};
 	return (
-		<div className="ml-4 flex min-w-0 items-start gap-1 rounded-md bg-background px-2 py-1.5" data-testid="stand-command">
+		<div className="flex w-full min-w-0 items-start gap-1 rounded-md bg-background px-2 py-1.5" data-testid="stand-command">
 			<pre className="board-scrollbar max-h-32 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all font-mono text-caption text-foreground">{command}</pre>
 			<Button aria-label={copied ? t("stand.copied") : t("stand.copyCommand")} onClick={() => void copy()} size="xs" variant="quiet">
 				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
@@ -315,16 +438,20 @@ function CopyableCommand({ command }: { command: string }) {
 }
 
 /** An ao:// link opens that session in the app; a web link opens in the browser. */
-export function ItemLink({ link, remoteHost }: { link: string; remoteHost?: string }) {
-	const { t } = useTranslation();
+function useOpenItemLink(remoteHost?: string): (link: string) => void {
 	const openSessionLink = useSessionLinkNavigation(remoteHost);
-	const open = () => {
+	return (link) => {
 		if (link.startsWith("ao://")) openSessionLink(link);
 		else if (/^https?:\/\//i.test(link)) void aoBridge.app.openExternal(link);
 	};
+}
+
+export function ItemLink({ className, link, remoteHost }: { className?: string; link: string; remoteHost?: string }) {
+	const { t } = useTranslation();
+	const openLink = useOpenItemLink(remoteHost);
 	return (
-		<div className="min-w-0 pl-4">
-			<Button className="h-auto max-w-full px-0" onClick={open} size="xs" title={link} variant="link">
+		<div className={cn("min-w-0 max-w-full", className)}>
+			<Button className="h-auto max-w-full px-0" onClick={() => openLink(link)} size="xs" title={link} variant="link">
 				<ExternalLink aria-hidden="true" className="shrink-0" />
 				<span className="truncate">{link.startsWith("ao://") ? t("stand.openLink") : link.replace(/^https?:\/\//i, "")}</span>
 			</Button>

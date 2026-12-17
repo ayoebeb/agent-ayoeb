@@ -86,7 +86,7 @@ export function StandOthersRow({ item, now, showProject, hostLabel }: RowProps &
 			testId="stand-others-row"
 			title={item.title}
 		>
-			{item.link ? <ItemLink link={item.link} remoteHost={item.hostId === LOCAL_HOST ? undefined : item.hostId} /> : null}
+			{item.link ? <ItemLink className="pl-4" link={item.link} remoteHost={item.hostId === LOCAL_HOST ? undefined : item.hostId} /> : null}
 		</Row>
 	);
 }

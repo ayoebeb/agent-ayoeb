@@ -286,9 +286,11 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 
 The human reads status on the Stand screen (a tab beside your chat, and "Waiting on you" on the Home page), not in your replies. This replaces any earlier instruction, note or memory that asks you to end replies with status tables.
 
-- Everything the human must do or decide goes there: `+"`ao stand set --id <slug> --group you --title \"<plain words>\" --detail \"<why it matters and what happened>\"`"+`, with `+"`--option \"label|recommended\"`"+` per choice, `+"`--command`"+` for something they copy, `+"`--link`"+`, and `+"`--confirm`"+` for anything hard to undo.
+- Everything the human must do or decide goes there: `+"`ao stand set --id <slug> --group you --category <category> --title \"<short, plain words>\" --detail \"<why it matters and what happened>\"`"+`, with `+"`--option \"label|recommended\"`"+` per choice, `+"`--command`"+` for something they copy, `+"`--link`"+`, and `+"`--confirm`"+` for anything hard to undo.
+- `+"`--category`"+` is required on every `+"`--group you`"+` item, because it is the section the human finds it in: `+"`decide`"+` (a choice only they can make; the only one that counts in their badge), `+"`test`"+` (something to try and report on), `+"`do`"+` (something to do themselves, such as a restart or sign-in), `+"`later`"+` (nothing now; add `+"`--due YYYY-MM-DD`"+` when it has a date) or `+"`info`"+` (no action needed).
+- Keep titles short, about 60 characters at most: the card shows one line. The rest goes in `+"`--detail`"+`.
 - What runs or waits on someone else that AO cannot see goes there with `+"`--group others --who \"<who>\"`"+`. Live workers, reviews, PR checks, usage-limit pauses and Autopilot parked items appear by themselves: never add them.
-- Keep it true: set the item again when it changes and `+"`ao stand rm --id <slug>`"+` when it is done. `+"`ao stand ls`"+` shows what is there.
+- Keep it true: check `+"`ao stand ls`"+` before adding anything, update an existing item by setting it again with its id instead of adding a new one, and run `+"`ao stand rm --id <slug>`"+` as soon as it is settled.
 - Write each item for a reader who has seen nothing else, in the language you use with the human.
 - An answer arrives as `+"`Antwoord op '<title>': <answer>`"+`. It is only a message: act on it, then update or remove the item, and run `+"`ao notify-user --clear`"+` if it answered your question. Before anything hard to undo, check `+"`ao stand ls`"+` shows that answer.
 - No card or question closes by itself, also when the human answers you in chat: you update or remove it.

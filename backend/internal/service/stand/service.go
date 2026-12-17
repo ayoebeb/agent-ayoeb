@@ -75,6 +75,8 @@ type Store interface {
 	SessionHoldingConversationTurn(ctx context.Context, turnID string) (domain.SessionID, error)
 	UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error)
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
+	SetStandItemFiling(ctx context.Context, item domain.StandItem) (domain.StandItem, bool, error)
+	TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error)
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error)
@@ -186,6 +188,9 @@ type SetInput struct {
 	Options []domain.StandOption
 	Command string
 	Confirm bool
+	// Category and Due are optional; see domain.StandItem.
+	Category domain.StandCategory
+	Due      string
 }
 
 // SetOutcome reports what Set did.
@@ -228,7 +233,20 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	}
 	now := s.now()
 	if found && sameContent(existing, item) && !expired(existing, now) {
-		// Re-stating an item must not reopen one the owner already answered.
+		// Re-stating an item must not reopen one the owner already answered, and
+		// neither must filing it under another section or due day.
+		if existing.Category != item.Category || existing.Due != item.Due {
+			filed := existing
+			filed.SessionID, filed.Category, filed.Due = item.SessionID, item.Category, item.Due
+			stored, ok, err := s.store.SetStandItemFiling(ctx, filed)
+			if err != nil {
+				return domain.StandItem{}, "", err
+			}
+			if !ok {
+				return domain.StandItem{}, "", apierr.Conflict("STAND_ITEM_CHANGED", "This item is changing; try again", nil)
+			}
+			return stored, SetUpdated, nil
+		}
 		if existing.SessionID != item.SessionID {
 			if err := s.store.SetStandItemOwner(ctx, item.ProjectID, item.ID, existing.Revision, item.SessionID); err != nil {
 				return domain.StandItem{}, "", err
@@ -521,6 +539,26 @@ func (s *Service) Dismiss(ctx context.Context, project domain.ProjectID, id, rev
 	return apierr.NotFound("STAND_ITEM_NOT_FOUND", "This item is no longer on the Stand")
 }
 
+// Keep records that the user still needs the version of an item they saw. The
+// time it was written stays. Nothing is sent to the orchestrator.
+func (s *Service) Keep(ctx context.Context, project domain.ProjectID, id, revision string) error {
+	if revision == "" {
+		return apierr.Invalid("STAND_REVISION_REQUIRED", "Say which version of the item is kept", nil)
+	}
+	touched, err := s.store.TouchStandItem(ctx, project, id, revision, s.now())
+	if err != nil || touched {
+		return err
+	}
+	_, found, err := s.store.GetStandItem(ctx, project, id)
+	if err != nil {
+		return err
+	}
+	if found {
+		return changedItem()
+	}
+	return apierr.NotFound("STAND_ITEM_NOT_FOUND", "This item is no longer on the Stand")
+}
+
 // notDelivered reports whether a send error proves nothing reached the agent. A
 // refusal AO names comes before anything is written to the agent; an
 // unconfirmed terminal write, or an error it does not name, may have come after.
@@ -704,6 +742,8 @@ func expired(item domain.StandItem, now time.Time) bool {
 	return item.Answered() && now.Sub(item.AnsweredAt) >= AnsweredFor
 }
 
+// sameContent compares what the owner is asked. Category and Due only say where
+// the item is filed, so they are not part of it.
 func sameContent(a, b domain.StandItem) bool {
 	return a.Group == b.Group && a.Title == b.Title && a.Detail == b.Detail && a.Who == b.Who &&
 		a.Link == b.Link && a.Command == b.Command && a.Confirm == b.Confirm && slices.Equal(a.Options, b.Options)
@@ -719,7 +759,7 @@ func validateID(id string) error {
 
 func normalize(in SetInput) (domain.StandItem, error) {
 	item := domain.StandItem{
-		ID: in.ID, Group: in.Group, Confirm: in.Confirm,
+		ID: in.ID, Group: in.Group, Confirm: in.Confirm, Category: in.Category, Due: strings.TrimSpace(in.Due),
 		Title: singleLine(in.Title), Who: singleLine(in.Who), Link: strings.TrimSpace(in.Link),
 		Detail: block(in.Detail), Command: block(in.Command),
 	}
@@ -751,6 +791,17 @@ func normalize(in SetInput) (domain.StandItem, error) {
 	}
 	if item.Group != domain.StandGroupYou && (len(in.Options) > 0 || in.Confirm) {
 		return item, apierr.Invalid("STAND_OPTIONS_NEED_YOU", `Options and confirm belong to an item of group "you"`, nil)
+	}
+	if item.Category != "" && !item.Category.Valid() {
+		return item, apierr.Invalid("STAND_CATEGORY_INVALID", "The category must be decide, test, do, later or info", nil)
+	}
+	if item.Group != domain.StandGroupYou && (item.Category != "" || item.Due != "") {
+		return item, apierr.Invalid("STAND_CATEGORY_NEEDS_YOU", `A category and a due date belong to an item of group "you"`, nil)
+	}
+	if item.Due != "" {
+		if _, err := time.Parse(time.DateOnly, item.Due); err != nil {
+			return item, apierr.Invalid("STAND_DUE_INVALID", "The due date must be a date written as YYYY-MM-DD", nil)
+		}
 	}
 	recommended := 0
 	seen := map[string]bool{}

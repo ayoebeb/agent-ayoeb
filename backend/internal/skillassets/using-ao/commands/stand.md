@@ -19,6 +19,7 @@ Autopilot parked items.
 
 ```text
 ao stand set --id <slug> --group you|others --title "<text>"
+             [--category decide|test|do|later|info] [--due YYYY-MM-DD]
              [--detail "<text>"] [--who "<text>"] [--link <url|ao://...>]
              [--option "label|recommended"]... [--command "<text>"] [--confirm]
 ao stand rm --id <slug>
@@ -26,10 +27,22 @@ ao stand ls [--all] [--json]
 ```
 
 - `--id` is your own slug (`merge-export`). Setting the same id again updates
-  the item; setting identical content changes nothing.
+  the item; setting identical content changes nothing. Check `ao stand ls` first
+  and update the item that is already there instead of adding a new one, and
+  remove an item as soon as it is settled.
+- `--category` is required in practice for every item of group `you`: it is the
+  section the user finds the item in. An update replaces the whole item, so pass
+  it again when you update one.
+  - `decide`: a choice only the user can make. Only these count in the badge.
+  - `test`: something the user tries and reports on.
+  - `do`: something the user does themselves (restart, sign in, run a command).
+  - `later`: nothing now. Add `--due YYYY-MM-DD` when it has a date; it starts
+    counting three days before that day.
+  - `info`: good to know, no action needed.
 - `--title` and `--detail` are read with no other context, also on a phone: say
-  what the thing is in plain words, why it matters and what happened. Titles are
-  at most 240 characters, details 600.
+  what the thing is in plain words, why it matters and what happened. Keep the
+  title short, about 60 characters (the card shows one line; the limit is 240),
+  and put the rest in the detail (at most 600).
 - `--option` adds an answer button (at most 6, group `you` only); mark your
   recommendation with `|recommended`.
 - `--command` is text the user can copy. AO never runs it.
@@ -39,11 +52,11 @@ ao stand ls [--all] [--json]
 **Examples:**
 
 ```bash
-ao stand set --id merge-export --group you --title "Merge the invoice export?" \
+ao stand set --id merge-export --group you --category decide --title "Merge the invoice export?" \
   --detail "Customers can download invoices as CSV. CI is green, the review approved it." \
   --option "Merge now|recommended" --option "Wait" --confirm \
   --link https://github.com/acme/shop/pull/42
-ao stand set --id gh-login --group you --title "Sign in to GitHub on this PC" \
+ao stand set --id gh-login --group you --category do --title "Sign in to GitHub on this PC" \
   --command "gh auth login"
 ao stand set --id store-review --group others --title "App Store review of 1.4" \
   --who Apple --detail "Submitted this morning."
@@ -51,7 +64,7 @@ ao stand set --id store-review --group others --title "App Store review of 1.4" 
 
 ## Explaining a card
 
-The card's title and chat icon open your chat at the answer of the turn in which
+"Open explanation in chat" in the card's menu opens your chat at the answer of the turn in which
 you last created or changed it. Explain the item in that turn's reply: that is
 what the user reads for the full story.
 

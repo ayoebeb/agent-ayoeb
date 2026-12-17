@@ -63,7 +63,21 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 	...over,
 });
 
-function renderCard(value: StandItem, props: { showProject?: boolean } = {}) {
+const TITLE = "Merge the invoice export?";
+
+/** Picks one entry of the card's "more options" menu. */
+async function choose(label: string) {
+	const trigger = screen.getByRole("button", { name: /^More options: / });
+	await waitFor(() => expect(trigger).toBeEnabled());
+	await userEvent.click(trigger);
+	await userEvent.click(await screen.findByRole("menuitem", { name: label }));
+	await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+}
+
+/** Opens the card, which shows its explanation text, command and link. */
+const expand = () => userEvent.click(screen.getByRole("button", { name: /^Merge the invoice export\?/, expanded: false }));
+
+function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number } = {}) {
 	const client = new QueryClient();
 	const view = (next: StandItem) => (
 		<QueryClientProvider client={client}>
@@ -92,21 +106,19 @@ describe("StandItemCard", () => {
 		mocks.key.mockResolvedValue("desktop-key");
 	});
 
-	it("opens the explanation in chat from its icon and from its title", async () => {
+	it("opens the explanation in chat from the menu and from the opened card", async () => {
 		useUiStore.setState({ chatMessageFocusRequest: null });
 		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
-		const icon = screen.getByRole("button", { name: "Open explanation in chat: Merge the invoice export?" });
-		await userEvent.hover(icon);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Open explanation in chat");
-
-		await userEvent.click(icon);
+		await choose("Open explanation in chat");
 		const target = { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "mer", sessionId: "mer-1" } };
 		expect(mocks.navigate).toHaveBeenLastCalledWith(target);
 		const asked = { sessionId: "mer-1", turn: { turnId: "turn-7", at: "2026-11-30T11:55:00Z" } };
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 
 		useUiStore.setState({ chatMessageFocusRequest: null });
-		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		await expand();
+		expect(mocks.navigate).toHaveBeenCalledTimes(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
 		expect(mocks.navigate).toHaveBeenCalledTimes(2);
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 		// Looking at the explanation answers nothing.
@@ -115,7 +127,7 @@ describe("StandItemCard", () => {
 
 	it("opens a linked computer's chat on that computer", async () => {
 		renderCard(item({ hostId: "studio" as StandItem["hostId"], sourceTurnId: "turn-2", sourceSessionId: "mer-1" }));
-		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		await choose("Open explanation in chat");
 		expect(mocks.navigate).toHaveBeenLastCalledWith({
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "studio", projectId: "mer", sessionId: "mer-1" },
@@ -125,22 +137,22 @@ describe("StandItemCard", () => {
 
 	it("goes to the chat that explains a card now held by another orchestrator, or else by time", async () => {
 		const first = renderCard(item({ sessionId: "mer-9", sourceSessionId: "mer-1", sourceTurnId: "turn-2" }));
-		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		await choose("Open explanation in chat");
 		expect(useUiStore.getState().chatMessageFocusRequest?.sessionId).toBe("mer-1");
 		first.unmount();
 
 		// A card from before sources were recorded.
 		renderCard(item({ sessionId: "mer-9" }));
-		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		await choose("Open explanation in chat");
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject({ sessionId: "mer-9", turn: { at: "2026-11-30T11:55:00Z" } });
 		expect(useUiStore.getState().chatMessageFocusRequest?.turn?.turnId).toBeUndefined();
 	});
 
 	it("keeps a half-written reply when the card leaves the screen", async () => {
 		const first = renderCard(item({ id: "kept-draft" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "Let me read first");
-		await userEvent.click(screen.getByRole("button", { name: "Merge the invoice export?" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
 		first.unmount();
 
 		renderCard(item({ id: "kept-draft" }));
@@ -149,7 +161,7 @@ describe("StandItemCard", () => {
 
 	it("sends a pasted screenshot with the written reply, and drops one that is removed", async () => {
 		renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		const box = screen.getByRole("textbox");
 		await userEvent.type(box, "See the error");
 		const png = new File(["one"], "one.png", { type: "image/png" });
@@ -172,7 +184,7 @@ describe("StandItemCard", () => {
 
 	it("does not send on Ctrl+Enter while a pasted screenshot is still being read", async () => {
 		renderCard(item({ id: "shortcut" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		const box = screen.getByRole("textbox");
 		await userEvent.type(box, "Words");
 		fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
@@ -186,11 +198,11 @@ describe("StandItemCard", () => {
 
 	it("drops a pasted screenshot when the reply is closed or the card leaves the screen", async () => {
 		const first = renderCard(item({ id: "closed-shot" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "gone.png", { type: "image/png" })], getData: () => "" } });
 		await screen.findByRole("button", { name: "Remove gone.png" });
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
+		await choose("Reply");
 		expect(screen.queryByRole("button", { name: "Remove gone.png" })).toBeNull();
 
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "left.png", { type: "image/png" })], getData: () => "" } });
@@ -202,7 +214,7 @@ describe("StandItemCard", () => {
 
 	it("says so when a restored draft lost its pasted screenshot", async () => {
 		const first = renderCard(item({ id: "lost-shot" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "See this");
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "lost.png", { type: "image/png" })], getData: () => "" } });
 		await screen.findByRole("button", { name: "Remove lost.png" });
@@ -221,7 +233,7 @@ describe("StandItemCard", () => {
 		const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(() => {});
 		try {
 			const first = renderCard(item({ id: "pending-lost" }));
-			await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+			await choose("Reply");
 			await userEvent.type(screen.getByRole("textbox"), "Words");
 			fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "slow.png", { type: "image/png" })], getData: () => "" } });
 			await waitFor(() => expect(read).toHaveBeenCalled());
@@ -236,12 +248,12 @@ describe("StandItemCard", () => {
 
 	it("drops a screenshot, finished or still being read, when the item is replaced", async () => {
 		const card = renderCard(item({ id: "replaced-shot" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "done.png", { type: "image/png" })], getData: () => "" } });
 		await screen.findByRole("button", { name: "Remove done.png" });
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["y"], "old.png", { type: "image/png" })], getData: () => "" } });
 		card.rerender(item({ id: "replaced-shot", revision: "rev-2" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(screen.queryByRole("button", { name: /Remove (done|old)\.png/ })).toBeNull();
 		expect(screen.queryByRole("list", { name: "Pasted images" })).toBeNull();
@@ -249,7 +261,7 @@ describe("StandItemCard", () => {
 
 	it("can send a pasted screenshot without words", async () => {
 		renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		const send = screen.getByRole("button", { name: "Send" });
 		expect(send).toBeDisabled();
 		fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files: [new File(["x"], "s.png", { type: "image/png" })], getData: () => "" } });
@@ -259,8 +271,8 @@ describe("StandItemCard", () => {
 	});
 
 	it("leaves a text paste alone and ignores files that are not images", async () => {
-		renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		renderCard(item({ id: "text-paste" }));
+		await choose("Reply");
 		const box = screen.getByRole("textbox");
 		const text = new File(["note"], "notes.txt", { type: "text/plain" });
 		// A file that is not an image is not claimed.
@@ -275,20 +287,102 @@ describe("StandItemCard", () => {
 		expect(screen.queryByText("notes.txt")).toBeNull();
 	});
 
-	it("shows the project, age, detail and marks the recommended option", () => {
+	it("shows the title, project and age, and the detail only once the card is opened", async () => {
 		renderCard(item(), { showProject: true });
 		expect(screen.getByTestId("stand-project")).toHaveTextContent("Mercury");
 		expect(screen.getByTestId("stand-item")).toHaveTextContent("5m");
-		expect(screen.getByTestId("stand-item")).toHaveTextContent("CI is green.");
-		expect(screen.getByRole("button", { name: /Merge now/ })).toHaveTextContent("recommended");
-		expect(screen.getByRole("button", { name: "Wait" })).not.toHaveTextContent("recommended");
+		expect(screen.getByTestId("stand-item")).not.toHaveTextContent("CI is green.");
+		await expand();
+		expect(screen.getByTestId("stand-details")).toHaveTextContent("CI is green.");
+	});
+
+	it("shows two buttons at most: the recommended option and the menu with the rest", async () => {
+		renderCard(item({ command: "gh pr view 42", link: "https://github.com/o/r/pull/42" }));
+		// The third is the title, which opens the card.
+		expect(screen.getAllByRole("button")).toHaveLength(3);
+		expect(screen.getByRole("button", { name: "Merge now" })).toHaveAttribute("data-recommended");
+		await userEvent.click(screen.getByRole("button", { name: `More options: ${TITLE}` }));
+		expect((await screen.findAllByRole("menuitem")).map((entry) => entry.textContent)).toEqual([
+			"Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss", "Open explanation in chat",
+		]);
+	});
+
+	it.each([
+		["a command", { command: "gh auth login" }, "Copy command"],
+		["a link", { link: "https://example.com" }, "Open link"],
+		["information only", {}, "Dismiss"],
+		["something to test", { category: "test" as const }, "Done"],
+	])("takes the single primary action of an item with %s", (_name, over, label) => {
+		renderCard(item({ options: [], ...over }));
+		expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+	});
+
+	it("says how many items a card stands for", () => {
+		renderCard(item(), { copies: 2 });
+		expect(screen.getByTestId("stand-meta")).toHaveTextContent("2×");
+	});
+
+	describe("an item nobody touched for three days", () => {
+		const stale = (over: Partial<StandItem> = {}) => item({ updatedAt: "2026-11-27T11:00:00Z", ...over });
+
+		it("asks whether it is still needed on an extra line, under its normal actions", () => {
+			renderCard(stale());
+			expect(screen.getByTestId("stand-item")).toHaveAttribute("data-stale");
+			expect(screen.getByTestId("stand-stale")).toHaveTextContent("Still needed?");
+			expect(screen.getByRole("button", { name: "Yes, keep" })).toBeEnabled();
+			expect(screen.getByRole("button", { name: "Remove it" })).toBeEnabled();
+			expect(screen.getByRole("button", { name: /More options/ })).toBeEnabled();
+			expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled();
+		});
+
+		it.each(["Wait", "Done", "Reply"])("still offers %s in the menu", async (label) => {
+			renderCard(stale({ id: `stale-${label}` }));
+			await userEvent.click(screen.getByRole("button", { name: /More options/ }));
+			expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();
+		});
+
+		it("can be answered on a linked computer whose build cannot keep an item", async () => {
+			mocks.hostPost.mockImplementation((path: string) =>
+				Promise.resolve(path.endsWith("/keep") ? { error: { code: "ROUTE_NOT_FOUND", message: "no such route" } } : { error: undefined }),
+			);
+			renderCard(stale({ hostId: "box" }));
+			await userEvent.click(screen.getByRole("button", { name: "Yes, keep" }));
+			expect(await screen.findByRole("alert")).toHaveTextContent("no such route");
+			await choose("Wait");
+			await waitFor(() => expect(mocks.hostPost).toHaveBeenLastCalledWith(...answerRequest({ kind: "option", option: 1 }, "rev-1", {})));
+			expect(mocks.post).not.toHaveBeenCalled();
+		});
+
+		it("is fresh again once the user kept it", () => {
+			renderCard(stale({ keptAt: "2026-11-30T11:00:00Z" }));
+			expect(screen.getByTestId("stand-item")).not.toHaveAttribute("data-stale");
+			expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled();
+		});
+
+		it.each([
+			["Yes, keep", "keep"],
+			["Remove it", "dismiss"],
+		])("%s asks the daemon to %s the version shown", async (label, action) => {
+			renderCard(stale());
+			await userEvent.click(screen.getByRole("button", { name: label }));
+			await waitFor(() => expect(mocks.post.mock.calls).toEqual([[
+				`/api/v1/stand/projects/{projectId}/items/{itemId}/${action}`,
+				{ params: { path: { projectId: "mer", itemId: "merge-42" } }, headers: { "X-AO-Command-Run-Key": "desktop-key" }, body: { revision: "rev-1" } },
+			]]));
+		});
+
+		it("is not asked about while it is set aside until a later date", () => {
+			renderCard(stale({ category: "later", due: "2027-03-15" }));
+			expect(screen.getByTestId("stand-item")).not.toHaveAttribute("data-stale");
+			expect(screen.getByTestId("stand-meta")).toHaveTextContent("back on Mar 15, 2027");
+		});
 	});
 
 	it("sends the picked option, Done and a written answer", async () => {
 		renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
-		await userEvent.click(screen.getByRole("button", { name: "Done" }));
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Wait");
+		await choose("Done");
+		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "  Tomorrow  ");
 		await userEvent.click(screen.getByRole("button", { name: "Send" }));
 		await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(3));
@@ -304,7 +398,7 @@ describe("StandItemCard", () => {
 	// this one by its pairing.
 	it("answers on the computer the item came from, without the local key", async () => {
 		renderCard(item({ hostId: "box" }));
-		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		await choose("Wait");
 		await waitFor(() => expect(mocks.hostPost.mock.calls).toEqual([answerRequest({ kind: "option", option: 1 }, "rev-1", {})]));
 		expect(mocks.post).not.toHaveBeenCalled();
 	});
@@ -331,7 +425,7 @@ describe("StandItemCard", () => {
 
 	it("never sends a reply written for the question an item had before", async () => {
 		const { rerender } = renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "Yes, do it");
 		rerender(item({ title: "Delete the production data?", revision: "rev-2" }));
 		expect(screen.queryByRole("textbox")).toBeNull();
@@ -339,7 +433,7 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("your reply was not sent");
 		expect(mocks.post).not.toHaveBeenCalled();
 
-		await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+		await choose("Reply");
 		expect(screen.getByRole("textbox")).toHaveValue("");
 		expect(screen.queryByRole("alert")).toBeNull();
 		await userEvent.type(screen.getByRole("textbox"), "No");
@@ -349,9 +443,9 @@ describe("StandItemCard", () => {
 	it("says why an answer was not sent and keeps the buttons", async () => {
 		mocks.post.mockResolvedValue({ error: { code: "STAND_ITEM_CHANGED", message: "This item changed; read it again first" } });
 		renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		await choose("Wait");
 		expect(await screen.findByRole("alert")).toHaveTextContent("This item changed");
-		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled());
 	});
 
 	it("collapses an answered card to what was sent, without answer buttons", () => {
@@ -378,7 +472,7 @@ describe("StandItemCard", () => {
 
 	it("dismisses the version shown, open or answered, without answering", async () => {
 		const { rerender } = renderCard(item());
-		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
+		await choose("Dismiss");
 		rerender(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z", revision: "rev-2" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" })).toBeEnabled());
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Merge the invoice export?" }));
@@ -394,10 +488,11 @@ describe("StandItemCard", () => {
 		const { rerender } = renderCard(item({ answer: "Wait", answeredAt: "2026-11-30T11:58:00Z" }));
 		rerender(item({ revision: "rev-2" }));
 		expect(screen.queryByTestId("stand-answered")).toBeNull();
-		expect(screen.getByRole("button", { name: "Wait" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled();
 	});
 	it("copies the command and opens a web link without running anything", async () => {
 		renderCard(item({ command: "gh auth login", link: "https://github.com/o/r/pull/42" }));
+		await expand();
 		await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
 		expect(mocks.writeText).toHaveBeenCalledWith("gh auth login");
 		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
@@ -408,14 +503,17 @@ describe("StandItemCard", () => {
 
 	it("opens an ao:// link inside the app", async () => {
 		renderCard(item({ link: "ao://sessions/mer/mer-2" }));
+		await expand();
 		await userEvent.click(screen.getByRole("button", { name: "Open link" }));
 		expect(mocks.openSessionLink).toHaveBeenCalledWith("ao://sessions/mer/mer-2");
 		expect(mocks.openExternal).not.toHaveBeenCalled();
 	});
 
-	it("offers no Done button on the notify-user question, which wants an answer", () => {
+	it("offers no Done button on the notify-user question, which wants an answer", async () => {
 		renderCard(item({ id: "waiting.mer-1", options: [] }));
-		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Reply" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /More options/ }));
+		expect(await screen.findByRole("menuitem", { name: "Dismiss" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Done" })).toBeNull();
 	});
 });

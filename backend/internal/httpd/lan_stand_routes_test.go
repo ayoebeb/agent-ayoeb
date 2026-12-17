@@ -27,6 +27,8 @@ func TestLANStandRoutesAllowlist(t *testing.T) {
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/merge-42/answer", false},
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/merge-42/dismiss", false},
 		{http.MethodDelete, "/api/v1/stand/projects/mer/items/merge-42/dismiss", true},
+		{http.MethodPost, "/api/v1/stand/projects/mer/items/merge-42/keep", false},
+		{http.MethodDelete, "/api/v1/stand/projects/mer/items/merge-42/keep", true},
 
 		{http.MethodPost, "/api/v1/stand", true},
 		{http.MethodDelete, "/api/v1/stand", true},
@@ -46,7 +48,7 @@ func TestLANStandRoutesAllowlist(t *testing.T) {
 	}
 }
 
-type remoteStand struct{ lists, answers, dismissals int }
+type remoteStand struct{ lists, answers, dismissals, keeps int }
 
 func (s *remoteStand) List(context.Context, standsvc.ListFilter) (standsvc.View, error) {
 	s.lists++
@@ -80,11 +82,17 @@ func (s *remoteStand) Dismiss(context.Context, domain.ProjectID, string, string)
 	return nil
 }
 
+func (s *remoteStand) Keep(context.Context, domain.ProjectID, string, string) error {
+	s.keeps++
+	return nil
+}
+
 func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/stand", ""},
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/answer", `{"kind":"done","revision":"r1"}`},
 		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/dismiss", `{"revision":"r1"}`},
+		{http.MethodPost, "/api/v1/stand/projects/mer/items/mail/keep", `{"revision":"r1"}`},
 	}
 	asLAN := func(r *http.Request) *http.Request {
 		return r.WithContext(requestscope.WithLAN(r.Context()))
@@ -130,7 +138,7 @@ func TestStandRoutesAdmitOnlyAPersonsClientOnTheLAN(t *testing.T) {
 					t.Fatalf("%s %s = %d %s, want refused", route.method, route.path, rec.Code, rec.Body)
 				}
 			}
-			if !tc.allowed && svc.lists+svc.answers+svc.dismissals != 0 {
+			if !tc.allowed && svc.lists+svc.answers+svc.dismissals+svc.keeps != 0 {
 				t.Fatalf("the service was reached: %+v", svc)
 			}
 		})

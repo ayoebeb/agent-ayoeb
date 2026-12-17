@@ -40,7 +40,7 @@ vi.mock("./StandItemCard", () => ({
 	ItemLink: () => null,
 }));
 
-const card = (id: string, over: object = {}) => ({ hostId: "local", projectId: "mer", sessionId: "o-1", id, group: "you", title: id, ...over });
+const card = (id: string, over: object = {}) => ({ hostId: "local", projectId: "mer", sessionId: "o-1", id, group: "you", category: "decide", title: id, link: "", command: "", options: [], updatedAt: new Date().toISOString(), ...over });
 const wait = (projectId: string, sessionId: string, hostId = "local") => ({
 	notificationId: `n-${projectId}`,
 	projectId,
@@ -52,6 +52,7 @@ const wait = (projectId: string, sessionId: string, hostId = "local") => ({
 
 describe("HomeStand", () => {
 	beforeEach(() => {
+		window.localStorage.clear();
 		mocks.stand = { items: [], auto: [], isPending: false, isError: false };
 		mocks.scopes.length = 0;
 		mocks.waiting = [];
@@ -131,11 +132,14 @@ describe("HomeStand", () => {
 		expect(mocks.resolve).toHaveBeenCalledWith("r1", "reject");
 	});
 
-	it("folds a long list", async () => {
-		mocks.stand.items = ["a", "b", "c", "d", "e", "f"].map((id) => card(id));
+	it("shows the same sections as the Stand beside the chat", async () => {
+		mocks.stand.items = [card("Merge it?"), card("Try the export", { category: "test" }), card("Disk is filling up", { category: "info" }), card("CI run", { group: "others", category: undefined })];
 		render(<HomeStand showEmpty />);
-		expect(screen.getAllByTestId("card")).toHaveLength(4);
-		await userEvent.click(screen.getByRole("button", { name: "Show all (6)" }));
-		expect(screen.getAllByTestId("card")).toHaveLength(6);
+		expect(screen.getByTestId("stand-now")).toHaveTextContent("Merge it?");
+		expect(screen.getByTestId("stand-section-test")).toHaveTextContent("Try the export");
+		expect(screen.getByTestId("stand-section-info")).not.toHaveTextContent("Disk is filling up");
+		expect(screen.queryByText("CI run")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: /Running elsewhere/ }));
+		expect(screen.getByTestId("stand-others-row")).toHaveTextContent("CI run");
 	});
 });
