@@ -6,7 +6,6 @@ import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
-import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import {
 	answerStandItem,
 	dismissStandItem,
@@ -24,6 +23,7 @@ import {
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
+import { StandExplanation } from "./StandExplanation";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -73,7 +73,11 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		onOpenedChange?.(next);
 	};
 	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
-	const openExplanation = useOpenStandExplanation();
+	const [explaining, setExplaining] = useState(false);
+	const showExplanation = () => {
+		setExplaining(true);
+		setOpened(true);
+	};
 	const queryClient = useQueryClient();
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
@@ -211,7 +215,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	const primary = all.find((entry) => entry.key === primaryKey);
 	const menu: MenuEntry[] = [
 		...all.filter((entry) => entry.key !== primaryKey),
-		{ key: "explanation", label: t("stand.openExplanation"), onSelect: () => openExplanation(item) },
+		{ key: "explanation", label: t("stand.showExplanation"), onSelect: showExplanation },
 	];
 	// A started reply or confirmation shows what it is about.
 	const expanded = opened || writing || Boolean(pending);
@@ -319,10 +323,11 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} /> : null}
 					{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
-					<Button className="h-auto px-0" onClick={() => openExplanation(item)} size="xs" variant="link">
+					<Button aria-expanded={explaining} className="h-auto px-0" onClick={() => setExplaining(!explaining)} size="xs" variant="link">
 						<MessageSquare aria-hidden="true" className="shrink-0" />
-						{t("stand.openExplanation")}
+						{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
 					</Button>
+					{explaining ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
 				</div>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}

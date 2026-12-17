@@ -64,9 +64,9 @@ ao stand set --id store-review --group others --title "App Store review of 1.4" 
 
 ## Explaining a card
 
-"Open explanation in chat" in the card's menu opens your chat at the answer of the turn in which
-you last created or changed it. Explain the item in that turn's reply: that is
-what the user reads for the full story.
+"Show explanation" on the card shows, inside the card, the answer of the turn in which
+you last created or changed it (with a link to that place in your chat). Explain the
+item in that turn's reply: that is what the user reads for the full story.
 
 ## Answers
 

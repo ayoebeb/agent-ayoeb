@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiStore, type ChatTurnFocus } from "../../stores/ui-store";
-import type { ConversationItem, ConversationTurn } from "../../types/conversation";
+import { isSteer, type ConversationItem, type ConversationTurn } from "../../types/conversation";
+import { keptReplyIndexes } from "./turn-reply";
 
 /** How long a place the chat moved to stays marked. */
 export const LANDING_FLASH_MS = 1800;
@@ -78,6 +79,59 @@ function startsAbovePage(groups: readonly Group[], turnId: string, requestedAt: 
 	// A prompt typed ahead of its turn is older than the output around it.
 	return !items.some((item) =>
 		item.turnId !== turnId && Date.parse(item.createdAt) < requestedAt && !(item.kind === "message" && item.role === "user"));
+}
+
+/** One turn's items as the rows the chat draws them in: a steer starts a new one. */
+function turnRows(items: readonly ConversationItem[], turn: ConversationTurn): Group[] {
+	const rows: ConversationItem[][] = [];
+	for (const item of items) {
+		if (item.turnId !== turn.id) continue;
+		const startsRow = item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId;
+		if (rows.length === 0 || startsRow) rows.push([]);
+		rows.at(-1)!.push(item);
+	}
+	return rows.map((row, index) => ({
+		key: `${turn.id}:${index}`,
+		turnId: turn.id,
+		live: turn.state === "running" && index === rows.length - 1,
+		items: row,
+	}));
+}
+
+/** The answer of one row: its closing reply with what stays outside "Worked for". */
+function answerOf(row: Group, at: number): ConversationItem[] {
+	const written = replies(row);
+	if (row.live) {
+		// A running turn has no closing reply yet: take the one the card was
+		// written after, or else the first one since.
+		const before = written.filter((item) => Date.parse(item.createdAt) <= at);
+		return before.length > 0 ? before.slice(-1) : written.slice(0, 1);
+	}
+	const final = written.at(-1);
+	if (!final) return [];
+	const runs = row.items.map((item) => ({ kind: item.kind === "activity" ? "activities" as const : "single" as const, items: [item] }));
+	const finalIndex = row.items.indexOf(final);
+	const kept = keptReplyIndexes(runs, finalIndex, 0);
+	return row.items.filter((_item, index) => index === finalIndex || kept.has(index));
+}
+
+/**
+ * What the agent answered in one turn, as markdown: the explanation behind a Stand
+ * card, from the same row the chat lands on. `whole` is false while the turn, or
+ * its start, can still be in an older page of history.
+ */
+export function turnExplanation(
+	history: { items: readonly ConversationItem[]; turns: readonly ConversationTurn[] },
+	turnId: string,
+	at: number,
+): { text: string; whole: boolean } {
+	const turn = history.turns.find((candidate) => candidate.id === turnId);
+	const rows = turn ? turnRows(history.items, turn) : [];
+	if (!turn || rows.length === 0) return { text: "", whole: false };
+	const text = answerOf(rows[turnRowIndex(rows, turnId, at)]!, at)
+		.map((item) => (item.kind === "message" ? item.text.trim() : ""))
+		.join("\n\n");
+	return { text, whole: !startsAbovePage([{ key: "history", items: history.items }], turnId, Date.parse(turn.requestedAt)) };
 }
 
 const newSearch = () => ({ since: Date.now(), pages: 0, items: -1, stalls: 0, waits: 0, draws: 0, settles: 0 });

@@ -16,6 +16,19 @@ const mocks = vi.hoisted(() => ({
 	openExternal: vi.fn(),
 	openSessionLink: vi.fn(),
 	key: vi.fn(),
+	conversation: vi.fn(),
+	loadOlder: vi.fn(),
+}));
+
+vi.mock("../../hooks/useConversation", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
+	useConversation: (sessionId?: string, hostId?: string) => ({
+		isLoading: false,
+		isLoadingOlder: false,
+		hasOlder: false,
+		loadOlder: mocks.loadOlder,
+		...mocks.conversation(sessionId, hostId),
+	}),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -65,6 +78,23 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 
 const TITLE = "Merge the invoice export?";
 
+/** A loaded chat in which turn-7 answered with `text`. */
+const history = (text: string) => ({
+	snapshot: {
+		turns: [{ id: "turn-7", state: "completed", requestedAt: "2026-11-30T11:50:00Z" }],
+		items: [
+			{ id: "ask", kind: "message", role: "user", text: "How is it going?", turnId: "turn-7", sequence: 1, createdAt: "2026-11-30T11:50:00Z" },
+			{ id: "answer", kind: "message", role: "assistant", text, turnId: "turn-7", sequence: 2, createdAt: "2026-11-30T11:54:00Z" },
+		],
+	},
+});
+
+/** Goes to the chat by way of the shown explanation's secondary link. */
+async function openInChat() {
+	if (!screen.queryByTestId("stand-explanation")) await choose("Show explanation");
+	await userEvent.click(screen.getByRole("button", { name: "Open in chat" }));
+}
+
 /** Picks one entry of the card's "more options" menu. */
 async function choose(label: string) {
 	const trigger = screen.getByRole("button", { name: /^More options: / });
@@ -104,21 +134,67 @@ describe("StandItemCard", () => {
 		mocks.hostPost.mockResolvedValue({ error: undefined });
 		mocks.writeText.mockResolvedValue(undefined);
 		mocks.key.mockResolvedValue("desktop-key");
+		mocks.conversation.mockReturnValue({});
 	});
 
-	it("opens the explanation in chat from the menu and from the opened card", async () => {
+	it("shows the explanation inside the card, as markdown, without leaving the Stand", async () => {
+		mocks.conversation.mockReturnValue(history("The export is **ready** to merge."));
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		await choose("Show explanation");
+		expect((await screen.findByText("ready")).tagName).toBe("STRONG");
+		expect(screen.getByTestId("stand-explanation").firstElementChild).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+		expect(screen.queryByText("How is it going?")).toBeNull();
+		expect(mocks.conversation).toHaveBeenLastCalledWith("mer-1", undefined);
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Hide explanation" }));
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Show explanation" }));
+		expect(screen.getByText("ready")).toBeInTheDocument();
+	});
+
+	it("says that the explanation is loading", async () => {
+		mocks.conversation.mockReturnValue({ isLoading: true });
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		expect(screen.getByText("Loading explanation…")).toBeInTheDocument();
+	});
+
+	it("loads older history to reach the turn that explains the card", async () => {
+		mocks.conversation.mockReturnValue({ hasOlder: true, snapshot: { turns: [], items: [] } });
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		expect(mocks.loadOlder).toHaveBeenCalled();
+		expect(screen.getByText("Loading explanation…")).toBeInTheDocument();
+	});
+
+	it.each([
+		["the turn is not in the chat", { sourceTurnId: "turn-7" }, { snapshot: { turns: [], items: [] } }],
+		["the chat cannot be read", { sourceTurnId: "turn-7" }, { unavailable: { code: "SESSION_MODE_MISMATCH", message: "" } }],
+		["the card has no turn", {}, history("Unrelated.")],
+	])("says so when %s, and still offers the chat", async (_case, over, conversation) => {
+		mocks.conversation.mockReturnValue(conversation);
+		renderCard(item(over));
+		await choose("Show explanation");
+		expect(screen.getByText("The explanation was not found. You can look for it in the chat.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open in chat" })).toBeInTheDocument();
+		expect(mocks.loadOlder).not.toHaveBeenCalled();
+	});
+
+	it("opens the explanation in chat from the link under it", async () => {
 		useUiStore.setState({ chatMessageFocusRequest: null });
 		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		const target = { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "mer", sessionId: "mer-1" } };
 		expect(mocks.navigate).toHaveBeenLastCalledWith(target);
 		const asked = { sessionId: "mer-1", turn: { turnId: "turn-7", at: "2026-11-30T11:55:00Z" } };
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 
 		useUiStore.setState({ chatMessageFocusRequest: null });
-		await expand();
 		expect(mocks.navigate).toHaveBeenCalledTimes(1);
-		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
+		await openInChat();
 		expect(mocks.navigate).toHaveBeenCalledTimes(2);
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 		// Looking at the explanation answers nothing.
@@ -127,7 +203,7 @@ describe("StandItemCard", () => {
 
 	it("opens a linked computer's chat on that computer", async () => {
 		renderCard(item({ hostId: "studio" as StandItem["hostId"], sourceTurnId: "turn-2", sourceSessionId: "mer-1" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(mocks.navigate).toHaveBeenLastCalledWith({
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "studio", projectId: "mer", sessionId: "mer-1" },
@@ -137,13 +213,13 @@ describe("StandItemCard", () => {
 
 	it("goes to the chat that explains a card now held by another orchestrator, or else by time", async () => {
 		const first = renderCard(item({ sessionId: "mer-9", sourceSessionId: "mer-1", sourceTurnId: "turn-2" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(useUiStore.getState().chatMessageFocusRequest?.sessionId).toBe("mer-1");
 		first.unmount();
 
 		// A card from before sources were recorded.
 		renderCard(item({ sessionId: "mer-9" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject({ sessionId: "mer-9", turn: { at: "2026-11-30T11:55:00Z" } });
 		expect(useUiStore.getState().chatMessageFocusRequest?.turn?.turnId).toBeUndefined();
 	});
@@ -152,7 +228,7 @@ describe("StandItemCard", () => {
 		const first = renderCard(item({ id: "kept-draft" }));
 		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "Let me read first");
-		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
+		await userEvent.click(screen.getByRole("button", { name: "Show explanation" }));
 		first.unmount();
 
 		renderCard(item({ id: "kept-draft" }));
@@ -303,7 +379,7 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("button", { name: "Merge now" })).toHaveAttribute("data-recommended");
 		await userEvent.click(screen.getByRole("button", { name: `More options: ${TITLE}` }));
 		expect((await screen.findAllByRole("menuitem")).map((entry) => entry.textContent)).toEqual([
-			"Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss", "Open explanation in chat",
+			"Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss", "Show explanation",
 		]);
 	});
 
