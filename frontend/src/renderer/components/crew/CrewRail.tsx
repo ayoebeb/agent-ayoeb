@@ -27,15 +27,12 @@ import {
 	type CrewModel,
 } from "../../lib/crew";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { standAutoKey, standItemKey, standWaitingCount } from "../../lib/stand";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
 import { primaryPR, type WorkspaceSession } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { StandItemCard } from "../stand/StandItemCard";
+import { StandBoard } from "../stand/StandBoard";
 import { ApprovalPrompt, QuestionPrompt } from "../stand/PendingRequest";
-import { StandAutoRow, StandOthersRow } from "../stand/StandRows";
-import { StandSection } from "../stand/StandSection";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -79,12 +76,6 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 	// list them twice.
 	const auto = allProjects ? stand.auto : stand.auto.filter((item) => item.kind !== "worker");
 	const pausedReviews = new Set(stand.auto.filter((item) => item.review === "paused").map((item) => item.sessionId));
-	const you = stand.items.filter((item) => item.group === "you");
-	const others = stand.items.filter((item) => item.group === "others");
-	const autoYou = auto.filter((item) => item.group === "you");
-	const autoOthers = auto.filter((item) => item.group === "others");
-	const waiting = standWaitingCount(stand, allProjects ? undefined : needsYou.length);
-	const working = others.length + autoOthers.length + running.length;
 	const hostLabel = (id: string) => (allProjects && id !== LOCAL_HOST ? (labelForHost(id) ?? id) : undefined);
 	const crewRow = (row: CrewRow) => (
 		<CrewRowView
@@ -97,8 +88,6 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 			row={row}
 		/>
 	);
-	const othersRows = others.length + autoOthers.length + running.length;
-
 	return (
 		<section aria-label={t("stand.aria")} className="flex h-full min-h-0 flex-col" data-testid="crew-rail">
 			<header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5">
@@ -114,46 +103,23 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 			</header>
 			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pb-3">
 				{stand.isError ? <p className="px-3 py-1 text-caption text-destructive" role="alert">{t("stand.loadFailed")}</p> : null}
-				<StandSection count={waiting} label={t("stand.groupYou")} testId="stand-group-you">
-					{you.length > 0 ? (
-						<ul className="flex flex-col gap-1.5 px-2">
-							{you.map((item) => (
-								<StandItemCard hostLabel={hostLabel(item.hostId)} item={item} key={standItemKey(item)} now={nowMs} showProject={allProjects} />
-							))}
-						</ul>
-					) : null}
-					{autoYou.length + needsYou.length > 0 ? (
-						<ul className="flex flex-col divide-y divide-border">
-							{autoYou.map((item) => (
-								<StandAutoRow hostLabel={hostLabel(item.hostId)} item={item} key={standAutoKey(item)} now={nowMs} showProject={allProjects} />
-							))}
-							{needsYou.map(crewRow)}
-						</ul>
-					) : null}
-					{you.length + autoYou.length + needsYou.length === 0 ? (
-						<p className="px-3 py-1 text-sm text-passive" data-testid="stand-empty-you">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>
-					) : null}
-				</StandSection>
-				<StandSection count={working} label={t("stand.groupOthers")} testId="stand-group-others">
-					{othersRows > 0 ? (
-						<ul className="flex flex-col divide-y divide-border">
-							{others.map((item) => (
-								<StandOthersRow hostLabel={hostLabel(item.hostId)} item={item} key={standItemKey(item)} now={nowMs} showProject={allProjects} />
-							))}
-							{autoOthers.map((item) => (
-								<StandAutoRow hostLabel={hostLabel(item.hostId)} item={item} key={standAutoKey(item)} now={nowMs} showProject={allProjects} />
-							))}
-							{running.map(crewRow)}
-						</ul>
-					) : (
-						<p className="px-3 py-1 text-sm text-passive" data-testid="stand-empty-others">{t("stand.empty")}</p>
-					)}
-					{done.length > 0 ? (
-						<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
-							<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
-						</DoneGroup>
-					) : null}
-				</StandSection>
+				<div className="px-2">
+					<StandBoard
+						auto={auto}
+						decisionRows={needsYou.map(crewRow)}
+						empty={<p className="px-1 py-1 text-sm text-passive">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>}
+						hostLabel={hostLabel}
+						items={stand.items}
+						now={nowMs}
+						runningFooter={done.length > 0 ? (
+							<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
+								<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
+							</DoneGroup>
+						) : undefined}
+						runningRows={running.map(crewRow)}
+						showProject={allProjects}
+					/>
+				</div>
 				{allProjects ? null : <OverlapNotice model={model} onReview={() => room.show("changes")} />}
 			</div>
 		</section>

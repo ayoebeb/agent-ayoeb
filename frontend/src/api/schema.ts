@@ -5309,6 +5309,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stand/projects/{projectId}/items/{itemId}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a Stand item as still needed on the user's behalf */
+        post: operations["keepStandItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stand/sessions/{sessionId}/items/{itemId}": {
         parameters: {
             query?: never;
@@ -8126,6 +8143,13 @@ export interface components {
             accountId: string;
             displayName: string;
         };
+        KeepStandItemRequest: {
+            /** @description The revision of the item the user saw; a replaced item is refused. */
+            revision: string;
+        };
+        KeepStandItemResponse: {
+            kept: boolean;
+        };
         KillReviewResponse: {
             reviewerHandleId: string;
             reviewerHarness?: string;
@@ -9391,9 +9415,13 @@ export interface components {
             harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
         };
         SetStandItemRequest: {
+            /** @enum {string} */
+            category?: "decide" | "test" | "do" | "later" | "info";
             command?: string;
             confirm?: boolean;
             detail?: string;
+            /** @description YYYY-MM-DD, for an item of group you. */
+            due?: string;
             /** @enum {string} */
             group: "you" | "others";
             link?: string;
@@ -9750,6 +9778,11 @@ export interface components {
             answer: string;
             /** Format: date-time */
             answeredAt?: null | string;
+            /**
+             * @description What the item asks of the user. Absent for an item set without one; clients then derive it.
+             * @enum {string}
+             */
+            category?: "decide" | "test" | "do" | "later" | "info";
             /** @description Text the user can copy. AO never runs it. */
             command: string;
             /** @description Ask for a second step before an answer is sent. */
@@ -9757,6 +9790,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             detail: string;
+            /** @description The day (YYYY-MM-DD) an item set aside comes back. Absent without one. */
+            due?: string;
             /**
              * @description you: waits on the user. others: runs, or waits on someone else.
              * @enum {string}
@@ -30809,6 +30844,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DismissStandItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    keepStandItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepStandItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepStandItemResponse"];
                 };
             };
             /** @description Bad Request */

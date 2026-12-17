@@ -124,6 +124,8 @@ beforeEach(() => {
 	stand.current = { items: [], auto: [], isPending: false, isError: false };
 	stand.scopes.length = 0;
 	window.localStorage.clear();
+	// These tests read the rows of every section, also the ones that start folded.
+	for (const section of ["later", "info", "others"]) window.localStorage.setItem(`ao.stand.section.${section}`, "true");
 });
 
 describe("CrewRail", () => {
@@ -131,7 +133,8 @@ describe("CrewRail", () => {
 		setCrew([]);
 		renderRail();
 		expect(screen.getByTestId("stand-empty-you")).toHaveTextContent("Nothing right now.");
-		expect(screen.getByTestId("stand-empty-others")).toHaveTextContent("Nothing right now.");
+		// An empty section is not shown.
+		expect(screen.queryByTestId("stand-group-others")).toBeNull();
 	});
 
 	it("puts the workers that need the person under Waiting on you and the rest below", () => {
@@ -143,8 +146,8 @@ describe("CrewRail", () => {
 		renderRail();
 		const you = screen.getByTestId("stand-group-you");
 		const others = screen.getByTestId("stand-group-others");
-		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you1");
-		expect(others.querySelector("h3")?.textContent).toBe("Running, or waiting on others2");
+		expect(within(you).getByTestId("stand-now")).toHaveTextContent("Anchor links");
+		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere2");
 		expect(within(you).getByTestId("crew-row")).toHaveTextContent("Anchor links");
 		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId)).toEqual(["builds", "reviewed"]);
 	});
@@ -155,7 +158,7 @@ describe("CrewRail", () => {
 		const fact = { hostId: "local", projectId: "p", projectName: "Mercury", detail: "", who: "claude-code", status: "working", review: "" };
 		stand.current = {
 			items: [
-				{ ...base, id: "merge", group: "you", title: "Merge the export?" },
+				{ ...base, id: "merge", group: "you", category: "decide", title: "Merge the export?" },
 				{ ...base, id: "store", group: "others", title: "Store review", who: "Apple" },
 			],
 			auto: [
@@ -169,7 +172,7 @@ describe("CrewRail", () => {
 		const you = screen.getByTestId("stand-group-you");
 		expect(within(you).getByTestId("stand-item")).toHaveTextContent("Merge the export?");
 		expect(within(you).getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autopilot");
-		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you2");
+		expect(within(you).getByTestId("stand-section-decide").querySelector("h3")?.textContent).toBe("Decide1");
 		const others = screen.getByTestId("stand-group-others");
 		expect(within(others).getByTestId("stand-others-row")).toHaveTextContent("Apple");
 		expect(within(others).queryByTestId("stand-auto-row")).toBeNull();
@@ -214,8 +217,9 @@ describe("CrewRail", () => {
 		const workerFact = (id: string, group: "you" | "others", status: string) => ({ ...fact, kind: "worker", group, key: id, sessionId: id, title: id, status });
 		const data = {
 			items: [
-				{ ...base, id: "merge", group: "you", title: "Merge the export?" },
+				{ ...base, id: "merge", group: "you", category: "decide", title: "Merge the export?" },
 				{ ...base, id: "waiting.p-orchestrator", group: "you", title: "Ship today?" },
+				{ ...base, id: "try", group: "you", category: "test", title: "Try the export" },
 				{ ...base, id: "done", group: "you", title: "Answered already", answer: "Yes", answeredAt: ago(MIN) },
 				{ ...base, id: "store", group: "others", title: "Store review" },
 			],
@@ -237,9 +241,12 @@ describe("CrewRail", () => {
 		const you = screen.getByTestId("stand-group-you");
 		const others = screen.getByTestId("stand-group-others");
 		// Two open items, the parked item, the limit prompt and two waiting workers.
-		expect(you.querySelector("h3")?.textContent).toBe("Waiting on you6");
+		expect(within(you).getByTestId("stand-now")).toHaveTextContent("Merge the export?");
+		expect(within(you).getByTestId("stand-section-decide").querySelector("h3")?.textContent).toBe("Decide5");
+		// Something to test is listed, and is not part of the count.
+		expect(within(you).getByTestId("stand-section-test")).toHaveTextContent("Try the export");
 		expect(within(you).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["approval", "blocked"]);
-		expect(others.querySelector("h3")?.textContent).toBe("Running, or waiting on others5");
+		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere5");
 		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["changes", "ci", "comments", "human"]);
 		rail.unmount();
 
