@@ -45,6 +45,7 @@ func TestStopFinishedReviewersStopsACompletedReviewAfterTenQuietMinutes(t *testi
 	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceTUI, domain.ReviewerInterfaceChat} {
 		t.Run(string(mode), func(t *testing.T) {
 			store, launcher, eng := finishedReviewFixture(mode, domain.ReviewRunComplete)
+			store.review.Harness, store.runs[0].Harness = domain.ReviewerClaudeCode, domain.ReviewerClaudeCode
 			handle := store.review.ReviewerHandleID
 			sweepAt(t, eng, 0)
 			sweepAt(t, eng, reviewerIdleBeforeStop-time.Second)
@@ -58,6 +59,35 @@ func TestStopFinishedReviewersStopsACompletedReviewAfterTenQuietMinutes(t *testi
 			live, err := store.ListLiveReviewerHandles(context.Background())
 			if err != nil || len(live) != 0 {
 				t.Fatalf("live reviewer handles = %+v, err=%v", live, err)
+			}
+		})
+	}
+}
+
+// Only a Codex Chat reviewer's thread is listed in the ChatGPT app until it is
+// stopped and archived, so only that one gets the short quiet period.
+func TestStopFinishedReviewersQuietPeriodPerReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    domain.ReviewerInterfaceMode
+		harness domain.ReviewerHarness
+		stopped bool
+	}{
+		{"codex chat", domain.ReviewerInterfaceChat, domain.ReviewerCodex, true},
+		{"codex terminal", domain.ReviewerInterfaceTUI, domain.ReviewerCodex, false},
+		{"claude chat", domain.ReviewerInterfaceChat, domain.ReviewerClaudeCode, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, launcher, eng := finishedReviewFixture(tc.mode, domain.ReviewRunComplete)
+			store.review.Harness, store.runs[0].Harness = tc.harness, tc.harness
+			sweepAt(t, eng, 0)
+			sweepAt(t, eng, codexReviewerIdleBeforeStop-time.Second)
+			if launcher.destroyed {
+				t.Fatal("the reviewer was stopped before one quiet minute")
+			}
+			sweepAt(t, eng, codexReviewerIdleBeforeStop)
+			if launcher.destroyed != tc.stopped {
+				t.Fatalf("stopped after one quiet minute = %v, want %v", launcher.destroyed, tc.stopped)
 			}
 		})
 	}

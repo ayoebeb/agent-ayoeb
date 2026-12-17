@@ -1081,6 +1081,12 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	return len(resp.Data) == 0 && (resp.NextCursor == nil || *resp.NextCursor == ""), nil
 }
 
+// ArchiveConversation moves the thread to Codex's archive, which hides it from
+// the chat lists of Codex and the ChatGPT app. Resuming it takes an unarchive.
+func (c *conversation) ArchiveConversation(ctx context.Context) error {
+	return c.conn.request(ctx, "thread/archive", map[string]any{"threadId": c.threadID}, nil)
+}
+
 // Hibernate stops the app-server but leaves its native thread on disk for Resume.
 func (c *conversation) Hibernate() error { return c.Terminate() }
 

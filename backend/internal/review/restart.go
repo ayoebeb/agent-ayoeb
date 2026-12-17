@@ -313,8 +313,20 @@ func (e *Engine) markReviewerExited(ctx stdctx.Context, workerID domain.SessionI
 // quiet before its process is stopped, so a person can still ask it something.
 const reviewerIdleBeforeStop = 10 * time.Minute
 
+// codexReviewerIdleBeforeStop replaces reviewerIdleBeforeStop for a Codex Chat
+// reviewer. Stopping it is what archives its thread, and until then the review
+// is listed among the user's own chats in the ChatGPT app.
+const codexReviewerIdleBeforeStop = time.Minute
+
+func idleBeforeStop(review domain.Review) time.Duration {
+	if review.Harness == domain.ReviewerCodex && review.InterfaceMode == domain.ReviewerInterfaceChat {
+		return codexReviewerIdleBeforeStop
+	}
+	return reviewerIdleBeforeStop
+}
+
 // StopFinishedReviewers stops the process of every reviewer that has had no pass
-// to finish, and no turn or message, for reviewerIdleBeforeStop. Its review row
+// to finish, and no turn or message, for idleBeforeStop. Its review row
 // and conversation stay, so the next trigger or an explicit restore starts it
 // again. Call it from one goroutine.
 func (e *Engine) StopFinishedReviewers(ctx stdctx.Context) error {
@@ -359,10 +371,11 @@ func (e *Engine) stopIfFinished(ctx stdctx.Context, handle domain.ReviewerHandle
 	}
 	// Kept until the process is gone, so a refused or failed stop stays due.
 	e.idleSince[review.ID] = since
-	if now.Sub(since) < reviewerIdleBeforeStop {
+	quiet := idleBeforeStop(review)
+	if now.Sub(since) < quiet {
 		return nil
 	}
-	stopped, err := e.launcher.DestroyIdle(ctx, review.ReviewerHandleID, now.Add(-reviewerIdleBeforeStop))
+	stopped, err := e.launcher.DestroyIdle(ctx, review.ReviewerHandleID, now.Add(-quiet))
 	if err != nil || !stopped {
 		return err
 	}
