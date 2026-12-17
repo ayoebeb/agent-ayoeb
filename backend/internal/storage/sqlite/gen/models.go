@@ -1001,6 +1001,8 @@ type StandItem struct {
 	ClaimToken      string
 	SourceSessionID string
 	SourceTurnID    string
+	Category        string
+	DueDate         string
 }
 
 type TelemetryEvent struct {

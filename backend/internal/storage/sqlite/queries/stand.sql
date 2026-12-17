@@ -9,12 +9,13 @@ SELECT * FROM stand_items WHERE project_id = ? AND item_id = ?;
 -- name: UpsertStandItem :one
 INSERT INTO stand_items (
     project_id, item_id, session_id, grp, title, detail, who, link,
-    options, command, confirm, created_at, updated_at, revision,
+    options, command, confirm, category, due_date, created_at, updated_at, revision,
     source_session_id, source_turn_id
 ) VALUES (
     sqlc.arg(project_id), sqlc.arg(item_id), sqlc.arg(session_id), sqlc.arg(grp),
     sqlc.arg(title), sqlc.arg(detail), sqlc.arg(who), sqlc.arg(link),
     sqlc.arg(options), sqlc.arg(command), sqlc.arg(confirm),
+    sqlc.arg(category), sqlc.arg(due_date),
     sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.arg(revision),
     sqlc.arg(source_session_id), sqlc.arg(source_turn_id)
 )
@@ -28,6 +29,8 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     options = excluded.options,
     command = excluded.command,
     confirm = excluded.confirm,
+    category = excluded.category,
+    due_date = excluded.due_date,
     answer = '',
     answered_at = NULL,
     unconfirmed = 0,
@@ -37,6 +40,14 @@ ON CONFLICT (project_id, item_id) DO UPDATE SET
     source_session_id = excluded.source_session_id,
     source_turn_id = excluded.source_turn_id
 RETURNING *;
+
+-- The user says an open card is still needed: it counts as fresh again, and stays
+-- the same version.
+-- name: TouchStandItem :execrows
+UPDATE stand_items SET updated_at = sqlc.arg(updated_at)
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision);
 
 -- name: SetStandItemOwner :exec
 UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND revision = ?;

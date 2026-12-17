@@ -70,6 +70,8 @@ func (s *Store) UpsertStandItem(ctx context.Context, item domain.StandItem) (dom
 		Options:   string(encoded),
 		Command:   item.Command,
 		Confirm:   confirm,
+		Category:  string(item.Category),
+		DueDate:   item.Due,
 		CreatedAt: item.CreatedAt,
 		UpdatedAt: item.UpdatedAt,
 		Revision:  item.Revision,
@@ -132,6 +134,20 @@ func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID,
 
 // DeleteStandItem removes one version of an item and reports whether it was
 // still there.
+// TouchStandItem moves one version's update time, and reports whether that
+// version is still there.
+func (s *Store) TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.TouchStandItem(ctx, gen.TouchStandItemParams{
+		ProjectID: string(project), ItemID: id, Revision: revision, UpdatedAt: at,
+	})
+	if err != nil {
+		return false, fmt.Errorf("touch stand item %s/%s: %w", project, id, err)
+	}
+	return rows > 0, nil
+}
+
 func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -245,6 +261,8 @@ func standItemFromGen(row gen.StandItem) (domain.StandItem, error) {
 		Options:         options,
 		Command:         row.Command,
 		Confirm:         row.Confirm != 0,
+		Category:        domain.StandCategory(row.Category),
+		Due:             row.DueDate,
 		SourceSessionID: domain.SessionID(row.SourceSessionID),
 		SourceTurnID:    row.SourceTurnID,
 		Answer:          row.Answer,

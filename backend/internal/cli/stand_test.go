@@ -94,6 +94,40 @@ func TestStandSetSendsTheItem(t *testing.T) {
 	}
 }
 
+func TestStandSetSendsCategoryAndDue(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "mer-orchestrator-1")
+	_, payload := standServer(t, 200, `{"outcome":"created","item":{}}`)
+	if _, err := standRun(t, "stand", "set", "--id", "plan", "--group", "you", "--title", "Cancel the plan",
+		"--category", "later", "--due", "2027-03-15"); err != nil {
+		t.Fatal(err)
+	}
+	var got standSetRequest
+	if err := json.Unmarshal(*payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Category != "later" || got.Due != "2027-03-15" {
+		t.Fatalf("category %q due %q, want later 2027-03-15", got.Category, got.Due)
+	}
+}
+
+func TestStandSetRefusesBadCategoryAndDue(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "mer-orchestrator-1")
+	for name, args := range map[string][]string{
+		"unknown category":   {"--group", "you", "--category", "urgent"},
+		"category on others": {"--group", "others", "--category", "info"},
+		"due on others":      {"--group", "others", "--due", "2027-03-15"},
+		"not a date":         {"--group", "you", "--due", "next week"},
+		"impossible date":    {"--group", "you", "--due", "2027-02-31"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := executeCLI(t, Deps{}, append([]string{"stand", "set", "--id", "x", "--title", "X"}, args...)...)
+			if ExitCode(err) != 2 {
+				t.Fatalf("err=%v exit=%d, want a usage error", err, ExitCode(err))
+			}
+		})
+	}
+}
+
 func TestStandSetReportsAnAnsweredItemAndDaemonErrors(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "mer-orchestrator-1")
 	standServer(t, http.StatusOK, `{"outcome":"unchanged","item":{"id":"x","answer":"Wait"}}`)

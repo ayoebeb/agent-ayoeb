@@ -23,6 +23,7 @@ type StandService interface {
 	Remove(ctx context.Context, sessionID domain.SessionID, id string) (bool, error)
 	Answer(ctx context.Context, project domain.ProjectID, id string, in standsvc.AnswerInput) (domain.StandItem, error)
 	Dismiss(ctx context.Context, project domain.ProjectID, id, revision string) error
+	Keep(ctx context.Context, project domain.ProjectID, id, revision string) error
 }
 
 // StandController owns the Stand screen routes. Orchestrators set and remove
@@ -43,6 +44,7 @@ func (c *StandController) Register(r chi.Router) {
 	r.Get("/stand", c.onLAN(c.list))
 	r.Post("/stand/projects/{projectId}/items/{itemId}/answer", c.userClient(c.answer))
 	r.Post("/stand/projects/{projectId}/items/{itemId}/dismiss", c.userClient(c.dismiss))
+	r.Post("/stand/projects/{projectId}/items/{itemId}/keep", c.userClient(c.keep))
 	r.Put("/stand/sessions/{sessionId}/items/{itemId}", c.set)
 	r.Delete("/stand/sessions/{sessionId}/items/{itemId}", c.remove)
 }
@@ -111,6 +113,7 @@ func (c *StandController) set(w http.ResponseWriter, r *http.Request) {
 	in := standsvc.SetInput{
 		ID: chi.URLParam(r, "itemId"), Group: domain.StandGroup(req.Group), Title: req.Title, Detail: req.Detail,
 		Who: req.Who, Link: req.Link, Command: req.Command, Confirm: req.Confirm,
+		Category: domain.StandCategory(req.Category), Due: req.Due,
 	}
 	for _, option := range req.Options {
 		in.Options = append(in.Options, domain.StandOption{Label: option.Label, Recommended: option.Recommended})
@@ -177,6 +180,22 @@ func (c *StandController) dismiss(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, DismissStandItemResponse{Dismissed: true})
 }
 
+func (c *StandController) keep(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/stand/projects/{projectId}/items/{itemId}/keep")
+		return
+	}
+	var req KeepStandItemRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if err := c.Svc.Keep(r.Context(), standProject(r), chi.URLParam(r, "itemId"), req.Revision); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, KeepStandItemResponse{Kept: true})
+}
+
 // standProject is the project in the path; the projectless scope arrives escaped.
 func standProject(r *http.Request) domain.ProjectID {
 	raw := chi.URLParam(r, "projectId")
@@ -206,6 +225,7 @@ func standItemResponse(item domain.StandItem, projectName string, remote bool) S
 		Options: make([]StandOptionResponse, 0, len(item.Options)),
 		Answer:  standText(item.Answer, remote), CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, Revision: item.Revision, Unconfirmed: item.Unconfirmed,
 		SourceSessionID: string(item.SourceSessionID), SourceTurnID: item.SourceTurnID,
+		Category: string(item.Category), Due: item.Due,
 	}
 	for _, option := range item.Options {
 		out.Options = append(out.Options, StandOptionResponse{Label: standText(option.Label, remote), Recommended: option.Recommended})
@@ -263,6 +283,8 @@ type StandItemResponse struct {
 	UpdatedAt   time.Time             `json:"updatedAt"`
 	Revision    string                `json:"revision" description:"This version of the item; send it back with an answer or a dismissal."`
 	Unconfirmed bool                  `json:"unconfirmed" description:"Sending the answer did not return successfully, so it may not have arrived; it is not sent again."`
+	Category    string                `json:"category,omitempty" enum:"decide,test,do,later,info" description:"What the item asks of the user. Absent for an item set without one; clients then derive it."`
+	Due         string                `json:"due,omitempty" description:"The day (YYYY-MM-DD) an item set aside comes back. Absent without one."`
 	// Where the card is explained: the chat and turn that last wrote it.
 	SourceSessionID string `json:"sourceSessionId,omitempty" description:"The session whose chat explains this version of the item. updatedAt is the time of that write."`
 	SourceTurnID    string `json:"sourceTurnId,omitempty" description:"The chat turn that wrote this version; its answer explains the item. Absent for a terminal session and for items set before it was recorded."`
@@ -329,6 +351,9 @@ type SetStandItemRequest struct {
 	Options []StandOptionResponse `json:"options,omitempty"`
 	Command string                `json:"command,omitempty"`
 	Confirm bool                  `json:"confirm,omitempty"`
+	// An item without a category is still accepted: older CLIs send none.
+	Category string `json:"category,omitempty" enum:"decide,test,do,later,info"`
+	Due      string `json:"due,omitempty" description:"YYYY-MM-DD, for an item of group you."`
 }
 
 // SetStandItemResponse reports what setting an item did.
@@ -361,6 +386,16 @@ type DismissStandItemRequest struct {
 // DismissStandItemResponse confirms the removal.
 type DismissStandItemResponse struct {
 	Dismissed bool `json:"dismissed"`
+}
+
+// KeepStandItemRequest is the user saying an item is still needed.
+type KeepStandItemRequest struct {
+	Revision string `json:"revision" description:"The revision of the item the user saw; a replaced item is refused."`
+}
+
+// KeepStandItemResponse confirms the item counts as fresh again.
+type KeepStandItemResponse struct {
+	Kept bool `json:"kept"`
 }
 
 // AnswerStandItemResponse is the item as answered.

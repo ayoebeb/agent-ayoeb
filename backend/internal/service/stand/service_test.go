@@ -290,6 +290,61 @@ func TestSetRefusesBadItems(t *testing.T) {
 	}
 }
 
+func TestSetStoresCategoryAndDue(t *testing.T) {
+	f := newFixture(t)
+	in := stand.SetInput{ID: "cancel", Group: domain.StandGroupYou, Title: "Cancel the plan", Category: domain.StandCategoryLater, Due: "2027-03-15"}
+	f.set(in)
+	stored := f.card("cancel")
+	if stored.Category != domain.StandCategoryLater || stored.Due != "2027-03-15" {
+		t.Fatalf("category %q due %q, want later 2027-03-15", stored.Category, stored.Due)
+	}
+	if _, outcome := f.set(in); outcome != stand.SetUnchanged {
+		t.Fatalf("restating the same item: %s", outcome)
+	}
+	in.Category, in.Due = domain.StandCategoryDo, ""
+	if _, outcome := f.set(in); outcome != stand.SetUpdated {
+		t.Fatalf("changing only the category: %s", outcome)
+	}
+	if stored = f.card("cancel"); stored.Category != domain.StandCategoryDo || stored.Due != "" {
+		t.Fatalf("category %q due %q, want do without a date", stored.Category, stored.Due)
+	}
+}
+
+func TestSetRefusesBadCategoryAndDue(t *testing.T) {
+	f := newFixture(t)
+	for name, in := range map[string]stand.SetInput{
+		"unknown category":   {Group: domain.StandGroupYou, Category: "urgent"},
+		"category on others": {Group: domain.StandGroupOthers, Category: domain.StandCategoryInfo},
+		"due on others":      {Group: domain.StandGroupOthers, Due: "2027-03-15"},
+		"not a date":         {Group: domain.StandGroupYou, Due: "next week"},
+		"impossible date":    {Group: domain.StandGroupYou, Due: "2027-02-31"},
+	} {
+		in.ID, in.Title = "bad", "Bad"
+		if _, _, err := f.svc.Set(context.Background(), f.orch.ID, in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestKeepTouchesTheVersionTheOwnerSaw(t *testing.T) {
+	f := newFixture(t)
+	item, _ := f.set(stand.SetInput{ID: "login", Group: domain.StandGroupYou, Title: "Sign in"})
+	f.now = f.now.Add(96 * time.Hour)
+	if err := f.svc.Keep(context.Background(), item.ProjectID, "login", item.Revision); err != nil {
+		t.Fatal(err)
+	}
+	kept := f.card("login")
+	if !kept.UpdatedAt.Equal(f.now.UTC().Truncate(time.Millisecond)) || kept.Revision != item.Revision || !kept.CreatedAt.Equal(item.CreatedAt) {
+		t.Fatalf("kept %+v, want only updatedAt moved to %v", kept, f.now)
+	}
+	if err := f.svc.Keep(context.Background(), item.ProjectID, "login", "another"); err == nil {
+		t.Fatal("kept a version the owner did not see")
+	}
+	if err := f.svc.Keep(context.Background(), item.ProjectID, "gone", "r1"); err == nil {
+		t.Fatal("kept an item that is not there")
+	}
+}
+
 func TestSetStripsHiddenCharactersFromCopyableText(t *testing.T) {
 	f := newFixture(t)
 	in := merge()

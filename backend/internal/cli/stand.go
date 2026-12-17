@@ -20,15 +20,17 @@ const (
 )
 
 type standSetOptions struct {
-	id      string
-	group   string
-	title   string
-	detail  string
-	who     string
-	link    string
-	options []string
-	command string
-	confirm bool
+	id       string
+	group    string
+	category string
+	due      string
+	title    string
+	detail   string
+	who      string
+	link     string
+	options  []string
+	command  string
+	confirm  bool
 }
 
 // The stand request and response types mirror the daemon's DTOs.
@@ -38,14 +40,16 @@ type standOption struct {
 }
 
 type standSetRequest struct {
-	Group   string        `json:"group"`
-	Title   string        `json:"title"`
-	Detail  string        `json:"detail,omitempty"`
-	Who     string        `json:"who,omitempty"`
-	Link    string        `json:"link,omitempty"`
-	Options []standOption `json:"options,omitempty"`
-	Command string        `json:"command,omitempty"`
-	Confirm bool          `json:"confirm,omitempty"`
+	Group    string        `json:"group"`
+	Title    string        `json:"title"`
+	Detail   string        `json:"detail,omitempty"`
+	Who      string        `json:"who,omitempty"`
+	Link     string        `json:"link,omitempty"`
+	Options  []standOption `json:"options,omitempty"`
+	Command  string        `json:"command,omitempty"`
+	Confirm  bool          `json:"confirm,omitempty"`
+	Category string        `json:"category,omitempty"`
+	Due      string        `json:"due,omitempty"`
 }
 
 type standItem struct {
@@ -65,6 +69,8 @@ type standItem struct {
 	AnsweredAt  *time.Time    `json:"answeredAt,omitempty"`
 	UpdatedAt   time.Time     `json:"updatedAt"`
 	Unconfirmed bool          `json:"unconfirmed"`
+	Category    string        `json:"category,omitempty"`
+	Due         string        `json:"due,omitempty"`
 }
 
 type standPR struct {
@@ -133,11 +139,21 @@ their own words. The answer reaches you as a message:
   Antwoord op '<title>': <answer>
 Then update or remove the item. A button never performs anything itself.
 
-  ao stand set --id merge-export --group you --title "Merge the invoice export?" \
+Give every item of group "you" a --category; it is the section the user finds it in:
+  decide  a choice only the user can make (the only category that counts in the badge)
+  test    something the user tries and reports on
+  do      something the user does themselves: restart, sign in, run a command
+  later   nothing now; add --due YYYY-MM-DD when it has a date
+  info    good to know, no action needed
+Keep titles short (about 60 characters) and put the rest in --detail. To change an
+item, set it again with the same --id; find the id with "ao stand ls".
+
+  ao stand set --id merge-export --group you --category decide --title "Merge the invoice export?" \
     --detail "CI is green and the review approved it." \
     --option "Merge now|recommended" --option "Wait" --confirm \
     --link https://github.com/acme/shop/pull/42
-  ao stand set --id token --group you --title "Sign in to GitHub on this PC" --command "gh auth login"
+  ao stand set --id token --group you --category do --title "Sign in to GitHub on this PC" --command "gh auth login"
+  ao stand set --id plan --group you --category later --due 2027-03-15 --title "Cancel the old plan"
   ao stand set --id build --group others --title "Release build" --who CI --detail "Waiting for macOS"`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -147,6 +163,8 @@ Then update or remove the item. A button never performs anything itself.
 	flags := cmd.Flags()
 	flags.StringVar(&opts.id, "id", "", "Short slug of the item, such as merge-export (required)")
 	flags.StringVar(&opts.group, "group", "", `Who it waits on: "you" (the user) or "others" (required)`)
+	flags.StringVar(&opts.category, "category", "", "Section of an item of group you: decide, test, do, later or info")
+	flags.StringVar(&opts.due, "due", "", "Day a later item comes back, as YYYY-MM-DD (group you)")
 	flags.StringVar(&opts.title, "title", "", "What it is, in plain words (required)")
 	flags.StringVar(&opts.detail, "detail", "", "Short explanation: why it matters and what happened")
 	flags.StringVar(&opts.who, "who", "", "Who is working on it or waited on")
@@ -224,9 +242,23 @@ func (c *commandContext) standSet(ctx context.Context, opts standSetOptions) err
 	if group != "you" && group != "others" {
 		return usageError{errors.New(`usage: --group must be "you" or "others"`)}
 	}
+	category, due := strings.TrimSpace(opts.category), strings.TrimSpace(opts.due)
+	switch category {
+	case "", "decide", "test", "do", "later", "info":
+	default:
+		return usageError{errors.New("usage: --category must be decide, test, do, later or info")}
+	}
+	if group != "you" && (category != "" || due != "") {
+		return usageError{errors.New(`usage: --category and --due belong to --group you`)}
+	}
+	if due != "" {
+		if _, err := time.Parse(time.DateOnly, due); err != nil {
+			return usageError{fmt.Errorf("usage: --due %q must be a date written as YYYY-MM-DD", due)}
+		}
+	}
 	req := standSetRequest{
 		Group: group, Title: opts.title, Detail: opts.detail, Who: opts.who, Link: opts.link,
-		Command: opts.command, Confirm: opts.confirm,
+		Command: opts.command, Confirm: opts.confirm, Category: category, Due: due,
 	}
 	for _, raw := range opts.options {
 		option, err := parseStandOption(raw)
@@ -310,6 +342,12 @@ func printStand(w io.Writer, view standResponse) {
 			}
 			count++
 			line := fmt.Sprintf("  %s  %s", item.ID, item.Title)
+			if item.Category != "" {
+				line += "  [" + item.Category + "]"
+			}
+			if item.Due != "" {
+				line += "  due " + item.Due
+			}
 			if item.Who != "" {
 				line += " (" + item.Who + ")"
 			}

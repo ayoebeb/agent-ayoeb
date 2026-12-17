@@ -25,6 +25,28 @@ const (
 // Valid reports whether g is a known group.
 func (g StandGroup) Valid() bool { return g == StandGroupYou || g == StandGroupOthers }
 
+// StandCategory says what an item asks of the owner; the Stand screen lists one
+// section per category.
+type StandCategory string
+
+// The categories of an item that waits on the owner.
+const (
+	StandCategoryDecide StandCategory = "decide"
+	StandCategoryTest   StandCategory = "test"
+	StandCategoryDo     StandCategory = "do"
+	StandCategoryLater  StandCategory = "later"
+	StandCategoryInfo   StandCategory = "info"
+)
+
+// Valid reports whether c is a known category. The empty category is not one.
+func (c StandCategory) Valid() bool {
+	switch c {
+	case StandCategoryDecide, StandCategoryTest, StandCategoryDo, StandCategoryLater, StandCategoryInfo:
+		return true
+	}
+	return false
+}
+
 // StandQuestionIDPrefix starts the id of the card of `ao notify-user --waiting`.
 // An orchestrator has one such card of its own; ao stand set cannot use these ids.
 const StandQuestionIDPrefix = "waiting."
@@ -68,6 +90,10 @@ type StandItem struct {
 	Command string
 	// Confirm asks for a second step before an answer button sends.
 	Confirm bool
+	// Category is empty for an item set without one; clients then derive it.
+	Category StandCategory
+	// Due is the day (YYYY-MM-DD) an item set aside comes back, or empty.
+	Due string
 	// Answer is what the owner answered; empty while unanswered.
 	Answer     string
 	AnsweredAt time.Time
