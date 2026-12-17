@@ -337,17 +337,17 @@ describe("StandItemCard", () => {
 	describe("an item nobody touched for three days", () => {
 		const stale = (over: Partial<StandItem> = {}) => item({ updatedAt: "2026-11-27T11:00:00Z", ...over });
 
-		it("asks whether it is still needed, with those two buttons and the menu", () => {
+		it("asks whether it is still needed on an extra line, under its normal actions", () => {
 			renderCard(stale());
 			expect(screen.getByTestId("stand-item")).toHaveAttribute("data-stale");
-			expect(screen.getByTestId("stand-meta")).toHaveTextContent("Still needed?");
+			expect(screen.getByTestId("stand-stale")).toHaveTextContent("Still needed?");
 			expect(screen.getByRole("button", { name: "Yes, keep" })).toBeEnabled();
 			expect(screen.getByRole("button", { name: "Remove it" })).toBeEnabled();
 			expect(screen.getByRole("button", { name: /More options/ })).toBeEnabled();
-			expect(screen.queryByRole("button", { name: "Merge now" })).toBeNull();
+			expect(screen.getByRole("button", { name: "Merge now" })).toBeEnabled();
 		});
 
-		it.each(["Merge now", "Wait", "Done", "Reply"])("still offers %s", async (label) => {
+		it.each(["Wait", "Done", "Reply"])("still offers %s in the menu", async (label) => {
 			renderCard(stale({ id: `stale-${label}` }));
 			await userEvent.click(screen.getByRole("button", { name: /More options/ }));
 			expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();

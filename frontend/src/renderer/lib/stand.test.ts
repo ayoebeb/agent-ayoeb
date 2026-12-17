@@ -65,8 +65,8 @@ describe("dedupeStandItems", () => {
 	it("shows the newest of items with the same title, whatever its case and punctuation", () => {
 		const entries = dedupeStandItems(
 			sortStandItems([
-				item("old", { title: "Merge the export?", sessionId: "a", updatedAt: ago(DAY) }),
-				item("new", { title: "  merge   the EXPORT ", sessionId: "b", projectId: "q" }),
+				item("old", { category: "test", title: "Merge the export?", sessionId: "a", updatedAt: ago(DAY) }),
+				item("new", { category: "test", title: "  merge   the EXPORT ", sessionId: "b", projectId: "q" }),
 			]),
 		);
 		expect(entries.map(({ item, duplicates }) => [item.id, duplicates.map((each) => each.id)])).toEqual([["new", ["old"]]]);
@@ -99,16 +99,16 @@ describe("dedupeStandItems", () => {
 		expect(standWaitingCount({ items, auto: [] })).toBe(1);
 	});
 
-	it("keeps each decision of another project or computer inside the card", () => {
+	it("never groups decisions, and counts each of them", () => {
 		const items = [
-			item("here", { category: "decide", title: "Merge?" }),
+			item("here", { category: "decide", title: "Merge?", link: "https://github.com/o/r/pull/4" }),
+			item("same", { category: "decide", title: "Merge?", link: "https://github.com/o/r/pull/4" }),
 			item("project", { category: "decide", title: "Merge?", projectId: "q" }),
 			item("computer", { category: "decide", title: "Merge?", hostId: "box" as StandItem["hostId"] }),
 		];
 		const entries = dedupeStandItems(items);
-		expect(entries).toHaveLength(1);
-		expect([entries[0]!.item, ...entries[0]!.duplicates]).toEqual(items);
-		expect(standWaitingCount({ items, auto: [] })).toBe(1);
+		expect(entries).toEqual(items.map((each) => ({ item: each, duplicates: [] })));
+		expect(standWaitingCount({ items, auto: [] })).toBe(4);
 	});
 
 	it("does not fold an open item into one whose answer may not have arrived", () => {
@@ -225,11 +225,6 @@ describe("standWaitingCount", () => {
 			item("f", { category: "decide", answer: "Yes", answeredAt: ago(0) }),
 		];
 		expect(standWaitingCount({ items, auto: [] })).toBe(2);
-	});
-
-	it("counts duplicates once", () => {
-		const items = [item("a", { category: "decide", title: "Merge?" }), item("b", { category: "decide", title: "Merge?" })];
-		expect(standWaitingCount({ items, auto: [] })).toBe(1);
 	});
 
 	it("counts derived decisions, with live workers in place of the Stand's", () => {

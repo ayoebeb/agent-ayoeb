@@ -84,9 +84,9 @@ describe("StandBoard", () => {
 	});
 
 	it("shows duplicates once", () => {
-		board([item("a", { category: "decide", title: "Merge?" }), item("b", { category: "decide", title: "merge" })]);
+		board([item("a", { category: "test", title: "Try it" }), item("b", { category: "test", title: "try it!" })]);
 		expect(screen.getAllByTestId("card").map((card) => card.textContent)).toEqual(["a|+b|now"]);
-		expect(screen.queryByTestId("stand-section-decide")).toBeNull();
+		expect(screen.queryByTestId("stand-section-test")).toBeNull();
 	});
 
 	it("leaves a dated item out of the Later count and names the next date", () => {

@@ -200,7 +200,6 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 		t(`crew.age.${age.unit}`, { count: age.count }),
 		duplicates.length > 0 ? t("stand.copies", { count: duplicates.length + 1 }) : undefined,
 		due ? t(isStandAwaitingDue(item, now) ? "stand.comesBack" : "stand.due", { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(due) }) : undefined,
-		stale ? t("stand.staleQuestion") : undefined,
 	].filter(Boolean).join(" · ");
 	const moreMenu = (entries: MenuEntry[]) => (
 		<DropdownMenu modal={false}>
@@ -262,18 +261,6 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 					<Button aria-label={t("stand.dismissItem", { title: item.title })} disabled={sending} onClick={dismiss} size="xs" variant="quiet">
 						{t("stand.dismiss")}
 					</Button>
-				) : stale && !writing ? (
-					// Asking whether it is still needed takes nothing away: the answers are
-					// in the menu, also for a computer whose build cannot keep an item.
-					<div className="flex flex-wrap items-center gap-1.5">
-						<Button disabled={sending} onClick={() => void run(() => keepStandItem(item))} size="xs" variant="secondary">
-							{t("stand.keep")}
-						</Button>
-						<Button disabled={sending} onClick={dismiss} size="xs" variant="ghost">
-							{t("stand.remove")}
-						</Button>
-						{moreMenu([...(primary && primary.key !== "dismiss" ? [primary] : []), ...menu.filter((entry) => entry.key !== "dismiss")])}
-					</div>
 				) : (
 					<div className="flex min-w-0 max-w-full items-center gap-1.5">
 						{primary ? (
@@ -293,6 +280,18 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 					</div>
 				)}
 			</div>
+			{/* An extra line: the card keeps its normal answers, also on a computer whose build cannot keep an item. */}
+			{stale && !writing && !pending ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="stand-stale">
+					<span className="text-caption text-muted-foreground">{t("stand.staleQuestion")}</span>
+					<Button disabled={sending} onClick={() => void run(() => keepStandItem(item))} size="xs" variant="secondary">
+						{t("stand.keep")}
+					</Button>
+					<Button disabled={sending} onClick={dismiss} size="xs" variant="ghost">
+						{t("stand.remove")}
+					</Button>
+				</div>
+			) : null}
 			{expanded && !answered ? (
 				<div className="flex min-w-0 flex-col items-start gap-1.5" data-testid="stand-details">
 					{item.detail ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}

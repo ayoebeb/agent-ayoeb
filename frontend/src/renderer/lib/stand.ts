@@ -127,19 +127,19 @@ const normalizedTitle = (title: string) => title.toLocaleLowerCase().replace(/[\
 /**
  * Unanswered items of one section that say the same thing (same title, or same
  * link) become one card: the newest one, with the others inside it, where each
- * can still be answered. Items of different sections stay apart, so news about a
- * pull request never hides the decision to merge it. Takes the items as
- * sortStandItems orders them.
+ * can still be answered. Items of different sections stay apart, and a decision
+ * is never grouped: it always has its own card and its own place in the badge.
+ * Takes the items as sortStandItems orders them.
  */
 export function dedupeStandItems(items: StandItem[]): StandEntry[] {
 	const entries: StandEntry[] = [];
 	const seen = new Map<string, StandEntry>();
 	for (const item of items) {
-		if (item.answeredAt) {
+		const section = item.group === "you" ? standCategory(item) : item.group;
+		if (item.answeredAt || section === "decide") {
 			entries.push({ item, duplicates: [] });
 			continue;
 		}
-		const section = item.group === "you" ? standCategory(item) : item.group;
 		const title = normalizedTitle(item.title);
 		const link = item.link.replace(/\/+$/, "");
 		const keys = [
