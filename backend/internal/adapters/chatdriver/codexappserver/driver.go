@@ -448,6 +448,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		_ = conv.Terminate()
 		// Otherwise not falling back to thread/start: silently opening a new
 		// conversation would present unrelated history as continuous.
+		if codexThreadMissing(err) {
+			err = missingThreadError{err}
+		}
 		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
@@ -459,6 +462,15 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	conv.planUnknown = true
 	conv.start(cfg.ProviderConversationID, resp.Model, resp.ReasoningEffort)
 	return conv, nil
+}
+
+// missingThreadError lets callers recognise a missing thread without changing
+// the message Codex gave.
+type missingThreadError struct{ error }
+
+func (e missingThreadError) Unwrap() error { return e.error }
+func (missingThreadError) Is(target error) bool {
+	return target == ports.ErrChatConversationMissing
 }
 
 // codexThreadMissing reports a thread/resume refused because Codex has no

@@ -2720,6 +2720,16 @@ func (s *Service) driverCapabilities(
 // StartChat launches the controller for a freshly created session.
 func (s *Service) StartChat(ctx context.Context, cfg StartConfig) (StartResult, error) {
 	controller, err := s.Start(ctx, cfg)
+	if owner := conversationOwner(cfg); owner.Kind == domain.ConversationOwnerReview &&
+		cfg.ProviderConversationID != "" && errors.Is(err, ports.ErrChatConversationMissing) {
+		// A review pass carries its whole task, so losing the reviewer's saved
+		// thread (archived, deleted, or left in another Codex home) must not
+		// block it. Starting without the id opens a new provider branch.
+		s.log.Warn("reviewer chat thread is gone; starting a fresh one",
+			"review", owner.ID, "thread", cfg.ProviderConversationID, "error", err)
+		cfg.ProviderConversationID = ""
+		controller, err = s.Start(ctx, cfg)
+	}
 	if err != nil {
 		return StartResult{}, err
 	}

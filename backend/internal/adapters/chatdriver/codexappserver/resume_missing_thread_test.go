@@ -44,3 +44,20 @@ func TestCodexResumeOfAThreadThatNeverStarted(t *testing.T) {
 		})
 	}
 }
+
+// Callers that may replace a lost thread tell it apart from any other refusal.
+func TestCodexResumeMarksAMissingThread(t *testing.T) {
+	for message, missing := range map[string]bool{
+		"no rollout found for thread id thread-gone": true,
+		"model is not available":                     false,
+	} {
+		d, srv := newTestDriver(t)
+		srv.replyError("thread/resume", -32600, message)
+		_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "missing-codex", ProviderConversationID: "thread-gone", WorkspacePath: t.TempDir(),
+		})
+		if !errors.Is(err, ports.ErrChatResumeFailed) || errors.Is(err, ports.ErrChatConversationMissing) != missing {
+			t.Fatalf("resume refused with %q = %v, want missing=%v", message, err, missing)
+		}
+	}
+}
