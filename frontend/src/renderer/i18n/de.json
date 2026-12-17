@@ -4692,6 +4692,8 @@
 	"stand.loadFailed": "Der Stand konnte nicht geladen werden.",
 	"stand.showExplanation": "Erklärung anzeigen",
 	"stand.hideExplanation": "Erklärung ausblenden",
+	"stand.whatToDo": "Was du tun musst",
+	"stand.nothingToDo": "Nichts. Das ist nur zur Information.",
 	"stand.openInChat": "Im Chat öffnen",
 	"stand.explanationLoading": "Erklärung wird geladen…",
 	"stand.explanationMissing": "Die Erklärung wurde nicht gefunden. Du kannst im Chat danach suchen.",

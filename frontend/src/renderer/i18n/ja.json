@@ -4692,6 +4692,8 @@
 	"stand.loadFailed": "状況を読み込めませんでした。",
 	"stand.showExplanation": "説明を表示",
 	"stand.hideExplanation": "説明を隠す",
+	"stand.whatToDo": "やること",
+	"stand.nothingToDo": "何もありません。お知らせです。",
 	"stand.openInChat": "チャットで開く",
 	"stand.explanationLoading": "説明を読み込み中…",
 	"stand.explanationMissing": "説明が見つかりませんでした。チャットで探せます。",

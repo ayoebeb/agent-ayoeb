@@ -4805,6 +4805,8 @@
 	"stand.loadFailed": "Impossible de charger le point.",
 	"stand.showExplanation": "Afficher l’explication",
 	"stand.hideExplanation": "Masquer l’explication",
+	"stand.whatToDo": "Ce que vous devez faire",
+	"stand.nothingToDo": "Rien. C’est pour information.",
 	"stand.openInChat": "Ouvrir dans le chat",
 	"stand.explanationLoading": "Chargement de l’explication…",
 	"stand.explanationMissing": "L’explication est introuvable. Vous pouvez la chercher dans le chat.",

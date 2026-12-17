@@ -4911,6 +4911,8 @@
 	"stand.loadFailed": "Не удалось загрузить сводку.",
 	"stand.showExplanation": "Показать объяснение",
 	"stand.hideExplanation": "Скрыть объяснение",
+	"stand.whatToDo": "Что нужно сделать",
+	"stand.nothingToDo": "Ничего. Это для информации.",
 	"stand.openInChat": "Открыть в чате",
 	"stand.explanationLoading": "Загрузка объяснения…",
 	"stand.explanationMissing": "Объяснение не найдено. Его можно поискать в чате.",

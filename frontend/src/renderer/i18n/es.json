@@ -4805,6 +4805,8 @@
 	"stand.loadFailed": "No se pudo cargar el estado.",
 	"stand.showExplanation": "Mostrar explicación",
 	"stand.hideExplanation": "Ocultar explicación",
+	"stand.whatToDo": "Lo que tienes que hacer",
+	"stand.nothingToDo": "Nada. Es solo para tu información.",
 	"stand.openInChat": "Abrir en el chat",
 	"stand.explanationLoading": "Cargando explicación…",
 	"stand.explanationMissing": "No se encontró la explicación. Puedes buscarla en el chat.",

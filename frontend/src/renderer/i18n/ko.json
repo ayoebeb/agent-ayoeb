@@ -4692,6 +4692,8 @@
 	"stand.loadFailed": "현황을 불러오지 못했습니다.",
 	"stand.showExplanation": "설명 보기",
 	"stand.hideExplanation": "설명 숨기기",
+	"stand.whatToDo": "해야 할 일",
+	"stand.nothingToDo": "할 일이 없습니다. 참고용입니다.",
 	"stand.openInChat": "채팅에서 열기",
 	"stand.explanationLoading": "설명 불러오는 중…",
 	"stand.explanationMissing": "설명을 찾을 수 없습니다. 채팅에서 찾아볼 수 있습니다.",

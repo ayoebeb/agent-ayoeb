@@ -39,10 +39,12 @@ ao stand ls [--all] [--json]
   - `later`: nothing now. Add `--due YYYY-MM-DD` when it has a date; it starts
     counting three days before that day.
   - `info`: good to know, no action needed.
-- `--title` and `--detail` are read with no other context, also on a phone: say
-  what the thing is in plain words, why it matters and what happened. Keep the
-  title short, about 60 characters (the card shows one line; the limit is 240),
-  and put the rest in the detail (at most 600).
+- `--title` and `--detail` are read with no other context, also on a phone. Keep
+  the title short, about 60 characters (the card shows one line; the limit is
+  240), and put the rest in the detail (at most 600). Start the detail with the
+  one thing the user does next, then why, in plain words: at most 5 short
+  bullets, no jargon and no internal ids (session ids, branch names, PR numbers,
+  file paths, code names).
 - `--option` adds an answer button (at most 6, group `you` only); mark your
   recommendation with `|recommended`.
 - `--command` is text the user can copy. AO never runs it.

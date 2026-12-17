@@ -143,7 +143,8 @@ describe("StandItemCard", () => {
 		expect(screen.queryByTestId("stand-explanation")).toBeNull();
 		await choose("Show explanation");
 		expect((await screen.findByText("ready")).tagName).toBe("STRONG");
-		expect(screen.getByTestId("stand-explanation").firstElementChild).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+		expect(screen.getByTestId("stand-explanation-text")).toHaveClass("max-h-56", "overflow-hidden");
+		expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 		expect(screen.queryByText("How is it going?")).toBeNull();
 		expect(mocks.conversation).toHaveBeenLastCalledWith("mer-1", undefined);
 		expect(mocks.navigate).not.toHaveBeenCalled();
@@ -153,6 +154,44 @@ describe("StandItemCard", () => {
 		expect(screen.queryByTestId("stand-explanation")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "Show explanation" }));
 		expect(screen.getByText("ready")).toBeInTheDocument();
+	});
+
+	it("puts what the user has to do on top of the explanation, with the card's one button", async () => {
+		mocks.conversation.mockReturnValue(history("The export is ready."));
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		const next = screen.getByTestId("stand-next-action");
+		expect(next).toHaveTextContent("What you need to do");
+		expect(next).toHaveTextContent(TITLE);
+		expect(screen.getByTestId("stand-explanation").firstElementChild).toBe(next);
+		const buttons = screen.getAllByRole("button", { name: "Merge now" });
+		expect(buttons).toHaveLength(1);
+		expect(next).toContainElement(buttons[0]!);
+		await userEvent.click(buttons[0]!);
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "option", option: 0 })));
+	});
+
+	it("says there is nothing to do on a card that is only for information", async () => {
+		renderCard(item({ category: "info", options: [] }));
+		await choose("Show explanation");
+		expect(screen.getByTestId("stand-next-action")).toHaveTextContent("Nothing. This is for your information.");
+	});
+
+	it("starts a long explanation as its first lines, and opens it on Show more", async () => {
+		const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+		try {
+			mocks.conversation.mockReturnValue(history("A long story."));
+			renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+			await choose("Show explanation");
+			const text = screen.getByTestId("stand-explanation-text");
+			expect(text).toHaveClass("max-h-56", "overflow-hidden");
+			await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+			expect(text).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+			await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+			expect(text).toHaveClass("max-h-56");
+		} finally {
+			height.mockRestore();
+		}
 	});
 
 	it("says that the explanation is loading", async () => {
@@ -417,15 +456,22 @@ describe("StandItemCard", () => {
 			expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();
 		});
 
-		it("can be answered on a linked computer whose build cannot keep an item", async () => {
+		it("keeps it in the app, without an error, on a linked computer whose build cannot keep an item", async () => {
+			window.localStorage.clear();
 			mocks.hostPost.mockImplementation((path: string) =>
-				Promise.resolve(path.endsWith("/keep") ? { error: { code: "ROUTE_NOT_FOUND", message: "no such route" } } : { error: undefined }),
+				Promise.resolve(path.endsWith("/keep")
+					? { error: { code: "ROUTE_NOT_FOUND", message: `POST ${path} has no handler` }, response: { status: 404 } }
+					: { error: undefined }),
 			);
 			renderCard(stale({ hostId: "box" }));
 			await userEvent.click(screen.getByRole("button", { name: "Yes, keep" }));
-			expect(await screen.findByRole("alert")).toHaveTextContent("no such route");
-			await choose("Wait");
-			await waitFor(() => expect(mocks.hostPost).toHaveBeenLastCalledWith(...answerRequest({ kind: "option", option: 1 }, "rev-1", {})));
+			await waitFor(() => expect(window.localStorage.getItem("ao.stand.keptLocally")).toContain("box:mer:merge-42:rev-1"));
+			expect(screen.queryByRole("alert")).toBeNull();
+			const remove = screen.getByRole("button", { name: "Remove it" });
+			await waitFor(() => expect(remove).toBeEnabled());
+			await userEvent.click(remove);
+			await waitFor(() => expect(mocks.hostPost.mock.calls.at(-1)?.[0]).toBe("/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss"));
+			expect(screen.queryByRole("alert")).toBeNull();
 			expect(mocks.post).not.toHaveBeenCalled();
 		});
 

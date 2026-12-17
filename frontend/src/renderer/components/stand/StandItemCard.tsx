@@ -219,6 +219,21 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	];
 	// A started reply or confirmation shows what it is about.
 	const expanded = opened || writing || Boolean(pending);
+	// Beside the explanation the card's button leads it, so there is never a second one.
+	const leadsExplanation = explaining && expanded && !answered && !pending && !writing && Boolean(primary);
+	const primaryButton = primary ? (
+		<Button
+			aria-expanded={primary.key === "reply" ? writing : undefined}
+			className="h-auto min-h-6 min-w-0 shrink whitespace-normal py-0.5 text-left"
+			data-recommended={recommended >= 0 || undefined}
+			disabled={sending}
+			onClick={primary.onSelect}
+			size="xs"
+			variant={primary.key === "dismiss" ? "quiet" : "accent"}
+		>
+			{primary.label}
+		</Button>
+	) : null;
 	const meta = [
 		hostLabel,
 		t(`crew.age.${age.unit}`, { count: age.count }),
@@ -288,19 +303,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 					</Button>
 				) : (
 					<div className="flex min-w-0 max-w-full items-center gap-1.5">
-						{primary ? (
-							<Button
-								aria-expanded={primary.key === "reply" ? writing : undefined}
-								className="h-auto min-h-6 min-w-0 shrink whitespace-normal py-0.5 text-left"
-								data-recommended={recommended >= 0 || undefined}
-								disabled={sending}
-								onClick={primary.onSelect}
-								size="xs"
-								variant={primary.key === "dismiss" ? "quiet" : "accent"}
-							>
-								{primary.label}
-							</Button>
-						) : null}
+						{leadsExplanation ? null : primaryButton}
 						{moreMenu(menu)}
 					</div>
 				)}
@@ -327,7 +330,14 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 						<MessageSquare aria-hidden="true" className="shrink-0" />
 						{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
 					</Button>
-					{explaining ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
+					{explaining ? (
+						<StandExplanation
+							action={leadsExplanation ? { text: primary?.key === "dismiss" ? t("stand.nothingToDo") : item.title, button: primaryButton } : undefined}
+							item={item}
+							key={`${item.sourceSessionId}:${item.sourceTurnId}`}
+							onLinkOpen={openLink}
+						/>
+					) : null}
 				</div>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}

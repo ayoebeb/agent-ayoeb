@@ -4673,6 +4673,8 @@
 	"stand.loadFailed": "Could not load the Stand.",
 	"stand.showExplanation": "Show explanation",
 	"stand.hideExplanation": "Hide explanation",
+	"stand.whatToDo": "What you need to do",
+	"stand.nothingToDo": "Nothing. This is for your information.",
 	"stand.openInChat": "Open in chat",
 	"stand.explanationLoading": "Loading explanation…",
 	"stand.explanationMissing": "The explanation was not found. You can look for it in the chat.",

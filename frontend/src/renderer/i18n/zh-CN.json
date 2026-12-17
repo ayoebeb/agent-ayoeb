@@ -4674,6 +4674,8 @@
 	"stand.loadFailed": "无法加载概况。",
 	"stand.showExplanation": "显示说明",
 	"stand.hideExplanation": "隐藏说明",
+	"stand.whatToDo": "你需要做什么",
+	"stand.nothingToDo": "无需操作。仅供你了解。",
 	"stand.openInChat": "在聊天中打开",
 	"stand.explanationLoading": "正在加载说明…",
 	"stand.explanationMissing": "未找到说明。你可以在聊天中查找。",
