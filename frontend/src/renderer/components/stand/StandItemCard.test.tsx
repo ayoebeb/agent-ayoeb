@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
@@ -95,8 +95,18 @@ async function openInChat() {
 	await userEvent.click(screen.getByRole("button", { name: "Open in chat" }));
 }
 
-/** Picks one entry of the card's "more options" menu. */
+/** Picks one of the card's actions: a button on an opened card, an entry of the "more options" menu on a closed one. */
 async function choose(label: string) {
+	const actions = screen.queryByTestId("stand-actions");
+	const shown = actions ? within(actions).queryByRole("button", { name: label }) : null;
+	if (shown) {
+		await waitFor(() => expect(shown).toBeEnabled());
+		return userEvent.click(shown);
+	}
+	if (label === "Show explanation") {
+		const inline = screen.queryByRole("button", { name: label });
+		if (inline) return userEvent.click(inline);
+	}
 	const trigger = screen.getByRole("button", { name: /^More options: / });
 	await waitFor(() => expect(trigger).toBeEnabled());
 	await userEvent.click(trigger);
@@ -163,12 +173,53 @@ describe("StandItemCard", () => {
 		const next = screen.getByTestId("stand-next-action");
 		expect(next).toHaveTextContent("What you need to do");
 		expect(next).toHaveTextContent(TITLE);
-		expect(screen.getByTestId("stand-explanation").firstElementChild).toBe(next);
+		expect(screen.getByTestId("stand-details").firstElementChild).toBe(next);
 		const buttons = screen.getAllByRole("button", { name: "Merge now" });
 		expect(buttons).toHaveLength(1);
 		expect(next).toContainElement(buttons[0]!);
 		await userEvent.click(buttons[0]!);
 		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "option", option: 0 })));
+	});
+
+	it("shows every action as a button on an opened card, with no menu", async () => {
+		renderCard(item({ id: "all-actions", command: "gh auth login", link: "https://example.com/pr/42" }));
+		expect(screen.queryByTestId("stand-actions")).toBeNull();
+		expect(screen.getByRole("button", { name: /^More options: / })).toBeInTheDocument();
+		await expand();
+		const buttons = within(screen.getByTestId("stand-actions")).getAllByRole("button");
+		expect(buttons.map((button) => button.textContent)).toEqual(["Merge now", "Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss"]);
+		expect(buttons[0]).toHaveAttribute("data-recommended");
+		expect(buttons.filter((button) => button.hasAttribute("data-recommended"))).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: /^More options: / })).toBeNull();
+		// Nothing is offered twice.
+		expect(screen.getAllByRole("button", { name: "Merge now" })).toHaveLength(1);
+		expect(within(screen.getByTestId("stand-command")).queryByRole("button")).toBeNull();
+		expect(screen.queryByText("example.com/pr/42")).toBeNull();
+	});
+
+	it("puts the recommended option first, wherever the orchestrator listed it", async () => {
+		renderCard(item({ options: [{ label: "Wait", recommended: false }, { label: "Merge now", recommended: true }] }));
+		await expand();
+		const labels = within(screen.getByTestId("stand-actions")).getAllByRole("button").map((button) => button.textContent);
+		expect(labels.slice(0, 2)).toEqual(["Merge now", "Wait"]);
+	});
+
+	it("opens the reply box right under the buttons", async () => {
+		renderCard(item({ id: "inline-reply" }));
+		await expand();
+		await choose("Reply");
+		expect(screen.getByTestId("stand-next-action")).toContainElement(screen.getByRole("textbox"));
+		expect(within(screen.getByTestId("stand-actions")).getByRole("button", { name: "Reply" })).toHaveAttribute("aria-expanded", "true");
+		await choose("Reply");
+		expect(screen.queryByRole("textbox")).toBeNull();
+	});
+
+	it("shows only the confirmation while one is asked", async () => {
+		renderCard(item({ confirm: true }));
+		await expand();
+		await choose("Merge now");
+		expect(screen.getByTestId("stand-confirm")).toBeInTheDocument();
+		expect(screen.queryByTestId("stand-actions")).toBeNull();
 	});
 
 	it("says there is nothing to do on a card that is only for information", async () => {
@@ -618,7 +669,8 @@ describe("StandItemCard", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
 		expect(mocks.writeText).toHaveBeenCalledWith("gh auth login");
 		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: /github\.com/ }));
+		expect(screen.getByRole("button", { name: "Open link" })).toHaveAttribute("title", "https://github.com/o/r/pull/42");
+		await choose("Open link");
 		expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/42");
 		expect(mocks.post).not.toHaveBeenCalled();
 	});

@@ -47,30 +47,13 @@ function Collapsible({ children }: { children: ReactNode }) {
 	);
 }
 
-/**
- * The orchestrator's answer behind a card, read in place: first what the user has
- * to do, then the explanation. The chat stays one click away.
- */
-export function StandExplanation({ item, action, onLinkOpen }: {
-	item: StandItem;
-	/** The card's own recommended action, with its button. Absent while the card asks something else. */
-	action?: { text: string; button: ReactNode };
-	onLinkOpen: (link: string) => void;
-}) {
+/** The orchestrator's answer behind a card, read in place. The chat stays one click away. */
+export function StandExplanation({ item, onLinkOpen }: { item: StandItem; onLinkOpen: (link: string) => void }) {
 	const { t } = useTranslation();
 	const explanation = useStandExplanation(item);
 	const openInChat = useOpenStandExplanation();
 	return (
 		<div className="flex w-full min-w-0 flex-col items-start gap-2" data-testid="stand-explanation">
-			{action ? (
-				<div className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border border-accent bg-interactive-active px-3 py-2" data-testid="stand-next-action">
-					<div className="min-w-0 flex-[999_1_10rem]">
-						<p className="text-caption text-muted-foreground">{t("stand.whatToDo")}</p>
-						<p className="break-words text-sm font-medium text-foreground">{action.text}</p>
-					</div>
-					{action.button}
-				</div>
-			) : null}
 			{explanation.status === "found" ? (
 				<div className="flex w-full min-w-0 select-text flex-col items-start gap-1 rounded-md border border-border bg-background px-3 py-2">
 					<Collapsible>
