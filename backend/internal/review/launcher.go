@@ -780,6 +780,7 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 		}
 	}
 	l.shareGitHubLogin(ctx, spec.Harness, env)
+	l.isolateCodexReviewer(spec, env)
 	return env
 }
 
