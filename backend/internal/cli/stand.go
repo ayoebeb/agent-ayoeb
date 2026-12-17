@@ -166,7 +166,7 @@ item, set it again with the same --id; find the id with "ao stand ls".
 	flags.StringVar(&opts.category, "category", "", "Section of an item of group you: decide, test, do, later or info")
 	flags.StringVar(&opts.due, "due", "", "Day a later item comes back, as YYYY-MM-DD (group you)")
 	flags.StringVar(&opts.title, "title", "", "What it is, in plain words (required)")
-	flags.StringVar(&opts.detail, "detail", "", "Short explanation: why it matters and what happened")
+	flags.StringVar(&opts.detail, "detail", "", "Short explanation: what the user does next, then why")
 	flags.StringVar(&opts.who, "who", "", "Who is working on it or waited on")
 	flags.StringVar(&opts.link, "link", "", "http, https or ao:// link")
 	flags.StringArrayVar(&opts.options, "option", nil, `Answer button, "label" or "label|recommended" (repeatable, group you)`)

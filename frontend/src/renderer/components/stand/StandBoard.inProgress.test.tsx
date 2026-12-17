@@ -127,6 +127,34 @@ describe("StandBoard, while the user is busy with a card", () => {
 		expect(section.getAllByTestId("stand-item").map((card) => card.dataset.itemId)).toEqual(["newest", "older"]);
 	});
 
+	it("keeps an open explanation under Do now when a newer decision arrives, and lets the card move once it is hidden", async () => {
+		const first = item("first");
+		const refresh = board([first]);
+		await userEvent.click(screen.getByRole("button", { name: "More options: first" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Show explanation" }));
+		const explanation = screen.getByTestId("stand-explanation");
+
+		refresh([item("newer"), first]);
+		expect(within(screen.getByTestId("stand-now")).getByTestId("stand-explanation")).toBe(explanation);
+
+		await userEvent.click(screen.getByRole("button", { name: "Hide explanation" }));
+		const ids = (testId: string) => within(screen.getByTestId(testId)).getAllByTestId("stand-item").map((card) => card.dataset.itemId);
+		await waitFor(() => expect(ids("stand-now")).toEqual(["newer"]));
+		expect(ids("stand-section-decide")).toEqual(["first"]);
+	});
+
+	it("keeps an open explanation on screen when a newer item with the same title groups it", async () => {
+		const top = item("top");
+		const older = item("older-read", { category: "do", title: "Restart the app" });
+		const refresh = board([top, older]);
+		await userEvent.click(screen.getByRole("button", { name: "More options: Restart the app" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Show explanation" }));
+		const explanation = screen.getByTestId("stand-explanation");
+
+		refresh([top, item("newest", { category: "do", title: "Restart the app" }), older]);
+		expect(within(screen.getByTestId("stand-section-do")).getByTestId("stand-explanation")).toBe(explanation);
+	});
+
 	it("answers a grouped item on its own project", async () => {
 		const top = item("top");
 		const refresh = board([top]);

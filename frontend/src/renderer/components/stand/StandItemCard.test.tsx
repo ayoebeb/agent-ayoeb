@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
@@ -16,6 +16,19 @@ const mocks = vi.hoisted(() => ({
 	openExternal: vi.fn(),
 	openSessionLink: vi.fn(),
 	key: vi.fn(),
+	conversation: vi.fn(),
+	loadOlder: vi.fn(),
+}));
+
+vi.mock("../../hooks/useConversation", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
+	useConversation: (sessionId?: string, hostId?: string) => ({
+		isLoading: false,
+		isLoadingOlder: false,
+		hasOlder: false,
+		loadOlder: mocks.loadOlder,
+		...mocks.conversation(sessionId, hostId),
+	}),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -65,8 +78,35 @@ const item = (over: Partial<StandItem> = {}): StandItem => ({
 
 const TITLE = "Merge the invoice export?";
 
-/** Picks one entry of the card's "more options" menu. */
+/** A loaded chat in which turn-7 answered with `text`. */
+const history = (text: string) => ({
+	snapshot: {
+		turns: [{ id: "turn-7", state: "completed", requestedAt: "2026-11-30T11:50:00Z" }],
+		items: [
+			{ id: "ask", kind: "message", role: "user", text: "How is it going?", turnId: "turn-7", sequence: 1, createdAt: "2026-11-30T11:50:00Z" },
+			{ id: "answer", kind: "message", role: "assistant", text, turnId: "turn-7", sequence: 2, createdAt: "2026-11-30T11:54:00Z" },
+		],
+	},
+});
+
+/** Goes to the chat by way of the shown explanation's secondary link. */
+async function openInChat() {
+	if (!screen.queryByTestId("stand-explanation")) await choose("Show explanation");
+	await userEvent.click(screen.getByRole("button", { name: "Open in chat" }));
+}
+
+/** Picks one of the card's actions: a button on an opened card, an entry of the "more options" menu on a closed one. */
 async function choose(label: string) {
+	const actions = screen.queryByTestId("stand-actions");
+	const shown = actions ? within(actions).queryByRole("button", { name: label }) : null;
+	if (shown) {
+		await waitFor(() => expect(shown).toBeEnabled());
+		return userEvent.click(shown);
+	}
+	if (label === "Show explanation") {
+		const inline = screen.queryByRole("button", { name: label });
+		if (inline) return userEvent.click(inline);
+	}
 	const trigger = screen.getByRole("button", { name: /^More options: / });
 	await waitFor(() => expect(trigger).toBeEnabled());
 	await userEvent.click(trigger);
@@ -104,21 +144,147 @@ describe("StandItemCard", () => {
 		mocks.hostPost.mockResolvedValue({ error: undefined });
 		mocks.writeText.mockResolvedValue(undefined);
 		mocks.key.mockResolvedValue("desktop-key");
+		mocks.conversation.mockReturnValue({});
 	});
 
-	it("opens the explanation in chat from the menu and from the opened card", async () => {
+	it("shows the explanation inside the card, as markdown, without leaving the Stand", async () => {
+		mocks.conversation.mockReturnValue(history("The export is **ready** to merge."));
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		await choose("Show explanation");
+		expect((await screen.findByText("ready")).tagName).toBe("STRONG");
+		expect(screen.getByTestId("stand-explanation-text")).toHaveClass("max-h-56", "overflow-hidden");
+		expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+		expect(screen.queryByText("How is it going?")).toBeNull();
+		expect(mocks.conversation).toHaveBeenLastCalledWith("mer-1", undefined);
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.post).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Hide explanation" }));
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Show explanation" }));
+		expect(screen.getByText("ready")).toBeInTheDocument();
+	});
+
+	it("puts what the user has to do on top of the explanation, with the card's one button", async () => {
+		mocks.conversation.mockReturnValue(history("The export is ready."));
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		const next = screen.getByTestId("stand-next-action");
+		expect(next).toHaveTextContent("What you need to do");
+		expect(next).toHaveTextContent(TITLE);
+		expect(screen.getByTestId("stand-details").firstElementChild).toBe(next);
+		const buttons = screen.getAllByRole("button", { name: "Merge now" });
+		expect(buttons).toHaveLength(1);
+		expect(next).toContainElement(buttons[0]!);
+		await userEvent.click(buttons[0]!);
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...answerRequest({ kind: "option", option: 0 })));
+	});
+
+	it("shows every action as a button on an opened card, with no menu", async () => {
+		renderCard(item({ id: "all-actions", command: "gh auth login", link: "https://example.com/pr/42" }));
+		expect(screen.queryByTestId("stand-actions")).toBeNull();
+		expect(screen.getByRole("button", { name: /^More options: / })).toBeInTheDocument();
+		await expand();
+		const buttons = within(screen.getByTestId("stand-actions")).getAllByRole("button");
+		expect(buttons.map((button) => button.textContent)).toEqual(["Merge now", "Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss"]);
+		expect(buttons[0]).toHaveAttribute("data-recommended");
+		expect(buttons.filter((button) => button.hasAttribute("data-recommended"))).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: /^More options: / })).toBeNull();
+		// Nothing is offered twice.
+		expect(screen.getAllByRole("button", { name: "Merge now" })).toHaveLength(1);
+		expect(within(screen.getByTestId("stand-command")).queryByRole("button")).toBeNull();
+		expect(screen.queryByText("example.com/pr/42")).toBeNull();
+	});
+
+	it("puts the recommended option first, wherever the orchestrator listed it", async () => {
+		renderCard(item({ options: [{ label: "Wait", recommended: false }, { label: "Merge now", recommended: true }] }));
+		await expand();
+		const labels = within(screen.getByTestId("stand-actions")).getAllByRole("button").map((button) => button.textContent);
+		expect(labels.slice(0, 2)).toEqual(["Merge now", "Wait"]);
+	});
+
+	it("opens the reply box right under the buttons", async () => {
+		renderCard(item({ id: "inline-reply" }));
+		await expand();
+		await choose("Reply");
+		expect(screen.getByTestId("stand-next-action")).toContainElement(screen.getByRole("textbox"));
+		expect(within(screen.getByTestId("stand-actions")).getByRole("button", { name: "Reply" })).toHaveAttribute("aria-expanded", "true");
+		await choose("Reply");
+		expect(screen.queryByRole("textbox")).toBeNull();
+	});
+
+	it("shows only the confirmation while one is asked", async () => {
+		renderCard(item({ confirm: true }));
+		await expand();
+		await choose("Merge now");
+		expect(screen.getByTestId("stand-confirm")).toBeInTheDocument();
+		expect(screen.queryByTestId("stand-actions")).toBeNull();
+	});
+
+	it("says there is nothing to do on a card that is only for information", async () => {
+		renderCard(item({ category: "info", options: [] }));
+		await choose("Show explanation");
+		expect(screen.getByTestId("stand-next-action")).toHaveTextContent("Nothing. This is for your information.");
+	});
+
+	it("starts a long explanation as its first lines, and opens it on Show more", async () => {
+		const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+		try {
+			mocks.conversation.mockReturnValue(history("A long story."));
+			renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+			await choose("Show explanation");
+			const text = screen.getByTestId("stand-explanation-text");
+			expect(text).toHaveClass("max-h-56", "overflow-hidden");
+			await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+			expect(text).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+			await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+			expect(text).toHaveClass("max-h-56");
+		} finally {
+			height.mockRestore();
+		}
+	});
+
+	it("says that the explanation is loading", async () => {
+		mocks.conversation.mockReturnValue({ isLoading: true });
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		expect(screen.getByText("Loading explanation…")).toBeInTheDocument();
+	});
+
+	it("loads older history to reach the turn that explains the card", async () => {
+		mocks.conversation.mockReturnValue({ hasOlder: true, snapshot: { turns: [], items: [] } });
+		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
+		await choose("Show explanation");
+		expect(mocks.loadOlder).toHaveBeenCalled();
+		expect(screen.getByText("Loading explanation…")).toBeInTheDocument();
+	});
+
+	it.each([
+		["the turn is not in the chat", { sourceTurnId: "turn-7" }, { snapshot: { turns: [], items: [] } }],
+		["the chat cannot be read", { sourceTurnId: "turn-7" }, { unavailable: { code: "SESSION_MODE_MISMATCH", message: "" } }],
+		["the card has no turn", {}, history("Unrelated.")],
+	])("says so when %s, and still offers the chat", async (_case, over, conversation) => {
+		mocks.conversation.mockReturnValue(conversation);
+		renderCard(item(over));
+		await choose("Show explanation");
+		expect(screen.getByText("The explanation was not found. You can look for it in the chat.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open in chat" })).toBeInTheDocument();
+		expect(mocks.loadOlder).not.toHaveBeenCalled();
+	});
+
+	it("opens the explanation in chat from the link under it", async () => {
 		useUiStore.setState({ chatMessageFocusRequest: null });
 		renderCard(item({ sourceSessionId: "mer-1", sourceTurnId: "turn-7" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		const target = { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "mer", sessionId: "mer-1" } };
 		expect(mocks.navigate).toHaveBeenLastCalledWith(target);
 		const asked = { sessionId: "mer-1", turn: { turnId: "turn-7", at: "2026-11-30T11:55:00Z" } };
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 
 		useUiStore.setState({ chatMessageFocusRequest: null });
-		await expand();
 		expect(mocks.navigate).toHaveBeenCalledTimes(1);
-		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
+		await openInChat();
 		expect(mocks.navigate).toHaveBeenCalledTimes(2);
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject(asked);
 		// Looking at the explanation answers nothing.
@@ -127,7 +293,7 @@ describe("StandItemCard", () => {
 
 	it("opens a linked computer's chat on that computer", async () => {
 		renderCard(item({ hostId: "studio" as StandItem["hostId"], sourceTurnId: "turn-2", sourceSessionId: "mer-1" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(mocks.navigate).toHaveBeenLastCalledWith({
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "studio", projectId: "mer", sessionId: "mer-1" },
@@ -137,13 +303,13 @@ describe("StandItemCard", () => {
 
 	it("goes to the chat that explains a card now held by another orchestrator, or else by time", async () => {
 		const first = renderCard(item({ sessionId: "mer-9", sourceSessionId: "mer-1", sourceTurnId: "turn-2" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(useUiStore.getState().chatMessageFocusRequest?.sessionId).toBe("mer-1");
 		first.unmount();
 
 		// A card from before sources were recorded.
 		renderCard(item({ sessionId: "mer-9" }));
-		await choose("Open explanation in chat");
+		await openInChat();
 		expect(useUiStore.getState().chatMessageFocusRequest).toMatchObject({ sessionId: "mer-9", turn: { at: "2026-11-30T11:55:00Z" } });
 		expect(useUiStore.getState().chatMessageFocusRequest?.turn?.turnId).toBeUndefined();
 	});
@@ -152,7 +318,7 @@ describe("StandItemCard", () => {
 		const first = renderCard(item({ id: "kept-draft" }));
 		await choose("Reply");
 		await userEvent.type(screen.getByRole("textbox"), "Let me read first");
-		await userEvent.click(screen.getByRole("button", { name: "Open explanation in chat" }));
+		await userEvent.click(screen.getByRole("button", { name: "Show explanation" }));
 		first.unmount();
 
 		renderCard(item({ id: "kept-draft" }));
@@ -303,7 +469,7 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("button", { name: "Merge now" })).toHaveAttribute("data-recommended");
 		await userEvent.click(screen.getByRole("button", { name: `More options: ${TITLE}` }));
 		expect((await screen.findAllByRole("menuitem")).map((entry) => entry.textContent)).toEqual([
-			"Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss", "Open explanation in chat",
+			"Wait", "Reply", "Done", "Copy command", "Open link", "Dismiss", "Show explanation",
 		]);
 	});
 
@@ -341,15 +507,22 @@ describe("StandItemCard", () => {
 			expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();
 		});
 
-		it("can be answered on a linked computer whose build cannot keep an item", async () => {
+		it("keeps it in the app, without an error, on a linked computer whose build cannot keep an item", async () => {
+			window.localStorage.clear();
 			mocks.hostPost.mockImplementation((path: string) =>
-				Promise.resolve(path.endsWith("/keep") ? { error: { code: "ROUTE_NOT_FOUND", message: "no such route" } } : { error: undefined }),
+				Promise.resolve(path.endsWith("/keep")
+					? { error: { code: "ROUTE_NOT_FOUND", message: `POST ${path} has no handler` }, response: { status: 404 } }
+					: { error: undefined }),
 			);
 			renderCard(stale({ hostId: "box" }));
 			await userEvent.click(screen.getByRole("button", { name: "Yes, keep" }));
-			expect(await screen.findByRole("alert")).toHaveTextContent("no such route");
-			await choose("Wait");
-			await waitFor(() => expect(mocks.hostPost).toHaveBeenLastCalledWith(...answerRequest({ kind: "option", option: 1 }, "rev-1", {})));
+			await waitFor(() => expect(window.localStorage.getItem("ao.stand.keptLocally")).toContain("box:mer:merge-42:rev-1"));
+			expect(screen.queryByRole("alert")).toBeNull();
+			const remove = screen.getByRole("button", { name: "Remove it" });
+			await waitFor(() => expect(remove).toBeEnabled());
+			await userEvent.click(remove);
+			await waitFor(() => expect(mocks.hostPost.mock.calls.at(-1)?.[0]).toBe("/api/v1/stand/projects/{projectId}/items/{itemId}/dismiss"));
+			expect(screen.queryByRole("alert")).toBeNull();
 			expect(mocks.post).not.toHaveBeenCalled();
 		});
 
@@ -496,7 +669,8 @@ describe("StandItemCard", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
 		expect(mocks.writeText).toHaveBeenCalledWith("gh auth login");
 		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: /github\.com/ }));
+		expect(screen.getByRole("button", { name: "Open link" })).toHaveAttribute("title", "https://github.com/o/r/pull/42");
+		await choose("Open link");
 		expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/42");
 		expect(mocks.post).not.toHaveBeenCalled();
 	});

@@ -6,7 +6,6 @@ import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
-import { useOpenStandExplanation } from "../../hooks/useOpenStandExplanation";
 import {
 	answerStandItem,
 	dismissStandItem,
@@ -24,6 +23,7 @@ import {
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
+import { StandExplanation } from "./StandExplanation";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -73,7 +73,11 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		onOpenedChange?.(next);
 	};
 	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
-	const openExplanation = useOpenStandExplanation();
+	const [explaining, setExplaining] = useState(false);
+	const showExplanation = () => {
+		setExplaining(true);
+		setOpened(true);
+	};
 	const queryClient = useQueryClient();
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
@@ -136,7 +140,8 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		void files.addFiles(images);
 	};
 	const canSend = Boolean(text.trim()) || files.attachments.length > 0;
-	const busy = !answered && (writing || Boolean(pending));
+	// Reading counts too: a card that moved would close its explanation mid-read.
+	const busy = !answered && (writing || Boolean(pending) || (opened && explaining));
 	const reportBusy = useRef(onBusyChange);
 	reportBusy.current = onBusyChange;
 	useEffect(() => {
@@ -187,14 +192,15 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	// The question of notify-user is answered in words: "done" would not answer it.
 	const done: MenuEntry[] = isStandQuestion(item) ? [] : [{ key: "done", label: t("stand.done"), onSelect: () => pick({ kind: "done" }, t("stand.done")) }];
 	const dismissEntry: MenuEntry = { key: "dismiss", label: t("stand.dismiss"), onSelect: dismiss };
+	const [copied, copyCommand] = useCopyCommand(item.command);
 	const copy: MenuEntry[] = item.command
 		? [{
 			key: "copy",
-			label: t("stand.copyCommand"),
+			label: t(copied ? "stand.copied" : "stand.copyCommand"),
 			onSelect: () => {
-				// The opened card shows the command, with what was copied.
+				// The opened card shows the command, and that it was copied.
 				setOpened(true);
-				void aoBridge.clipboard.writeText(item.command).catch(() => undefined);
+				copyCommand();
 			},
 		}]
 		: [];
@@ -211,10 +217,28 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	const primary = all.find((entry) => entry.key === primaryKey);
 	const menu: MenuEntry[] = [
 		...all.filter((entry) => entry.key !== primaryKey),
-		{ key: "explanation", label: t("stand.openExplanation"), onSelect: () => openExplanation(item) },
+		{ key: "explanation", label: t("stand.showExplanation"), onSelect: showExplanation },
 	];
 	// A started reply or confirmation shows what it is about.
 	const expanded = opened || writing || Boolean(pending);
+	// An opened card shows everything it offers as buttons, the recommended one first;
+	// a closed one shows that one and keeps the rest in its menu.
+	const showActions = expanded && !answered && !pending;
+	const actionButton = (entry: MenuEntry) => (
+		<Button
+			aria-expanded={entry.key === "reply" ? writing : undefined}
+			className="h-auto min-h-6 min-w-0 max-w-full shrink whitespace-normal py-0.5 text-left"
+			data-recommended={(entry.key === primaryKey && recommended >= 0) || undefined}
+			disabled={sending}
+			key={entry.key}
+			onClick={entry.onSelect}
+			size="xs"
+			title={entry.key === "link" ? item.link : undefined}
+			variant={entry.key === "dismiss" ? "quiet" : entry.key === primaryKey ? "accent" : "secondary"}
+		>
+			{entry.label}
+		</Button>
+	);
 	const meta = [
 		hostLabel,
 		t(`crew.age.${age.unit}`, { count: age.count }),
@@ -244,6 +268,58 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
+
+	const replyBox = writing ? (
+	<form
+		className="flex flex-col gap-1.5"
+		onSubmit={(event) => {
+			event.preventDefault();
+			// Ctrl+Enter submits without the button, so its guards live here.
+			if (canSend && !sending && !files.preparing) void send({ kind: "text", text: text.trim(), ...(files.attachments.length > 0 ? { attachments: files.toPayload() } : {}) }, draft.revision);
+		}}
+	>
+		<label className="sr-only" htmlFor={textId}>{t("stand.replyLabel", { title: item.title })}</label>
+		<textarea
+			autoFocus
+			className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+			id={textId}
+			maxLength={2000}
+			onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+			onPaste={onPaste}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+					event.preventDefault();
+					event.currentTarget.form?.requestSubmit();
+				}
+			}}
+			placeholder={t("stand.replyPlaceholder")}
+			value={text}
+		/>
+		{files.attachments.length > 0 || files.pendingAttachments.length > 0 ? (
+			<ul aria-label={t("stand.replyAttachments")} className="flex flex-wrap items-center gap-1.5" data-testid="stand-reply-attachments">
+				{files.attachments.map((file) => (
+					<li className="flex items-center gap-1.5 rounded-md bg-background py-0.5 pl-0.5 pr-1" key={file.id}>
+						{file.dataUrl ? <AttachmentThumbnail name={file.name} src={file.dataUrl} /> : null}
+						<span className="max-w-[120px] truncate text-caption text-muted-foreground" title={file.name}>{file.name}</span>
+						<Button aria-label={t("chat.attachment.remove", { name: file.name })} disabled={sending} onClick={() => files.remove(file.id)} size="icon-xs" type="button" variant="destructive-ghost">
+							<X aria-hidden="true" className="size-3" />
+						</Button>
+					</li>
+				))}
+				{files.pendingAttachments.map((file) => (
+					<li aria-label={file.name} className="rounded-md bg-background px-1.5 py-0.5 text-caption text-passive" key={file.id} role="status">{file.name}</li>
+				))}
+			</ul>
+		) : null}
+		{lostImages ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.screenshotLost")}</p> : null}
+		{files.error ? <p className="break-words text-caption text-destructive" role="alert">{files.error}</p> : null}
+		<div>
+			<Button disabled={sending || files.preparing || !canSend} size="xs" type="submit" variant="secondary">
+				{t("stand.send")}
+			</Button>
+		</div>
+	</form>
+	) : null;
 
 	return (
 		<li
@@ -282,21 +358,9 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 					<Button aria-label={t("stand.dismissItem", { title: item.title })} disabled={sending} onClick={dismiss} size="xs" variant="quiet">
 						{t("stand.dismiss")}
 					</Button>
-				) : (
+				) : showActions ? null : (
 					<div className="flex min-w-0 max-w-full items-center gap-1.5">
-						{primary ? (
-							<Button
-								aria-expanded={primary.key === "reply" ? writing : undefined}
-								className="h-auto min-h-6 min-w-0 shrink whitespace-normal py-0.5 text-left"
-								data-recommended={recommended >= 0 || undefined}
-								disabled={sending}
-								onClick={primary.onSelect}
-								size="xs"
-								variant={primary.key === "dismiss" ? "quiet" : "accent"}
-							>
-								{primary.label}
-							</Button>
-						) : null}
+						{primary ? actionButton(primary) : null}
 						{moreMenu(menu)}
 					</div>
 				)}
@@ -315,14 +379,27 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 			) : null}
 			{expanded && !answered ? (
 				<div className="flex min-w-0 flex-col items-start gap-1.5" data-testid="stand-details">
+					{showActions ? (
+						<div className="flex w-full min-w-0 flex-col gap-2 rounded-md border border-accent bg-interactive-active px-3 py-2" data-testid="stand-next-action">
+							<div className="min-w-0">
+								<p className="text-caption text-muted-foreground">{t("stand.whatToDo")}</p>
+								<p className="break-words text-sm font-medium text-foreground">{primary?.key === "dismiss" ? t("stand.nothingToDo") : item.title}</p>
+							</div>
+							<div className="flex min-w-0 flex-wrap gap-1.5" data-testid="stand-actions">
+								{[...(primary ? [primary] : []), ...all.filter((entry) => entry.key !== primaryKey)].map(actionButton)}
+							</div>
+							{replyBox}
+						</div>
+					) : null}
 					{item.detail ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
-					{item.command ? <CopyableCommand command={item.command} /> : null}
-					{item.link ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
-					<Button className="h-auto px-0" onClick={() => openExplanation(item)} size="xs" variant="link">
+					{item.command ? <CopyableCommand command={item.command} copied={copied} onCopy={showActions ? undefined : copyCommand} /> : null}
+					{item.link && !showActions ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
+					<Button aria-expanded={explaining} className="h-auto px-0" onClick={() => setExplaining(!explaining)} size="xs" variant="link">
 						<MessageSquare aria-hidden="true" className="shrink-0" />
-						{t("stand.openExplanation")}
+						{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
 					</Button>
+					{explaining ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
 				</div>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
@@ -354,85 +431,38 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 			) : null}
 
 			{droppedDraft && !answered ? <p className="text-caption text-destructive" role="alert">{t("stand.draftDropped")}</p> : null}
-			{writing && !answered && !pending ? (
-				<form
-					className="flex flex-col gap-1.5"
-					onSubmit={(event) => {
-						event.preventDefault();
-						// Ctrl+Enter submits without the button, so its guards live here.
-						if (canSend && !sending && !files.preparing) void send({ kind: "text", text: text.trim(), ...(files.attachments.length > 0 ? { attachments: files.toPayload() } : {}) }, draft.revision);
-					}}
-				>
-					<label className="sr-only" htmlFor={textId}>{t("stand.replyLabel", { title: item.title })}</label>
-					<textarea
-						autoFocus
-						className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-						id={textId}
-						maxLength={2000}
-						onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-						onPaste={onPaste}
-						onKeyDown={(event) => {
-							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-								event.preventDefault();
-								event.currentTarget.form?.requestSubmit();
-							}
-						}}
-						placeholder={t("stand.replyPlaceholder")}
-						value={text}
-					/>
-					{files.attachments.length > 0 || files.pendingAttachments.length > 0 ? (
-						<ul aria-label={t("stand.replyAttachments")} className="flex flex-wrap items-center gap-1.5" data-testid="stand-reply-attachments">
-							{files.attachments.map((file) => (
-								<li className="flex items-center gap-1.5 rounded-md bg-background py-0.5 pl-0.5 pr-1" key={file.id}>
-									{file.dataUrl ? <AttachmentThumbnail name={file.name} src={file.dataUrl} /> : null}
-									<span className="max-w-[120px] truncate text-caption text-muted-foreground" title={file.name}>{file.name}</span>
-									<Button aria-label={t("chat.attachment.remove", { name: file.name })} disabled={sending} onClick={() => files.remove(file.id)} size="icon-xs" type="button" variant="destructive-ghost">
-										<X aria-hidden="true" className="size-3" />
-									</Button>
-								</li>
-							))}
-							{files.pendingAttachments.map((file) => (
-								<li aria-label={file.name} className="rounded-md bg-background px-1.5 py-0.5 text-caption text-passive" key={file.id} role="status">{file.name}</li>
-							))}
-						</ul>
-					) : null}
-					{lostImages ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.screenshotLost")}</p> : null}
-					{files.error ? <p className="break-words text-caption text-destructive" role="alert">{files.error}</p> : null}
-					<div>
-						<Button disabled={sending || files.preparing || !canSend} size="xs" type="submit" variant="secondary">
-							{t("stand.send")}
-						</Button>
-					</div>
-				</form>
-			) : null}
 			{error ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.failed", { error })}</p> : null}
 		</li>
 	);
 }
 
-/** Text the user copies and runs themselves; AO never runs it. */
-function CopyableCommand({ command }: { command: string }) {
-	const { t } = useTranslation();
+/** Copies a command, and says so for a moment. */
+function useCopyCommand(command: string): [copied: boolean, copy: () => void] {
 	const [copied, setCopied] = useState(false);
 	const reset = useRef<number | undefined>(undefined);
 	useEffect(() => () => window.clearTimeout(reset.current), []);
-	const copy = async () => {
-		try {
-			await aoBridge.clipboard.writeText(command);
-		} catch {
-			return;
-		}
-		setCopied(true);
-		window.clearTimeout(reset.current);
-		reset.current = window.setTimeout(() => setCopied(false), 2000);
+	const copy = () => {
+		void aoBridge.clipboard.writeText(command).then(() => {
+			setCopied(true);
+			window.clearTimeout(reset.current);
+			reset.current = window.setTimeout(() => setCopied(false), 2000);
+		}, () => undefined);
 	};
+	return [copied, copy];
+}
+
+/** Text the user copies and runs themselves; AO never runs it. Without `onCopy` the card's own buttons copy it. */
+function CopyableCommand({ command, copied, onCopy }: { command: string; copied: boolean; onCopy?: () => void }) {
+	const { t } = useTranslation();
 	return (
 		<div className="flex w-full min-w-0 items-start gap-1 rounded-md bg-background px-2 py-1.5" data-testid="stand-command">
 			<pre className="board-scrollbar max-h-32 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all font-mono text-caption text-foreground">{command}</pre>
-			<Button aria-label={copied ? t("stand.copied") : t("stand.copyCommand")} onClick={() => void copy()} size="xs" variant="quiet">
-				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-				{copied ? t("stand.copied") : t("stand.copy")}
-			</Button>
+			{onCopy ? (
+				<Button aria-label={copied ? t("stand.copied") : t("stand.copyCommand")} onClick={onCopy} size="xs" variant="quiet">
+					{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+					{copied ? t("stand.copied") : t("stand.copy")}
+				</Button>
+			) : null}
 		</div>
 	);
 }

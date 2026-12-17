@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HostId } from "./hosts";
 import {
 	dedupeStandItems,
+	fetchStand,
 	isStandAwaitingDue,
 	isStandItemStale,
+	keepStandItem,
 	pickStandNow,
 	sortStandItems,
 	standCategory,
@@ -10,6 +13,16 @@ import {
 	type StandAutoItem,
 	type StandItem,
 } from "./stand";
+
+const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
+vi.mock("./host-clients", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./host-clients")>()),
+	clientForHost: () => client,
+}));
+vi.mock("./command-runs", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./command-runs")>()),
+	userClientHeaders: async () => ({}),
+}));
 
 const DAY = 86_400_000;
 const NOW = new Date(2026, 11, 17, 12).getTime();
@@ -231,5 +244,45 @@ describe("standWaitingCount", () => {
 		const derived = [auto("worker"), auto("autopilot_parked"), auto("worker", "others")];
 		expect(standWaitingCount({ items: [], auto: derived })).toBe(2);
 		expect(standWaitingCount({ items: [], auto: derived }, 3)).toBe(4);
+	});
+});
+
+describe("keeping an item on a computer too old to keep items", () => {
+	const host = "studio" as HostId;
+	const old = item("tls", { hostId: host, updatedAt: "2020-01-01T00:00:00Z" });
+	const noHandler = { error: { code: "ROUTE_NOT_FOUND", message: "POST /keep has no handler" }, response: { status: 404 } };
+	const fetched = async (patch: Partial<StandItem> = {}) => {
+		const { hostId: _hostId, ...wire } = { ...old, ...patch };
+		client.GET.mockResolvedValue({ data: { items: [wire], auto: [] }, response: { status: 200 } });
+		return (await fetchStand(host)).items[0]!;
+	};
+
+	beforeEach(() => {
+		window.localStorage.clear();
+		client.POST.mockReset().mockResolvedValue(noHandler);
+	});
+
+	it("remembers the keep here, so the item is no longer stale after a refetch", async () => {
+		expect(isStandItemStale(await fetched(), Date.now())).toBe(true);
+		await keepStandItem(old);
+		expect(isStandItemStale(await fetched(), Date.now())).toBe(false);
+	});
+
+	it("keeps only the version that was seen, of that item on that computer", async () => {
+		await keepStandItem(old);
+		expect(isStandItemStale(await fetched({ revision: "r2" }), Date.now())).toBe(true);
+		expect(isStandItemStale(await fetched({ id: "other" }), Date.now())).toBe(true);
+		expect(isStandItemStale(await fetched({ projectId: "q" }), Date.now())).toBe(true);
+	});
+
+	it("takes a plain 404 as a missing route too", async () => {
+		client.POST.mockResolvedValue({ error: "404 page not found", response: { status: 404 } });
+		await expect(keepStandItem(old)).resolves.toBeUndefined();
+	});
+
+	it("still fails when the computer knows the route and refuses", async () => {
+		client.POST.mockResolvedValue({ error: { code: "STAND_ITEM_NOT_FOUND", message: "no such item" }, response: { status: 404 } });
+		await expect(keepStandItem(old)).rejects.toThrow();
+		expect(isStandItemStale(await fetched(), Date.now())).toBe(true);
 	});
 });
