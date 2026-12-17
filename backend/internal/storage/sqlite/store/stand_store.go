@@ -132,8 +132,6 @@ func (s *Store) SetStandItemOwner(ctx context.Context, project domain.ProjectID,
 	return nil
 }
 
-// DeleteStandItem removes one version of an item and reports whether it was
-// still there.
 // TouchStandItem records when the user kept one version, and reports whether
 // that version is still there.
 func (s *Store) TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error) {
@@ -167,6 +165,8 @@ func (s *Store) SetStandItemFiling(ctx context.Context, item domain.StandItem) (
 	return stored, err == nil, err
 }
 
+// DeleteStandItem removes one version of an item and reports whether it was
+// still there.
 func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
