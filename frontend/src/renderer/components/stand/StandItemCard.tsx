@@ -140,7 +140,8 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		void files.addFiles(images);
 	};
 	const canSend = Boolean(text.trim()) || files.attachments.length > 0;
-	const busy = !answered && (writing || Boolean(pending));
+	// Reading counts too: a card that moved would close its explanation mid-read.
+	const busy = !answered && (writing || Boolean(pending) || (opened && explaining));
 	const reportBusy = useRef(onBusyChange);
 	reportBusy.current = onBusyChange;
 	useEffect(() => {

@@ -4,8 +4,10 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { StandItem } from "../lib/stand";
 import { useConversation } from "./useConversation";
 
-/** Failed requests for older history before the search gives up. */
+/** Requests for older history that brought nothing before the search gives up. */
 const MAX_STALLS = 3;
+/** How long to wait before asking again: a poll in flight can swallow a request. */
+const RETRY_MS = 2_000;
 
 export type StandExplanationState =
 	| { status: "loading" }
@@ -31,6 +33,7 @@ export function useStandExplanation(item: StandItem): StandExplanationState {
 	);
 	const search = useRef({ pages: 0, items: -1, stalls: 0 });
 	const [gaveUp, setGaveUp] = useState(false);
+	const [retry, setRetry] = useState(0);
 	const loaded = snapshot?.items.length ?? 0;
 	const needsOlder = Boolean(found && !found.whole && hasOlder && !gaveUp);
 	useEffect(() => {
@@ -48,8 +51,10 @@ export function useStandExplanation(item: StandItem): StandExplanationState {
 			return;
 		}
 		loadOlder();
+		const timer = window.setTimeout(() => setRetry((count) => count + 1), RETRY_MS);
+		return () => window.clearTimeout(timer);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- loadOlder is new on every render
-	}, [needsOlder, isLoadingOlder, isRefreshing, loaded]);
+	}, [needsOlder, isLoadingOlder, isRefreshing, loaded, retry]);
 
 	if (!turnId) return { status: "missing" };
 	if (!found) return { status: isLoading ? "loading" : "missing" };
