@@ -261,6 +261,64 @@ func (q *Queries) ReleaseStandClaim(ctx context.Context, arg ReleaseStandClaimPa
 	return err
 }
 
+const setStandItemFiling = `-- name: SetStandItemFiling :one
+UPDATE stand_items
+SET category = ?1, due_date = ?2, session_id = ?3
+WHERE project_id = ?4
+  AND item_id = ?5
+  AND revision = ?6
+RETURNING project_id, item_id, session_id, grp, title, detail, who, link, options, command, confirm, answer, answered_at, created_at, updated_at, revision, unconfirmed, claim_token, source_session_id, source_turn_id, category, due_date, kept_at
+`
+
+type SetStandItemFilingParams struct {
+	Category  string
+	DueDate   string
+	SessionID string
+	ProjectID string
+	ItemID    string
+	Revision  string
+}
+
+// Files one version under another section or due day. That is not new content:
+// the answer, the revision and the time it was written all stay.
+func (q *Queries) SetStandItemFiling(ctx context.Context, arg SetStandItemFilingParams) (StandItem, error) {
+	row := q.db.QueryRowContext(ctx, setStandItemFiling,
+		arg.Category,
+		arg.DueDate,
+		arg.SessionID,
+		arg.ProjectID,
+		arg.ItemID,
+		arg.Revision,
+	)
+	var i StandItem
+	err := row.Scan(
+		&i.ProjectID,
+		&i.ItemID,
+		&i.SessionID,
+		&i.Grp,
+		&i.Title,
+		&i.Detail,
+		&i.Who,
+		&i.Link,
+		&i.Options,
+		&i.Command,
+		&i.Confirm,
+		&i.Answer,
+		&i.AnsweredAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Unconfirmed,
+		&i.ClaimToken,
+		&i.SourceSessionID,
+		&i.SourceTurnID,
+		&i.Category,
+		&i.DueDate,
+		&i.KeptAt,
+	)
+	return i, err
+}
+
 const setStandItemOwner = `-- name: SetStandItemOwner :exec
 UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND revision = ?
 `

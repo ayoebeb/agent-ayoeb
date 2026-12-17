@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { standWaitingCount, type StandItem } from "../../lib/stand";
 import { useUiStore } from "../../stores/ui-store";
@@ -78,7 +77,7 @@ async function choose(label: string) {
 /** Opens the card, which shows its explanation text, command and link. */
 const expand = () => userEvent.click(screen.getByRole("button", { name: /^Merge the invoice export\?/, expanded: false }));
 
-function renderCard(value: StandItem, props: { showProject?: boolean; duplicates?: ReactElement[] } = {}) {
+function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number } = {}) {
 	const client = new QueryClient();
 	const view = (next: StandItem) => (
 		<QueryClientProvider client={client}>
@@ -318,20 +317,9 @@ describe("StandItemCard", () => {
 		expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
 	});
 
-	it("says how many items a card stands for, and lets each of them be answered", async () => {
-		const other = item({ id: "merge-venus", projectId: "venus", projectName: "Venus", revision: "rev-9" });
-		renderCard(item(), { duplicates: [<StandItemCard item={other} key="other" now={NOW} showProject />] });
+	it("says how many items a card stands for", () => {
+		renderCard(item(), { copies: 2 });
 		expect(screen.getByTestId("stand-meta")).toHaveTextContent("2×");
-		expect(screen.queryByTestId("stand-duplicates")).toBeNull();
-
-		await userEvent.click(screen.getAllByRole("button", { name: /^Merge the invoice export\?/, expanded: false })[0]!);
-		const inside = within(screen.getByTestId("stand-duplicates"));
-		expect(inside.getByTestId("stand-project")).toHaveTextContent("Venus");
-		await userEvent.click(inside.getByRole("button", { name: "Merge now" }));
-		await waitFor(() => expect(mocks.post.mock.calls).toEqual([[
-			"/api/v1/stand/projects/{projectId}/items/{itemId}/answer",
-			{ params: { path: { projectId: "venus", itemId: "merge-venus" } }, headers: { "X-AO-Command-Run-Key": "desktop-key" }, body: { kind: "option", option: 0, revision: "rev-9" } },
-		]]));
 	});
 
 	describe("an item nobody touched for three days", () => {

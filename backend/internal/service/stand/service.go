@@ -75,6 +75,7 @@ type Store interface {
 	SessionHoldingConversationTurn(ctx context.Context, turnID string) (domain.SessionID, error)
 	UpsertStandItem(ctx context.Context, item domain.StandItem) (domain.StandItem, error)
 	SetStandItemOwner(ctx context.Context, project domain.ProjectID, id, revision string, session domain.SessionID) error
+	SetStandItemFiling(ctx context.Context, item domain.StandItem) (domain.StandItem, bool, error)
 	TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error)
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
@@ -232,7 +233,20 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	}
 	now := s.now()
 	if found && sameContent(existing, item) && !expired(existing, now) {
-		// Re-stating an item must not reopen one the owner already answered.
+		// Re-stating an item must not reopen one the owner already answered, and
+		// neither must filing it under another section or due day.
+		if existing.Category != item.Category || existing.Due != item.Due {
+			filed := existing
+			filed.SessionID, filed.Category, filed.Due = item.SessionID, item.Category, item.Due
+			stored, ok, err := s.store.SetStandItemFiling(ctx, filed)
+			if err != nil {
+				return domain.StandItem{}, "", err
+			}
+			if !ok {
+				return domain.StandItem{}, "", apierr.Conflict("STAND_ITEM_CHANGED", "This item is changing; try again", nil)
+			}
+			return stored, SetUpdated, nil
+		}
 		if existing.SessionID != item.SessionID {
 			if err := s.store.SetStandItemOwner(ctx, item.ProjectID, item.ID, existing.Revision, item.SessionID); err != nil {
 				return domain.StandItem{}, "", err
@@ -728,10 +742,11 @@ func expired(item domain.StandItem, now time.Time) bool {
 	return item.Answered() && now.Sub(item.AnsweredAt) >= AnsweredFor
 }
 
+// sameContent compares what the owner is asked. Category and Due only say where
+// the item is filed, so they are not part of it.
 func sameContent(a, b domain.StandItem) bool {
 	return a.Group == b.Group && a.Title == b.Title && a.Detail == b.Detail && a.Who == b.Who &&
-		a.Link == b.Link && a.Command == b.Command && a.Confirm == b.Confirm && slices.Equal(a.Options, b.Options) &&
-		a.Category == b.Category && a.Due == b.Due
+		a.Link == b.Link && a.Command == b.Command && a.Confirm == b.Confirm && slices.Equal(a.Options, b.Options)
 }
 
 func validateID(id string) error {

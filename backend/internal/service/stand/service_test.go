@@ -310,6 +310,38 @@ func TestSetStoresCategoryAndDue(t *testing.T) {
 	}
 }
 
+func TestFilingAnAnsweredItemKeepsTheAnswer(t *testing.T) {
+	for name, refile := range map[string]func(*stand.SetInput){
+		"category": func(in *stand.SetInput) { in.Category = domain.StandCategoryDecide },
+		"later":    func(in *stand.SetInput) { in.Category = domain.StandCategoryLater },
+		"due":      func(in *stand.SetInput) { in.Due = "2027-03-15" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			in := merge()
+			item, _ := f.set(in)
+			answered, err := f.answer(item.ProjectID, item.ID, stand.AnswerInput{Kind: stand.AnswerDone, Revision: item.Revision})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := f.card(item.ID)
+			f.now = f.now.Add(time.Hour)
+			refile(&in)
+			if _, outcome := f.set(in); outcome != stand.SetUpdated {
+				t.Fatalf("outcome %s, want updated", outcome)
+			}
+			after := f.card(item.ID)
+			if after.Category != in.Category || after.Due != in.Due {
+				t.Fatalf("category %q due %q, want %q %q", after.Category, after.Due, in.Category, in.Due)
+			}
+			if after.Answer != answered.Answer || !after.AnsweredAt.Equal(before.AnsweredAt) || after.Revision != before.Revision ||
+				!after.UpdatedAt.Equal(before.UpdatedAt) || after.SourceSessionID != before.SourceSessionID || after.SourceTurnID != before.SourceTurnID {
+				t.Fatalf("filing changed more than the filing:\nbefore %+v\nafter  %+v", before, after)
+			}
+		})
+	}
+}
+
 func TestSetRefusesBadCategoryAndDue(t *testing.T) {
 	f := newFixture(t)
 	for name, in := range map[string]stand.SetInput{

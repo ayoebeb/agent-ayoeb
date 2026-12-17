@@ -51,6 +51,16 @@ WHERE project_id = sqlc.arg(project_id)
   AND item_id = sqlc.arg(item_id)
   AND revision = sqlc.arg(revision);
 
+-- Files one version under another section or due day. That is not new content:
+-- the answer, the revision and the time it was written all stay.
+-- name: SetStandItemFiling :one
+UPDATE stand_items
+SET category = sqlc.arg(category), due_date = sqlc.arg(due_date), session_id = sqlc.arg(session_id)
+WHERE project_id = sqlc.arg(project_id)
+  AND item_id = sqlc.arg(item_id)
+  AND revision = sqlc.arg(revision)
+RETURNING *;
+
 -- name: SetStandItemOwner :exec
 UPDATE stand_items SET session_id = ? WHERE project_id = ? AND item_id = ? AND revision = ?;
 

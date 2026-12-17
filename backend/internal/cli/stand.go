@@ -284,6 +284,8 @@ func (c *commandContext) standSet(ctx context.Context, opts standSetOptions) err
 		_, _ = fmt.Fprintf(c.deps.Out, "Unchanged: the user already answered %q with %q. Update or remove the item.\n", id, out.Item.Answer)
 	case out.Outcome == "unchanged":
 		_, _ = fmt.Fprintf(c.deps.Out, "Unchanged: %q is already under %q.\n", id, where)
+	case out.Outcome == "updated" && out.Item.Answer != "":
+		_, _ = fmt.Fprintf(c.deps.Out, "Updated %q. The user already answered it with %q, and that answer stays.\n", id, out.Item.Answer)
 	case out.Outcome == "updated":
 		_, _ = fmt.Fprintf(c.deps.Out, "Updated %q under %q.\n", id, where)
 	default:

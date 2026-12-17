@@ -148,6 +148,25 @@ func (s *Store) TouchStandItem(ctx context.Context, project domain.ProjectID, id
 	return rows > 0, nil
 }
 
+// SetStandItemFiling stores the category, due day and owner of one version, and
+// reports whether that version is still there.
+func (s *Store) SetStandItemFiling(ctx context.Context, item domain.StandItem) (domain.StandItem, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	row, err := s.qw.SetStandItemFiling(ctx, gen.SetStandItemFilingParams{
+		ProjectID: string(item.ProjectID), ItemID: item.ID, Revision: item.Revision,
+		SessionID: string(item.SessionID), Category: string(item.Category), DueDate: item.Due,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.StandItem{}, false, nil
+	}
+	if err != nil {
+		return domain.StandItem{}, false, fmt.Errorf("file stand item %s/%s: %w", item.ProjectID, item.ID, err)
+	}
+	stored, err := standItemFromGen(row)
+	return stored, err == nil, err
+}
+
 func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

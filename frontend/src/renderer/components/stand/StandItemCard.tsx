@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
@@ -46,11 +46,18 @@ type MenuEntry = { key: string; label: string; onSelect: () => void };
  * performed here. An answered card stays, collapsed, until its orchestrator
  * updates or removes it, the user dismisses it, or it expires.
  */
-export function StandItemCard({ item, now, duplicates = [], highlighted = false, showProject = false, hostLabel }: {
+export function StandItemCard({ item, now, copies = 1, nested = false, opened: openedByList, onOpenedChange, onBusyChange, highlighted = false, showProject = false, hostLabel }: {
 	item: StandItem;
 	now: number;
-	/** The cards (`<li>`) of other open items that say the same, shown when this one is opened. */
-	duplicates?: ReactElement[];
+	/** How many open items this card stands for; the list shows the others while it is opened. */
+	copies?: number;
+	/** One of those others. */
+	nested?: boolean;
+	/** For a list that keeps which cards are opened; without it the card does. */
+	opened?: boolean;
+	onOpenedChange?: (opened: boolean) => void;
+	/** Called while a reply or a confirmation is open, which a list must not move or hide. */
+	onBusyChange?: (busy: boolean) => void;
 	/** The one card under "Do now". */
 	highlighted?: boolean;
 	/** Name the project, for a list that spans several. */
@@ -59,7 +66,12 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 	hostLabel?: string;
 }) {
 	const { t, i18n } = useTranslation();
-	const [opened, setOpened] = useState(false);
+	const [ownOpened, setOwnOpened] = useState(false);
+	const opened = openedByList ?? ownOpened;
+	const setOpened = (next: boolean) => {
+		setOwnOpened(next);
+		onOpenedChange?.(next);
+	};
 	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
 	const openExplanation = useOpenStandExplanation();
 	const queryClient = useQueryClient();
@@ -124,6 +136,14 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 		void files.addFiles(images);
 	};
 	const canSend = Boolean(text.trim()) || files.attachments.length > 0;
+	const busy = !answered && (writing || Boolean(pending));
+	const reportBusy = useRef(onBusyChange);
+	reportBusy.current = onBusyChange;
+	useEffect(() => {
+		if (!busy) return;
+		reportBusy.current?.(true);
+		return () => reportBusy.current?.(false);
+	}, [busy]);
 	const stale = isStandItemStale(item, now);
 	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
 
@@ -198,7 +218,7 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 	const meta = [
 		hostLabel,
 		t(`crew.age.${age.unit}`, { count: age.count }),
-		duplicates.length > 0 ? t("stand.copies", { count: duplicates.length + 1 }) : undefined,
+		copies > 1 ? t("stand.copies", { count: copies }) : undefined,
 		due ? t(isStandAwaitingDue(item, now) ? "stand.comesBack" : "stand.due", { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(due) }) : undefined,
 	].filter(Boolean).join(" · ");
 	const moreMenu = (entries: MenuEntry[]) => (
@@ -231,6 +251,7 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 				"flex min-w-0 flex-col gap-2 rounded-lg border border-transparent bg-interactive-hover px-3 py-2.5",
 				stale && "border-dashed border-border bg-transparent",
 				highlighted && "border-accent bg-interactive-active py-3",
+				nested && "ml-3",
 			)}
 			data-item-id={item.id}
 			data-stale={stale || undefined}
@@ -240,7 +261,7 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 				<Pressable
 					aria-expanded={expanded}
 					className="min-w-0 flex-[999_1_10rem] text-left focus-visible:outline-2 focus-visible:outline-ring"
-					onClick={() => setOpened((open) => !open)}
+					onClick={() => setOpened(!opened)}
 				>
 					<span
 						className={cn(
@@ -303,9 +324,6 @@ export function StandItemCard({ item, now, duplicates = [], highlighted = false,
 						{t("stand.openExplanation")}
 					</Button>
 				</div>
-			) : null}
-			{expanded && duplicates.length > 0 ? (
-				<ul className="flex min-w-0 flex-col gap-1.5" data-testid="stand-duplicates">{duplicates}</ul>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}
 

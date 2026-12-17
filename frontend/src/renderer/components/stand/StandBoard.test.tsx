@@ -4,8 +4,8 @@ import type { StandItem } from "../../lib/stand";
 import { StandBoard } from "./StandBoard";
 
 vi.mock("./StandItemCard", () => ({
-	StandItemCard: ({ item, duplicates = [], highlighted }: { item: { id: string }; duplicates?: { props: { item: { id: string } } }[]; highlighted?: boolean }) => (
-		<li data-testid="card">{[item.id, ...duplicates.map((other) => `+${other.props.item.id}`), highlighted ? "now" : ""].filter(Boolean).join("|")}</li>
+	StandItemCard: ({ item, copies = 1, highlighted, opened, onOpenedChange }: { item: { id: string }; copies?: number; highlighted?: boolean; opened?: boolean; onOpenedChange?: (opened: boolean) => void }) => (
+		<li data-testid="card" onClick={() => onOpenedChange?.(!opened)}>{[item.id, copies > 1 ? `${copies}x` : "", highlighted ? "now" : ""].filter(Boolean).join("|")}</li>
 	),
 	ItemLink: () => null,
 }));
@@ -83,10 +83,15 @@ describe("StandBoard", () => {
 		expect(screen.getByTestId("stand-empty-you")).toHaveTextContent("Nothing");
 	});
 
-	it("shows duplicates once", () => {
+	it("shows duplicates once, and the others while that card is opened", () => {
 		board([item("a", { category: "test", title: "Try it" }), item("b", { category: "test", title: "try it!" })]);
-		expect(screen.getAllByTestId("card").map((card) => card.textContent)).toEqual(["a|+b|now"]);
+		const shown = () => screen.getAllByTestId("card").map((card) => card.textContent);
+		expect(shown()).toEqual(["a|2x|now"]);
 		expect(screen.queryByTestId("stand-section-test")).toBeNull();
+		fireEvent.click(screen.getByTestId("card"));
+		expect(shown()).toEqual(["a|2x|now", "b"]);
+		fireEvent.click(screen.getAllByTestId("card")[0]!);
+		expect(shown()).toEqual(["a|2x|now"]);
 	});
 
 	it("leaves a dated item out of the Later count and names the next date", () => {
