@@ -38,8 +38,9 @@ export async function fetchStand(hostId: HostId, projectId?: string): Promise<St
 	});
 	if (response?.status === 404 || response?.status === 501) return { items: [], auto: [] };
 	if (error || !data) throw apiErrorException(error, "Could not load the Stand");
+	const keeps = readLocalKeeps();
 	return {
-		items: data.items.map((item) => ({ ...item, hostId })),
+		items: data.items.map((item) => withLocalKeep({ ...item, hostId }, keeps)),
 		auto: data.auto.map((item) => ({ ...item, hostId })),
 	};
 }
@@ -78,15 +79,57 @@ export async function dismissStandItem(item: StandItem): Promise<void> {
 	if (error) throw apiErrorException(error);
 }
 
-/** Tells the daemon the version of an item the user saw is still needed, so it counts as fresh again. */
+/**
+ * Tells the daemon the version of an item the user saw is still needed, so it
+ * counts as fresh again. A linked computer on a build from before that route
+ * existed cannot take it: the keep is then remembered in this app.
+ */
 export async function keepStandItem(item: StandItem): Promise<void> {
 	const headers = await userClientHeaders(item.hostId).catch(() => ({}));
-	const { error } = await clientFor(item.hostId).POST("/api/v1/stand/projects/{projectId}/items/{itemId}/keep", {
+	const { error, response } = await clientFor(item.hostId).POST("/api/v1/stand/projects/{projectId}/items/{itemId}/keep", {
 		params: { path: { projectId: item.projectId, itemId: item.id } },
 		headers,
 		body: { revision: item.revision },
 	});
-	if (error) throw apiErrorException(error);
+	if (!error) return;
+	// A missing item is a 404 too, but with a code of its own.
+	const code = (error as { code?: string }).code;
+	if (code === "ROUTE_NOT_FOUND" || (response?.status === 404 && !code)) return rememberLocalKeep(item);
+	throw apiErrorException(error);
+}
+
+const LOCAL_KEEPS_KEY = "ao.stand.keptLocally";
+const LOCAL_KEEPS_MAX_AGE_MS = 30 * 86_400_000;
+
+/** When this app kept an item its computer could not, per version of the item. */
+type LocalKeeps = Record<string, string>;
+
+const localKeepKey = (item: StandItem) => `${standItemKey(item)}:${item.revision}`;
+
+function readLocalKeeps(): LocalKeeps {
+	try {
+		const stored: unknown = JSON.parse(window.localStorage.getItem(LOCAL_KEEPS_KEY) ?? "{}");
+		return stored && typeof stored === "object" ? (stored as LocalKeeps) : {};
+	} catch {
+		return {};
+	}
+}
+
+function rememberLocalKeep(item: StandItem): void {
+	const now = Date.now();
+	const keeps = Object.fromEntries(Object.entries(readLocalKeeps()).filter(([, at]) => now - Date.parse(at) < LOCAL_KEEPS_MAX_AGE_MS));
+	keeps[localKeepKey(item)] = new Date(now).toISOString();
+	try {
+		window.localStorage.setItem(LOCAL_KEEPS_KEY, JSON.stringify(keeps));
+	} catch {
+		// Without storage the line comes back; nothing else is lost.
+	}
+}
+
+function withLocalKeep(item: StandItem, keeps: LocalKeeps): StandItem {
+	const at = keeps[localKeepKey(item)];
+	if (!at || (item.keptAt && Date.parse(item.keptAt) >= Date.parse(at))) return item;
+	return { ...item, keptAt: at };
 }
 
 export function refreshStand(queryClient: QueryClient): Promise<void> {
