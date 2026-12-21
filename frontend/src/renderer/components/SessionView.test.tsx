@@ -89,8 +89,6 @@ const cloudSessionQueryState = vi.hoisted(() => ({
 	isError: false,
 	error: null as unknown,
 }));
-// The person's own Cloud workspace.
-const ownCloudOrgState = vi.hoisted(() => ({ org: { id: "cloud-org", slug: "mine", displayName: "Mine", role: "owner" } as { id: string; slug: string; displayName: string; role: string } | undefined }));
 const cloudSessionLookup = vi.hoisted(() => vi.fn());
 const cloudSessionPoll = vi.hoisted(() => vi.fn());
 const cloudGateState = vi.hoisted(() => ({ cloudEnabled: true }));
@@ -127,24 +125,6 @@ vi.mock("../lib/platform", () => ({
 }));
 vi.mock("../hooks/useWindowFullScreen", () => ({
 	useWindowFullScreen: () => nativeFullScreenMock(),
-}));
-vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: cloudGateState.cloudEnabled, localEnabled: true, client: "" }),
-}));
-vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: ownCloudOrgState.org, isLoading: false, error: null, refetch: vi.fn(), ready: true }),
-}));
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		baseUrl: "https://cloud.example.test",
-		userId: "guest-user",
-		client: cloudCpClientMock,
-		ready: true,
-	}),
-}));
-vi.mock("../lib/cloud-cp/stream-bridge", () => ({
-	subscribeSessionEventsBridged: subscribeSessionEventsMock,
-	subscribeSessionLiveBridged: vi.fn(async () => undefined),
 }));
 vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useSessionInterfaceTransition")>(),
@@ -275,11 +255,6 @@ const { workspaces, workspaceQueryState, shellTerminalsState } = vi.hoisted(() =
 // the split under test.
 // The shared project control stands in as a marker: these tests check where it
 // renders, and SharedProjectPanel.test covers what it shows.
-vi.mock("./SharedProjectPanel", () => ({
-	SharedProjectPanel: ({ orchestrator }: { orchestrator: { id: string } }) => (
-		<button type="button" data-testid="shared-project-control">{orchestrator.id}</button>
-	),
-}));
 vi.mock("./SessionTopbarActions", () => ({
 	SessionTopbarActions: ({
 		sessionAction,
@@ -658,12 +633,6 @@ vi.mock("./SessionFileWorkspace", () => ({
 			</div>
 		);
 	},
-}));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ path }: { path: string }) => <div data-testid="cloud-file-workspace">{path}</div>,
-	CloudWorkspaceDiff: ({ onOpenFile }: { onOpenFile?: (path: string) => void }) => (
-		<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
-	),
 }));
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),

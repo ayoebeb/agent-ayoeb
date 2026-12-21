@@ -23,9 +23,6 @@ vi.mock("./settings/HarnessSettingsSection", () => ({
 
 // The real section reads the cloud gate and /me; here it only marks where the
 // General page places it.
-vi.mock("./settings/DefaultCloudSandboxRow", () => ({
-	DefaultCloudSandboxSection: () => <div data-testid="default-cloud-sandbox-section" />,
-}));
 
 // The real section polls the daemon's /computer-use routes; ComputerUseSection.test covers it.
 vi.mock("./settings/ComputerUseSection", () => ({
@@ -148,9 +145,6 @@ vi.mock("../lib/bridge", () => ({
 	},
 }));
 
-vi.mock("../lib/cloud-session", () => ({
-	useCloudSession: () => ({ status: "authenticated", session: { user: { id: "test-user" } } }),
-}));
 
 function renderForm(section: GlobalSettingsSection = "all", focusAgentId?: string, hostId?: string) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

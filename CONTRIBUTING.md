@@ -72,8 +72,6 @@ Review the draft and attachments before submitting. A clear observation is usefu
 New PRs are prefilled from [`.github/pull_request_template.md`](.github/pull_request_template.md).
 Also follow **PR hygiene** in [AGENTS.md](AGENTS.md): branch from `main`, one issue per PR, conventional commits, explain intentional omissions, and keep CI green for the area you touched.
 
-The AO Cloud control plane (the hosted service behind Cloud Agents) is not in this repository and does not take outside contributions. Changes to the desktop's cloud features, the CLI, and the cloud contract in `contracts/cloud/` are welcome here.
-
 ### CI lanes
 
 `.github/workflows/ci.yml` runs on every PR. Its `changes` job reads the PR's
@@ -85,7 +83,7 @@ two cases below. A newer push to `main` cancels the run for the one before it,
 so a batch of quick merges only finishes the last run.
 
 A push whose files are all docs, root Markdown, `scripts/`, non-workflow files
-under `.github/`, `frontend/src/docs/`, `contracts/cloud/` or `packages/mobile/`
+under `.github/`, `frontend/src/docs/` or `packages/mobile/`
 runs just the lanes those start, if the run on the commit it builds on finished
 green. Any other path, even one no lane rule matches, runs everything.
 

@@ -81,9 +81,8 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind,omitempty"`
-	ShareURL string `json:"shareUrl,omitempty"`
+	Path string `json:"path"`
+	Kind string `json:"kind,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -1208,9 +1207,6 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	}
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
-		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
-		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
 		}

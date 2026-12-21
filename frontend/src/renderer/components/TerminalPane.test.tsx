@@ -69,24 +69,8 @@ const dropSetup = vi.hoisted(() => ({
 }));
 // Read through a function: an assignment in a test would otherwise narrow it for the checks that follow.
 const droppedFileProps = () => dropSetup.props;
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ features: dropSetup.maxAttachmentBytes === undefined ? [] : ["attachments"], maxAttachmentBytes: dropSetup.maxAttachmentBytes }),
-}));
 
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		baseUrl: "https://cloud.example.test",
-		client: { createTerminalTicket: cloudTicketMock },
-		ready: true,
-	}),
-}));
 
-vi.mock("../lib/cloud-terminal-mux", () => ({
-	createCloudTerminalMux: (options: { kind: "agent" | "workspace"; mintTicket: () => Promise<string> }) => {
-		cloudMuxOptions.push(options);
-		return {};
-	},
-}));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {

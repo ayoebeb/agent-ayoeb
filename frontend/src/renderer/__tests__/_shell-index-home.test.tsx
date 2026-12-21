@@ -45,9 +45,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: routeMocks.workspaces, isSuccess: true }),
 }));
 
-vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: routeMocks.cloudEnabled }),
-}));
 
 vi.mock("../hooks/useMigrationOffer", () => ({
 	useMigrationOffer: () => ({ isPending: false, data: { show: routeMocks.migrationOfferShown } }),

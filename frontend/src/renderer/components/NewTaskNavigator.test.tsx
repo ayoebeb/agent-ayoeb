@@ -27,13 +27,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: "freestyle", loaded: true }) }));
-vi.mock("./NewTaskDialog", () => ({
-	NewTaskDialog: (props: { open: boolean; projectId?: string }) => {
-		dialog.props = props;
-		return null;
-	},
-}));
 
 function renderNavigator() {
 	render(<QueryClientProvider client={new QueryClient()}><NewTaskNavigator /></QueryClientProvider>);

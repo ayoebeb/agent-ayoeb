@@ -14,15 +14,10 @@ import { SessionArtifactsView } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
 
-const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
+const { artifactFileChangesMock, capturedSave, cloudAccessMock, deleteArtifactMock, openPreviewMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
 	capturedSave: { current: undefined as ((input: { content: string; expectedFileFingerprint: string; path: string }) => Promise<unknown>) | undefined },
-	saveCloudArtifactMock: vi.fn(),
 	cloudAccessMock: vi.fn(),
-	createArtifactAccessMock: vi.fn(),
-	listArtifactsMock: vi.fn(),
-	deleteCloudArtifactMock: vi.fn(),
-	sendSessionMessageMock: vi.fn(),
 	deleteArtifactMock: vi.fn(),
 	openPreviewMock: vi.fn(),
 }));
@@ -42,20 +37,6 @@ vi.mock("../hooks/useArtifactVersions", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useArtifactVersions")>()),
 	useHostServesMediaVersions: hostServesMediaVersionsMock,
 }));
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		client: {
-			sendSessionMessage: sendSessionMessageMock,
-			deleteSessionArtifact: deleteCloudArtifactMock,
-			saveSessionArtifact: saveCloudArtifactMock,
-			listSessionArtifacts: listArtifactsMock,
-			createSessionArtifactAccess: createArtifactAccessMock,
-		},
-		ready: true,
-		baseUrl: "https://cp.test",
-		userId: "u-1",
-	}),
-}));
 vi.mock("./ArtifactFileView", () => ({
 	ArtifactFileView: ({ cloud, feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly, save, sendMessage }: { cloud?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
 		<div data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-testid="artifact-view">
@@ -63,16 +44,6 @@ vi.mock("./ArtifactFileView", () => ({
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
-		</div>
-	),
-}));
-vi.mock("./CloudArtifactFrame", () => ({
-	CloudArtifactFrame: ({ url, onAccessRefused, onNavigate }: { url: string; onAccessRefused?: () => void; onNavigate?: (path: string) => void }) => (
-		<div data-testid="cloud-frame">
-			{url}
-			<button type="button" onClick={onAccessRefused}>refuse</button>
-			<button type="button" onClick={() => onNavigate?.("docs/notes.md")}>open notes</button>
-			<button type="button" onClick={() => onNavigate?.("assets/logo.png")}>open asset</button>
 		</div>
 	),
 }));

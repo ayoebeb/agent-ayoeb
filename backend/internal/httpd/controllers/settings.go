@@ -317,7 +317,6 @@ func (c *SettingsController) response(ctx context.Context, snapshot settingssvc.
 		AutopilotMaxIterations:             autopilotMax,
 		UsageLimitAutoResume:               snapshot.UsageLimitAutoResume,
 		UsageLimitMaxResumes:               snapshot.UsageLimitMaxResumes,
-		CloudEnabled:                       offering.CloudEnabled(),
 		CloudControlPlaneURL:               offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:               offering.TrackerIntakeEnabled,
 	}

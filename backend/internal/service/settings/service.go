@@ -82,9 +82,6 @@ type Offering struct {
 	Client string
 	// LocalEnabled reports whether the local offering is available.
 	LocalEnabled bool
-	// CloudOffering reports whether the cloud offering is available
-	// (AO_CLOUD_OFFERING, on unless switched off).
-	CloudOffering bool
 	// CloudControlPlaneURL is the cloud control plane base URL; empty when
 	// no control plane is configured.
 	CloudControlPlaneURL string
@@ -98,17 +95,9 @@ func OfferingFromConfig(cfg config.Config) Offering {
 	return Offering{
 		Client:               cfg.Client,
 		LocalEnabled:         cfg.LocalOffering,
-		CloudOffering:        cfg.CloudOffering,
 		CloudControlPlaneURL: cfg.CloudControlPlaneURL,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
 	}
-}
-
-// CloudEnabled resolves the effective cloud gate: on for everyone whenever the
-// offering is available and a control plane is configured. A missing
-// control-plane URL fails closed instead of surfacing broken cloud UI.
-func (o Offering) CloudEnabled() bool {
-	return o.CloudOffering && o.CloudControlPlaneURL != ""
 }
 
 // ChatCapability reports which harnesses can run in chat mode, so the UI can warn

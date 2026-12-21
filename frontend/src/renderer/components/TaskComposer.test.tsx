@@ -111,24 +111,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	seedCreatedFreestyleSession: vi.fn(),
 }));
 
-vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: { id: h.cloudOrgId } }),
-}));
 
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		baseUrl: h.cloudBaseUrl,
-		userId: h.cloudUserId,
-		client: {
-			createSession: h.cloudCreateSession, listUserAgentModels: h.cloudListUserAgentModels, listUserProviderConnections: h.cloudListProviderConnections,
-			deleteSession: h.cloudDeleteSession, renameSession: h.cloudRenameSession, sendSessionMessage: h.cloudSendSessionMessage, getSession: h.cloudGetSession,
-		},
-	}),
-}));
 
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider }),
-}));
 
 import { TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { agentReadiness } from "../test/agent-readiness-fixtures";

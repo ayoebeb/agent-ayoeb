@@ -22,10 +22,6 @@ const remotes = vi.hoisted(() => ({
 	}),
 }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes } }));
-vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, signIn: vi.fn(), session: account.status === "authenticated" ? { user: { id: account.userId } } : null }) }));
-vi.mock("../../lib/account-remote-hosts", () => ({ deleteAccountRemoteHost: directory.delete, listAccountRemoteHosts: vi.fn(async () => []) }));
-vi.mock("./ThisComputerAccess", () => ({ ThisComputerAccess: () => null }));
-vi.mock("../../hooks/useCloudLocalAuth", () => ({ useCloudLocalAuth: () => ({ available: false }) }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));
 
 import { RemoteHostsSettings } from "./RemoteHostsSettings";

@@ -300,11 +300,6 @@ func authenticatedLANBearer(r *http.Request) bool {
 	return authenticated
 }
 
-func authenticatedLANAccountBearer(r *http.Request) bool {
-	authenticated, _ := r.Context().Value(lanAccountBearerContextKey{}).(bool)
-	return authenticated && authenticatedLANBearer(r)
-}
-
 func authMiddleware(state *authState, lock *lockout, connected *mobileConnectReporter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

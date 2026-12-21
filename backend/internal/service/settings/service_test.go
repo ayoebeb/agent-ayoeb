@@ -115,31 +115,6 @@ func TestOfferingFromConfigCarriesTrackerIntake(t *testing.T) {
 	}
 }
 
-// Cloud is on for everyone with a configured control plane. Only the
-// AO_CLOUD_OFFERING escape hatch or a missing control-plane URL turns it off.
-func TestOfferingCloudEnabled(t *testing.T) {
-	const url = "https://cp.example.com"
-	cases := []struct {
-		name     string
-		offering bool // AO_CLOUD_OFFERING, on unless switched off
-		cpURL    string
-		want     bool
-	}{
-		{"default on with the baked url", true, url, true},
-		{"switched off by the env", false, url, false},
-		{"no control plane", true, "", false},
-		{"all off", false, "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			offering := Offering{CloudOffering: tc.offering, CloudControlPlaneURL: tc.cpURL}
-			if got := offering.CloudEnabled(); got != tc.want {
-				t.Errorf("CloudEnabled(offering=%v, url=%q) = %v, want %v", tc.offering, tc.cpURL, got, tc.want)
-			}
-		})
-	}
-}
-
 func (*hibernationSettingsStore) SetHarnessDefault(context.Context, domain.AgentHarness, domain.HarnessDefault, time.Time) error {
 	return nil
 }

@@ -27,10 +27,6 @@ export interface Settings {
 	client: string;
 	/** Whether the local offering is available on this daemon. */
 	localEnabled: boolean;
-	/** Whether the cloud offering is available: on for everyone with a configured control plane. */
-	cloudEnabled: boolean;
-	/** Cloud control plane base URL; empty when cloud is not configured. */
-	cloudControlPlaneUrl: string;
 	/** Whether the daemon's AO_TRACKER_INTAKE gate is on. Off hides intake controls. */
 	trackerIntakeEnabled: boolean;
 	/** Idle open sessions move to a harness release installed while they ran. */
@@ -91,8 +87,6 @@ export function useSettings(hostId?: string, enabled = true) {
 				// Offering gates fail closed for cloud and open for local, so a daemon
 				// that predates them behaves like a plain local install.
 				localEnabled: data?.localEnabled ?? true,
-				cloudEnabled: data?.cloudEnabled ?? false,
-				cloudControlPlaneUrl: data?.cloudControlPlaneUrl ?? "",
 				trackerIntakeEnabled: data?.trackerIntakeEnabled ?? false,
 				// A daemon that predates the setting never moves sessions.
 				versionRefresh: data?.versionRefresh ?? false,
