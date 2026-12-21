@@ -83,7 +83,7 @@ two cases below. A newer push to `main` cancels the run for the one before it,
 so a batch of quick merges only finishes the last run.
 
 A push whose files are all docs, root Markdown, `scripts/`, non-workflow files
-under `.github/`, `frontend/src/docs/` or `packages/mobile/`
+under `.github/` or `packages/mobile/`
 runs just the lanes those start, if the run on the commit it builds on finished
 green. Any other path, even one no lane rule matches, runs everything.
 

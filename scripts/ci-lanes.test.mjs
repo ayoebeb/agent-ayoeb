@@ -100,9 +100,8 @@ test('a push that only changes files no heavy lane reads runs only the lanes it 
   assert.deepEqual(pickLanes(push(['README.md', 'docs/ci.md', 'AGENTS.md', 'CONTRIBUTING.md'])), none);
   assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'])), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['.github/ISSUE_TEMPLATE/config.yml'])), { ...none, lanes: ['config'] });
-  assert.deepEqual(pickLanes(push(['frontend/src/docs/content/a.mdx'])), { ...none, lanes: ['docs'] });
   assert.deepEqual(pickLanes(push(['packages/mobile/a.ts', 'README.md'])), { ...none, lanes: ['mobile'] });
-  assert.deepEqual(pickLanes(push(['scripts/a.mjs', 'frontend/src/docs/a.mdx'])), { ...none, lanes: ['docs', 'config'] });
+  assert.deepEqual(pickLanes(push(['scripts/a.mjs', 'packages/mobile/a.ts'])), { ...none, lanes: ['mobile', 'config'] });
 });
 
 test('drafts and stacked PRs run no lanes, even with ci:full', () => {
@@ -183,8 +182,8 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 });
 
 test('outputs are one GitHub output line each', () => {
-  const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nmacos=false\nvitest=\n');
+  const text = outputs(pickLanes(pr(['packages/mobile/a.ts'])));
+  assert.equal(text, 'lanes=["mobile"]\nfrontend=false\nfull=false\nmacos=false\nvitest=\n');
 });
 
 test('every lane is used by a workflow', () => {

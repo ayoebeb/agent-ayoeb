@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|shared)\/)/;
+const FRONTEND = /^(frontend\/(?!native\/)|packages\/(product-ui|shared)\/)/;
 
 export const LANES = {
   go: [/^backend\//, /^pricing\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
   frontend: [FRONTEND],
-  docs: [/^frontend\/src\/docs\//],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
   'product-ui': [/^packages\/product-ui\//],
   mobile: [/^packages\/(mobile|shared)\//],
@@ -15,7 +14,7 @@ export const LANES = {
   config: [/^\.github\//, /^scripts\//],
 };
 
-export const FRONTEND_WORKFLOW_LANES = ['frontend', 'docs', 'boundary', 'product-ui', 'mac-native'];
+export const FRONTEND_WORKFLOW_LANES = ['frontend', 'boundary', 'product-ui', 'mac-native'];
 
 const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
 const ALL_VITEST = /^(frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
@@ -36,14 +35,13 @@ const INDEPENDENT_PATHS = [
   /^docs\/.+\.md$/,
   /^scripts\//,
   /^\.github\/(?!workflows\/|actions\/)/,
-  /^frontend\/src\/docs\//,
   /^packages\/mobile\//,
 ];
 
 // The allowlisted paths that start a lane do not start a heavy one, but a path
 // can be allowlisted and still match a heavy lane's rule (.github/scripts/
 // go-test-parallel.sh is the Go lane's), so a push must also start only these.
-const INDEPENDENT_LANES = ['config', 'docs', 'mobile'];
+const INDEPENDENT_LANES = ['config', 'mobile'];
 
 // `files` is null when the changed files are unknown (a push whose diff could not
 // be read), which always runs every lane.
