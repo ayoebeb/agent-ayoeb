@@ -420,7 +420,7 @@ export function ArtifactPreviewCard({ artifact, session }: { artifact: SessionAr
 		// React bubbles portal clicks through the component tree, so stop them
 		// before they reach a clickable parent such as the board card.
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3" onClick={(event) => event.stopPropagation()}>
-			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(session.cloud || (session.hostId && session.hostId !== LOCAL_HOST))} />
+			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(session.hostId && session.hostId !== LOCAL_HOST)} />
 		</HoverCardContent>
 	);
 }

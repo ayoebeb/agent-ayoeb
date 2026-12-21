@@ -17,7 +17,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { getApiBaseUrl } from "../lib/api-client";
 import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
-import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux } from "../lib/terminal-mux";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -85,8 +84,6 @@ export type UseTerminalSessionOptions = {
 	inputDisabled?: boolean;
 	/** Coalesce and cover the initial replay. Disable for non-retained reviewer panes. */
 	coverInitialReplay?: boolean;
-	/** Keep the initial cover up until the terminal emits its first bytes. */
-	waitForInitialOutput?: boolean;
 	/**
 	 * False while a retained terminal is parked off screen. Output and transport
 	 * recovery continue, but hidden panes cannot send user input or PTY resizes.
@@ -111,33 +108,9 @@ export type UseTerminalSessionOptions = {
 
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 8_000;
-// Flat retry while a cloud session has never attached: the control plane
-// answers the terminal-ticket mint with a cheap 409 until the sandbox worker
-// connects, so this is a poll for readiness, not a reconnect storm.
-// Exponential backoff here only adds dead seconds between "worker ready" and
-// "terminal attached" (a worker ready at 17s would wait for the 23s attempt).
-const CLOUD_CONNECT_RETRY_MS = 1_000;
-// While the worker is still starting (mint 409, "waiting"), poll faster for the
-// first seconds of a cold start: the agent terminal typically appears within a
-// few seconds, and a 1s poll leaves up to a second between "terminal exists"
-// and "terminal attached". A 409 costs the control plane a few milliseconds.
-// Past the window, or for a genuine socket failure (which counts toward the
-// connect breaker below), the flat 1s poll applies unchanged.
-const CLOUD_STARTUP_RETRY_MS = 250;
-const CLOUD_STARTUP_WINDOW_MS = 15_000;
-// Stop retrying and surface a real error after this many consecutive genuine
-// socket failures for a cloud session that has never successfully attached.
-// Only post-mint socket failures count; "worker still provisioning" (mint 409,
-// reported by the mux as "waiting") never trips this, so a slow cold start does
-// not false-fire a "check your firewall" error. ~8 socket failures ≈ 8s.
-const CLOUD_CONNECT_MAX_FAILURES = 8;
 // Local daemon panes only: the daemon runs a liveness probe and spawns the
 // runtime client between mux.open() and the pane opening, so a stalled spawn
-// must recover. A CLOUD pane gets NO client open timeout — readiness is
-// server-driven: the CP holds the socket in "starting" until the terminal opens
-// or its own 20s ready deadline closes the socket, which the client already
-// handles as onConnectionChange("closed") -> scheduleReattach. A client-side
-// cloud open timeout only manufactured reconnect storms (the 3s/30s band-aids).
+// must recover.
 const OPEN_TIMEOUT_MS = 3_000;
 // Initial-replay gate. On attach the runtime replays the pane's state, and the
 // daemon pumps it in 32KB reads (attachment.go copyOut) — so the renderer gets
@@ -229,16 +202,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		attempts: 0,
 		generation: 0,
 		inputReady: false,
-		// Mirrors the hasAttached state for callbacks: false until this
-		// attachment's first successful open, which switches the cloud pane's
-		// flat readiness polling over to exponential reconnect backoff.
-		hasAttachedOnce: false,
-		// Consecutive genuine socket failures before the first successful attach.
-		// Reset on a real open and on a fresh attach; provisioning waits do not
-		// touch it. Trips the connect-failure circuit breaker at the cap.
-		cloudConnectFailures: 0,
-		// When this attachment began; bounds the fast startup poll.
-		connectStartedAt: 0,
 		detached: true,
 		// True only after this attachment opens parked at 0×0. The next visible
 		// activation must promote it back to a positive primary grid.
@@ -349,7 +312,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		r.openTimer = null;
 	}, []);
 
-	const scheduleReattach = useCallback((countAsCloudFailure = false) => {
+	const scheduleReattach = useCallback(() => {
 		const r = runtime.current;
 		if (r.detached || !r.terminal || !r.handle) {
 			return;
@@ -360,40 +323,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		}
 		transition("reattaching");
 		// Not ready → no timer; the daemonReady effect reconnects when it flips.
-		// A cloud pane targets its sandbox worker, not the local daemon, so it
-		// keeps retrying on its own backoff regardless of local daemon state.
-		if (!optionsRef.current.daemonReady && !sessionRef.current?.cloud) {
+		if (!optionsRef.current.daemonReady) {
 			return;
 		}
 		if (r.retryTimer) {
 			return;
 		}
-		// Count only genuine post-mint socket failures for a cloud pane that has
-		// never attached. A "worker still provisioning" wait (mint 409) reaches
-		// here with countAsCloudFailure=false and must not accrue, so a slow cold
-		// start never false-fires the breaker. After CLOUD_CONNECT_MAX_FAILURES
-		// real socket failures we know it is a proxy/firewall/CSP block, not a
-		// transient, so we stop the loop and surface a real error.
-		if (countAsCloudFailure && !r.hasAttachedOnce && sessionRef.current?.cloud) {
-			r.cloudConnectFailures += 1;
-			if (r.cloudConnectFailures >= CLOUD_CONNECT_MAX_FAILURES) {
-				setError(
-					"Terminal ticket issued but the WebSocket cannot connect. " +
-						"Check proxy, firewall, or CSP settings.",
-				);
-				transition("error");
-				return;
-			}
-		}
-		// First connect of a cloud pane = polling for sandbox readiness; keep it
-		// flat (see CLOUD_CONNECT_RETRY_MS). After a real attachment, drops back
-		// to exponential backoff like every other reconnect.
-		const cloudStartup = !r.hasAttachedOnce && sessionRef.current?.cloud;
-		const delay = !cloudStartup
-			? Math.min(RETRY_BASE_MS * 2 ** r.attempts, RETRY_MAX_MS)
-			: !countAsCloudFailure && Date.now() - r.connectStartedAt < CLOUD_STARTUP_WINDOW_MS
-				? CLOUD_STARTUP_RETRY_MS
-				: CLOUD_CONNECT_RETRY_MS;
+		const delay = Math.min(RETRY_BASE_MS * 2 ** r.attempts, RETRY_MAX_MS);
 		r.attempts += 1;
 		r.retryTimer = setTimeout(() => {
 			r.retryTimer = null;
@@ -416,25 +352,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		teardownMux();
 
 		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)();
-		// Cloud panes ride a real network round trip per keystroke, so wrap their
-		// mux with line-buffered local input (see lib/terminal-local-echo.ts): typed
-		// characters render in xterm immediately, then the complete line is sent
-		// once on Enter and reconciled against the server echo.
-		// Local panes are loopback PTYs with ~0 latency and stay byte-exact
-		// untouched. Shell panes carry no session, so they are never wrapped —
-		// today the renderer only dials cloud sockets for agent panes anyway.
-		// opencode's OpenTUI repaints the whole screen on every keystroke and polls
-		// the terminal color-scheme protocol (CSI ? 996/997 n) every frame, whose
-		// replies ride the same input path. That fights the line-buffered
-		// prediction/rollback (tuned for codex/claude), corrupting the input line
-		// (e.g. a typed prefix followed by a runaway character run). opencode draws
-		// its own input authoritatively, so skip local prediction for it — direct,
-		// server-authoritative input like a local pane (the pre-#4763 behavior).
-		const localEchoSafeHarness = sessionRef.current?.provider !== "opencode";
-		const mux =
-			LOCAL_ECHO_ENABLED && sessionRef.current?.cloud && localEchoSafeHarness
-				? withLineBufferedLocalInput(baseMux, {})
-				: baseMux;
+		const mux = baseMux;
 		r.mux = mux;
 
 		// Live output: one xterm.write in flight at a time. A burst arrives as many
@@ -717,8 +635,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				clearOpenTimer(generation);
 				r.inputReady = true;
 				r.attempts = 0;
-				r.cloudConnectFailures = 0;
-				r.hasAttachedOnce = true;
 				setError(undefined);
 				setHasAttached(true);
 				transition("attached");
@@ -727,7 +643,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				// Bound the gate from here: the daemon fires onOpen from setPTY and
 				// starts copyOut immediately after, so the replay is imminent and
 				// the cap now measures the burst rather than the connect handshake.
-				if (r.replayBuffering && !optionsRef.current.waitForInitialOutput && !r.replayCapTimer) {
+				if (r.replayBuffering && !r.replayCapTimer) {
 					r.replayCapTimer = setTimeout(() => flushReplay(true), REPLAY_CAP_MS);
 				}
 				// Same anchor, different job: local panes may uncover when there is
@@ -735,7 +651,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				// deliberately wait for their first real TUI bytes: showing xterm
 				// after the worker attaches but before Codex draws created a second
 				// blank screen between “Connecting…” and the agent UI.
-				if (r.replayBuffering && !optionsRef.current.waitForInitialOutput && !r.replayFirstByteTimer) {
+				if (r.replayBuffering && !r.replayFirstByteTimer) {
 					r.replayFirstByteTimer = setTimeout(() => {
 						r.replayFirstByteTimer = null;
 						if (!isCurrentAttachment(generation, handle, mux)) return;
@@ -792,7 +708,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					flushReplay(false, true);
 					clearOpenTimer(generation);
 					r.inputReady = false;
-					scheduleReattach(connectionState === "closed");
+					scheduleReattach();
 				}
 			}),
 		);
@@ -891,30 +807,21 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		mux.open(handle, openCols, openRows);
 		r.lastPublishedGrid =
 			openCols > 0 && openRows > 0 ? { cols: openCols, rows: openRows } : null;
-		// Client open timeout for LOCAL panes only. It budgets the time between
-		// mux.open() and the pane opening — the daemon's liveness probe + runtime
-		// spawn — so a stalled spawn recovers. A CLOUD pane gets NO client open
-		// timeout: readiness is server-driven (the mux opens its socket directly,
-		// the CP holds it in "starting" until the terminal opens or its own ~20s
-		// deadline closes it, and a closed socket already reaches
-		// onConnectionChange("closed") -> scheduleReattach). A client timeout here
-		// only ever tore a healthy slow open down mid-attach and rebuilt the mux —
-		// the reconnect storm the 3s/30s band-aids chased. The mint-409 "waiting"
-		// poll and the CP-close bound already cover every cloud stall.
-		if (!sessionRef.current?.cloud) {
-			r.openTimer = setTimeout(() => {
-				if (!isCurrentAttachment(generation, handle, mux)) return;
-				r.openTimer = null;
-				// Only the first timeout of a reattach sequence is reported; the
-				// backoff loop retrying against a restarting daemon is not news.
-				if (r.attempts === 0) {
-					void captureRendererEvent("ao.terminals.attach_failed", { reason: "open_timeout" });
-				}
-				transition("reattaching");
-				teardownMux();
-				scheduleReattach();
-			}, OPEN_TIMEOUT_MS);
-		}
+		// Client open timeout. It budgets the time between mux.open() and the pane
+		// opening (the daemon's liveness probe + runtime spawn), so a stalled spawn
+		// recovers.
+		r.openTimer = setTimeout(() => {
+			if (!isCurrentAttachment(generation, handle, mux)) return;
+			r.openTimer = null;
+			// Only the first timeout of a reattach sequence is reported; the
+			// backoff loop retrying against a restarting daemon is not news.
+			if (r.attempts === 0) {
+				void captureRendererEvent("ao.terminals.attach_failed", { reason: "open_timeout" });
+			}
+			transition("reattaching");
+			teardownMux();
+			scheduleReattach();
+		}, OPEN_TIMEOUT_MS);
 	}, [
 		clearOpenTimer,
 		clearReplayTimers,
@@ -938,15 +845,10 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.handle = handle;
 			r.detached = false;
 			r.attempts = 0;
-			r.cloudConnectFailures = 0;
-			r.hasAttachedOnce = false;
-			r.connectStartedAt = Date.now();
 			setError(undefined);
 			setHasAttached(false);
 			if (handle) {
-				// A cloud pane connects to its sandbox worker directly, so it must
-				// not wait on the LOCAL daemon being ready; only local panes do.
-				if (optionsRef.current.daemonReady || Boolean(sessionRef.current?.cloud)) {
+				if (optionsRef.current.daemonReady) {
 					transition("connecting");
 					connect();
 				} else {
@@ -1023,12 +925,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	// as showing the terminal (so an idle agent may be restarted on a new harness
 	// release) and leaves the PTY at its size unless another client shows it.
 	// Forgetting the published grid makes the next visible sync send the real
-	// one again. The cloud mux has no such frame, so it is skipped. (Ported from
-	// Account Manager, #6274.)
+	// one again.
 	const parkOffScreen = useCallback(() => {
 		const r = runtime.current;
 		r.needsVisibleSizeSync = true;
-		if (!r.mux || !r.handle || !r.lastPublishedGrid || sessionRef.current?.cloud) return;
+		if (!r.mux || !r.handle || !r.lastPublishedGrid) return;
 		r.mux.resize(r.handle, 0, 0);
 		r.lastPublishedGrid = null;
 	}, []);

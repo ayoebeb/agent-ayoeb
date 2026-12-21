@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
@@ -73,7 +73,7 @@ export function folderName(path: string): string {
 }
 
 export function importableProject(workspace: WorkspaceSummary): boolean {
-	return !workspace.hostId && !workspace.shared && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID;
+	return !workspace.hostId && workspace.id !== STANDALONE_WORKSPACE_ID;
 }
 
 export function projectChats(candidates: ImportCandidate[] | undefined, projectId: string): ImportCandidate[] {

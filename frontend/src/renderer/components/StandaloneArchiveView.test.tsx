@@ -322,7 +322,7 @@ describe("archived session delete", () => {
 						isRestoreDisabled={false}
 						isRestoring={false}
 						restoreAction={vi.fn()}
-						session={terminatedSession({ title: "cloud worker", cloud: { orgId: "org-1" } })}
+						session={terminatedSession({ title: "worker" })}
 					/>
 				</TooltipProvider>
 			</QueryClientProvider>,

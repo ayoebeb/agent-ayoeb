@@ -5,7 +5,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { repositoryOwnerAvatar } from "../lib/repository-avatar";
 import { useUiStore } from "../stores/ui-store";
 import { isNewSidebarDesign } from "../lib/new-sidebar-design";
-import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 
 // Avatar URL -> the image as a data URL, so a launch paints known avatars with
 // no network request.
@@ -76,7 +76,7 @@ export function useProjectAvatars(workspaces: WorkspaceSummary[]): Map<string, s
 	const [cache, setCache] = useState(readCache);
 	const [knownUrls] = useState(() => readStrings(urlsKey));
 	const projects = useMemo(
-		() => workspaces.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.kind !== STANDALONE_PROJECT_KIND),
+		() => workspaces.filter((workspace) => !workspace.hostId && workspace.kind !== STANDALONE_PROJECT_KIND),
 		[workspaces],
 	);
 	const details = useQueries({

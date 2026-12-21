@@ -13,7 +13,7 @@ import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { HARNESS_TAB_CLASS, HARNESS_TABS_CLASS } from "../settings/harness/harness-ui";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
@@ -59,7 +59,7 @@ export function UsageView() {
 	const hostReady = !host || host.status === "connected";
 	const workspaces = useWorkspaceQuery().data;
 	const projects = useMemo(
-		() => (workspaces ?? []).filter((workspace) => workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND),
+		() => (workspaces ?? []).filter((workspace) => workspace.hostId === hostId),
 		[workspaces, hostId],
 	);
 	const projectNames = useMemo(

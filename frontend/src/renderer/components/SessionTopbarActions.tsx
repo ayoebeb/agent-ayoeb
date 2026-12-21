@@ -10,7 +10,6 @@ import {
 	resolveNextNavigationAfterSessionKill,
 	sessionIsActive,
 	sessionCueTargetAvailable,
-	CLOUD_PROJECT_KIND,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 	toProjectKind,
@@ -26,7 +25,6 @@ import {
 	useTerminateSessionState,
 } from "../hooks/useTerminateSession";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
-import { CoderWorkspaceTopbarButton } from "./CoderWorkspaceLinkButton";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { noDragStyle, PageTopbarActions } from "./PageTopbar";
@@ -37,7 +35,6 @@ import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
-import { SessionOwnerTag } from "./SessionOwnerTag";
 import { AutopilotTopbarControl } from "./AutopilotTopbarControl";
 
 // The action cluster a session's tab strip hosts: open-in-editor, cues, and
@@ -113,7 +110,7 @@ export function SessionTopbarActions({
 		captureTopbarAction("open_board", view);
 		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
 	};
-	const archiveTarget = !isOrchestrator && session && !session.cloud && sessionIsActive(session) ? session : undefined;
+	const archiveTarget = !isOrchestrator && session && sessionIsActive(session) ? session : undefined;
 
 	// Reading order, left to right. Workers: Orchestrator (quiet, labeled), then
 	// the editor and cue icons; no emphasized action, the session is the focus.
@@ -125,7 +122,6 @@ export function SessionTopbarActions({
 			data-compact-actions={compactActions ? "true" : "false"}
 			data-testid="workspace-topbar-actions"
 		>
-			{session ? <SessionOwnerTag session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
 			{!isOrchestrator && supportsProjectActions ? (
@@ -159,7 +155,7 @@ export function SessionTopbarActions({
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
 			    `kind` doc). */}
-			{session && !hostId && project?.kind !== CLOUD_PROJECT_KIND ? (
+			{session && !hostId ? (
 				// Keyed per session so a stale launch error does not carry over
 				// when switching sessions.
 				<TopbarOpenEditorButton
@@ -172,19 +168,10 @@ export function SessionTopbarActions({
 					telemetryView={view}
 				/>
 			) : null}
-			{/* A bring-your-own Coder session names the workspace it runs in, so
-			    the customer can find it in their own Coder. */}
-			{session?.cloud?.coderWorkspaceUrl ? (
-				<CoderWorkspaceTopbarButton
-					key={`coder-workspace-${session.id}`}
-					url={session.cloud.coderWorkspaceUrl}
-					style={noDragStyle}
-				/>
-			) : null}
 			{/* Autopilot: give the session one task to finish on its own. The state
 			    badge and the Stop button stay in the bar while a run is open. A
 			    cloud session's run would live on a daemon this app does not read. */}
-			{session && !hostId && !session.cloud ? (
+			{session && !hostId ? (
 				<AutopilotTopbarControl
 					key={`autopilot-${session.id}`}
 					sessionId={session.id}
@@ -192,7 +179,7 @@ export function SessionTopbarActions({
 				/>
 			) : null}
 			{/* Cues run from the topbar into the selected session. */}
-			{session && (supportsLocalCues || (!hostId && session.cloud)) ? (
+			{session && supportsLocalCues ? (
 				<span className="inline-flex" style={noDragStyle}>
 					<CueRunMenu
 						projectId={session.workspaceId}

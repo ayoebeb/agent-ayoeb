@@ -222,7 +222,6 @@ beforeEach(() => {
 	delete ctx.workspaces[1].hostId;
 	delete ctx.workspaces[1].kind;
 	for (const session of ctx.workspaces.flatMap((workspace) => workspace.sessions)) {
-		delete session.cloud;
 		delete session.hostId;
 	}
 	ctx.workspaces[0].sessions[0].prs = [];

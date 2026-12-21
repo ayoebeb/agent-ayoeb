@@ -77,14 +77,11 @@ describe("ChatWorkspace composer usage limits", () => {
 		expect(screen.getByRole("progressbar", { name: "Weekly: 88% left" })).toBeInTheDocument();
 	});
 
-	it("leaves them out for another agent, a cloud session, and a session on another computer", () => {
+	it("leaves them out for another agent and a session on another computer", () => {
 		const { unmount } = renderComposer({ ...claudeSnapshot, harness: "codex" }, { ...orchestrator, provider: "codex" });
 		expect(screen.queryByRole("group", { name: "Claude Code limits" })).not.toBeInTheDocument();
 		unmount();
 
-		const cloud = renderComposer(claudeSnapshot, { ...orchestrator, cloud: { orgId: "org-1" } });
-		expect(screen.queryByRole("group", { name: "Claude Code limits" })).not.toBeInTheDocument();
-		cloud.unmount();
 
 		renderComposer(claudeSnapshot, orchestrator, "host-1");
 		expect(screen.queryByRole("group", { name: "Claude Code limits" })).not.toBeInTheDocument();
