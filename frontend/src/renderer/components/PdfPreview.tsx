@@ -73,11 +73,8 @@ function loadPdfjs(): Promise<Pdfjs> {
  * its text can be selected. In the artifact viewer the zoom multiplies that
  * fit, anchored at the pinch point. Pages draw as they near the viewport and release
  * their drawing once they are far from it. A file over MAX_PDF_BYTES is not read.
- * A cloud file is cross-origin to the renderer, so its bytes are read through
- * the main process.
  */
 export function PdfPreview({ cover = false, firstPageOnly = false, onError, path, src }: {
-	cloud?: boolean;
 	/** A tiny tile: the first page fills the box edge to edge and is cropped, with no padding, backdrop or loading text. */
 	cover?: boolean;
 	firstPageOnly?: boolean;
