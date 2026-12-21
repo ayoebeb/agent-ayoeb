@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
-import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import {
 	applyNotificationsCleared,
 	type NotificationDTO,
@@ -16,7 +15,6 @@ import { TooltipProvider } from "./ui/tooltip";
 const {
 	clearAllMock,
 	clearOneMock,
-	cloudNotificationsMock,
 	connectMock,
 	fetchNextPageMock,
 	markAllMock,
@@ -28,7 +26,6 @@ const {
 } = vi.hoisted(() => ({
 	clearAllMock: vi.fn(),
 	clearOneMock: vi.fn(),
-	cloudNotificationsMock: vi.fn(),
 	connectMock: vi.fn(),
 	fetchNextPageMock: vi.fn(),
 	markAllMock: vi.fn(),
@@ -96,25 +93,6 @@ const unreadNotifications = allNotifications.filter((item) => item.status === "u
 
 
 
-const cloudMarkAllReadMock = vi.fn();
-const cloudMarkReadMock = vi.fn();
-const cloudClearAllMock = vi.fn();
-const cloudClearOneMock = vi.fn();
-
-function cloudNotificationsResult(items: CloudCpNotification[]) {
-	return {
-		data: { items, unreadCount: items.filter((item) => item.status === "unread").length },
-		items,
-		isLoading: false,
-		markAllRead: cloudMarkAllReadMock,
-		markRead: cloudMarkReadMock,
-		clearAll: cloudClearAllMock,
-		clearOne: cloudClearOneMock,
-	};
-}
-
-const emptyCloudResult = cloudNotificationsResult([]);
-
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock() }));
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
@@ -122,10 +100,6 @@ vi.mock("../hooks/useNotificationsQuery", () => ({
 	useClearNotificationMutation: () => ({ isPending: false, mutateAsync: clearOneMock, variables: undefined }),
 	useMarkAllNotificationsReadMutation: () => ({ isPending: false, mutateAsync: markAllMock }),
 	useNotificationsQuery: (status: NotificationListStatus, enabled?: boolean) => notificationQueryMock(status, enabled),
-}));
-
-vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: (status: "all" | "unread" | "read") => cloudNotificationsMock(status),
 }));
 
 vi.mock("../hooks/useRestoreSession", () => ({
@@ -215,11 +189,6 @@ beforeEach(() => {
 		.mockReset()
 		.mockResolvedValue({ clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1, clearedCount: 4 });
 	clearOneMock.mockReset().mockResolvedValue(allNotifications[0]);
-	cloudMarkAllReadMock.mockReset().mockResolvedValue(undefined);
-	cloudMarkReadMock.mockReset().mockResolvedValue(undefined);
-	cloudClearAllMock.mockReset().mockResolvedValue(undefined);
-	cloudClearOneMock.mockReset().mockResolvedValue(undefined);
-	cloudNotificationsMock.mockReset().mockReturnValue(emptyCloudResult);
 	connectMock.mockReset();
 	paramsMock.mockReset().mockReturnValue({});
 	useUiStore.setState({ visibleTerminalKindBySession: {} });

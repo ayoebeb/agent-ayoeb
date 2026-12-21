@@ -21,7 +21,6 @@ import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
-import { ShareArtifactButton } from "./ShareArtifactPopover";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
@@ -552,8 +551,6 @@ export function SessionArtifactsView({
 	), [artifacts]);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [editingPath, setEditingPath] = useState<string | null>(null);
-	// Share hides while the open file is being edited.
-	const [editingFile, setEditingFile] = useState(false);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
@@ -687,12 +684,6 @@ export function SessionArtifactsView({
 					<div aria-hidden="true" className="min-w-0 flex-1" />
 					<div className="flex shrink-0 items-center gap-0.5">
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
-						{editingFile ? null : !hostId ? (
-							<ShareArtifactButton
-								file={{ sessionId: session.id, path: selected.path, projectId: session.workspaceId }}
-								name={selected.name}
-							/>
-						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -723,7 +714,6 @@ export function SessionArtifactsView({
 							readOnly={false}
 							sessionId={session.id}
 							toolbarHost={toolbarHost}
-							onEditingChange={setEditingFile}
 							zoomController={zoomController}
 							menuActions={fileMenuActions}
 						/>

@@ -166,26 +166,8 @@ import {
 } from "./shared/shell-env";
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
 import { bundledTmuxBinaryPath, stableBundledTmuxBinaryPath } from "./shared/bundled-tmux";
-import {
-	handleCloudDeepLink,
-	getCloudAccessToken,
-	getCloudSession,
-	installCloudIPC,
-	registerCloudProtocol,
-	resolveCloudAuthDir,
-	showCloudSignInFailure,
-	protectedStorageAvailable,
-	readAuthStore,
-} from "./main/cloud-auth";
-import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
-import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
-import { clearShareSnapshots } from "./main/cloud-share";
-import { registerCloudShareIpc } from "./main/cloud-share-ipc";
-import { ShareLinkRecords } from "./main/cloud-share-links";
-import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
-import { installCloudCpProxy } from "./main/cloud-cp-proxy";
-import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
-import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled } from "./shared/telemetry";
+import { protectedStorageAvailable } from "./main/protected-storage";
+import { buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled } from "./shared/telemetry";
 import { detectInstallSource } from "./shared/install-environment";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
@@ -213,11 +195,6 @@ import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
-import { BrowserProfileShareSource, BrowserProfileSharingSetting } from "./main/browser-profile-share";
-import { BrowserProfileCopyService } from "./main/browser-profile-copy";
-import { BrowserProfileCopyLedger } from "./main/browser-profile-copy-ledger";
-import { AccountDirectory, type LinkedMachine } from "./main/browser-profile-directory";
-import { BrowserProfileReceiverVerifier } from "./main/browser-profile-receiver";
 import {
 	registerBrowserProfileIpc,
 	type BrowserProfileIpc,
@@ -268,14 +245,13 @@ import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFold
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { directRemotesFilePath, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { createDailyUpdateController } from "./main/daily-update";
-import { dailyLinkForwardDir, deepLinkHost } from "./main/daily-link-launch";
 import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
-import { createLocalHostIdentity, readRemoteIdentity } from "./main/remote-request";
+import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
 import { newLoopbackCredential, startLoopbackProxy } from "./main/loopback-proxy";
 import { LoopbackRoutes } from "./main/loopback-routes";
-import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErrorCapture, setMainErrorSink } from "./main/main-error-capture";
+import { captureMainError, reportDaemonFailure, installIpcErrorCapture, setMainErrorSink } from "./main/main-error-capture";
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
 installIpcErrorCapture(ipcMain);
@@ -369,20 +345,11 @@ if (disableGpu === "1" || disableGpu === "true" || disableGpu === "yes" || disab
 // exits immediately. That is a real constraint for a tool built around parallel
 // worktree sessions: two sessions could not both run the app. Packaged builds
 // are deliberately NOT overridable — their profile is part of the install.
-// A link opened from the browser into the daily Ayo has no such variable; it
-// takes the daily profile only to hand the link over (see dailyLinkForwardDir).
-const dailyLinkDir = dailyLinkForwardDir({
-	isPackaged: app.isPackaged,
-	env: process.env,
-	argv: process.argv,
-	appPath: app.getAppPath(),
-	homeDir: os.homedir(),
-});
 app.setPath(
 	"userData",
 	app.isPackaged
 		? path.join(os.homedir(), ".ao", "electron")
-		: (process.env.AO_DEV_ELECTRON_DIR ?? dailyLinkDir ?? path.join(os.homedir(), ".ao", "dev", "electron")),
+		: (process.env.AO_DEV_ELECTRON_DIR ?? path.join(os.homedir(), ".ao", "dev", "electron")),
 );
 
 // Resolve once against the launch cwd, before the daemon can chdir. The exact
@@ -478,8 +445,6 @@ let daemonOutput = "";
 let browserViewHost: BrowserViewHost | null = null;
 let browserProfileIpc: BrowserProfileIpc | null = null;
 let browserProfileImporter: BrowserProfileImportService | null = null;
-// Answers this daemon's __browser-profile-share-* actions for linked machines.
-let browserProfileShareSource: BrowserProfileShareSource | null = null;
 let windowComposition: WindowComposition | null = null;
 const browserCleanupPromises = new Set<Promise<void>>();
 let browserQuitCleanupPromise: Promise<void> | null = null;
@@ -713,24 +678,8 @@ protocol.registerSchemesAsPrivileged([
 	},
 ]);
 
-// Only the app's single instance claims (or, for a loopback dev build,
-// releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks:
-// a second launch that is about to exit must not change it.
-// See registerCloudProtocol. Must run before app.whenReady().
-if (dailyLinkDir) {
-	// Asking for the lock hands this command line to the running daily Ayo (its
-	// second-instance event). Never carry on, also when none is running: this
-	// process lacks the daily environment, and registerCloudProtocol would
-	// release the daily ao-app:// claim.
-	const handedOver = !app.requestSingleInstanceLock();
-	console.log(
-		handedOver ? "[deep-link] handed to the running daily Ayo" : "[deep-link] no daily Ayo is running; link dropped",
-	);
+if (!app.requestSingleInstanceLock()) {
 	app.exit(0);
-} else if (!app.requestSingleInstanceLock()) {
-	app.exit(0);
-} else {
-	registerCloudProtocol();
 }
 
 // Maps app://renderer/<path> to the built renderer in dist/. Paths without a
@@ -987,7 +936,6 @@ async function disposeBrowserViewHost(): Promise<void> {
 	profileIpc?.dispose();
 	const profileImporter = browserProfileImporter;
 	browserProfileImporter = null;
-	browserProfileShareSource = null;
 	if (!host && !profileImporter) return;
 	const cleanup = Promise.resolve()
 		.then(async () => {
@@ -1057,24 +1005,6 @@ async function createWindowInternal(): Promise<void> {
 		fromPartition: (partition) => session.fromPartition(partition),
 	});
 	await profileImporter.initialize();
-	const browserProfileSharing = new BrowserProfileSharingSetting(browserProfileStateDir());
-	const browserProfileCopies = new BrowserProfileCopyLedger(browserProfileStateDir(), browserProfileSharing);
-	// Records copies an earlier build made before it kept a ledger, while their
-	// provenance is still readable. Sharing does the same before every answer.
-	void browserProfileStore.load()
-		.then(() => browserProfileCopies.ensure(browserProfileStore.profiles))
-		.catch(() => undefined);
-	const profileShareSource = new BrowserProfileShareSource({
-		store: browserProfileStore,
-		history: browserHistoryStore,
-		sharing: browserProfileSharing,
-		copies: browserProfileCopies,
-		receivers: new BrowserProfileReceiverVerifier({
-			localHostId: localHostIdentity,
-			accountHosts: () => browserProfileAccountDirectory.hosts(),
-		}),
-		cookies: (profileId) => session.fromPartition(browserProfilePartition(profileId)).cookies.get({}),
-	});
 	const windowOptions: Electron.BaseWindowConstructorOptions = {
 		width: 1320,
 		height: 860,
@@ -1328,30 +1258,12 @@ async function createWindowInternal(): Promise<void> {
 		onNativeViewAdded: () => windowComposition?.restackShell(),
 	});
 	browserProfileImporter = profileImporter;
-	browserProfileShareSource = profileShareSource;
-	const profileHost = browserViewHost;
-	const profileCopier = new BrowserProfileCopyService({
-		store: browserProfileStore,
-		history: browserHistoryStore,
-		linkedMachines: linkedMachinesForBrowserProfiles,
-		identity: (url, signal) => readRemoteIdentity({ url }, fetch, signal),
-		localHostId: localHostIdentity,
-		issueTicket: issueBrowserProfileTicket,
-		ledger: browserProfileCopies,
-		setCookie: (partition, details) => session.fromPartition(partition).cookies.set(details),
-		flushCookies: (partition) => session.fromPartition(partition).cookies.flushStore(),
-		clearProfileData: (profileId) => profileHost.clearProfileData(profileId),
-		isProfileLive: (profileId) => profileHost.isProfileLive(profileId),
-	});
 	browserProfileIpc = registerBrowserProfileIpc({
 		ipcMain,
 		shellWebContents,
 		mainWindow,
 		store: browserProfileStore,
 		importer: profileImporter,
-		sharing: browserProfileSharing,
-		copyLedger: browserProfileCopies,
-		copier: profileCopier,
 		host: browserViewHost,
 		buildMenu: (items: BrowserProfileMenuItem[]) => {
 			const menu = Menu.buildFromTemplate(items as Electron.MenuItemConstructorOptions[]);
@@ -1376,27 +1288,6 @@ async function createWindowInternal(): Promise<void> {
 				title: labels.switchTitle,
 				message,
 			}).catch((error) => console.error("browser profile error dialog failed:", error));
-		},
-		uiLocale: async () => {
-			const runFile = runFilePath();
-			return runFile ? (await readUiSettings(path.dirname(runFile))).locale : DEFAULT_UI_SETTINGS.locale;
-		},
-		// A native dialog the renderer cannot answer or word for itself: turning
-		// sharing on takes a click from the person at this machine.
-		confirmSharing: async (labels) => {
-			const options: Electron.MessageBoxOptions = {
-				type: "warning",
-				title: labels.title,
-				message: labels.message,
-				detail: labels.detail,
-				buttons: [labels.cancel, labels.confirm],
-				defaultId: 0,
-				cancelId: 0,
-			};
-			const result = mainWindow && !mainWindow.isDestroyed()
-				? await dialog.showMessageBox(mainWindow, options)
-				: await dialog.showMessageBox(options);
-			return result.response === 1;
 		},
 	});
 	if (daemonStatus.state === "ready") {
@@ -2066,17 +1957,6 @@ function establishBrowserRuntimeLink(): void {
 			}
 			if (command.action === "__render-measure") {
 				return measureRender({ BrowserWindow }, command.args ?? {}, signal);
-			}
-			// The daemon sends these only for a linked machine's bearer-authenticated
-			// remote request; the share source still checks the opt-in itself.
-			if (command.action === "__browser-profile-share-list" || command.action === "__browser-profile-share-export") {
-				const shareSource = browserProfileShareSource;
-				if (!shareSource) {
-					throw Object.assign(new Error("Browser profiles are unavailable"), { code: "BROWSER_TARGET_UNAVAILABLE" });
-				}
-				return command.action === "__browser-profile-share-list"
-					? shareSource.list(command.args ?? {})
-					: shareSource.exportPage(command.args ?? {});
 			}
 			const host = browserViewHost;
 			if (!host) {
@@ -3493,16 +3373,6 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 	if (!bootstrap) return bootstrap;
 	const lifetimeSessions = await daemonLifetimeSessions();
 	if (lifetimeSessions !== null) bootstrap.lifetimeSessions = lifetimeSessions;
-	// Start the renderer identified when this desktop is signed in to the same
-	// AO Cloud account the daemon durably recorded, so launch events (active,
-	// loaded, first open) are not sent under a throwaway anonymous ID. Only the
-	// production WorkOS account is identified, as in TelemetryIdentityRuntime.
-	const stored = await readAuthStore(cloudDataDir()).catch(() => null);
-	const cloudUserId = stored?.session?.authProvider === "workos" ? stored.session.user.id : null;
-	// No stored sign-in but a binding left behind: a sign-out the daemon never
-	// heard (it was down, then the app quit). Retire it before anything exports.
-	if (stored && !stored.session) await telemetryIdentity.retireSignedOutBinding();
-	if (cloudUserId && cloudUserId === await boundCloudUserId(desktopDataDir)) bootstrap.cloudUserId = cloudUserId;
 	return bootstrap;
 });
 ipcMain.handle("telemetry:getAnalyticsOptOut", () => telemetryIdentity.isOptedOut());
@@ -3521,11 +3391,6 @@ ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) 
 	const result = await telemetryIdentity.setOptedOut(optedOut);
 	if (optedOut) void flushDaemonUsage();
 	return result;
-});
-ipcMain.handle("telemetry:setCloudUser", (event, userId: unknown) => {
-	const trustedSender = trustedShellWebContents.get(event.sender.id);
-	if (trustedSender !== event.sender || (userId !== null && typeof userId !== "string")) throw new Error("invalid cloud user request");
-	return telemetryIdentity.setCloudUser(userId);
 });
 ipcMain.handle("telemetry:getGithubLogin", () => telemetryIdentity.githubLogin());
 ipcMain.handle("telemetry:getLifetimeSessions", () => daemonLifetimeSessions());
@@ -3628,61 +3493,10 @@ const localHostIdentity = createLocalHostIdentity(() => daemonStatus.state === "
 	? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
 	: null);
 
-/**
- * The signed-in account's machines, from AO Cloud's directory with this
- * desktop's session. Browser profile copies read it on both ends: a machine
- * shares only with machines the account lists, and copies only from them.
- * Main-only: the account credentials it holds never reach the renderer.
- */
-const browserProfileAccountDirectory = new AccountDirectory({
-	accountId: async () => (await getCloudSession(cloudDataDir()))?.user.id,
-	request: async (signal) => {
-		const baseUrl = await cloudControlPlaneUrl();
-		if (!baseUrl) throw new Error("No Orchestrator Cloud control plane is configured.");
-		return cloudCpProxy.request({ baseUrl, path: "/api/cloud/v1/me/hosts", method: "GET" }, { hostTokens: true, signal });
-	},
-});
-
-/** The account's other machines a browser profile can be copied from. */
-async function linkedMachinesForBrowserProfiles(): Promise<LinkedMachine[]> {
-	return browserProfileAccountDirectory.linkedMachines(await localHostIdentity());
-}
-
-/**
- * Has this machine's own daemon sign a browser profile ticket with its host
- * key. The route is loopback-only: the remote listener never serves it.
- */
-async function issueBrowserProfileTicket(sourceHostId: string, key: string): Promise<{ ticket: string; signature: string }> {
-	if (daemonStatus.state !== "ready" || !daemonStatus.port) throw new Error("The daemon is not ready.");
-	const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/mobile/browser-profile-ticket`, {
-		method: "POST",
-		redirect: "error",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ sourceHostId, key }),
-		signal: AbortSignal.timeout(5_000),
-	});
-	if (!response.ok) throw new Error(`The daemon did not sign a browser profile ticket (${response.status}).`);
-	const body = await response.json() as { ticket?: unknown; signature?: unknown };
-	if (typeof body.ticket !== "string" || typeof body.signature !== "string") throw new Error("The daemon answered without a ticket.");
-	return { ticket: body.ticket, signature: body.signature };
-}
-
 registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	directFile: directRemotesFilePath(),
 	registry: remoteRegistry,
-	requireAccount: async () => {
-		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
-	},
-	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
-	cloudRequest: async (method, path, { body, signal } = {}) => {
-		const baseUrl = await cloudControlPlaneUrl();
-		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
-		return cloudCpProxy.request({
-			baseUrl, path, method,
-			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-		}, { hostTokens: true, signal });
-	},
 	localIdentity: localHostIdentity,
 });
 
@@ -3858,26 +3672,6 @@ registerChatImageIpc({
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
 });
-// Share links: publishing reads the file and holds the token here, in the main
-// process; the renderer asks for it when the person presses Publish.
-const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
-void clearShareSnapshots(shareSnapshotDir).catch(() => undefined);
-registerCloudShareIpc({
-	ipcMain,
-	daemonDataDir: resolvedDaemonDataDir,
-	snapshotDir: () => shareSnapshotDir,
-	getToken: () => getCloudAccessToken(cloudDataDir()),
-	fetch: (url, init) => net.fetch(url, init),
-	records: new ShareLinkRecords(path.join(desktopDataDir, "share-links.json")),
-});
-// Session and project share links this device made, so Copy link works again
-// later; only the signed-in account's, which the file names.
-const sessionShareUrls = new SessionShareUrls(path.join(desktopDataDir, "session-share-links.bin"), {
-	available: protectedStorageAvailable,
-	encrypt: (text) => safeStorage.encryptString(text),
-	decrypt: (value) => safeStorage.decryptString(value),
-}, async () => (await readAuthStore(cloudDataDir())).session?.user.id);
-registerSessionShareUrlsIpc(ipcMain, sessionShareUrls);
 registerAgentLoginIpc({
 	ipcMain,
 	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
@@ -4207,127 +4001,7 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 	}
 });
 
-// Cloud auth IPC — cloud:getSession, cloud:signIn, cloud:signOut.
-// Data dir resolves to AO_DATA_DIR when set, else ~/.ao (prod) or ~/.ao/dev
-// (dev), so instances with their own data dir keep their own sign-in.
-function cloudDataDir(): string {
-	return resolveCloudAuthDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, !isDev);
-}
-
-// The control plane the daemon is configured for, the only server the AO
-// Cloud token is sent to (the renderer reads the same value from the daemon).
-const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
-	daemonStatus.state === "ready" && daemonStatus.port
-		? { baseUrl: `http://127.0.0.1:${daemonStatus.port}`, key: `${daemonStatus.port}:${daemonStatus.pid ?? ""}` }
-		: null);
-
-// A sign-in completed through the website's return page also hands over that
-// visit's id (see CloudSignInContext). It waits here until the renderer takes
-// it, once: on the notification below, or when it mounts. A sign-in link that
-// starts the app arrives before any window listens (macOS sends open-url
-// before ready, and elsewhere the window may still be loading), and a context
-// sent then would be lost. A sign-out drops it.
-const pendingCloudSignIn = createPendingCloudSignIn();
-
-ipcMain.handle("cloud:takePendingSignIn", () => pendingCloudSignIn.take());
-
-// The account this run last told the renderer about, to notice another one signing in.
-let notifiedCloudUserId: string | undefined;
-
-function notifyRenderersOfCloudSession(
-	account: import("./shared/cloud-account").CloudAccount | null,
-	signIn?: import("./shared/cloud-account").CloudSignInContext,
-): void {
-	pendingCloudSignIn.note(account, signIn);
-	// Share URLs belong to the account that made them: they go when it signs
-	// out or someone else signs in. The first notice of a run has no account
-	// to compare with; the store itself never shows another account's (its
-	// file names the owner), so one who signed in since the last run never sees them.
-	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
-		void sessionShareUrls.clear().catch(() => undefined);
-	}
-	notifiedCloudUserId = account?.user.id;
-	const contents = getShellWebContents();
-	if (!contents || contents.isDestroyed()) return;
-	contents.send("cloud:sessionChanged", account);
-}
-
-// Telemetry's Cloud binding is retired as part of sign-out itself, not only when
-// the renderer later hands the sign-out to the daemon: the app can quit first,
-// and a CLI-started daemon would then restore the departed account.
-installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, () => telemetryIdentity.signOut());
-
-// Dev-only local (email/password) sign-in against a loopback Docker control
-// plane running AO_CLOUD_LOCAL_AUTH. Gated to unpackaged/dev builds + loopback
-// CP inside the handlers; a no-op surface for production/WorkOS users.
-installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
-
-// Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
-// CP calls go through main so the WorkOS bearer token never reaches a renderer.
-const cloudCpProxy = installCloudCpProxy(cloudDataDir, cloudControlPlaneUrl);
-
-function focusCloudWindow(): void {
-	const window = BaseWindow.getAllWindows()[0];
-	if (!window) return;
-	if (window.isMinimized()) window.restore();
-	window.show();
-	window.focus();
-}
-
-// A shared session's link (ao-app://share/<code>, or ao-app://share/<orgId>/<token>
-// from before codes) the renderer has not taken yet: one that arrived before
-// the window was ready waits here. The renderer parses and checks it.
-let pendingShareLink: string | undefined;
-
-ipcMain.handle("cloud:takePendingShareLink", () => {
-	const link = pendingShareLink;
-	pendingShareLink = undefined;
-	return link ?? null;
-});
-
-function isShareDeepLink(raw: string): boolean {
-	try {
-		const url = new URL(raw);
-		return url.protocol === "ao-app:" && url.hostname === "share";
-	} catch {
-		return false;
-	}
-}
-
-async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
-	focusCloudWindow();
-	// A shared cloud session: the renderer redeems it and opens the session.
-	if (isShareDeepLink(url)) {
-		const contents = getShellWebContents();
-		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openShareLink", url);
-		else pendingShareLink = url;
-		return;
-	}
-	try {
-		const result = await handleCloudDeepLink(url, cloudDataDir());
-		if (!result) return;
-		notifyRenderersOfCloudSession(result.account, result.signIn);
-	} catch (error) {
-		console.error("WorkOS callback failed:", error);
-		await showCloudSignInFailure(error);
-	}
-}
-
-// macOS: the OS sends the ao-app:// URL via the open-url event when the app is
-// already running. If the app is not running, the URL is passed in process.argv
-// on first launch (handled in app.whenReady below).
-app.on("open-url", (event, url) => {
-	event.preventDefault();
-	void handleCloudDeepLinkAndFocus(url);
-});
-
 app.on("second-instance", (_event, argv) => {
-	const deepLink = argv.find((value) => value.startsWith("ao-app://"));
-	if (deepLink) {
-		console.log(`[deep-link] received from a second launch: ${deepLinkHost(deepLink)}`);
-		void handleCloudDeepLinkAndFocus(deepLink);
-		return;
-	}
 	// A folder dropped on the taskbar icon/shortcut while already running.
 	// Usually the renderer is already mounted and listening, so send directly
 	// — but this can still fire while the first instance is early in
@@ -4587,13 +4261,6 @@ app.whenReady().then(async () => {
 	if (browserQuitRequested) return;
 	if (!daemonStartsWithWindow) void startDaemon();
 	initAutoUpdates();
-
-	// Windows/Linux: on first launch, the deep-link URL may arrive as a
-	// process.argv entry (e.g. ao-app://callback?token=...).
-	const deepLinkArg = process.argv.find((a) => a.startsWith("ao-app://"));
-	if (deepLinkArg) {
-		void handleCloudDeepLinkAndFocus(deepLinkArg);
-	}
 
 	// Windows/Linux: a folder dropped on the taskbar icon/shortcut while the
 	// app was not running launches it with the folder's path in argv. The

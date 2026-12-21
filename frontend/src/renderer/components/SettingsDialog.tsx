@@ -6,11 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useCloudGate } from "../hooks/useCloudGate";
-import { useCloudOffering } from "../hooks/useCloudOffering";
-import { useMyTeams } from "../hooks/useTeams";
-import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SHARE_FEATURE } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -31,7 +26,7 @@ import { CloseButton } from "./ui/close-button";
 import { Pressable } from "./ui/pressable";
 import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
-import { globalSettingsItem, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
+import { globalSettingsItem, visibleGlobalSettings } from "./settings/settingsCatalog";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
@@ -41,31 +36,12 @@ function initialProjectSaveState(): ProjectSettingsSaveState {
 	return { phase: "idle" };
 }
 
-/**
- * What Settings › Teams offers: managing the workspace's teams where it can
- * share (as the Share button), only the teams the person is in elsewhere
- * where it can't, and nothing against a control plane from before teams.
- * Hidden until the person's teams are known, so the rail never shows an
- * item that then goes away.
- */
-function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefined): TeamsPage {
-	const mine = useMyTeams(enabled);
-	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
-}
-
 function useSettingsLayer(settingsModal: SettingsModal | null) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
-	// Reads the daemon settings the dialog tree already queries; no extra fetch.
-	const { cloudEnabled } = useCloudGate();
-	const offering = useCloudOffering();
-	// A build without Teams has no Teams page and never asks for the person's teams.
-	const teamsEnabled = useTeamsEnabled();
-	const teams = useTeamsPage(teamsEnabled && cloudEnabled && settingsModal?.scope === "global", offering.features?.includes(SHARE_FEATURE) === true, offering.org?.id);
-
 	const displaySettings = settingsModal;
 	// The selected page includes several store/query subscribers. Mount it one
 	// frame after the lightweight dialog chrome so the opening interaction can
@@ -88,10 +64,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, diagnostics, teams });
+	const globalSections = visibleGlobalSettings({ diagnostics });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
-	// A cloud project lives only in the control plane; the local daemon has no
-	// record of it. Resolve it here so its settings load from the control plane.
 	const projectSections: Array<{
 		id: ProjectSettingsSection;
 		label: string;
@@ -132,7 +106,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, diagnostics, teams }).label(t);
+		: globalSettingsItem(activeSection, { diagnostics }).label(t);
 
 	const closeSettingsDialog = () => {
 		if (!settingsModal) return;
@@ -181,12 +155,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, diagnostics, teams }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { diagnostics }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, diagnostics, teams, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [diagnostics, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -287,7 +261,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 			if (displaySettings?.scope === "project") {
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} section={activeProjectSection as ProjectFormSection} onSaveState={setProjectSaveState} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} teams={teams} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }

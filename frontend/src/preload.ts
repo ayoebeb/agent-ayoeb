@@ -57,23 +57,6 @@ import type { MigrationState } from "./main/app-state";
 import type { PrivacyGuideRequest, PrivacyPane } from "./main/privacy-guide";
 import type { DailyUpdateState } from "./shared/daily-update";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
-import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
-import {
-	CLOUD_SHARE_PROGRESS_CHANNEL,
-	type CloudShareFile,
-	type CloudShareInspection,
-	type CloudShareLinks,
-	type CloudShareProgress,
-	type CloudSharePublishResult,
-} from "./shared/cloud-share";
-import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
-import type {
-	CloudCpProxyRequestInit,
-	CloudCpProxyResponse,
-	CloudCpProxyBinaryRequestInit,
-	CloudCpProxyBinaryResponse,
-	CloudCpStreamEvent,
-} from "./main/cloud-cp-proxy";
 import type { UpdateOutcome } from "./shared/update-telemetry";
 import type { UiSettings } from "./main/ui-settings";
 import type { UpdateCheckOptions } from "./main/auto-updater";
@@ -104,12 +87,6 @@ import type {
 	BrowserImportRequest,
 	BrowserImportResult,
 } from "./shared/browser-profile-import";
-import type {
-	BrowserProfileCopyResult,
-	BrowserProfileSharingInput,
-	BrowserProfileSharingState,
-	OtherMachinesResult,
-} from "./shared/browser-profile-share";
 import type {
 	BrowserDownloadActionInput,
 	BrowserDownloadsState,
@@ -224,9 +201,6 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 	const request = value as Record<string, unknown>;
 	return Object.keys(request).length === 1 && typeof request.requestId === "string" && request.requestId.length <= 64;
 }
-
-// Binary control-plane requests this page has running, by requestId.
-const binaryRequestsInFlight = new Set<string>();
 
 const api = {
 	dictation: {
@@ -465,33 +439,6 @@ const api = {
 		fetch: (url: string) => ipcRenderer.invoke("chatImage:fetch", url) as Promise<{ bytes: Uint8Array; mimeType: string }>,
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
-	// Session and project share links this device made (main/session-share-urls.ts).
-	sessionShareUrls: {
-		remember: (baseUrl: string, linkId: string, url: string) =>
-			ipcRenderer.invoke("sessionShareUrls:remember", { baseUrl, linkId, url }) as Promise<void>,
-		recall: (baseUrl: string, linkIds: readonly string[]) =>
-			ipcRenderer.invoke("sessionShareUrls:recall", { baseUrl, linkIds }) as Promise<Record<string, string>>,
-		forget: (baseUrl: string, linkIds: readonly string[]) =>
-			ipcRenderer.invoke("sessionShareUrls:forget", { baseUrl, linkIds }) as Promise<void>,
-	},
-	// Public share links, published from the share popover's Publish button.
-	// The main process reads and uploads the file; the renderer never sees
-	// the file or the token. See shared/cloud-share.ts.
-	cloudShare: {
-		inspect: (file: CloudShareFile) => ipcRenderer.invoke("cloudShare:inspect", file) as Promise<CloudShareInspection>,
-		available: (baseUrl: string) => ipcRenderer.invoke("cloudShare:available", { baseUrl }) as Promise<boolean | null>,
-		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
-		publish: (file: CloudShareFile) => ipcRenderer.invoke("cloudShare:publish", file) as Promise<CloudSharePublishResult>,
-		cancel: () => ipcRenderer.invoke("cloudShare:cancel") as Promise<void>,
-		unpublish: (baseUrl: string, shareId: string) => ipcRenderer.invoke("cloudShare:unpublish", { baseUrl, shareId }) as Promise<void>,
-		onProgress: (listener: (progress: CloudShareProgress) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, progress: CloudShareProgress) => listener(progress);
-			ipcRenderer.on(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
-			return () => {
-				ipcRenderer.off(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
-			};
-		},
-	},
 	commandRuns: {
 		/** The key Chat's Run presents to the local daemon; "" outside the app window. */
 		key: () => ipcRenderer.invoke("commandRuns:key") as Promise<string>,
@@ -553,7 +500,6 @@ const api = {
 				ipcRenderer.off("telemetry:analyticsOptOutChanged", wrapped);
 			};
 		},
-		setCloudUser: (userId: string | null) => ipcRenderer.invoke("telemetry:setCloudUser", userId) as Promise<boolean | "unsupported">,
 		getGithubLogin: () => ipcRenderer.invoke("telemetry:getGithubLogin") as Promise<string | null>,
 		getLifetimeSessions: () => ipcRenderer.invoke("telemetry:getLifetimeSessions") as Promise<number | null>,
 		claimFirstOpen: () => ipcRenderer.invoke("telemetry:claimFirstOpen") as Promise<"claimed" | "ineligible" | "unknown">,
@@ -783,15 +729,6 @@ const api = {
 				: ipcRenderer.invoke("browserProfiles:import:discover", input)) as Promise<BrowserImportDiscovery>,
 		import: (input: BrowserImportRequest) =>
 			ipcRenderer.invoke("browserProfiles:import:start", input) as Promise<BrowserImportResult>,
-		getSharing: () => ipcRenderer.invoke("browserProfiles:sharing:get") as Promise<BrowserProfileSharingState>,
-		/** Turning sharing on shows a native confirmation in main, worded by main. */
-		setSharing: (input: BrowserProfileSharingInput) =>
-			ipcRenderer.invoke("browserProfiles:sharing:set", input) as Promise<BrowserProfileSharingState>,
-		listOtherMachines: () => ipcRenderer.invoke("browserProfiles:machines:list") as Promise<OtherMachinesResult>,
-		copyFromMachine: (input: { hostId: string; profileId: string; name?: string }) =>
-			ipcRenderer.invoke("browserProfiles:machines:copy", input) as Promise<BrowserProfileCopyResult>,
-		updateCopy: (id: string) =>
-			ipcRenderer.invoke("browserProfiles:machines:update", { id }) as Promise<BrowserProfileCopyResult>,
 		onImportProgress: (listener: (progress: BrowserImportProgress) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, progress: BrowserImportProgress) => listener(progress);
 			ipcRenderer.on("browserProfiles:import:progress", wrapped);
@@ -910,10 +847,6 @@ const api = {
 	// renderer -> main on add or credential edit. Account host tokens stay in main.
 	remotes: {
 		list: () => ipcRenderer.invoke("remotes:list") as Promise<RemoteHostView[]>,
-		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
-		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
-		// Lists a paired host under the signed-in account.
-		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
 		add: (input: { label: string; url: string; password: string }) =>
 			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
 		// An edit carries only what changed: an omitted password keeps the saved
@@ -937,93 +870,7 @@ const api = {
 		externalUrl: (hostId: string, url: string) =>
 			ipcRenderer.invoke("remotes:externalUrl", hostId, url) as Promise<string>,
 	},
-	cloud: {
-		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
-		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
-		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
-		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean }) =>
-			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
-				| string
-				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
-				| void
-			>,
-		// Dev-only local (email/password) sign-in against a loopback Docker CP.
-		// Whether the surface is offered is decided in main (unpackaged/dev +
-		// loopback); the renderer only mirrors it for UI visibility.
-		localAuthAvailable: (cpUrl: string) =>
-			ipcRenderer.invoke("cloud:localAuthAvailable", cpUrl) as Promise<boolean>,
-		localRegister: (input: LocalRegisterInput) =>
-			ipcRenderer.invoke("cloud:localRegister", input) as Promise<CloudAccount>,
-		localLogin: (input: LocalLoginInput) =>
-			ipcRenderer.invoke("cloud:localLogin", input) as Promise<CloudAccount>,
-		onSessionChanged: (listener: (account: CloudAccount | null) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, account: CloudAccount | null) => listener(account);
-			ipcRenderer.on("cloud:sessionChanged", wrapped);
-			return () => {
-				ipcRenderer.off("cloud:sessionChanged", wrapped);
-			};
-		},
-		// A shared session's link opened while the app runs (ao-app://share/...).
-		onOpenShareLink: (listener: (url: string) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);
-			ipcRenderer.on("cloud:openShareLink", wrapped);
-			return () => {
-				ipcRenderer.off("cloud:openShareLink", wrapped);
-			};
-		},
-		// One that arrived before the window was ready, taken once.
-		takePendingShareLink: () => ipcRenderer.invoke("cloud:takePendingShareLink") as Promise<string | null>,
-		// The context a sign-in that just completed added (CloudSignInContext),
-		// with its account, taken once; null when there is none.
-		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
-	},
-	// Cloud control-plane transport. The CP has no CORS and the WorkOS bearer
-	// token lives only in the main process, so every CP call is proxied through
-	// main (main/cloud-cp-proxy.ts), which attaches the token; the token itself
-	// never crosses this bridge.
-	cloudCp: {
-		request: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>,
-		/**
-		 * A request with a bytes body or response (session attachments). Name it
-		 * with requestId to cancel it; main ends it after timeoutMs, and on a
-		 * reload (pagehide) every one still running is cancelled.
-		 */
-		requestBinary: (init: CloudCpProxyBinaryRequestInit) => {
-			const { requestId } = init;
-			if (requestId) binaryRequestsInFlight.add(requestId);
-			return (ipcRenderer.invoke("cloudCp:requestBinary", init) as Promise<CloudCpProxyBinaryResponse>).finally(() => {
-				if (requestId) binaryRequestsInFlight.delete(requestId);
-			});
-		},
-		/** Abort a binary request by its requestId. */
-		cancelBinary: (requestId: string) => {
-			binaryRequestsInFlight.delete(requestId);
-			ipcRenderer.send("cloudCp:cancelBinary", requestId);
-		},
-		openStream: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>,
-		closeStream: (streamId: string) => {
-			ipcRenderer.send("cloudCp:closeStream", streamId);
-		},
-		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
-			const channel = `cloudCp:stream:${streamId}`;
-			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);
-			ipcRenderer.on(channel, wrapped);
-			return () => {
-				ipcRenderer.off(channel, wrapped);
-			};
-		},
-	},
 };
-
-// A reload or navigation abandons the page that asked: its uploads and
-// downloads are cancelled rather than left running in main for no one.
-window.addEventListener("pagehide", () => {
-	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
-	binaryRequestsInFlight.clear();
-});
 
 contextBridge.exposeInMainWorld("ao", api);
 contextBridge.executeInMainWorld({ func: installRendererErrorHandlers });

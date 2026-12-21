@@ -8,20 +8,7 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary }
 import { ArtifactsView } from "./ArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
-// The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
-vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
 
-// Share is offered only where the control plane serves share links.
-vi.mock("../hooks/useSettings", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../hooks/useSettings")>();
-	return {
-		...actual,
-		useSettings: (...args: Parameters<typeof actual.useSettings>) => {
-			const result = actual.useSettings(...args);
-			return { ...result, settings: { ...result.settings, cloudControlPlaneUrl: "https://cp.test" } as NonNullable<typeof result.settings> };
-		},
-	};
-});
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
 const mocks = vi.hoisted(() => ({
@@ -32,8 +19,6 @@ const mocks = vi.hoisted(() => ({
 	del: vi.fn(),
 	get: vi.fn(),
 	capture: vi.fn(),
-	deleteCloudArtifact: vi.fn(),
-	refreshCloudAccess: vi.fn(),
 	artifactFileChanges: vi.fn(),
 	hideShellTopbar: true,
 }));
@@ -50,13 +35,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	workspaceQueryKeyForHost: () => ["workspaces"],
 	useWorkspaceQuery: () => ({ data: mocks.workspaces, isLoading: false, error: null }),
-}));
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: { deleteSessionArtifact: mocks.deleteCloudArtifact } }),
-}));
-vi.mock("../lib/cloud-cp/renderer-client", async (importOriginal) => ({
-	...await importOriginal<typeof import("../lib/cloud-cp/renderer-client")>(),
-	cloudCpFetch: async () => new Response("Cloud artifact thumbnail"),
 }));
 vi.mock("./CloudArtifactFrame", () => ({
 	CloudArtifactFrame: ({ title, url }: { title: string; url: string }) => <iframe data-testid="cloud-artifact-preview" title={title} src={url} />,
@@ -180,7 +158,6 @@ describe("ArtifactsView", () => {
 		mocks.del.mockReset().mockResolvedValue({ data: undefined, error: undefined });
 		mocks.get.mockReset();
 		mocks.capture.mockReset();
-		mocks.deleteCloudArtifact.mockReset().mockResolvedValue(undefined);
 		mocks.artifactFileChanges.mockReset();
 		useUiStore.setState({ settingsModal: null });
 		useUiStore.getState().clearGlobalToast();
@@ -463,13 +440,6 @@ describe("ArtifactsView", () => {
 	});
 
 
-	it("offers Share on a Scratchpad file, which belongs to the Scratchpad workspace", async () => {
-		renderView();
-		await userEvent.click(within(screen.getByRole("region", { name: "Scratchpad" })).getByRole("button", { name: /^caching-options\.md/ }));
-		const dialog = screen.getByRole("dialog", { name: "caching-options.md" });
-		expect(await within(dialog).findByRole("button", { name: "Share: caching-options.md" })).toBeInTheDocument();
-	});
-
 	it("pins and unpins an artifact across sections and remembers the pin on return", async () => {
 		const user = userEvent.setup();
 		const { unmount } = renderView();
@@ -728,9 +698,7 @@ describe("ArtifactsView", () => {
 		const modal = within(screen.getByRole("dialog", { name: "pricing.md" }));
 		expect(modal.queryByRole("button", { name: "Pin artifact: pricing.md" })).not.toBeInTheDocument();
 		expect(modal.getByRole("button", { name: "Open in session" })).toBeInTheDocument();
-		expect(await modal.findByRole("button", { name: "Share: pricing.md" })).toBeInTheDocument();
 		await user.click(modal.getByRole("button", { name: "More actions: pricing.md" }));
-		expect(screen.getByRole("menuitem", { name: "Share" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Open in session" })).not.toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Delete artifact" })).toBeInTheDocument();
 		await user.click(screen.getByRole("menuitem", { name: "Pin artifact" }));

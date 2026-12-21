@@ -36,11 +36,6 @@ const EXECUTABLE_NAME = "agent-orchestrator";
 // Apps & features, and the exe's file properties. Display only; identity stays on
 // the appId and EXECUTABLE_NAME, which do not derive from it (see shared/brand.ts).
 export const WINDOWS_DISPLAY_NAME = PRODUCT_NAME;
-const AUTH_PROTOCOL = {
-	name: `${PRODUCT_NAME} authentication callback`,
-	schemes: ["ao-app"],
-};
-const AUTH_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao-app";
 const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/better-sqlite3",
 	"/node_modules/bindings",
@@ -202,7 +197,6 @@ const config: ForgeConfig = {
 			NSSpeechRecognitionUsageDescription: "Orchestrator turns your speech into message text.",
 			NSMicrophoneUsageDescription: "Orchestrator uses the microphone for dictation and for tools you run in it.",
 		},
-		protocols: [AUTH_PROTOCOL],
 		appCategoryType: "public.app-category.developer-tools",
 		// App icon. electron-packager appends the per-platform extension
 		// (.icns on macOS, .ico on Windows); Linux menu icons come from the
@@ -428,8 +422,7 @@ const config: ForgeConfig = {
 				productName: PRODUCT_NAME,
 				appImage: { artifactName: "Agent Orchestrator-${version}.${ext}" },
 				icon: "assets/icon.png",
-				protocols: [AUTH_PROTOCOL],
-			},
+					},
 			["linux"],
 		),
 		{
@@ -443,7 +436,6 @@ const config: ForgeConfig = {
 					icon: "assets/icon.png",
 					maintainer: appPackage.author,
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},
@@ -455,7 +447,6 @@ const config: ForgeConfig = {
 					// rpmbuild rejects a spec with an empty License field.
 					license: "MIT",
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},

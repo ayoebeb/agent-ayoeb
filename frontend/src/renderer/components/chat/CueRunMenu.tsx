@@ -4,7 +4,7 @@ import { Loader2, MessageSquare, Play, Plus, TerminalSquare } from "@/components
 import { useQueryClient } from "@tanstack/react-query";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorMessage } from "../../lib/api-client";
-import { useCueHost, useInvokeCueMutation, useProjectCuesQuery } from "../../hooks/useCuesQuery";
+import { useInvokeCueMutation, useProjectCuesQuery } from "../../hooks/useCuesQuery";
 import { fetchProjectCues, projectCuesQueryKey, type CueDTO } from "../../lib/cues";
 import { shellTerminalsQueryKey, toShellTerminal, type ShellTerminal } from "../../hooks/useShellTerminals";
 import { markTerminalHandleFresh } from "../../lib/fresh-terminal-handles";
@@ -30,24 +30,20 @@ const CUE_MENU_CLOSE_MS = 150;
 export function CueRunMenu({
 	projectId,
 	sessionId,
-	cloudOrgId,
 	disabled = false,
 	onRun,
 }: {
 	projectId: string;
 	sessionId: string;
-	/** A Cloud session's organization: its project's cues live on the control plane. */
-	cloudOrgId?: string;
 	disabled?: boolean;
 	/** Called once per cue dispatch, from the trigger or the menu. */
 	onRun?: () => void;
 }) {
 	return (
 		<CueRunMenuTrigger
-			key={JSON.stringify([projectId, sessionId ?? null, cloudOrgId ?? null])}
+			key={JSON.stringify([projectId, sessionId ?? null])}
 			projectId={projectId}
 			sessionId={sessionId}
-			cloudOrgId={cloudOrgId}
 			disabled={disabled}
 			onRun={onRun}
 		/>
@@ -57,13 +53,11 @@ export function CueRunMenu({
 function CueRunMenuTrigger({
 	projectId,
 	sessionId,
-	cloudOrgId,
 	disabled,
 	onRun,
 }: {
 	projectId: string;
 	sessionId: string;
-	cloudOrgId?: string;
 	disabled: boolean;
 	onRun?: () => void;
 }) {
@@ -88,7 +82,6 @@ function CueRunMenuTrigger({
 	// the hover highlight lit after the pointer has left.
 	const openedByPointer = useRef(false);
 	const invokeMutation = useInvokeCueMutation();
-	const cloud = useCueHost(cloudOrgId);
 	const [invokingId, setInvokingId] = useState<string | null>(null);
 	const busy = invokingId !== null;
 	const spinner = busy || runningLastCue;
@@ -197,7 +190,7 @@ function CueRunMenuTrigger({
 		try {
 			const cues = await queryClient.fetchQuery({
 				queryKey: projectCuesQueryKey(projectId),
-				queryFn: () => cloud ? fetchProjectCues(projectId, cloud) : fetchProjectCues(projectId),
+				queryFn: () => fetchProjectCues(projectId),
 				staleTime: 0,
 			});
 			if (origin !== generation.current) return;
@@ -251,8 +244,7 @@ function CueRunMenuTrigger({
 				{open ? (
 					<CueMenuItems
 						projectId={projectId}
-						cloudOrgId={cloudOrgId}
-						busy={spinner}
+									busy={spinner}
 						onInvoke={handleInvoke}
 						onCreate={() => {
 							cancelHoverClose();
@@ -271,7 +263,7 @@ function CueRunMenuTrigger({
 					/>
 				) : null}
 			</DropdownMenu>
-			<CreateCueDialog projectId={projectId} cloudOrgId={cloudOrgId} open={creating} onOpenChange={setCreating}
+			<CreateCueDialog projectId={projectId} open={creating} onOpenChange={setCreating}
 				onClosed={() => buttonRef.current?.focus()} />
 		</>
 	);
@@ -279,7 +271,6 @@ function CueRunMenuTrigger({
 
 function CueMenuItems({
 	projectId,
-	cloudOrgId,
 	busy,
 	onInvoke,
 	onCreate,
@@ -289,7 +280,6 @@ function CueMenuItems({
 	onCloseAutoFocus,
 }: {
 	projectId: string;
-	cloudOrgId?: string;
 	busy: boolean;
 	onInvoke: (cue: CueDTO) => Promise<void>;
 	onCreate: () => void;
@@ -299,7 +289,7 @@ function CueMenuItems({
 	onCloseAutoFocus: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
-	const query = useProjectCuesQuery(projectId, true, cloudOrgId);
+	const query = useProjectCuesQuery(projectId, true);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	useEffect(() => {
 		if (query.isError && !query.isFetching) {

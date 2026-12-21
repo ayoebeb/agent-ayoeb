@@ -15,8 +15,6 @@ import {
 	type PendingFileAttachmentCapture,
 } from "./useFileAttachments";
 import { useSettings } from "./useSettings";
-import { useCloudCp } from "./useCloudCp";
-import { useCloudGate } from "./useCloudGate";
 import {
 	interfaceTransitionHasUnacknowledgedNotice,
 	interfaceTransitionIsActive,
@@ -79,21 +77,17 @@ function chatLeaveTransitionMatches(lock: ChatLeaveLock, transition: Transition 
 	);
 }
 
-/** The admission, draft, and settlement boundaries shared by local, remote, and Cloud sessions. */
+/** The admission, draft, and settlement boundaries shared by local and remote sessions. */
 export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceSession | undefined, context?: SessionInterfaceContext) {
 	const { t } = useTranslation();
 	const hostId = typeof context === "string" ? context : undefined;
-	const cloud = context && typeof context === "object" ? context : undefined;
-	const isCloud = Boolean(cloud);
-	const { client: cloudCpClient } = useCloudCp(isCloud);
-	const { cloudEnabled } = useCloudGate(isCloud);
 	const owner = sessionUiKey(sessionId, hostId);
 	const currentOwnerRef = useRef(owner);
 	useEffect(() => {
 		currentOwnerRef.current = owner;
 		return () => { currentOwnerRef.current = ""; };
 	}, [owner]);
-	const interfaceSwitch = useSessionInterfaceTransition(isCloud ? sessionId : session?.id, context);
+	const interfaceSwitch = useSessionInterfaceTransition(session?.id, context);
 	const [dialogScope, setDialogScope] = useState<DialogScope>();
 	const [conversationWork, setConversationWork] = useState<ConversationWorkState & { owner?: string }>({
 		controllerBusy: false,
@@ -243,15 +237,6 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		liveTransitions.current.set(liveKey, activeTransition || interfaceSwitch.starting);
 	}
 	const settling = Boolean(liveKey && liveTransitions.current.get(liveKey) && interfaceSwitch.settling);
-	const cloudDrainWaiting = Boolean(isCloud && (
-		(interfaceSwitch.starting && interfaceSwitch.startingPolicy === "drain") ||
-		(interfaceSwitch.transition?.policy === "drain" &&
-			["requested", "preflighting", "draining"].includes(interfaceSwitch.transition.phase))
-	));
-	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && (
-		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||
-		(interfaceSwitch.transition?.phase === "completed" && session?.mode !== interfaceSwitch.transition.targetMode)
-	));
 	// A local switch shows its destination the moment it is requested; the daemon
 	// finishes the handoff behind it. Only a running turn that has to drain keeps
 	// the old surface (and its cancel action), and a failed switch falls back to
@@ -276,33 +261,21 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const accountMoveTarget = activeTransition || settling ? interfaceSwitch.transition?.targetAccountId || undefined : undefined;
 	const accountMoveQueues = Boolean(accountMoveTarget) &&
 		["source_stopped", "target_starting", "activating", "completed"].includes(interfaceSwitch.transition?.phase ?? "");
-	const optimisticTarget = isCloud || localDrainWaiting || accountMoveTarget || interfaceTransitionNeedsRestart(interfaceSwitch.transition)
+	const optimisticTarget = localDrainWaiting || accountMoveTarget || interfaceTransitionNeedsRestart(interfaceSwitch.transition)
 		? undefined
 		: pendingTarget ?? (interfaceSwitch.starting
 			? interfaceSwitch.startingTarget
 			: activeTransition || (settling && interfaceSwitch.transition?.phase === "completed")
 				? interfaceSwitch.transition?.targetMode
 				: undefined);
-	const hasNotice = interfaceTransitionHasUnacknowledgedNotice(interfaceSwitch.transition) &&
-		!(isCloud && session?.mode === "tui" &&
-			interfaceSwitch.transition?.errorCode === "SOURCE_DRAIN_FAILED" &&
-			interfaceSwitch.transition.targetMode === "chat");
-	// The notice above is hidden for a Cloud terminal-to-Chat drain because the
-	// next switch from an idle terminal stops it directly. A drain the user
-	// watched in this view must still say why its wait ended without a switch.
-	const cloudDrainUnconfirmed = Boolean(isCloud && liveKey && liveTransitions.current.get(liveKey) &&
-		interfaceSwitch.transition && !interfaceSwitch.transition.noticeAcknowledgedAt &&
-		interfaceSwitch.transition.phase === "failed" && interfaceSwitch.transition.policy === "drain" &&
-		interfaceSwitch.transition.sourceMode === "tui" && interfaceSwitch.transition.targetMode === "chat" &&
-		(interfaceSwitch.transition.errorCode === "SOURCE_DRAIN_FAILED" ||
-			interfaceSwitch.transition.errorDetail?.startsWith("source controller activity cannot be verified;")));
+	const hasNotice = interfaceTransitionHasUnacknowledgedNotice(interfaceSwitch.transition);
 	const historyRecoveryNotice = hasNotice && interfaceTransitionOffersHistoryRecovery(interfaceSwitch.transition);
 	const restartRequiredNotice = interfaceTransitionNeedsRestart(interfaceSwitch.transition);
 	const chatLeaveLocked = Boolean(chatLeaveLock?.owner === owner && session?.mode === "chat");
 	const controllerTransitioning = Boolean(optimisticTarget === "chat" || session?.mode === "chat" && (
-		(chatLeaveLocked && !cloudDrainWaiting) || (interfaceSwitch.starting && !cloudDrainWaiting) ||
+		chatLeaveLocked || interfaceSwitch.starting ||
 		(interfaceSwitch.transition?.targetMode === "tui" &&
-			((activeTransition && !cloudDrainWaiting) || interfaceSwitch.transition.phase === "completed")) ||
+			(activeTransition || interfaceSwitch.transition.phase === "completed")) ||
 		(interfaceSwitch.transition?.targetMode === "chat" &&
 			(activeTransition || settling))
 	));
@@ -328,7 +301,6 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		session.activity?.state === "blocked"
 	));
 	const chatToTerminal = session?.mode === "chat" && target === "tui";
-	const cloudTerminalToChat = isCloud && session?.mode === "tui" && target === "chat";
 	const begin = useCallback(async (
 		policy: Policy,
 		targetMode: Mode,
@@ -340,7 +312,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			: ({ kind: "safe" } satisfies DraftDecision);
 		if (decision.kind === "cancelled") return;
 		// The destination shows on the click itself, not once the daemon answers.
-		if (!isCloud && !(policy === "drain" && sourceBusy)) setSwitchIntent({ owner, target: targetMode });
+		if (!(policy === "drain" && sourceBusy)) setSwitchIntent({ owner, target: targetMode });
 		const requestId = chatToTerminal ? (chatLeaveRequestIdRef.current += 1) : undefined;
 		if (requestId !== undefined) setChatLeaveLock({
 			owner,
@@ -366,7 +338,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			if (requestId !== undefined) setChatLeaveLock((current) =>
 				current?.requestId === requestId ? { ...current, needsReconciliation: true } : current);
 		}
-	}, [chatToTerminal, confirmUnsafeDraftLeave, interfaceSwitch, isCloud, owner, session, sessionId, sourceBusy]);
+	}, [chatToTerminal, confirmUnsafeDraftLeave, interfaceSwitch, owner, session, sessionId, sourceBusy]);
 	// The click-time intent hands over to the real transition once the committed
 	// mode catches up, or is dropped when the switch fails or the session changes.
 	useEffect(() => {
@@ -383,32 +355,12 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			setDialogScope({ owner, targetMode: target });
 			return;
 		}
-		if (cloudTerminalToChat && !busy && session?.cloud) {
-			// The Cloud list can lag terminal input. Confirm the current activity
-			// before stopping a controller without asking the user first.
-			void cloudCpClient.getSession(session.cloud.orgId, session.id).then(({ session: latest }) => {
-				if (currentOwnerRef.current !== owner) return;
-				if (["active", "waiting_input", "blocked"].includes(latest.activityState) ||
-					latest.status === "working" || latest.status === "needs_input") {
-					setDialogScope({
-						owner, targetMode: target, sourceBusy: true,
-						sourceWaitingForInput: latest.activityState === "waiting_input" ||
-							latest.activityState === "blocked" || latest.status === "needs_input",
-					});
-					return;
-				}
-				void begin("interrupt", target);
-			}).catch(() => {
-				if (currentOwnerRef.current === owner) setDialogScope({ owner, targetMode: target });
-			});
-			return;
-		}
 		if (!busy) {
-			void begin(cloudTerminalToChat ? "interrupt" : "drain", target);
+			void begin("drain", target);
 			return;
 		}
 		if (session) setDialogScope({ owner, targetMode: target });
-	}, [begin, busy, cloudCpClient, cloudTerminalToChat, interfaceSwitch, owner, session, target]);
+	}, [begin, busy, interfaceSwitch, owner, session, target]);
 	const choosePolicy = useCallback((policy: Policy) => {
 		if (!session || !dialogScope || dialogScope.owner !== owner || dialogScope.targetMode !== target) {
 			setDialogScope(undefined);
@@ -421,35 +373,31 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		if (!session || !failed || failed.sessionId !== session.id || failed.targetMode !== target) return;
 		interfaceSwitch.resetStartError();
 		if (!busy) {
-			void begin(cloudTerminalToChat ? "interrupt" : "drain", failed.targetMode, undefined, historyPolicy);
+			void begin("drain", failed.targetMode, undefined, historyPolicy);
 			return;
 		}
 		setDialogScope({ owner, targetMode: failed.targetMode, historyPolicy });
-	}, [begin, busy, cloudTerminalToChat, interfaceSwitch, owner, session, target]);
+	}, [begin, busy, interfaceSwitch, owner, session, target]);
 
-	const { settings } = useSettings(hostId, !isCloud);
+	const { settings } = useSettings(hostId);
 	const chatHarnesses = settings?.chatHarnesses ?? [];
 	const unsupported = interfaceSwitch.status?.reasonCode === "CHAT_UNSUPPORTED" ||
-		(!isCloud && target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
+		(target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
 	const blockedReason = interfaceSwitch.status?.reasonCode === "INTERFACE_HANDOFF_UNSUPPORTED"
 		? t("session.interfaceHandoffUnsupported", {
 			defaultValue: "This agent can't switch a running terminal session to chat. Start a new chat session instead.",
 		})
 		: undefined;
-	// Switching a cloud session's interface is its workspace's: a guest of a
-	// shared session is always refused, so it isn't offered.
-	const showAction = Boolean(!unsupported && (isCloud
-		? cloudEnabled && sessionId && session?.cloud?.shared !== true
-		: interfaceSwitch.status || interfaceSwitch.isLoading || interfaceSwitch.statusError));
+	const showAction = Boolean(!unsupported && (interfaceSwitch.status || interfaceSwitch.isLoading || interfaceSwitch.statusError));
 	const disabledReason = interfaceSwitch.isLoading
 		? "Checking whether this agent can switch interfaces…"
 		: blockedReason || interfaceSwitch.status?.reason || interfaceSwitch.statusError;
 	// While a switch runs, the control is its status, with cancel on hover.
-	const showStatus = cloudDrainWaiting || (!isCloud && activeTransition);
+	const showStatus = activeTransition;
 	const switchControl = session && showAction ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
 		target={target}
 		mayStartFresh={session.provider === "hermes"}
-		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked))}
+		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && !chatLeaveLocked)}
 		disabledReason={disabledReason}
 		pending={interfaceSwitch.starting || activeTransition || chatLeaveLocked}
 		transition={showStatus ? interfaceSwitch.transition : undefined}
@@ -460,7 +408,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	/></span> : null;
 	const startError = dialogOpen || historyRecoveryNotice || restartRequiredNotice ? undefined : interfaceSwitch.startError;
 	// A local chat shows this above its message box instead.
-	const startErrorInComposer = session?.mode === "chat" && !isCloud;
+	const startErrorInComposer = session?.mode === "chat";
 	const notice = <>
 		{startError && !startErrorInComposer ? <div
 			role="alert"
@@ -471,27 +419,6 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 				<p className="mt-1 break-words text-muted-foreground">{startError}</p>
 			</div>
 			<Button type="button" aria-label={t("session.dismissInterfaceSwitchError")} className="px-1" onClick={interfaceSwitch.resetStartError} size="xs" variant="quiet">{t("session.dismissInterfaceSwitchNotice")}</Button>
-		</div> : null}
-		{cloudDrainUnconfirmed && !hasNotice && !interfaceSwitch.startError ? <div
-			role="alert"
-			className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-3 rounded-lg border border-warning/30 bg-popover px-3 py-2.5 text-xs shadow-md"
-		>
-			<div className="min-w-0 flex-1">
-				<p className="font-medium">{t("session.interfaceSwitchDrainUnconfirmedTitle")}</p>
-				<p className="mt-1 break-words text-muted-foreground">{t("session.interfaceSwitchDrainUnconfirmed")}</p>
-			</div>
-			<Button
-				type="button"
-				aria-label={t("session.dismissInterfaceSwitchError")}
-				className="px-1"
-				size="xs"
-				variant="quiet"
-				disabled={interfaceSwitch.acknowledgingNotice}
-				onClick={() => {
-					const transitionId = interfaceSwitch.transition?.id;
-					if (transitionId) void interfaceSwitch.acknowledgeNotice(transitionId).catch(() => {});
-				}}
-			>{t("session.dismissInterfaceSwitchNotice")}</Button>
 		</div> : null}
 		{(!interfaceSwitch.startError || historyRecoveryNotice || restartRequiredNotice) && hasNotice ? <SessionInterfaceTransitionNotice
 			transition={interfaceSwitch.transition}
@@ -518,7 +445,6 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			open={dialogOpen}
 			target={dialogScope?.targetMode ?? target}
 			mayStartFresh={session?.provider === "hermes"}
-			requireExplicitTerminalStop={cloudTerminalToChat && !(busy || dialogScope?.sourceBusy)}
 			waitingForInput={waitingForInput || dialogScope?.sourceWaitingForInput}
 			busy={interfaceSwitch.starting}
 			error={interfaceSwitch.startError}
@@ -540,8 +466,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		accountMoveQueues,
 		accountMoveTarget,
 		activeTransition,
-		agentInputDisabled: Boolean((interfaceSwitch.starting || activeTransition) && !cloudDrainWaiting && session?.mode === "tui"),
-		cloudLoader,
+		agentInputDisabled: Boolean((interfaceSwitch.starting || activeTransition) && session?.mode === "tui"),
 		confirmUnsafeDraftLeave,
 		controllerTransitioning,
 		dialogs,
@@ -552,7 +477,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		switchControl,
 		// For a menu: the same switch as a plain action, absent while one is running.
 		switchAction: session && showAction && !showStatus ? {
-			disabled: !(Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked)) || interfaceSwitch.starting || activeTransition || chatLeaveLocked,
+			disabled: !(Boolean(interfaceSwitch.status?.supported) && !chatLeaveLocked) || interfaceSwitch.starting || activeTransition || chatLeaveLocked,
 			reason: disabledReason,
 			run: request,
 		} : undefined,

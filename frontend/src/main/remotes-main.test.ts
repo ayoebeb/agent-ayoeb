@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { computerName, registerRemotesIpc, remotesFilePath, type RemotesIpcDeps } from "./remotes-main";
 import { RemoteRegistry } from "./remote-registry";
 import { createLocalHostIdentity } from "./remote-request";
-import { ExpectedIpcError, installIpcErrorCapture, resetMainErrorCaptureForTests, setMainErrorSink } from "./main-error-capture";
+import { installIpcErrorCapture, resetMainErrorCaptureForTests, setMainErrorSink } from "./main-error-capture";
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
 
@@ -27,19 +27,16 @@ function fakeIpc() {
 const TEST_ACCOUNT = "test-account";
 // Where a host paired by address and password is saved: beside the vendor-account file.
 const directPath = (file: string) => join(file, "..", "direct-remotes.json");
-const signedIn = async () => {};
 
 function registerRemotes(
 	ipcMain: Parameters<typeof registerRemotesIpc>[0],
-	deps: Omit<RemotesIpcDeps, "getAccountId" | "localIdentity" | "cloudRequest"> & Partial<Pick<RemotesIpcDeps, "getAccountId" | "localIdentity" | "cloudRequest">>,
+	deps: Omit<RemotesIpcDeps, "localIdentity"> & Partial<Pick<RemotesIpcDeps, "localIdentity">>,
 ): void {
 	registerRemotesIpc(ipcMain, {
 		localIdentity: async () => "h_this_mac",
-		cloudRequest: async () => ({ status: 200, body: '{"hosts":[]}' }),
 		...deps,
 		// Remote hosts are direct hosts: unless a test says otherwise, its saved file is the direct file.
 		directFile: deps.directFile ?? deps.file,
-		getAccountId: deps.getAccountId ?? (async () => TEST_ACCOUNT),
 	});
 }
 
@@ -82,8 +79,6 @@ describe("registerRemotesIpc", () => {
 			registerRemotes(ipc.ipcMain, {
 				file: await tempFile(),
 				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
-				requireAccount: async () => { if (state === "account-gate") throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts."); },
-				getAccountId: async () => state === "signed-out" ? "" : TEST_ACCOUNT,
 				identity: async () => "h_workbox",
 				probe: async () => {
 					if (state === "unexpected") throw unexpected;
@@ -101,13 +96,13 @@ describe("registerRemotesIpc", () => {
 		} finally { resetMainErrorCaptureForTests(); }
 	});
 
-	it.each(["remotes:add", "remotes:update", "remotes:connect", "remotes:linkAccountHost", "remotes:previewUrl", "remotes:resolvePreviewUrl", "remotes:externalUrl"])("rejects direct self access through %s before credentials or proxies", async (channel) => {
+	it.each(["remotes:add", "remotes:update", "remotes:connect", "remotes:previewUrl", "remotes:resolvePreviewUrl", "remotes:externalUrl"])("rejects direct self access through %s before credentials or proxies", async (channel) => {
 		const file = await tempFile();
 		const original = await readFile(file, "utf8");
 		const probe = vi.fn(async () => "online" as const);
 		const start = vi.fn(async () => { throw new Error("proxy must not start"); });
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, localIdentity: async () => "h_workbox", identity: async () => "h_workbox", probe });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), localIdentity: async () => "h_workbox", identity: async () => "h_workbox", probe });
 		const args = channel === "remotes:add" ? [{ label: "self", url: "https://self.example", password: "new" }]
 			: channel === "remotes:update" ? ["http://192.0.2.1:1", { password: "new" }]
 			: channel.includes("Preview") || channel === "remotes:previewUrl" ? ["h_workbox", "s_1", "http://localhost:3000"]
@@ -123,9 +118,8 @@ describe("registerRemotesIpc", () => {
 		const file = await tempFile();
 		const probe = vi.fn(async () => "online" as const);
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: async () => "h_this_mac", probe });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), identity: async () => "h_this_mac", probe });
 		await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "https://self.example" })).rejects.toThrow(/itself/);
-		await expect(ipc.invoke("remotes:linkAccountHost", "http://192.0.2.1:1")).rejects.toThrow(/itself/);
 		expect(probe).not.toHaveBeenCalled();
 	});
 
@@ -136,7 +130,7 @@ describe("registerRemotesIpc", () => {
 		let localHostId: string | null = null;
 		const start = vi.fn(async () => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, externalUrl: (url: string) => url, openLoopbackStream: async () => { throw new Error("unused"); }, close: async () => {} }));
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity, probe, localIdentity: async () => localHostId });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), identity, probe, localIdentity: async () => localHostId });
 		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(1);
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).rejects.toThrow(/ is offline$/);
 		expect(identity).not.toHaveBeenCalled();
@@ -151,13 +145,13 @@ describe("registerRemotesIpc", () => {
 		expect(probe).toHaveBeenCalledOnce();
 	});
 
-	it.each(["remotes:add", "remotes:update", "remotes:linkAccountHost"])("defers %s without presenting a credential when local identity is unknown", async (channel) => {
+	it.each(["remotes:add", "remotes:update"])("defers %s without presenting a credential when local identity is unknown", async (channel) => {
 		const file = await tempFile();
 		const original = await readFile(file, "utf8");
 		const identity = vi.fn(async () => "h_workbox");
 		const probe = vi.fn(async () => "online" as const);
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, localIdentity: async () => null, identity, probe });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), localIdentity: async () => null, identity, probe });
 		const args = channel === "remotes:add" ? [{ label: "Other", url: "https://other.example", password: "new" }]
 			: channel === "remotes:update" ? ["http://192.0.2.1:1", { password: "new" }] : ["http://192.0.2.1:1"];
 		await expect(ipc.invoke(channel, ...args)).rejects.toThrow(/ is offline$/);
@@ -173,7 +167,7 @@ describe("registerRemotesIpc", () => {
 		const probe = vi.fn(async () => "online" as const);
 		const start = vi.fn(async () => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, externalUrl: (url: string) => url, openLoopbackStream: async () => { throw new Error("unused"); }, close: async () => {} }));
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), identity: async () => "h_workbox", probe });
 		await expect(ipc.invoke("remotes:connect", url)).resolves.toMatchObject({ hostId: "h_workbox", url });
 		expect(probe).toHaveBeenCalledWith(expect.objectContaining({ url, password: "original" }));
 		expect(start).toHaveBeenCalledWith(expect.objectContaining({ url, password: "original" }));
@@ -188,7 +182,7 @@ describe("registerRemotesIpc", () => {
 		let localHostId: string | null = "h_this_mac";
 		const probe = vi.fn(async () => { localHostId = null; return "online" as const; });
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry, requireAccount: signedIn, identity: async () => "h_workbox", localIdentity: async () => localHostId, probe });
+		registerRemotes(ipc.ipcMain, { file, registry, identity: async () => "h_workbox", localIdentity: async () => localHostId, probe });
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).resolves.toMatchObject({ hostId: "h_workbox" });
 		expect(close).not.toHaveBeenCalled();
 	});
@@ -200,7 +194,7 @@ describe("registerRemotesIpc", () => {
 		const localIdentity = createLocalHostIdentity(() => ({ port: 4011, generation }), localProbe);
 		const start = vi.fn(async () => { throw new Error("unused"); });
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, localIdentity });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), localIdentity });
 		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(1);
 		generation++;
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).rejects.toThrow(/ is offline$/);
@@ -209,20 +203,18 @@ describe("registerRemotesIpc", () => {
 		expect(start).not.toHaveBeenCalled();
 	});
 
-	it.each(["local identity"])("does not authenticate after %s changes while identity is pending", async (changed) => {
+	it("does not authenticate after local identity changes while identity is pending", async () => {
 		const file = await tempFile();
-		let account = TEST_ACCOUNT;
 		let localHostId = "h_this_mac";
 		const probe = vi.fn(async () => "online" as const);
 		const start = vi.fn(async () => { throw new Error("proxy must not start"); });
 		let finish!: (hostId: string) => void;
 		const identity = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, getAccountId: async () => account, localIdentity: async () => localHostId, identity, probe });
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), localIdentity: async () => localHostId, identity, probe });
 		const pending = ipc.invoke("remotes:connect", "http://192.0.2.1:1");
 		await vi.waitFor(() => expect(identity).toHaveBeenCalled());
-		if (changed === "account") account = "another-account";
-		else localHostId = "h_workbox";
+		localHostId = "h_workbox";
 		finish("h_workbox");
 		await expect(pending).rejects.toThrow(/changed/);
 		expect(probe).not.toHaveBeenCalled();
@@ -230,8 +222,6 @@ describe("registerRemotesIpc", () => {
 	});
 
 	describe("direct hosts (address + password, no vendor account)", () => {
-		// The owner is signed out of Orchestrator Cloud: no session, no cloud calls.
-		const signedOut = async () => { throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts."); };
 		const view = (entry: { hostId?: string; label: string; url: string }) => ({ hostId: entry.hostId ?? "", label: entry.label, url: entry.url, base: "http://127.0.0.1:1/" });
 		const fakeRegistry = {
 			connected: () => undefined, connect: async (entry: { hostId?: string; label: string; url: string }) => view(entry),
@@ -246,17 +236,16 @@ describe("registerRemotesIpc", () => {
 		}
 		function register(file: string, extra: Partial<RemotesIpcDeps> = {}) {
 			const ipc = fakeIpc();
-			const cloudRequest = vi.fn(async () => ({ status: 200, body: '{"hosts":[]}' }));
 			registerRemotes(ipc.ipcMain, {
-				file, directFile: directPath(file), registry: fakeRegistry, requireAccount: signedOut, getAccountId: async () => "", cloudRequest,
+				file, directFile: directPath(file), registry: fakeRegistry,
 				identity: async () => "h_other_pc", probe: async () => "online", ...extra,
 			});
-			return { ipc, cloudRequest };
+			return { ipc };
 		}
 
 		it("adds, lists, connects, edits and removes a host with no account and no vendor call", async () => {
 			const file = await emptyFile();
-			const { ipc, cloudRequest } = register(file);
+			const { ipc } = register(file);
 			await expect(ipc.invoke("remotes:add", direct)).resolves.toBe("online");
 			await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_other_pc", label: "Study PC", url: direct.url }]);
 			await expect(ipc.invoke("remotes:connect", direct.url)).resolves.toMatchObject({ hostId: "h_other_pc" });
@@ -264,7 +253,6 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:update", direct.url, { label: "Renamed" })).resolves.toBe("online");
 			await ipc.invoke("remotes:remove", direct.url);
 			await expect(ipc.invoke("remotes:list")).resolves.toEqual([]);
-			expect(cloudRequest).not.toHaveBeenCalled();
 		});
 
 		it("carries local address-and-password pairings over from remotes.json once, never vendor rows or account tokens", async () => {
@@ -316,31 +304,15 @@ describe("registerRemotesIpc", () => {
 			await expect(readFile(directPath(file), "utf8")).rejects.toThrow();
 		});
 
-		it("is unaffected by sign-in, sign-out or an account switch", async () => {
-			const file = await emptyFile();
-			let account = "";
-			const { ipc, cloudRequest } = register(file, { requireAccount: async () => { if (!account) throw new ExpectedIpcError("Sign in"); }, getAccountId: async () => account });
-			await ipc.invoke("remotes:add", direct);
-			const before = await readFile(directPath(file), "utf8");
-			for (const who of ["user-a", "user-a", "user-b", ""]) {
-				account = who;
-				await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_other_pc", label: "Study PC", url: direct.url }]);
-				await expect(ipc.invoke("remotes:connect", direct.url)).resolves.toMatchObject({ hostId: "h_other_pc" });
-				expect(await readFile(directPath(file), "utf8")).toBe(before);
-			}
-			expect(cloudRequest).not.toHaveBeenCalled();
-		});
-
-		it("never loads vendor-account hosts and never calls the directory", async () => {
+		it("never loads vendor-account hosts from the legacy file", async () => {
 			const file = await emptyFile();
 			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_cloud", label: "Cloud", url: "https://cloud.example", password: "a".repeat(64), accountUserId: "user-a" }] }), "utf8");
 			const before = await readFile(file, "utf8");
-			const { ipc, cloudRequest } = register(file, { requireAccount: signedIn, getAccountId: async () => "user-a" });
+			const { ipc } = register(file);
 			await expect(ipc.invoke("remotes:list")).resolves.toEqual([]);
 			await expect(ipc.invoke("remotes:connect", "https://cloud.example")).rejects.toThrow(/no saved host/);
 			await expect(ipc.invoke("remotes:remove", "https://cloud.example")).resolves.toBeUndefined();
 			expect(await readFile(file, "utf8")).toBe(before);
-			expect(cloudRequest).not.toHaveBeenCalled();
 		});
 	});
 
@@ -362,7 +334,6 @@ describe("registerRemotesIpc", () => {
 			const ipc = fakeIpc();
 			registerRemotes(ipc.ipcMain, {
 				file,
-				requireAccount: signedIn,
 				registry: new RemoteRegistry(async () => { throw new Error("unused"); }),
 			});
 			await expect(ipc.invoke("remotes:add", { label: "mini", url, password: "secret" })).resolves.toBe("online");
@@ -396,7 +367,6 @@ describe("registerRemotesIpc", () => {
 			const ipc = fakeIpc();
 			registerRemotes(ipc.ipcMain, {
 				file,
-				requireAccount: signedIn,
 				registry: new RemoteRegistry(async () => { throw new Error("proxy must not start"); }),
 			});
 			await expect(ipc.invoke("remotes:connect", url)).rejects.toThrow(/identity|host/i);
@@ -422,7 +392,6 @@ describe("registerRemotesIpc", () => {
 			const ipc = fakeIpc();
 			registerRemotes(ipc.ipcMain, {
 				file,
-				requireAccount: signedIn,
 				registry: new RemoteRegistry(async () => { throw new Error("proxy must not start"); }),
 			});
 			await expect(ipc.invoke("remotes:add", { label: "new", url, password: "secret" })).resolves.toBe("incompatible");
@@ -444,7 +413,7 @@ describe("registerRemotesIpc", () => {
 		const registry = new RemoteRegistry(async () => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId, sourceUrl) => sourceUrl, resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, externalUrl: (url: string) => url, openLoopbackStream: async () => { throw new Error("unused"); }, close: closed }));
 		await registry.connect({ hostId: "h_b", label: "B", url, password: "b" });
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file, registry, requireAccount: signedIn, identity: async () => "h_b", probe: async () => "online" });
+		registerRemotes(ipc.ipcMain, { file, registry, identity: async () => "h_b", probe: async () => "online" });
 
 		await expect(ipc.invoke("remotes:connect", url, "h_a")).rejects.toThrow(/identity changed/);
 		await expect(ipc.invoke("remotes:connect", url, "h_b")).resolves.toMatchObject({ hostId: "h_b" });
@@ -456,7 +425,6 @@ describe("registerRemotesIpc", () => {
 		const ipc = fakeIpc();
 		registerRemotes(ipc.ipcMain, {
 			file,
-			requireAccount: signedIn,
 			registry: new RemoteRegistry(async () => { throw new Error("proxy must not start"); }),
 			identity: async () => { throw new TypeError("fetch failed"); },
 		});
@@ -467,7 +435,7 @@ describe("registerRemotesIpc", () => {
 
 	it("lists hosts without their passwords", async () => {
 		const ipc = fakeIpc();
-		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn });
+		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry: new RemoteRegistry(async () => { throw new Error("unused"); }) });
 		await expect(ipc.invoke("remotes:list")).resolves.toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1" }]);
 	});
 
@@ -477,7 +445,6 @@ describe("registerRemotesIpc", () => {
 		const probe = vi.fn().mockResolvedValueOnce("offline" as const).mockResolvedValueOnce("online" as const);
 		registerRemotes(ipc.ipcMain, {
 			file,
-			requireAccount: signedIn,
 			registry: new RemoteRegistry(async () => { throw new Error("unused"); }),
 			probe,
 			identity: async () => "h_mini",
@@ -497,7 +464,7 @@ describe("registerRemotesIpc", () => {
 		const closed = vi.fn().mockResolvedValue(undefined);
 		const registry = new RemoteRegistry(async () => ({ base: "http://127.0.0.1:7654/token", previewUrl: (_sessionId, sourceUrl) => sourceUrl, resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, externalUrl: (url: string) => url, openLoopbackStream: async () => { throw new Error("unused"); }, close: closed }));
 		await registry.connect({ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: "old" });
-		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry, requireAccount: signedIn });
+		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry });
 		await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
 		expect(closed).toHaveBeenCalledOnce();
 	});

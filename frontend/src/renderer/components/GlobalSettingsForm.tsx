@@ -7,19 +7,13 @@ import { SettingsPageTitleContext } from "./settings/SettingsSection";
 export type GlobalSettingsSection = GlobalSettingsPage | "all";
 
 export function GlobalSettingsForm({
-	cloudEnabled = true,
-	teams = "none",
 	focusAgentId,
 	hostId,
 	startLogin,
 	showDiagnostics,
 	section = "all",
 }: {
-	cloudEnabled?: boolean;
-	/** The org's offering includes coder (SettingsDialog reads useCloudOffering). */
 	/** The org is on self-serve billing. */
-	/** What the Teams page offers (SettingsDialog reads the offering and the person's teams). */
-	teams?: "manage" | "member" | "none";
 	focusAgentId?: string;
 	hostId?: string;
 	startLogin?: boolean;
@@ -29,7 +23,7 @@ export function GlobalSettingsForm({
 	const { t } = useTranslation();
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
 	const all = section === "all";
-	const context = { cloudEnabled, diagnostics, teams, focusAgentId, hostId, startLogin, showDiagnostics, singlePage: !all };
+	const context = { diagnostics, focusAgentId, hostId, startLogin, showDiagnostics, singlePage: !all };
 	const items = globalSettingsItemsFor(section, context);
 	// On a single page the pane's title names it; SettingsSection hides only a
 	// heading that would repeat that title, so other section headings show.

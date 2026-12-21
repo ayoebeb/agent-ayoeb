@@ -16,9 +16,7 @@ import {
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { BrowserImportDialog } from "./BrowserImportDialog";
-import { BrowserOtherMachinesSection } from "./BrowserOtherMachinesSection";
 import { BrowserTrustedCertificates } from "./BrowserTrustedCertificates";
-import { Switch } from "../ui/switch";
 
 type ProfileBridge = AoBridge["browserProfiles"];
 type Profile = Awaited<ReturnType<ProfileBridge["list"]>>["profiles"][number];
@@ -47,11 +45,6 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 	const [usageError, setUsageError] = useState("");
 	const [usageRevision, setUsageRevision] = useState(0);
 	const [importOpen, setImportOpen] = useState(false);
-	const [sharing, setSharing] = useState<boolean | null>(null);
-	const [sharingError, setSharingError] = useState("");
-	const [sharingBusy, setSharingBusy] = useState(false);
-	// On, but answering nothing until the owner turns it off and on again.
-	const [copyLedgerLost, setCopyLedgerLost] = useState(false);
 
 	const refresh = async () => {
 		if (!bridge) return;
@@ -74,36 +67,6 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 		// the load for every i18n/theme render.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [bridge]);
-
-	useEffect(() => {
-		if (!bridge) return;
-		let cancelled = false;
-		void bridge.getSharing()
-			.then((state) => {
-				if (cancelled) return;
-				setSharing(state.enabled);
-				setCopyLedgerLost(state.copyLedgerLost === true);
-			})
-			.catch(() => { if (!cancelled) setSharing(false); });
-		return () => { cancelled = true; };
-	}, [bridge]);
-
-	const toggleSharing = async (enabled: boolean) => {
-		if (!bridge || sharingBusy) return;
-		setSharingError("");
-		setSharingBusy(true);
-		try {
-			// Turning sharing on asks in a native dialog main shows and words.
-			const state = await bridge.setSharing({ enabled });
-			setSharing(state.enabled);
-			setCopyLedgerLost(state.copyLedgerLost === true);
-			if (state.error) setSharingError(t("settings.browserProfiles.sharing.saveFailed"));
-		} catch {
-			setSharingError(t("settings.browserProfiles.sharing.saveFailed"));
-		} finally {
-			setSharingBusy(false);
-		}
-	};
 
 	useEffect(() => {
 		if (!bridge || pendingAction?.kind !== "delete" || actionBusy) return;
@@ -226,26 +189,6 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 					</Button>
 				</SettingsRow>
 				<SettingsRow
-					label={t("settings.browserProfiles.sharing.label")}
-					description={sharingError
-						? <span className="text-error" role="alert">{sharingError}</span>
-						: (
-							<>
-								{t("settings.browserProfiles.sharing.description")}
-								{sharing === true && copyLedgerLost
-									? <span className="mt-0.5 block text-pretty text-warning" role="status">{t("settings.browserProfiles.sharing.copyLedgerLost")}</span>
-									: null}
-							</>
-						)}
-				>
-					<Switch
-						aria-label={t("settings.browserProfiles.sharing.label")}
-						checked={sharing === true}
-						disabled={!bridge || sharing === null || sharingBusy}
-						onCheckedChange={(checked) => void toggleSharing(checked)}
-					/>
-				</SettingsRow>
-				<SettingsRow
 					label={t("settings.browserProfiles.create")}
 					description={t("settings.browserProfiles.description")}
 				>
@@ -303,12 +246,6 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 				)}
 				<BrowserTrustedCertificates />
 			</SettingsSection>
-			<BrowserOtherMachinesSection
-				bridge={bridge}
-				localProfiles={profiles}
-				onChanged={() => void refresh()}
-				onRemove={(profile) => requestAction("delete", profile)}
-			/>
 			<ConfirmDialog
 				open={pendingAction !== null}
 				onOpenChange={(open) => {

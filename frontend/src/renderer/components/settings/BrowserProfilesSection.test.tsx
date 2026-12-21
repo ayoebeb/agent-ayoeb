@@ -32,11 +32,6 @@ describe("BrowserProfilesSection", () => {
 			discoverImportSources: vi.fn(async () => ({ sources: [] })),
 			import: vi.fn(async () => ({ sourceName: "", entries: [] })),
 			onImportProgress: vi.fn(() => () => undefined),
-			getSharing: vi.fn(async () => ({ enabled: false })),
-			setSharing: vi.fn(async ({ enabled }: { enabled: boolean }) => ({ enabled })),
-			listOtherMachines: vi.fn(async () => ({ signedIn: false, machines: [] })),
-			copyFromMachine: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
-			updateCopy: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
 		};
 		originalBridge = window.ao!.browserProfiles;
 		window.ao!.browserProfiles = bridge;
@@ -148,11 +143,6 @@ describe("BrowserProfilesSection", () => {
 			discoverImportSources: vi.fn(async () => ({ sources: [] })),
 			import: vi.fn(async () => ({ sourceName: "", entries: [] })),
 			onImportProgress: vi.fn(() => () => undefined),
-			getSharing: vi.fn(async () => ({ enabled: false })),
-			setSharing: vi.fn(async ({ enabled }: { enabled: boolean }) => ({ enabled })),
-			listOtherMachines: vi.fn(async () => ({ signedIn: false, machines: [] })),
-			copyFromMachine: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
-			updateCopy: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
 		};
 		originalBridge = window.ao!.browserProfiles;
 		window.ao!.browserProfiles = bridge;
@@ -181,11 +171,6 @@ describe("BrowserProfilesSection", () => {
 			discoverImportSources: vi.fn(async () => ({ sources: [] })),
 			import: vi.fn(async () => ({ sourceName: "", entries: [] })),
 			onImportProgress: vi.fn(() => () => undefined),
-			getSharing: vi.fn(async () => ({ enabled: false })),
-			setSharing: vi.fn(async ({ enabled }: { enabled: boolean }) => ({ enabled })),
-			listOtherMachines: vi.fn(async () => ({ signedIn: false, machines: [] })),
-			copyFromMachine: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
-			updateCopy: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
 		};
 		originalBridge = window.ao!.browserProfiles;
 		window.ao!.browserProfiles = bridge;
@@ -220,11 +205,6 @@ describe("BrowserProfilesSection", () => {
 			discoverImportSources: vi.fn(async () => ({ sources: [] })),
 			import: vi.fn(async () => ({ sourceName: "", entries: [] })),
 			onImportProgress: vi.fn(() => () => undefined),
-			getSharing: vi.fn(async () => ({ enabled: false })),
-			setSharing: vi.fn(async ({ enabled }: { enabled: boolean }) => ({ enabled })),
-			listOtherMachines: vi.fn(async () => ({ signedIn: false, machines: [] })),
-			copyFromMachine: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
-			updateCopy: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
 		};
 		originalBridge = window.ao!.browserProfiles;
 		window.ao!.browserProfiles = bridge;
@@ -256,11 +236,6 @@ describe("BrowserProfilesSection", () => {
 			discoverImportSources: vi.fn(async () => ({ sources: [] })),
 			import: vi.fn(async () => ({ sourceName: "", entries: [] })),
 			onImportProgress: vi.fn(() => () => undefined),
-			getSharing: vi.fn(async () => ({ enabled: false })),
-			setSharing: vi.fn(async ({ enabled }: { enabled: boolean }) => ({ enabled })),
-			listOtherMachines: vi.fn(async () => ({ signedIn: false, machines: [] })),
-			copyFromMachine: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
-			updateCopy: vi.fn(async () => ({ error: "Unavailable", code: "FAILED" as const })),
 		};
 		originalBridge = window.ao!.browserProfiles;
 		window.ao!.browserProfiles = bridge;

@@ -106,41 +106,6 @@ export const aoBridge: AoBridge =
 				return true;
 			},
 		},
-		// Outside the desktop app a made link is remembered for this page only.
-		sessionShareUrls: (() => {
-			const urls = new Map<string, string>();
-			return {
-				remember: async (baseUrl: string, linkId: string, url: string) => {
-					urls.set(`${baseUrl} ${linkId}`, url);
-				},
-				recall: async (baseUrl: string, linkIds: readonly string[]) =>
-					Object.fromEntries(linkIds.flatMap((id) => {
-						const url = urls.get(`${baseUrl} ${id}`);
-						return url ? [[id, url]] : [];
-					})),
-				forget: async (baseUrl: string, linkIds: readonly string[]) => {
-					for (const id of linkIds) urls.delete(`${baseUrl} ${id}`);
-				},
-			};
-		})(),
-		// Publishing reads local files in the main process: desktop only.
-		cloudShare: {
-			available: async () => false,
-			inspect: async () => {
-				throw new Error("Sharing needs the Ayo desktop app.");
-			},
-			list: async () => {
-				throw new Error("Sharing needs the Ayo desktop app.");
-			},
-			publish: async () => {
-				throw new Error("Sharing needs the Ayo desktop app.");
-			},
-			cancel: async () => undefined,
-			unpublish: async () => {
-				throw new Error("Sharing needs the Ayo desktop app.");
-			},
-			onProgress: () => () => undefined,
-		},
 		// Outside the desktop app there is no key, so local Run is refused.
 		commandRuns: { key: async () => "" },
 		daemon: {
@@ -185,7 +150,6 @@ export const aoBridge: AoBridge =
 			getAnalyticsOptOut: async () => false,
 			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 			onAnalyticsOptOut: () => () => undefined,
-			setCloudUser: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
@@ -359,11 +323,6 @@ export const aoBridge: AoBridge =
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
-			getSharing: async () => ({ enabled: false }),
-			setSharing: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
-			listOtherMachines: async () => ({ signedIn: false, machines: [] }),
-			copyFromMachine: async () => ({ error: "Unavailable", code: "FAILED" as const }),
-			updateCopy: async () => ({ error: "Unavailable", code: "FAILED" as const }),
 		},
 		notifications: {
 			show: async () => undefined,
@@ -434,8 +393,6 @@ export const aoBridge: AoBridge =
 		// which is the truth there.
 		remotes: {
 			list: async () => [],
-			syncAccountHosts: async () => undefined,
-			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
@@ -446,39 +403,5 @@ export const aoBridge: AoBridge =
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
-		},
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			cancelProviderAuth: async () => undefined,
-			connectProviderAuth: async () => {
-				throw new Error("Cloud provider sign-in requires the desktop app.");
-			},
-			localAuthAvailable: async () => false,
-			localRegister: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			localLogin: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			onSessionChanged: () => () => undefined,
-			onOpenShareLink: () => () => undefined,
-			takePendingShareLink: async () => null,
-			takePendingSignIn: async () => null,
-		},
-		cloudCp: {
-			request: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			requestBinary: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			cancelBinary: () => undefined,
-			openStream: async () => {
-				throw new Error("Orchestrator Cloud event streams require the desktop app.");
-			},
-			closeStream: () => undefined,
-			onStreamEvent: () => () => undefined,
 		},
 	} satisfies AoBridge);

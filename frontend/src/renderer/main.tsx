@@ -12,9 +12,7 @@ import { playNotificationSound } from "./lib/notification-sound-player";
 import { createAppRouter } from "./router";
 import { dropRecordedMeasures } from "./lib/drop-dev-measures";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
-import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
 import { UsageLimitPromptDialog } from "./components/UsageLimitPromptDialog";
-import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
 import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent } from "./lib/telemetry";
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
@@ -134,9 +132,7 @@ async function renderApp(): Promise<void> {
 		<I18nextProvider i18n={appI18n}>
 			<TelemetryBoundary>
 				<QueryClientProvider client={queryClient}>
-					<TelemetryIdentityRuntime />
 					<RouterProvider router={router} />
-					<CloudOnboardingGate />
 					<UsageLimitPromptDialog />
 				</QueryClientProvider>
 			</TelemetryBoundary>

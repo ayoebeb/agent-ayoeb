@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
-import { useCloudCp } from "../hooks/useCloudCp";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { Button } from "./ui/button";
@@ -74,35 +73,6 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 		void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 	}} />;
-}
-
-/**
- * A Cloud project's environment variables, kept encrypted on the control
- * plane. Only an organization owner or admin sees and changes their values;
- * everyone else sees their names, read-only.
- */
-export function CloudProjectEnvironmentSettings({ projectId, cloudOrgId, onSaveState }: { projectId: string; cloudOrgId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
-	const { t } = useTranslation();
-	const { client, ready, baseUrl } = useCloudCp();
-	const queryClient = useQueryClient();
-	const queryKey = ["cloud-project-environment", baseUrl, cloudOrgId, projectId];
-	const query = useQuery({
-		queryKey, enabled: ready, retry: false,
-		queryFn: ({ signal }) => client.getProjectEnvironment(cloudOrgId, projectId, { signal }),
-	});
-	if (!ready) return <p className="px-(--settings-row-inset) text-sm text-error" role="alert">{t("settings.cloudProject.signIn")}</p>;
-	if (query.isLoading) return <div className="project-settings-form" aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
-	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
-	const environment = query.data;
-	const initial = Object.fromEntries(environment.variables.map((variable) => [variable.name, variable.value ?? ""]));
-	return <VariablesEditor key={`${cloudOrgId}/${projectId}`} initial={initial} readOnly={!environment.editable}
-		description={`${t("settings.cloudProject.environmentDescription")}${environment.editable ? "" : ` ${t("settings.cloudProject.environmentReadOnly")}`}`}
-		note={t("settings.cloudProject.environmentNote")}
-		persist={async (env) => {
-			const saved = await client.putProjectEnvironment(cloudOrgId, projectId, env);
-			queryClient.setQueryData(queryKey, saved);
-		}}
-		onSaveState={onSaveState} onSaved={() => undefined} />;
 }
 
 function VariablesEditor({ initial, description, note, readOnly = false, persist, onSaveState, onSaved }: {

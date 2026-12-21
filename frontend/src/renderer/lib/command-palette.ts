@@ -72,8 +72,7 @@ export type CommandAction =
 	| { kind: "open-pr"; url: string }
 	| { kind: "copy-pr-url"; url: string }
 	| { kind: "trigger-review"; sessionId: string }
-	| { kind: "toggle-theme" }
-	| { kind: "open-shared-link" };
+	| { kind: "toggle-theme" };
 
 export type CommandItem = {
 	id: string;
@@ -116,8 +115,6 @@ export type CommandPaletteContext = {
 	 * rather than rendered with a guessed enabled state.
 	 */
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
-	/** Signed in to Cloud, so a shared session's link can be opened. */
-	cloudReady?: boolean;
 	developerMode?: boolean;
 };
 
@@ -600,15 +597,6 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		keywords: ["dark", "light", "appearance"],
 		action: { kind: "toggle-theme" },
 	});
-	if (ctx.cloudReady) {
-		items.push({
-			id: "global-open-shared-link",
-			group: "global",
-			title: t("command.openSharedLink"),
-			keywords: ["share", "shared", "link", "invite", "cloud"],
-			action: { kind: "open-shared-link" },
-		});
-	}
 
 	return items;
 }

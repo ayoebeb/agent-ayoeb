@@ -24,7 +24,6 @@ import { useArtifactsViewStore, type ArtifactViewMode } from "../stores/artifact
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
-import { useArtifactShareFile } from "./ShareArtifactPopover";
 import { ArtifactGalleryCard, type ArtifactCardSelection } from "./ArtifactGalleryCard";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Checkbox } from "./ui/checkbox";
@@ -510,7 +509,6 @@ function ArtifactCard({ row, projectName, view, showProjectName = false, preview
 	const id = artifactKey(row);
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
-	const share = useArtifactShareFile(row);
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const navigateToSession = useNavigateToSession();
 	const KindIcon = artifactFileIcon(row);
@@ -564,7 +562,6 @@ function ArtifactCard({ row, projectName, view, showProjectName = false, preview
 							artifact={row}
 							session={{ id: row.sessionId }}
 							iconOnly
-							share={share}
 							onOpenInSession={openInSession}
 							pinned={pinned}
 							onTogglePin={() => togglePinnedArtifact(id)}
@@ -591,7 +588,6 @@ function ArtifactCard({ row, projectName, view, showProjectName = false, preview
 					artifact={row}
 					session={{ id: row.sessionId }}
 					iconOnly
-					share={share}
 					onOpenInSession={openInSession}
 					pinned={pinned}
 					onTogglePin={() => togglePinnedArtifact(id)}

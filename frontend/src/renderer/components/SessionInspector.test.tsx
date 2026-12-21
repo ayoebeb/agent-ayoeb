@@ -31,23 +31,8 @@ import type {
 } from "../types/workspace";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
-const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
-    cloudCpMock: {
-      cancelSessionReviews: vi.fn(),
-      getSessionReviewState: vi.fn(),
-      // Pending unless a test answers: most suites never read a Cloud files count.
-      getWorkspaceReview: vi.fn(() => new Promise(() => {})),
-      inspectSessionReviewerHarnesses: vi.fn(),
-      installSessionReviewerHarness: vi.fn(),
-      listChatEvents: vi.fn(),
-      listSessionPullRequests: vi.fn(),
-      mergePullRequest: vi.fn(),
-      sendSessionMessage: vi.fn(),
-      sendSessionReviewToWorker: vi.fn(),
-      triggerSessionReviews: vi.fn(),
-      updateSessionPreferences: vi.fn(),
-    },
     getMock: vi.fn(),
     navigateMock: vi.fn(),
     patchMock: vi.fn(),
@@ -95,8 +80,6 @@ vi.mock("../lib/api-client", () => ({
   },
 }));
 
-// Only the Cloud reviews suite swaps in a ready control-plane client; other
-// suites exercise the real hook through the desktop bridge.
 // The crew has its own suites (components/crew): here it only has to appear as the
 // orchestrator's first tab, carrying the number of workers waiting on the person.
 const crewMockState = vi.hoisted(() => ({ needsYouCount: 0 }));
@@ -104,18 +87,6 @@ vi.mock("../hooks/useCrew", () => ({
   useCrew: () => ({ model: { needsYouCount: crewMockState.needsYouCount }, sessions: [], now: new Date(0) }),
 }));
 vi.mock("./crew/CrewRail", () => ({ CrewRail: () => <div data-testid="crew-rail" /> }));
-
-const cloudCpMockState = vi.hoisted(() => ({ enabled: false }));
-vi.mock("../hooks/useCloudCp", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../hooks/useCloudCp")>();
-  return {
-    ...actual,
-    useCloudCp: () =>
-      cloudCpMockState.enabled
-        ? { client: cloudCpMock, ready: true, baseUrl: "https://cloud.example.test" }
-        : actual.useCloudCp(),
-  };
-});
 
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
@@ -326,41 +297,6 @@ const reviewState = (n: number, status: string, targetSha = `sha-${n}`) => ({
 });
 
 beforeEach(() => {
-  cloudCpMock.cancelSessionReviews.mockReset();
-  cloudCpMock.getSessionReviewState.mockReset();
-  cloudCpMock.inspectSessionReviewerHarnesses.mockReset();
-  cloudCpMock.installSessionReviewerHarness.mockReset();
-  cloudCpMock.listSessionPullRequests.mockReset();
-  cloudCpMock.mergePullRequest.mockReset();
-  cloudCpMock.sendSessionMessage.mockReset();
-  cloudCpMock.sendSessionReviewToWorker.mockReset();
-  cloudCpMock.triggerSessionReviews.mockReset();
-  cloudCpMock.updateSessionPreferences.mockReset();
-  cloudCpMock.listSessionPullRequests.mockResolvedValue({
-    sessionId: "sess-1",
-    pullRequests: [],
-  });
-  cloudCpMock.getSessionReviewState.mockResolvedValue({
-    sessionId: "sess-1",
-    reviews: [],
-    runs: [],
-  });
-  cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
-    harnesses: [
-      { harness: "claude-code", status: "ready" },
-      { harness: "codex", status: "ready" },
-      { harness: "cursor", status: "ready" },
-    ],
-  });
-  cloudCpMock.updateSessionPreferences.mockResolvedValue({
-    session: { harness: "claude-code", reviewerHarness: "claude-code" },
-  });
-  cloudCpMock.sendSessionMessage.mockResolvedValue({
-    event: { id: "event-1" },
-  });
-  cloudCpMock.sendSessionReviewToWorker.mockResolvedValue({
-    event: { id: "event-1" },
-  });
   getMock.mockReset();
   navigateMock.mockReset();
   patchMock.mockReset();

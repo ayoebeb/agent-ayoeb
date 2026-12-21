@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, probeRemote, readRemoteIdentity, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, addRemote, holdsAccountToken, importRemotes, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { addRemote, holdsAccountToken, importRemotes, readRemotes, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { ExpectedIpcError } from "./main-error-capture";
 
 // An isolated desktop run must not read or write the real user's credentials.
@@ -53,13 +53,7 @@ export type RemotesIpcDeps = {
 	/** The hosts Remote hosts shows and connects: paired by address and password, with no account. Defaults to direct-remotes.json beside `file`. */
 	directFile?: string;
 	registry: RemoteRegistry;
-	requireAccount: () => Promise<void>;
-	getAccountId: () => Promise<string>;
 	localIdentity: () => Promise<string | null>;
-	/** An AO Cloud request made with the signed-in session; paths start with /api/cloud/v1. */
-	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<{ status: number; body: string }>;
-	/** How long reading the account's machines from AO Cloud may take. */
-	accountDirectoryTimeoutMs?: number;
 	probe?: (entry: RemoteEntry) => Promise<RemoteHealth>;
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
 };
@@ -68,16 +62,14 @@ class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Ayo identity is unavailable; remote connection is offline"); }
 }
 
-type AccountHost = { hostId: string; label: string; url: string; token: string };
-
 /**
  * Saved AO daemons in ~/.ao/remotes.json. Everything the renderer receives back
  * is password-free (see remotes-ipc.ts); a password only travels renderer -> main
- * when the user adds or edits one. Account host tokens never reach the renderer.
+ * when the user adds or edits one. 
  */
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
-	{ file, directFile = path.join(path.dirname(file), "direct-remotes.json"), registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
+	{ file, directFile = path.join(path.dirname(file), "direct-remotes.json"), registry, localIdentity, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
 ): void {
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
@@ -88,14 +80,12 @@ export function registerRemotesIpc(
 		if (!hostId) throw new LocalIdentityUnavailableError();
 		return hostId;
 	};
-	// account null: a direct host, which belongs to no account and needs no sign-in.
-	const checkConnectionContext = async (localHostId: string, account: string | null) => {
-		const [currentLocalHostId, currentAccount] = await Promise.all([localIdentity(), account === null ? Promise.resolve(null) : accountID()]);
-		if (currentAccount !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+	const checkConnectionContext = async (localHostId: string) => {
+		const currentLocalHostId = await localIdentity();
 		if (!currentLocalHostId) throw new LocalIdentityUnavailableError();
 		if (currentLocalHostId !== localHostId) throw new ExpectedIpcError("Local Ayo identity changed; remote connection is offline");
 	};
-	const checkedProbe = async (entry: RemoteEntry, account: string | null): Promise<RemoteHealth> => {
+	const checkedProbe = async (entry: RemoteEntry): Promise<RemoteHealth> => {
 		if (!entry.hostId) throw new ExpectedIpcError("remote host must be paired again to record its identity");
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(entry.hostId, localHostId);
@@ -108,9 +98,9 @@ export function registerRemotesIpc(
 		}
 		refuseSelf(actual, localHostId);
 		if (actual !== entry.hostId) throw new ExpectedIpcError(`remote host identity changed for ${entry.url}; connection refused`);
-		await checkConnectionContext(localHostId, account);
+		await checkConnectionContext(localHostId);
 		const health = await probe(entry);
-		await checkConnectionContext(localHostId, account);
+		await checkConnectionContext(localHostId);
 		return health;
 	};
 	// Keep edits and connects ordered so an update cannot leave a stale proxy.
@@ -141,24 +131,8 @@ export function registerRemotesIpc(
 		pending = result.then(() => undefined, () => undefined);
 		return result;
 	};
-	const accountID = async () => {
-		await requireAccount();
-		const id = await getAccountId();
-		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
-		return id;
-	};
-	const owned = async () => {
-		const account = await accountID();
-		const entries = await readRemotes(file);
-		if (!account) return entries;
-		// Legacy rows stay local-only: show them without attributing them to the
-		// signed-in account, while keeping other accounts isolated.
-		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
-	};
-
 	// Remote hosts are direct hosts only: paired by address and password, saved in
-	// the direct file, with no account. The vendor-account list in remotes.json is
-	// not read here; the sync and link handlers below are kept as they were.
+	// the direct file, with no account.
 	ipcMain.handle("remotes:list", () => ordered(async () => {
 		const localHostId = await localIdentity();
 		return toHostViews((await readRemotes(directFile)).filter((entry) => !localHostId || entry.hostId !== localHostId));
@@ -177,7 +151,7 @@ export function registerRemotesIpc(
 		}
 		refuseSelf(hostId, localHostId);
 		const entry = { label: input.label, url: input.url, password: input.password, hostId };
-		const health = await checkedProbe(entry, null);
+		const health = await checkedProbe(entry);
 		if (health === "online") {
 			const previous = (await readRemotes(directFile)).find((saved) => saved.hostId === hostId);
 			await addRemote(directFile, entry);
@@ -189,7 +163,7 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
 		const { accountUserId: _ignored, ...editable } = changes;
 		await findRemote(directFile, url);
-		return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry, null));
+		return updateSavedRemote(directFile, url, editable, disconnect, (entry) => checkedProbe(entry));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => removeSavedRemote(directFile, url, disconnect)));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
@@ -203,7 +177,7 @@ export function registerRemotesIpc(
 			throw new LocalIdentityUnavailableError();
 		}
 		let health: RemoteHealth;
-		try { health = await checkedProbe(entry, null); }
+		try { health = await checkedProbe(entry); }
 		catch (error) {
 			const connected = registry.connected(entry);
 			if (error instanceof LocalIdentityUnavailableError && connected) return connected;
@@ -212,94 +186,6 @@ export function registerRemotesIpc(
 		if (health !== "online") throw new ExpectedIpcError(`host ${url} is ${health}`);
 		return registry.connect(entry);
 	}));
-	// AO Cloud calls run outside the ordered queue: a slow answer must not hold
-	// up list, connect and the other handlers for locally paired hosts.
-	const accountHosts = async <T>(method: string, path: string, options: { body?: unknown; timeoutMs?: number } = {}): Promise<T> => {
-		const signal = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
-		let response: { status: number; body: string };
-		try {
-			const pending = cloudRequest(method, `/api/cloud/v1/me/hosts${path}`, { body: options.body, signal });
-			// The signal cancels the fetch; the race also ends a wait that never
-			// reaches the fetch, such as a stalled sign-in refresh.
-			response = signal
-				? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))])
-				: await pending;
-		} catch (error) {
-			if (error instanceof ExpectedIpcError) throw error;
-			throw new ExpectedIpcError("Orchestrator Cloud did not answer the host sync.");
-		}
-		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);
-		return (response.body ? JSON.parse(response.body) : {}) as T;
-	};
-	const importAccountHost = async (account: string, host: AccountHost) => {
-		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
-		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
-		// Keep the original password on the machine that performed pairing; a
-		// Cloud refresh must not replace it with the narrower account token. A
-		// password this launch cannot decrypt is kept the same way.
-		if (local && (local.sealedPassword || (local.password && !holdsAccountToken(local)))) {
-			if (local.label !== host.label || local.url !== host.url) await updateRemote(file, local.url, { label: host.label, url: host.url });
-			return;
-		}
-		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account });
-	};
-	// Syncs read the directory at the same time. One that started before an
-	// already applied one holds an older listing and writes nothing.
-	let startedSyncs = 0;
-	let appliedSync = 0;
-	ipcMain.handle("remotes:syncAccountHosts", async (_event, expectedAccountId: string) => {
-		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
-		const sync = ++startedSyncs;
-		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		await ordered(async () => {
-			if (sync < appliedSync) return;
-			const account = await accountID();
-			if (account !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
-			appliedSync = sync;
-			for (const host of hosts) await importAccountHost(account, host);
-			const current = new Set(hosts.map((host) => host.hostId));
-			for (const entry of await owned()) {
-				// Only account-imported credentials are directory-managed. A machine
-				// paired here with its original password remains a local pairing.
-				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnect);
-				}
-			}
-		});
-	});
-	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
-		await accountID();
-		// Read before issuing: issuing the token moves it from any other account.
-		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		const issued = await ordered(async () => {
-			const account = await accountID();
-			const entry = (await readRemotes(file)).find((saved) => saved.url === url && (!saved.accountUserId || saved.accountUserId === account));
-			if (!entry?.hostId) throw new ExpectedIpcError("Pair this host before linking it to your account.");
-			const localHostId = await requireLocalIdentity();
-			refuseSelf(entry.hostId, localHostId);
-			const actual = await identity(entry);
-			refuseSelf(actual, localHostId);
-			if (actual !== entry.hostId) throw new ExpectedIpcError("Remote host identity changed; connection refused.");
-			await checkConnectionContext(localHostId, account);
-			const endpoint = new URL("/api/v1/remote-host/account-token", entry.url);
-			const response = await fetch(endpoint, {
-				method: "POST", redirect: "error",
-				headers: { Authorization: `Bearer ${entry.password}`, "X-AO-Expected-Host-ID": entry.hostId, "X-AO-Account-ID": account },
-				signal: AbortSignal.timeout(8_000),
-			});
-			if (!response.ok) throw new ExpectedIpcError("The host did not accept account linking. Check its password and version.");
-			const result = await response.json() as { hostId?: string; token?: string; hostKey?: string };
-			if (result.hostId !== entry.hostId || !ACCOUNT_TOKEN.test(result.token ?? "")) throw new ExpectedIpcError("The host returned an invalid account credential.");
-			// With the machine's host key AO Cloud needs its own signature; an AO Cloud
-			// that does not say it takes host keys refuses the field.
-			const hostKey = hostKeys === true && /^[A-Za-z0-9_-]{43}$/.test(result.hostKey ?? "") ? result.hostKey : undefined;
-			return { account, hostId: entry.hostId, registration: { label: entry.label, url: entry.url, token: result.token, hostKey } };
-		});
-		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
-		// No time limit: AO Cloud may first make the machine's tunnel, which can
-		// take more than a minute.
-		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
-	});
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
