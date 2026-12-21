@@ -94,6 +94,9 @@ export function StandKanban({ items, auto, now, defaultProjectKey, hostLabel, is
 	useEffect(() => {
 		if (!selected) return;
 		const onKey = (event: KeyboardEvent) => {
+			// Esc inside the reply box (or any field) is not for the panel: it must not drop what the user is writing.
+			const target = event.target instanceof HTMLElement ? event.target : undefined;
+			if (target?.closest("textarea, input, select, [contenteditable=\"true\"]")) return;
 			if (event.key === "Escape" && !event.defaultPrevented) setSelectedKey(undefined);
 		};
 		document.addEventListener("keydown", onKey);

@@ -187,6 +187,20 @@ describe("StandKanban", () => {
 		expect(screen.queryByTestId("stand-detail")).toBeNull();
 	});
 
+	it("does not close the panel on Esc while the user types a reply, and keeps the text", async () => {
+		board([item("Ship today?", { id: "waiting.esc" })]);
+		await open(screen.getByTestId("stand-card"));
+		await userEvent.click(within(screen.getByTestId("stand-actions")).getByRole("button", { name: "Reply" }));
+		const box = await screen.findByRole("textbox");
+		await userEvent.type(box, "half a reply{Escape}");
+		expect(screen.getByTestId("stand-detail")).toBeInTheDocument();
+		expect(screen.getByRole("textbox")).toHaveValue("half a reply");
+		// Outside a field, Esc still closes it.
+		await userEvent.click(screen.getByTestId("stand-detail-title"));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByTestId("stand-detail")).toBeNull();
+	});
+
 	it("sends an option from the panel and records it as done this week", async () => {
 		board([item("Merge it?", { options: [{ label: "Merge now", recommended: true }] })]);
 		expect(screen.getByTestId("stand-done-week")).toHaveTextContent("Done this week: 0");
