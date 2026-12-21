@@ -205,7 +205,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const plansSetup = Boolean(session.provisionSteps?.some((step) => step.id === "setup"));
 	const projectScripts = useQuery({
 		queryKey: ["project", session.workspaceId],
-		enabled: plansSetup && !hostId && !session.cloud,
+		enabled: plansSetup && !hostId,
 		staleTime: 30_000,
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
@@ -214,7 +214,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		},
 	});
 	const projectConfig = projectScripts.data && "config" in projectScripts.data ? projectScripts.data.config : undefined;
-	const showSetupStep = Boolean(hostId || session.cloud) || !projectScripts.isSuccess ||
+	const showSetupStep = Boolean(hostId) || !projectScripts.isSuccess ||
 		(projectConfig?.postCreate ?? []).some((command: string) => command.trim() !== "");
 	const launchSettings = launchSettingsFor(queryClient, session.id, hostId);
 	const openingStartedAt = openingStartFor(queryClient, session.id, hostId);
@@ -325,10 +325,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const permissionModes = useChatPermissionModes(hostId, pendingSwitch?.harness);
 	const pendingPermissionModes = pendingSwitch ? permissionModes?.get(pendingSwitch.harness) : undefined;
 	const agentSwitch = useMemo(
-		() => currentHarness && !session.cloud && !newWorkDisabled
+		() => currentHarness && !newWorkDisabled
 			? { projectId: session.workspaceId, hostId, pending: pendingSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact }
 			: undefined,
-		[autoCompact, chatPermissionMode, choosePendingSwitch, currentHarness, hostId, newWorkDisabled, pendingPermissionModes, pendingSwitch, session.cloud, session.workspaceId, switchBlocked, ultracode],
+		[autoCompact, chatPermissionMode, choosePendingSwitch, currentHarness, hostId, newWorkDisabled, pendingPermissionModes, pendingSwitch, session.workspaceId, switchBlocked, ultracode],
 	);
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {

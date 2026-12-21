@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { NewTaskNavigator } from "./NewTaskNavigator";
 
 const { navigateMock, route, dialog } = vi.hoisted(() => ({
@@ -18,13 +18,8 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [
 		{ id: "proj-1", kind: "single_repo", sessions: [] },
-		{ id: "cloud-1", kind: CLOUD_PROJECT_KIND, sessions: [] },
 	] }),
 	useRemoteWorkspaces: () => ({ data: [] }),
-	useCloudProjectsQuery: () => ({ data: [
-		{ id: "cloud-1", config: { sandboxProvider: "freestyle" } },
-		{ id: "coder-1", config: { sandboxProvider: "coder" } },
-	] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 

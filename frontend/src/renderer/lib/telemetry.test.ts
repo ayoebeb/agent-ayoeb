@@ -682,13 +682,6 @@ describe("telemetry sanitizers", () => {
 		expect(failure).not.toHaveProperty("spawn_reason");
 		expect(failure).not.toHaveProperty("request_id");
 		expect(failure).not.toHaveProperty("message");
-		const cloud = await sanitizeRendererProperties("ao.renderer.cloud_orchestrator_spawn_succeeded", {
-			project_id: "cloud-project", provider_kind: "cloud", spawn_reason: "sidebar", sandbox_id: "private",
-		});
-		expect(cloud).toHaveProperty("project_id_hash");
-		expect(cloud).not.toHaveProperty("provider_kind");
-		expect(cloud).not.toHaveProperty("spawn_reason");
-		expect(cloud).not.toHaveProperty("sandbox_id");
 	});
 
 	it("keeps every whitelisted spawn source (the shared ORCHESTRATOR_SPAWN_SOURCES list)", async () => {

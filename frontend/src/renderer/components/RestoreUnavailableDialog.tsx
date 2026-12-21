@@ -41,7 +41,7 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 			onOpenChange(false);
 			useUiStore.getState().openProjectSettings(
 				session.workspaceId,
-				session.cloud?.orgId ? { cloudOrgId: session.cloud.orgId } : hostId,
+				hostId,
 			);
 			return;
 		}

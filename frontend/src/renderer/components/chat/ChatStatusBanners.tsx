@@ -65,15 +65,12 @@ export const ReauthBanner = memo(function ReauthBanner({
 	harness,
 	sessionId,
 	hostId,
-	cloud = false,
 }: {
 	account: ConversationAccount;
 	harness: string;
 	sessionId?: string;
 	/** The remote host that runs the session; omitted for this computer's. */
 	hostId?: string;
-	/** The session runs in the cloud, so its login is the cloud connection's. */
-	cloud?: boolean;
 }) {
 	const { t } = useTranslation();
 	const required = account.authenticationState === "required" ||
@@ -87,15 +84,15 @@ export const ReauthBanner = memo(function ReauthBanner({
 			<p className="min-w-0 flex-1 text-xs leading-snug text-foreground">
 				{host ? t("chat.reauth.expiredOnHost", { agent, host }) : t("chat.reauth.expired", { agent })}
 			</p>
-			<ReauthLogInButton harness={harness} sessionId={sessionId} hostId={hostId} cloud={cloud} />
+			<ReauthLogInButton harness={harness} sessionId={sessionId} hostId={hostId} />
 		</div>
 	);
 });
 
-function ReauthLogInButton({ harness, sessionId, hostId, cloud }: { harness: string; sessionId?: string; hostId?: string; cloud: boolean }) {
+function ReauthLogInButton({ harness, sessionId, hostId }: { harness: string; sessionId?: string; hostId?: string }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const provider = !hostId && !cloud && sessionId ? agentAccountProviderFor(harness) : null;
+	const provider = !hostId && sessionId ? agentAccountProviderFor(harness) : null;
 	const sessionAccounts = useSessionAgentAccounts(provider ? sessionId : undefined);
 	const sessionAccountId = provider ? sessionAccounts.data?.[provider] : undefined;
 	return (

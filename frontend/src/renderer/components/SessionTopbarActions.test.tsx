@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import {
-	CLOUD_PROJECT_KIND,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSession,
@@ -281,19 +280,6 @@ describe("SessionTopbarActions embedded actions", () => {
 		expect(screen.getByRole("button", { name: "New task" })).toBeInTheDocument();
 	});
 
-	// The shared topbar has no identity block, so the owner tag of a session
-	// someone the project was shared with asked for leads the session actions.
-	it("tags a shared cloud session with its requester", () => {
-		const { container, unmount } = renderTopbar(sessionWith({ cloud: { orgId: "org", requestedBy: { userId: "u1", name: "Vaanya" } } }));
-		const tag = container.querySelector("[data-session-owner-tag]");
-		expect(tag).not.toBeNull();
-		expect(screen.getByTestId("workspace-topbar-actions").firstElementChild).toBe(tag);
-		unmount();
-
-		const plain = renderTopbar(sessionWith());
-		expect(plain.container.querySelector("[data-session-owner-tag]")).toBeNull();
-	});
-
 	it("renders only session actions when embedded in the terminal bar", () => {
 		renderTopbar(
 			sessionWith(),
@@ -377,14 +363,14 @@ describe("SessionTopbarActions route", () => {
 });
 
 describe("SessionTopbarActions orchestrator actions", () => {
-	it.each([CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
+	it.each([STANDALONE_PROJECT_KIND, "unknown"] as const)(
 		"hides the session cue runner for %s projects", (kind) => {
 			renderTopbarSessions([sessionWith()], "sess-1", undefined, kind as WorkspaceSummary["kind"]);
 			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 		},
 	);
 
-	it.each(["single_repo", "multi_repo", CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
+	it.each(["single_repo", "multi_repo", STANDALONE_PROJECT_KIND, "unknown"] as const)(
 		"hides the board cue runner for %s projects", (kind) => {
 			renderTopbarSessions([orchestrator], "", undefined, kind as WorkspaceSummary["kind"]);
 			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
@@ -587,20 +573,6 @@ describe("SessionTopbarActions open-in-editor control", () => {
 		renderTopbarSessions([worker], "sess-1");
 
 		expect(await screen.findByRole("button", { name: "Open in Cursor" })).toBeInTheDocument();
-	});
-
-	it("hides the open-in-editor control for a cloud session instead of asking the local daemon for it", async () => {
-		// Cloud sessions have no local workspace: the local daemon has never
-		// heard of them, so this control's own "workspace" query would 404 with
-		// "Unknown session" and surface that raw local-daemon error in the
-		// topbar (see issue #4570). Hiding the control for kind === CLOUD_PROJECT_KIND
-		// avoids the query entirely.
-		renderTopbarSessions([worker], "sess-1", undefined, CLOUD_PROJECT_KIND);
-
-		await waitFor(() => {
-			expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
-		});
 	});
 });
 

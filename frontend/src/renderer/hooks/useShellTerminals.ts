@@ -24,10 +24,8 @@ export type ShellTerminal = {
 	/** The running program's title, sent only when it should label the tab. */
 	terminalTitle?: string;
 	createdAt: string;
-	/** Owning daemon; absent for local and cloud shells. */
+	/** Owning daemon; absent for local shells. */
 	hostId?: HostId;
-	/** Present when the shell lives in a control-plane sandbox, not the local daemon. */
-	cloud?: { orgId: string };
 	/** Runs as administrator; only this computer's desktop app is ever shown one. */
 	elevated?: boolean;
 	/**

@@ -77,10 +77,8 @@ import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
 	sortedWorkerSessions,
-	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
 	workerSessions,
-	CLOUD_PROJECT_KIND,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
@@ -549,7 +547,7 @@ function useSelection() {
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
 	// Asking to connect a phone is the consent to turn Connect Mobile on, so the code starts preparing at once.
 	const goConnectMobile = useCallback(() => openGlobalSettings("mobile", { startPairing: true }), [openGlobalSettings]);
-	const goSettings = useCallback((projectId: string, cloudOrgId?: string) => openProjectSettings(projectId, { cloudOrgId }), [openProjectSettings]);
+	const goSettings = useCallback((projectId: string) => openProjectSettings(projectId), [openProjectSettings]);
 	const goProject = useCallback(
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
 		[navigate],
@@ -1893,11 +1891,8 @@ const ProjectItem = memo(function ProjectItem({
 	// with this person, its orchestrator included: a guest has no orchestrator
 	// of their own to reach it through.
 	const visibleSessions = useMemo(
-		() => (workspace.shared
-			? [...workspace.sessions].sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)))
-			: sortedWorkerSessions(workspace.sessions)
-		).filter((session) => session.isTerminated !== true),
-		[workspace.sessions, workspace.shared],
+		() => sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true),
+		[workspace.sessions],
 	);
 	const newSidebarDesign = useUiStore(isNewSidebarDesign);
 	const projectNeedsInput = useMemo(
@@ -2010,7 +2005,7 @@ const ProjectItem = memo(function ProjectItem({
 		}
 		if (orchestrator) {
 			// Mirrors useProjectOrchestratorAction; both launchers must stay in step.
-			if (canResumeOrchestrator && workspace.kind !== "cloud") {
+			if (canResumeOrchestrator) {
 				setIsSpawning(true);
 				try {
 					// Start the resume, then open the chat while it runs; its
@@ -2035,10 +2030,8 @@ const ProjectItem = memo(function ProjectItem({
 			selection.goSession(workspace.id, orchestrator.id);
 			return;
 		}
-		// A guest cannot start an orchestrator in someone else's project.
-		if (workspace.shared) return;
 		if (!hasConfiguredOrchestratorAgent(workspace)) {
-					selection.goSettings(workspace.id, workspace.cloudOrgId);
+					selection.goSettings(workspace.id);
 			return;
 		}
 		setIsSpawning(true);
@@ -2139,7 +2132,7 @@ const ProjectItem = memo(function ProjectItem({
 				disabled: isProjectRestarting,
 				onSelect: () => requestNewTask(workspace.id, workspace.hostId),
 			},
-			...(!isStandalone && (!workspace.shared || orchestrator)
+			...(!isStandalone
 				? [{
 					kind: "item" as const,
 					id: "orchestrator",
@@ -2197,7 +2190,7 @@ const ProjectItem = memo(function ProjectItem({
 						id: "settings",
 						icon: <Settings aria-hidden="true" />,
 						label: t("shell.projectSettings"),
-						onSelect: () => selection.goSettings(workspace.id, workspace.cloudOrgId),
+						onSelect: () => selection.goSettings(workspace.id),
 					},
 					{
 						kind: "item" as const,
@@ -2445,79 +2438,69 @@ const ProjectItem = memo(function ProjectItem({
 										<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								{/* A guest may open a shared orchestrator but never start one, and the
-								    project's own actions belong to its organization. */}
-								{!workspace.shared || orchestrator ? (
-									<>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<span className="inline-flex">
-													<Button
-														size="icon-xs"
-														variant="quiet"
-														aria-current={orchestratorActive ? "page" : undefined}
-														aria-label={orchestratorReplyLabel(
-															orchestrator
-																? t("shell.openProjectOrchestrator", {
-																name: nameWithHost,
-																	})
-																: t("shell.spawnProjectOrchestrator", {
-																name: nameWithHost,
-																	}),
-															orchestratorReply,
-															t,
-															orchestratorWaiting,
-														)}
-															className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
-															disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
-														onClick={() => void openOrchestrator()}
-														type="button"
-													>
-														<OrchestratorReplyIcon
-															reply={orchestratorReply}
-															strokeWidth={orchestratorActive ? 2.5 : 2}
-															surface="sidebar"
-															waiting={orchestratorWaiting}
-														/>
-													</Button>
-												</span>
-											</TooltipTrigger>
-												<TooltipContent>
-													{isProjectProvisioning || isProjectRestarting
-														? t("shell.restarting")
-														: isSpawning
-														? t("shell.spawning")
-														: orchestrator
-															? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t, orchestratorWaiting)
-															: t("shell.spawnOrchestratorLower")}
-											</TooltipContent>
-										</Tooltip>
-									</>
-								) : null}
-								{workspace.shared ? null : (
-									<>
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													size="icon-xs"
-													variant="quiet"
-													aria-label={t("shell.projectActions", {
-																name: nameWithHost,
-													})}
-													className={HOVER_ACTION_CLASS}
-													type="button"
-												>
-													<MoreVertical aria-hidden="true" />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent side="right" align="start" className="min-w-44">
-												<MenuKitContext.Provider value={dropdownMenuKit}>
-													<LazyMenuEntries build={buildMenuEntries} />
-												</MenuKitContext.Provider>
-											</DropdownMenuContent>
-										</DropdownMenu>
-									</>
-								)}
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<span className="inline-flex">
+											<Button
+												size="icon-xs"
+												variant="quiet"
+												aria-current={orchestratorActive ? "page" : undefined}
+												aria-label={orchestratorReplyLabel(
+													orchestrator
+														? t("shell.openProjectOrchestrator", {
+														name: nameWithHost,
+															})
+														: t("shell.spawnProjectOrchestrator", {
+														name: nameWithHost,
+															}),
+													orchestratorReply,
+													t,
+													orchestratorWaiting,
+												)}
+													className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
+													disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
+												onClick={() => void openOrchestrator()}
+												type="button"
+											>
+												<OrchestratorReplyIcon
+													reply={orchestratorReply}
+													strokeWidth={orchestratorActive ? 2.5 : 2}
+													surface="sidebar"
+													waiting={orchestratorWaiting}
+												/>
+											</Button>
+										</span>
+									</TooltipTrigger>
+										<TooltipContent>
+											{isProjectProvisioning || isProjectRestarting
+												? t("shell.restarting")
+												: isSpawning
+												? t("shell.spawning")
+												: orchestrator
+													? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t, orchestratorWaiting)
+													: t("shell.spawnOrchestratorLower")}
+									</TooltipContent>
+								</Tooltip>
+								<DropdownMenu>
+									<DropdownMenuTrigger asChild>
+										<Button
+											size="icon-xs"
+											variant="quiet"
+											aria-label={t("shell.projectActions", {
+														name: nameWithHost,
+											})}
+											className={HOVER_ACTION_CLASS}
+											type="button"
+										>
+											<MoreVertical aria-hidden="true" />
+										</Button>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent side="right" align="start" className="min-w-44">
+										<MenuKitContext.Provider value={dropdownMenuKit}>
+											<LazyMenuEntries build={buildMenuEntries} />
+										</MenuKitContext.Provider>
+									</DropdownMenuContent>
+								</DropdownMenu>
 							</div>}
 						</div>
 						{/* end outer relative */}
@@ -2601,9 +2584,7 @@ const ProjectItem = memo(function ProjectItem({
 							<>
 								<p className="text-sm font-medium text-foreground">{t("shell.removeProjectLead", { name: workspace.name })}</p>
 								<p className="mt-1 text-xs text-muted-foreground">
-									{workspace.kind === CLOUD_PROJECT_KIND
-										? t("shell.removeCloudProjectBody")
-										: t("shell.removeProjectBody")}
+									{t("shell.removeProjectBody")}
 								</p>
 								{openPullRequestCount > 0 ? (
 									<p className="mt-2 text-xs font-medium text-error">
@@ -3061,7 +3042,7 @@ const SessionRow = memo(function SessionRow({
 	const suppressTouchOpenRef = useRef(false);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
-	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
+	const canPrefetchChat = session.mode === "chat" && !active && !listIsDragging && !reorder?.isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -3081,16 +3062,13 @@ const SessionRow = memo(function SessionRow({
 				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
 			});
 	};
-	// A session shared from another organization is the sharer's to name.
-	const renamable = !session.cloud?.shared;
 	const beginRename = useCallback(() => {
-		if (!renamable) return;
 		// The editor replaces the row, unmounting a context menu that is still
 		// open. Radix reports that close from an effect the unmount skips, so
 		// contextMenuOpen would stay true and keep the preview off for good.
 		setContextMenuOpen(false);
 		rename.begin();
-	}, [rename.begin, renamable]);
+	}, [rename.begin]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
 	// Sessions on any linked computer can be selected and opened side by side.
@@ -3288,8 +3266,7 @@ const SessionRow = memo(function SessionRow({
 			</HoverCardContent>
 			</HoverCard>
 			<ContextMenuContent className="min-w-44">
-				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-				<SessionRowMenuEntries onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} splitRef={splitRef} />
+				<SessionRowMenuEntries onArchive={() => setArchiveOpen(true)} onRename={beginRename} session={session} splitRef={splitRef} />
 			</ContextMenuContent>
 		</ContextMenu>
 	);
@@ -3368,49 +3345,46 @@ const SessionActions = memo(function SessionActions({
 				)}
 				data-session-action-buttons=""
 			>
-				{session.cloud?.shared ? null : <Button
-							size="icon-xs"
-							variant="quiet"
-							aria-label={session.isPinned ? t("shell.unpinSession") : t("shell.pinSession")}
-							className={SESSION_ACTION_CLASS}
-							onClick={(event) => {
-								event.stopPropagation();
-								session.isPinned ? unpinSession(session) : pinSession(session);
-							}}
-							type="button"
-						>
-							{/* The same pin as a pinned project's unpin button. */}
-							<Pin aria-hidden="true" />
-						</Button>}
-				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-				{session.cloud?.shared ? null : (
-					<SessionArchiveDialog
-						onConfirm={confirmArchive}
-						onOpenChange={onArchiveOpenChange}
-						open={archiveOpen}
-						session={session}
-						trigger={
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<span className="inline-flex">
-										<Button
-											size="icon-xs"
-											variant="quiet"
-											aria-label={t("shell.archiveSession")}
-											className={SESSION_ACTION_CLASS}
-											disabled={isKilling}
-											onClick={handleArchive}
-											type="button"
-										>
-											<Archive aria-hidden="true" />
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent side="top">{t("shell.archiveSession")}</TooltipContent>
-							</Tooltip>
-						}
-					/>
-				)}
+				<Button
+					size="icon-xs"
+					variant="quiet"
+					aria-label={session.isPinned ? t("shell.unpinSession") : t("shell.pinSession")}
+					className={SESSION_ACTION_CLASS}
+					onClick={(event) => {
+						event.stopPropagation();
+						session.isPinned ? unpinSession(session) : pinSession(session);
+					}}
+					type="button"
+				>
+					{/* The same pin as a pinned project's unpin button. */}
+					<Pin aria-hidden="true" />
+				</Button>
+				<SessionArchiveDialog
+					onConfirm={confirmArchive}
+					onOpenChange={onArchiveOpenChange}
+					open={archiveOpen}
+					session={session}
+					trigger={
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className="inline-flex">
+									<Button
+										size="icon-xs"
+										variant="quiet"
+										aria-label={t("shell.archiveSession")}
+										className={SESSION_ACTION_CLASS}
+										disabled={isKilling}
+										onClick={handleArchive}
+										type="button"
+									>
+										<Archive aria-hidden="true" />
+									</Button>
+								</span>
+							</TooltipTrigger>
+							<TooltipContent side="top">{t("shell.archiveSession")}</TooltipContent>
+						</Tooltip>
+					}
+				/>
 			</div>
 			<SessionMessageAge session={session} />
 		</div>

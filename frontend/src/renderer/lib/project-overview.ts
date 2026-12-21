@@ -2,7 +2,6 @@ import { crewGroupOf } from "./crew";
 import { LOCAL_HOST, type HostId } from "./hosts";
 import { waitingForProject, type OrchestratorWaiting } from "./orchestrator-waiting";
 import {
-	CLOUD_PROJECT_KIND,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 	isOrchestratorSession,
@@ -57,12 +56,11 @@ export type ProjectCard = {
 	lastActivityAt?: string;
 };
 
-/** Projects the page lists: this computer's and linked computers', not the scratchpad or cloud projects. */
+/** Projects the page lists: this computer's and linked computers', not the scratchpad. */
 export function isOverviewProject(workspace: WorkspaceSummary): boolean {
 	return (
 		workspace.id !== STANDALONE_WORKSPACE_ID &&
-		workspace.kind !== STANDALONE_PROJECT_KIND &&
-		workspace.kind !== CLOUD_PROJECT_KIND
+		workspace.kind !== STANDALONE_PROJECT_KIND
 	);
 }
 

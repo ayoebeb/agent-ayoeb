@@ -83,11 +83,6 @@ export function compactsEarly(harness: string | undefined, model = ""): boolean 
 /** What the chat surface passes down to turn the model control into this one. */
 export interface AgentSwitchProps {
 	projectId: string;
-	/**
-	 * A Cloud task's organization: the agents' models are Cloud's for the
-	 * account (the ones its sessions run), not this computer's.
-	 */
-	cloudOrgId?: string;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
 	/** The permission modes the pending agent runs in, strictest first, once known. */

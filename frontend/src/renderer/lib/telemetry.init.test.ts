@@ -111,7 +111,7 @@ describe("initTelemetry recovery", () => {
 		const captureRendererEvent = await initializedUpdateCapture();
 		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		try {
-			for (const name of ["ao.renderer.agents_available", "ao.renderer.cloud_offering_resolved"]) {
+			for (const name of ["ao.renderer.agents_available"]) {
 				expect(await captureRendererEvent(name, { installed_count: 2, org_kind: "b2c" })).toBe(true);
 				expect(info).toHaveBeenCalledWith(`[telemetry] ${name}`, expect.any(Object));
 			}
@@ -386,49 +386,8 @@ describe("PostHog identity and opt-out", () => {
 		}
 	});
 
-	it("boots identified as the bound Cloud user, resets on sign-out and re-identifies on sign-in", async () => {
-		localStorage.clear();
-		mockBridge(async () => ({ ...bootstrap, distinctId: "anon_launch", cloudUserId: "user_01H" }));
-		const { initTelemetry, identifyCloudUser, clearCloudUser, withTelemetryContext } = await import("./telemetry");
-		await initTelemetry();
-		expect(posthogStub.init).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ bootstrap: { distinctID: "user_01H", isIdentifiedID: true } }));
-		expect(posthogStub.register).toHaveBeenLastCalledWith(expect.objectContaining({ ao_cloud_user_id: "user_01H" }));
-		// Launch events go out identified, with install_id still attached.
-		const launchEvents = posthogStub.capture.mock.calls.map(([, properties]) => properties);
-		expect(launchEvents.length).toBeGreaterThan(0);
-		for (const properties of launchEvents) {
-			expect(properties).toMatchObject({ is_signed_in: true, install_id: "ins_test" });
-			expect(properties).not.toHaveProperty("$process_person_profile", false);
-		}
-		// The runtime still sets the person properties once, without a reset.
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		expect(posthogStub.reset).not.toHaveBeenCalled();
-		expect(posthogStub.identify).toHaveBeenCalledTimes(1);
-		clearCloudUser();
-		expect(posthogStub.reset).toHaveBeenCalledTimes(1);
-		expect(withTelemetryContext({})).toMatchObject({ is_signed_in: false, $process_person_profile: false, install_id: "ins_test" });
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		expect(posthogStub.identify).toHaveBeenCalledTimes(2);
-		expect(withTelemetryContext({})).toMatchObject({ is_signed_in: true, install_id: "ins_test" });
-	});
 
-	it("boots anonymous without a verified Cloud binding", async () => {
-		localStorage.clear();
-		mockBridge(async () => ({ ...bootstrap, distinctId: "anon_launch" }));
-		const { initTelemetry, withTelemetryContext } = await import("./telemetry");
-		await initTelemetry();
-		expect(posthogStub.init).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ bootstrap: { distinctID: "anon_launch", isIdentifiedID: false } }));
-		expect(withTelemetryContext({})).toMatchObject({ $process_person_profile: false });
-	});
 
-	it("does not boot identified after this launch already saw a sign-out", async () => {
-		localStorage.clear();
-		mockBridge(async () => ({ ...bootstrap, distinctId: "anon_launch", cloudUserId: "user_01H" }));
-		const { initTelemetry, clearCloudUser } = await import("./telemetry");
-		clearCloudUser();
-		await initTelemetry();
-		expect(posthogStub.init).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ bootstrap: { distinctID: "anon_launch", isIdentifiedID: false } }));
-	});
 
 	it("fills lifetime_sessions in once the daemon answers when the bootstrap had none", async () => {
 		localStorage.clear();
@@ -472,43 +431,9 @@ describe("PostHog identity and opt-out", () => {
 	it("stamps is_signed_in, days_since_install and lifetime_sessions on every event", async () => {
 		localStorage.clear();
 		mockBridge(async () => ({ ...bootstrap, installTimestampMs: Date.now() - 3 * 86_400_000, lifetimeSessions: 4 }));
-		const { initTelemetry, identifyCloudUser, clearCloudUser, withTelemetryContext } = await import("./telemetry");
+		const { initTelemetry, withTelemetryContext } = await import("./telemetry");
 		await initTelemetry();
 		expect(withTelemetryContext({})).toMatchObject({ is_signed_in: false, days_since_install: 3, lifetime_sessions: 4 });
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", true);
-		clearCloudUser();
-		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", false);
-	});
-
-	it("identifies the WorkOS user once with email as a person property, never as a super property", async () => {
-		const captureToMain = mockBridge(async () => bootstrap);
-		const { identifyCloudUser, captureRendererEvent, captureRendererException } = await import("./telemetry");
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-
-		expect(posthogStub.identify).toHaveBeenCalledTimes(1);
-		expect(posthogStub.identify).toHaveBeenCalledWith("user_01H", {
-			email: "dev@example.com",
-			ao_cloud_user_id: "user_01H",
-		});
-		// Email must not be stamped on events: not registered, not on a capture.
-		for (const [props] of posthogStub.register.mock.calls as unknown as [Record<string, unknown>][]) {
-			expect(JSON.stringify(props)).not.toContain("dev@example.com");
-			expect(props).not.toHaveProperty("email");
-		}
-		expect(posthogStub.register).toHaveBeenLastCalledWith(expect.objectContaining({ ao_cloud_user_id: "user_01H" }));
-		await captureRendererEvent("ao.support.opened");
-		const captured = posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>];
-		expect(JSON.stringify(captured)).not.toContain("dev@example.com");
-		expect(captured[1]).not.toHaveProperty("$process_person_profile");
-		expect(captured[1].install_id).toBe("ins_test");
-		await captureRendererException(new Error("test"), { install_id: "spoofed" });
-		expect(posthogStub.captureException).not.toHaveBeenCalled();
-		expect(captureToMain).toHaveBeenCalledWith(expect.objectContaining({ kind: "exception" }));
-		const init = posthogStub.init.mock.calls[0] as unknown as [string, { before_send: (event: Record<string, unknown>) => Record<string, unknown> }];
-		const sent = init[1].before_send({ event: "ao.test", properties: { install_id: "spoofed" } });
-		expect((sent.properties as Record<string, unknown>).install_id).toBe("ins_test");
 	});
 
 	it("forwards renderer crashes even when PostHog initialization is unavailable", async () => {
@@ -547,86 +472,10 @@ describe("PostHog identity and opt-out", () => {
 		expect(captureToMain).not.toHaveBeenCalled();
 	});
 
-	it("keeps events anonymous before sign-in and after sign-out", async () => {
-		mockBridge(async () => bootstrap);
-		const { identifyCloudUser, clearCloudUser, captureRendererEvent } = await import("./telemetry");
-		await captureRendererEvent("ao.support.opened");
-		expect((posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>])[1]).toMatchObject({ $process_person_profile: false, install_id: "ins_test" });
 
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		clearCloudUser();
-		expect(posthogStub.reset).toHaveBeenCalledTimes(1);
-		await captureRendererEvent("ao.mobile.connect_opened", { bridge_enabled: true });
-		expect((posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>])[1]).toMatchObject({ $process_person_profile: false, install_id: "ins_test" });
-	});
 
-	it("does not identify a user who signed out while init was still pending", async () => {
-		let release!: () => void;
-		const gate = new Promise<void>((resolve) => (release = resolve));
-		mockBridge(async () => {
-			await gate;
-			return bootstrap;
-		});
-		const { identifyCloudUser, clearCloudUser } = await import("./telemetry");
-		const pending = identifyCloudUser({ id: "user_A", email: "a@example.com" });
-		await Promise.resolve();
-		clearCloudUser(); // init has not finished, so there is nothing to reset yet
-		release();
-		await pending;
-		expect(posthogStub.identify).not.toHaveBeenCalled();
-	});
 
-	it("a pending identify for user A loses to a newer sign-in as user B", async () => {
-		let release!: () => void;
-		const gate = new Promise<void>((resolve) => (release = resolve));
-		mockBridge(async () => {
-			await gate;
-			return bootstrap;
-		});
-		const { identifyCloudUser } = await import("./telemetry");
-		const a = identifyCloudUser({ id: "user_A", email: "a@example.com" });
-		const b = identifyCloudUser({ id: "user_B", email: "b@example.com" });
-		release();
-		await Promise.all([a, b]);
-		expect(posthogStub.identify).toHaveBeenCalledTimes(1);
-		expect(posthogStub.identify).toHaveBeenCalledWith("user_B", expect.objectContaining({ email: "b@example.com" }));
-	});
 
-	it("A, sign-out, B: each identify starts from a reset, so B never joins A's person", async () => {
-		mockBridge(async () => bootstrap);
-		const { identifyCloudUser, clearCloudUser } = await import("./telemetry");
-		const order: string[] = [];
-		posthogStub.identify.mockImplementation((id: string) => order.push(`identify:${id}`));
-		posthogStub.reset.mockImplementation(() => order.push("reset"));
-
-		await identifyCloudUser({ id: "user_A", email: "a@example.com" });
-		clearCloudUser();
-		await identifyCloudUser({ id: "user_B", email: "b@example.com" });
-		// Direct switch with no sign-out in between also resets first.
-		await identifyCloudUser({ id: "user_C", email: "c@example.com" });
-		expect(order).toEqual(["identify:user_A", "reset", "identify:user_B", "reset", "identify:user_C"]);
-		posthogStub.identify.mockReset();
-		posthogStub.reset.mockReset();
-	});
-
-	it("opt-out stops capture and resets the SDK identity; a later sign-in does not identify", async () => {
-		mockBridge(async () => bootstrap);
-		const { initTelemetry, identifyCloudUser, applyAnalyticsOptOut, captureRendererEvent } = await import("./telemetry");
-		await initTelemetry();
-		await applyAnalyticsOptOut(true);
-		expect(posthogStub.opt_out_capturing).toHaveBeenCalledTimes(1);
-		expect(posthogStub.reset).toHaveBeenCalledTimes(1);
-
-		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
-		expect(posthogStub.identify).not.toHaveBeenCalled();
-
-		// Opting back in resumes capture and identifies the signed-in user.
-		await applyAnalyticsOptOut(false);
-		expect(posthogStub.opt_in_capturing).toHaveBeenLastCalledWith({ captureEventName: false });
-		expect(posthogStub.identify).toHaveBeenCalledWith("user_01H", expect.objectContaining({ email: "dev@example.com" }));
-		await captureRendererEvent("ao.support.opened", { install_id: "spoofed" });
-		expect((posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>])[1].install_id).toBe("ins_test");
-	});
 
 	it("a launch that started opted out never builds a client, and opting in initializes one", async () => {
 		let optedOut = true;

@@ -489,19 +489,12 @@ export function SessionView({ sessionId, projectId, hostId }: SessionViewProps) 
 
 	useEffect(() => stopTerminalLiveResize, [stopTerminalLiveResize]);
 
-	const [terminalAttachment, setTerminalAttachment] = useState({ sessionId: "", attached: false });
-	const terminalAttached = terminalAttachment.sessionId === sessionId && terminalAttachment.attached;
-	const onSessionTerminalAttached = useCallback((attached: boolean) => {
-		setTerminalAttachment((current) => current.sessionId === sessionId && current.attached === attached
-			? current
-			: { sessionId, attached });
-	}, [sessionId]);
 	useEffect(() => {
 		if (session?.kind !== "orchestrator" || session.mode === "chat") return;
-		if (terminalAttached || session.provisionState === "failed") {
+		if (session.provisionState === "failed") {
 			useUiStore.getState().setProjectProvisioning(session.workspaceId, false, hostId);
 		}
-	}, [hostId, session?.kind, session?.mode, session?.provisionState, session?.workspaceId, terminalAttached]);
+	}, [hostId, session?.kind, session?.mode, session?.provisionState, session?.workspaceId]);
 	const reviewerQuery = useQuery({
 		queryKey: sessionReviewsQueryKey(sessionId, hostId),
 		enabled: Boolean(
@@ -2142,7 +2135,6 @@ export function SessionView({ sessionId, projectId, hostId }: SessionViewProps) 
 									onCloseShellTerminal={closeShellTerminalByHandle}
 									onRenameShellTerminal={renameShellTerminalByHandle}
 									onSelectSessionTerminal={selectSessionTerminal}
-									onSessionTerminalAttached={onSessionTerminalAttached}
 									onSelectReviewerTerminal={selectReviewerTerminal}
 									onSelectReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onSelectShellTerminal={selectShellTerminal}

@@ -51,8 +51,6 @@ type DragOverTestEvent = {
 
 const {
 	checkUpdateMock,
-	cloudGateState,
-	cloudSessionState,
 	dragEnds,
 	dragOvers,
 	dragStarts,
@@ -70,14 +68,6 @@ const {
 	trustedApi,
 } = vi.hoisted(
 	() => ({
-		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
-		cloudSessionState: {
-			configured: false,
-			session: null as null | { user: { email: string } },
-			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
-			signIn: vi.fn(),
-			signOut: vi.fn().mockResolvedValue(undefined),
-		},
 		dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
@@ -402,7 +392,7 @@ it("shows the creation order before the new project snapshot arrives and preserv
 	const alpha = { ...workspace, id: "alpha", name: "Alpha", sessions: [] };
 	const beta = { ...workspace, id: "beta", name: "Beta", sessions: [] };
 	const newest = { ...workspace, id: "zulu", name: "Zulu", sessions: [] };
-	const olderCloud = { ...workspace, id: "older-cloud", name: "Older cloud", kind: "cloud" as const, sessions: [] };
+	const olderCloud = { ...workspace, id: "older-cloud", name: "Older cloud", sessions: [] };
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const noop = vi.fn().mockResolvedValue(undefined);
 	const tree = (workspaces: WorkspaceSummary[]) => (
@@ -516,14 +506,6 @@ beforeEach(() => {
 	document.documentElement.style.removeProperty("--ao-sidebar-w");
 	commandPaletteEnabled.current = true;
 	trustedApi.current = false;
-	cloudGateState.cloudEnabled = true;
-	cloudGateState.localEnabled = true;
-	cloudGateState.client = "";
-	cloudSessionState.configured = false;
-	cloudSessionState.session = null;
-	cloudSessionState.status = "unauthenticated";
-	cloudSessionState.signIn.mockReset();
-	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
 		isCommandPaletteOpen: false,
@@ -1544,44 +1526,6 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: orchestrator.id },
 		}));
 		expect(spawnMock).toHaveBeenCalledTimes(existing ? 0 : 1);
-	});
-
-	it("lists a shared project's orchestrator for its guest and offers none of the owner's actions", async () => {
-		const orchestrator: WorkspaceSession = { ...session, id: "shared-orc", workspaceId: "proj-1", kind: "orchestrator", title: "Shared orchestrator" };
-		const shared: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Alice" }, sessions: [orchestrator] };
-		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
-		await userEvent.click(await screen.findByText("Shared orchestrator"));
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-1", sessionId: "shared-orc" },
-		});
-		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One orchestrator" }));
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
-	it("never offers a guest to start an orchestrator in a shared project", () => {
-		const shared: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-elsewhere", shared: {}, sessions: [session] };
-		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
-		expect(screen.queryByRole("button", { name: "Spawn Project One orchestrator" })).toBeNull();
-		expect(screen.getByText("fix login")).toBeTruthy();
-	});
-
-	it("offers a guest no Archive on a session shared with them, and keeps it on the owner's own", async () => {
-		const sharedSession: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true } };
-		const shared: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-elsewhere", shared: {}, sessions: [sharedSession] };
-		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
-		expect(screen.getByText("fix login")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Archive session" })).toBeNull();
-		cleanup();
-		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [{ ...session, cloud: { orgId: "org-mine" } }] }], expandedProjectIds: ["proj-1"] });
-		expect(screen.getByRole("button", { name: "Archive session" })).toBeTruthy();
-	});
-
-	it("keeps the owner's project actions on a project of their own", () => {
-		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
-		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Spawn Project One orchestrator" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {

@@ -4,23 +4,22 @@ import { expect, test, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
 
-const cloudSession = {
+const session = {
 	id: "session-1",
 	workspaceId: "project-1",
 	workspaceName: "Project",
-	title: "Cloud worker",
+	title: "Worker",
 	provider: "claude-code",
 	status: "working",
 	updatedAt: "2026-10-01T00:00:00Z",
 	prs: [],
-	cloud: { orgId: "org-1" },
 	outputType: "artifact",
 	artifactFiles: [{ kind: "html", name: "report.html", path: "report.html", size: 1, updatedAt: "2026-10-01T00:00:00Z" }],
 } as WorkspaceSession;
 
-test("offers to delete a cloud session's artifacts", async () => {
+test("offers to delete a session's artifacts", async () => {
 	const onConfirm = vi.fn();
-	render(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={cloudSession} trigger={<span />} />);
+	render(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={session} trigger={<span />} />);
 
 	const dialog = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
 	await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));

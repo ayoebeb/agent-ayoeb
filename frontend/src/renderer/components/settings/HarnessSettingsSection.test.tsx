@@ -13,14 +13,6 @@ import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 
-// Cloud sign-in state for the cloud login rows. Signed out by default, which
-// leaves every row on its local-only controls.
-const cloudMocks = vi.hoisted(() => ({
-	cloudEnabled: false,
-	org: undefined as { id: string } | undefined,
-	connections: [] as Array<{ provider: string; label?: string; validationState: string }>,
-}));
-
 
 
 
@@ -232,9 +224,6 @@ describe("HarnessSettingsSection", () => {
 		await appI18n.changeLanguage("en");
 		terminalFocusRequested.value = false;
 		terminalStateCallback.value = undefined;
-		cloudMocks.cloudEnabled = false;
-		cloudMocks.org = undefined;
-		cloudMocks.connections = [];
 		accountMocks.enabled = false;
 		window.ao!.clipboard.writeText = vi.fn().mockResolvedValue(undefined);
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {

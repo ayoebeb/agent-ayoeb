@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	CLOUD_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 	type SessionArtifact,
 	type WorkspaceSession,
@@ -101,8 +100,8 @@ describe("filterArtifactGroups", () => {
 		]),
 		workspace("px0", "px0", [session("px0-1", [artifact("metrics.html", "2026-10-11T12:00:00Z", "html")])]),
 		workspace("cloud", "cloud-project", [
-			session("c-1", [artifact("report.pdf", "2026-10-09T10:00:00Z", "file"), artifact("chart.png", "2026-10-09T09:00:00Z", "file"), artifact("demo.mp4", "2026-10-09T08:00:00Z", "file")], { cloud: { orgId: "org-1" } }),
-		], { kind: CLOUD_PROJECT_KIND, cloudOrgId: "org-1" }),
+			session("c-1", [artifact("report.pdf", "2026-10-09T10:00:00Z", "file"), artifact("chart.png", "2026-10-09T09:00:00Z", "file"), artifact("demo.mp4", "2026-10-09T08:00:00Z", "file")]),
+		]),
 	]);
 	const names = (filtered: ReturnType<typeof filterArtifactGroups>) => filtered.flatMap((group) => group.rows.map((row) => row.name));
 

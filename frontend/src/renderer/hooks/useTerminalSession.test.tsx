@@ -161,7 +161,6 @@ function createFakeTerminal(): FakeTerminal {
 
 type SetupOptions = {
 	coverInitialReplay?: boolean;
-	waitForInitialOutput?: boolean;
 	exitNotice?: string;
 	daemonReady?: boolean;
 	attachedSession?: WorkspaceSession;
@@ -172,7 +171,6 @@ type SetupOptions = {
 
 function setup({
 	coverInitialReplay = true,
-	waitForInitialOutput = false,
 	exitNotice,
 	daemonReady = true,
 	attachedSession = session as WorkspaceSession | undefined,
@@ -200,7 +198,6 @@ function setup({
 		({ daemonReady: ready, isVisible: visible = true, inputDisabled: blocked = false }: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean }) =>
 			useTerminalSession(attachedSession, {
 				coverInitialReplay,
-				waitForInitialOutput,
 				exitNotice,
 				daemonReady: ready,
 				createMux,
@@ -408,17 +405,11 @@ describe("useTerminalSession", () => {
 		expect(muxes[0].resizes.slice(2)).toEqual([["handle-1", 0, 0]]);
 	});
 
-	it("sends no parking frame for a pane that never claimed a grid, or to a cloud terminal", () => {
+	it("sends no parking frame for a pane that never claimed a grid", () => {
 		const parked = setup({ isVisible: false });
 		parked.view.rerender({ daemonReady: true, isVisible: false, inputDisabled: true });
 		expect(parked.muxes[0].opens).toEqual([["handle-1", 0, 0]]);
 		expect(parked.muxes[0].resizes).toEqual([]);
-
-		const cloud = setup({ attachedSession: { ...session, cloud: { orgId: "org-1" } } });
-		cloud.view.rerender({ daemonReady: true, isVisible: false });
-		cloud.view.rerender({ daemonReady: true, isVisible: true });
-		act(() => cloud.view.result.current.syncVisibleSize(80, 24));
-		expect(cloud.muxes[0].resizes).toEqual([]);
 	});
 
 	it("publishes a locally refitted parked grid when the terminal becomes visible", () => {
@@ -534,16 +525,6 @@ describe("useTerminalSession", () => {
 			act(() => muxes[0].emitOpened("handle-1"));
 			act(() => muxes[0].emitData("handle-1", "user@host ~ % "));
 			expect(terminal.lines).toEqual(["user@host ~ % "]);
-			expect(view.result.current.replaySettled).toBe(true);
-		});
-
-		it("keeps a cloud-style startup covered until terminal output arrives", () => {
-			const { view, muxes } = setup({ waitForInitialOutput: true });
-			act(() => muxes[0].emitOpened("handle-1"));
-			act(() => void vi.advanceTimersByTime(1_000));
-			expect(view.result.current.replaySettled).toBe(false);
-			act(() => muxes[0].emitData("handle-1", "Codex is ready\\r\\n"));
-			act(() => void vi.advanceTimersByTime(60 + 180));
 			expect(view.result.current.replaySettled).toBe(true);
 		});
 
@@ -1141,41 +1122,6 @@ describe("useTerminalSession", () => {
 		expect(view.result.current.state).toBe("attached");
 	});
 
-	it("has no client open timeout for a cloud pane: a slow open never storms", () => {
-		// A cloud pane opens its socket directly; readiness is server-driven (the
-		// CP holds it in "starting" until the terminal opens). There is NO client
-		// open timeout — the 3s/30s band-aids only ever tore a healthy slow open
-		// down mid-attach and rebuilt the mux, a self-sustaining storm. So however
-		// long the CP takes, the pane keeps its single mux and stays "connecting".
-		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
-		const { view, muxes } = setup({ attachedSession: cloudSession });
-		expect(view.result.current.state).toBe("connecting");
-		// Far past any old timeout: no teardown, no rebuild, no storm.
-		act(() => void vi.advanceTimersByTime(120_000));
-		expect(muxes).toHaveLength(1);
-		expect(muxes[0].disposed).toBe(false);
-		expect(view.result.current.state).toBe("connecting");
-		// The server finally acks: one clean attach, no rebuild.
-		act(() => muxes[0].emitOpened("handle-1"));
-		expect(view.result.current.state).toBe("attached");
-		expect(muxes).toHaveLength(1);
-	});
-
-	it("recovers a stalled cloud pane only when the socket closes (server-driven)", () => {
-		// With no client timer, a stalled cloud pane is recovered by the transport,
-		// not a clock: the CP closes the socket at its own ready deadline, which
-		// reaches onConnectionChange("closed") and schedules exactly one flat
-		// reattach. No client-side timeout ever fires to rebuild the mux.
-		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
-		const { view, muxes } = setup({ attachedSession: cloudSession });
-		act(() => void vi.advanceTimersByTime(120_000));
-		expect(muxes).toHaveLength(1); // no client teardown while the socket lives
-		act(() => muxes[0].emitConnection("closed")); // CP ready deadline closes it
-		act(() => void vi.advanceTimersByTime(1_000)); // flat cloud reconnect
-		expect(muxes).toHaveLength(2); // exactly one rebuild, not a storm
-		expect(view.result.current.state).not.toBe("attached");
-	});
-
 	it("backs off between failed reconnect attempts", () => {
 		const { muxes } = setup();
 		act(() => muxes[0].emitConnection("closed"));
@@ -1210,142 +1156,5 @@ describe("useTerminalSession", () => {
 		act(() => void vi.advanceTimersByTime(60_000));
 		expect(muxes).toHaveLength(1);
 	});
-
-	describe("line-buffered local input (cloud sessions)", () => {
-		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
-
-		it("renders typing immediately and sends the complete line on Enter", () => {
-			const { terminal, muxes } = setup({ attachedSession: cloudSession });
-			act(() => muxes[0].emitConnection("open"));
-			act(() => muxes[0].emitOpened("handle-1"));
-			act(() => terminal.typeKeys("a"));
-			act(() => terminal.typeKeys("b"));
-			// The draft landed locally before any server round trip…
-			expect(terminal.lines).toEqual(["\x1b[Ka", "b"]);
-			// …while nothing was streamed character by character.
-			expect(muxes[0].inputs).toEqual([]);
-			act(() => terminal.typeKeys("\r"));
-			expect(muxes[0].inputs).toEqual([
-				["handle-1", "ab"],
-				["handle-1", "\r"],
-			]);
-			// The authoritative echo of what is already on screen renders nothing.
-			act(() => muxes[0].emitData("handle-1", "ab"));
-			expect(terminal.lines).toEqual(["\x1b[Ka", "b"]);
-			// Output beyond the echo flows through verbatim.
-			act(() => muxes[0].emitData("handle-1", "$ "));
-			expect(terminal.lines).toEqual(["\x1b[Ka", "b", "$ "]);
-		});
-
-		it("buffers input inside alternate-buffer agent TUIs", () => {
-			const { terminal, muxes } = setup({ attachedSession: cloudSession });
-			terminal.activeBufferType = "alternate";
-			act(() => muxes[0].emitConnection("open"));
-			act(() => muxes[0].emitOpened("handle-1"));
-			act(() => terminal.typeKeys("a"));
-			expect(terminal.lines).toEqual(["\x1b[Ka"]);
-			expect(muxes[0].inputs).toEqual([]);
-			act(() => terminal.typeKeys("\r"));
-			expect(muxes[0].inputs).toEqual([
-				["handle-1", "a"],
-				["handle-1", "\r"],
-			]);
-		});
-
-		it("does not locally echo keystrokes on local sessions", () => {
-			const { terminal, muxes } = setup();
-			act(() => muxes[0].emitConnection("open"));
-			act(() => muxes[0].emitOpened("handle-1"));
-			terminal.typeKeys("a");
-			expect(terminal.lines).toEqual([]);
-			expect(muxes[0].inputs).toEqual([["handle-1", "a"]]);
-		});
-	});
 });
 
-// Cloud connect-failure circuit breaker (issue #4668) with the false-positive
-// fix: only genuine post-mint socket failures ("closed") count; a worker that
-// is still provisioning (mint 409, surfaced as "waiting") must never trip it.
-describe("cloud connect breaker (issue #4668)", () => {
-	const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
-
-	function latest(muxes: FakeMux[]) {
-		return muxes[muxes.length - 1];
-	}
-	// One reconnect cycle: emit a state on the current mux, then let the flat
-	// 1s retry fire so the hook builds the next mux.
-	function cycle(muxes: FakeMux[], state: MuxConnectionState) {
-		act(() => latest(muxes).emitConnection(state));
-		act(() => void vi.advanceTimersByTime(1_100));
-	}
-
-	it("trips into error after 8 genuine socket failures", () => {
-		const { view, muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		for (let i = 0; i < 8; i++) cycle(muxes, "closed");
-		expect(view.result.current.state).toBe("error");
-		expect(view.result.current.error).toContain("WebSocket cannot connect");
-		expect(view.result.current.error).toContain("proxy");
-	});
-
-	it("never trips while the worker is still provisioning (mint 409 -> waiting)", () => {
-		const { view, muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		// Far more than the threshold: a slow cold start must not false-fire.
-		for (let i = 0; i < 20; i++) cycle(muxes, "waiting");
-		expect(view.result.current.state).toBe("reattaching");
-		expect(view.result.current.error).toBeUndefined();
-	});
-
-	it("does not count provisioning waits mixed in with socket failures", () => {
-		const { view, muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		// 7 real failures interleaved with waits that must not add to the count.
-		for (let i = 0; i < 7; i++) {
-			cycle(muxes, "waiting");
-			cycle(muxes, "closed");
-		}
-		// 7 closed < 8, plus 7 waits that don't count -> still retrying.
-		expect(view.result.current.state).toBe("reattaching");
-		expect(view.result.current.error).toBeUndefined();
-	});
-
-	it("polls fast while the worker starts, then falls back to the flat 1s poll", () => {
-		const { muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		// A mint 409 ("waiting") early in a cold start retries after 250ms.
-		act(() => latest(muxes).emitConnection("waiting"));
-		act(() => void vi.advanceTimersByTime(249));
-		expect(muxes).toHaveLength(1);
-		act(() => void vi.advanceTimersByTime(1));
-		expect(muxes).toHaveLength(2);
-		// Past the startup window the poll is the flat 1s one again.
-		act(() => void vi.advanceTimersByTime(15_000));
-		act(() => latest(muxes).emitConnection("waiting"));
-		act(() => void vi.advanceTimersByTime(999));
-		expect(muxes).toHaveLength(2);
-		act(() => void vi.advanceTimersByTime(1));
-		expect(muxes).toHaveLength(3);
-	});
-
-	it("keeps genuine socket failures on the 1s poll so the breaker still needs ~8s", () => {
-		const { muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		act(() => latest(muxes).emitConnection("closed"));
-		act(() => void vi.advanceTimersByTime(999));
-		expect(muxes).toHaveLength(1);
-		act(() => void vi.advanceTimersByTime(1));
-		expect(muxes).toHaveLength(2);
-	});
-
-	it("resets the failure count after a successful attach", () => {
-		const { view, muxes } = setup({ attachedSession: cloudSession, coverInitialReplay: false });
-		for (let i = 0; i < 5; i++) cycle(muxes, "closed");
-		expect(view.result.current.state).toBe("reattaching");
-		act(() => latest(muxes).emitOpened("handle-1"));
-		expect(view.result.current.state).toBe("attached");
-		// After a real attach the breaker no longer applies (hasAttachedOnce),
-		// so further drops reconnect via backoff without ever erroring.
-		for (let i = 0; i < 5; i++) {
-			act(() => latest(muxes).emitConnection("closed"));
-			act(() => void vi.advanceTimersByTime(10_000));
-		}
-		expect(view.result.current.state).toBe("reattaching");
-		expect(view.result.current.error).toBeUndefined();
-	});
-});

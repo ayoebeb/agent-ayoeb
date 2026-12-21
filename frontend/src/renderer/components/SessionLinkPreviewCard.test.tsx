@@ -331,17 +331,6 @@ describe("ArtifactLinkPreviewCard", () => {
 		expect(container.querySelector("iframe")).toBeNull();
 	});
 
-	it("never frames a Cloud session's page", async () => {
-		const page = artifact({ kind: "html", name: "chart.html", path: "chart.html", inlineUrl: "http://ao-inline-artifact.abc123.localhost:8080/chart.html" });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
-		mocks.artifactFile.mockResolvedValue({ binary: false, content: "<html><body><p>Cloud text</p></body></html>" });
-
-		const { container } = renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" sourceKind="cloud" />);
-
-		expect(await screen.findByText("Cloud text")).toBeInTheDocument();
-		expect(container.querySelector("iframe")).toBeNull();
-	});
-
 	it("falls back to an HTML artifact's text when it has no inline page", async () => {
 		const page = artifact({ kind: "html", name: "chart.html", path: "chart.html" });
 		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));

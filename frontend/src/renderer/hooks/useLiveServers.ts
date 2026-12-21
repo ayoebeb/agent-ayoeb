@@ -24,7 +24,7 @@ export const liveServersQueryKey = (projectId: string | undefined, hostId?: stri
 export function useLiveServers(orchestrator: WorkspaceSession | undefined, enabled = true) {
 	const projectId = orchestrator?.workspaceId;
 	const hostId = orchestrator?.hostId;
-	const watch = enabled && Boolean(projectId) && !orchestrator?.cloud && !orchestrator?.isTerminated;
+	const watch = enabled && Boolean(projectId) && !orchestrator?.isTerminated;
 	const query = useQuery({
 		queryKey: liveServersQueryKey(projectId, hostId),
 		enabled: watch,

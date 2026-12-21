@@ -34,7 +34,7 @@ import { SplitDivider } from "./SplitDivider";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-export type SessionPaneViewProps = { sessionId: string; projectId?: string; cloudOrgId?: string; hostId?: HostId };
+export type SessionPaneViewProps = { sessionId: string; projectId?: string; hostId?: HostId };
 
 const hostOf = (hostId: string | undefined) => (hostId && !isLocal(hostId) ? hostId : undefined);
 
@@ -55,14 +55,12 @@ export function SessionSplitView({
 	routedSessionId,
 	routedHostId,
 	routedPaneKey,
-	cloudOrgId,
 	renderSession,
 }: {
 	split: SessionSplit;
 	routedSessionId: string;
 	routedHostId?: HostId;
 	routedPaneKey: string;
-	cloudOrgId?: string;
 	renderSession: (props: SessionPaneViewProps) => ReactNode;
 }) {
 	const navigate = useNavigate();
@@ -200,7 +198,6 @@ export function SessionSplitView({
 				const ref = split.panes[key]!;
 				return (
 					<SplitPane
-						cloudOrgId={cloudOrgId}
 						edges={{
 							top: (box?.y ?? 0) < 1e-6,
 							left: (box?.x ?? 0) < 1e-6,
@@ -236,7 +233,6 @@ function SplitPane({
 	showHost,
 	edges,
 	style,
-	cloudOrgId,
 	keepsSplit,
 	onClose,
 	renderSession,
@@ -249,7 +245,6 @@ function SplitPane({
 	showHost: boolean;
 	edges: { top: boolean; left: boolean; right: boolean };
 	style?: CSSProperties;
-	cloudOrgId?: string;
 	keepsSplit: (sessionId: string | undefined, hostId?: HostId) => boolean;
 	onClose: (key: string) => void;
 	renderSession: (props: SessionPaneViewProps) => ReactNode;
@@ -271,8 +266,8 @@ function SplitPane({
 	const sessionId = resolved.kind === "session" ? resolved.session.id : resolved.kind === "remote" ? resolved.sessionId : undefined;
 	const sessionProjectId = resolved.kind === "session" ? routeProjectId(resolved.workspace) : resolved.kind === "remote" ? resolved.projectId : undefined;
 	const sessionView = useMemo(
-		() => (sessionId ? renderSession({ sessionId, projectId: sessionProjectId, cloudOrgId, hostId: paneHostId }) : null),
-		[cloudOrgId, paneHostId, renderSession, sessionId, sessionProjectId],
+		() => (sessionId ? renderSession({ sessionId, projectId: sessionProjectId, hostId: paneHostId }) : null),
+		[paneHostId, renderSession, sessionId, sessionProjectId],
 	);
 	const chrome = useMemo(
 		() => ({
@@ -363,7 +358,7 @@ function NoOrchestrator({ workspace }: { workspace: WorkspaceSummary }) {
 	const { t } = useTranslation();
 	const action = useProjectOrchestratorAction({ projectId: workspace.id, project: workspace, source: "sidebar" });
 	// A guest cannot start an orchestrator in someone else's project.
-	const canStart = !workspace.shared && !workspace.hostId;
+	const canStart = !workspace.hostId;
 	return (
 		<>
 			<p className="text-sm text-muted-foreground">{t("sessionSplit.noOrchestrator")}</p>

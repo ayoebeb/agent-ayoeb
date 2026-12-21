@@ -41,7 +41,7 @@ export function useSessionLinkSource(sourceHostId?: string): SessionLinkSource {
 	return useSource(remoteHostId ?? "");
 }
 
-export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cloud"): (url: string) => boolean {
+export function useSessionLinkNavigation(sourceHostId?: string): (url: string) => boolean {
 	const remoteHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
 	const source = useSessionLinkSource(sourceHostId);
 	const navigateToSession = useNavigateToSession();
@@ -95,5 +95,5 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		// `ao://sessions/{project}/{session}#{anchor}`: that session's chat scrolls to the heading.
 		if (target.anchor) requestChatAnchor(sessionUiKey(resolved.sessionId, remoteHostId), target.anchor);
 		return true;
-	}, [navigateToSession, remoteHostId, requestChatAnchor, requestWorkspaceFileOpen, showGlobalToast, source, sourceKind]);
+	}, [navigateToSession, remoteHostId, requestChatAnchor, requestWorkspaceFileOpen, showGlobalToast, source]);
 }

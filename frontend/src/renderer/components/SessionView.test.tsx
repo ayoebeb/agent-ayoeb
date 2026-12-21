@@ -30,24 +30,6 @@ const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../s
 const openShellTerminalMock = vi.hoisted(() => vi.fn());
 const adoptedShellHandles = vi.hoisted(() => new Map<string, string>());
 const closeShellTerminalMock = vi.hoisted(() => vi.fn());
-const cloudReviewGetMock = vi.hoisted(() => vi.fn());
-const cloudCpClientMock = vi.hoisted(() => ({
-	resumeSession: vi.fn(async () => ({ session: {} })),
-	requestWorkspaceCheckout: vi.fn(async () => undefined),
-	listChatEvents: vi.fn(),
-	getSession: vi.fn(),
-	getSessionReviewState: cloudReviewGetMock,
-	retrySessionStartup: vi.fn(),
-	// The presence heartbeat beats once the test document has focus.
-	touchSessionPresence: vi.fn(async () => undefined),
-}));
-const cloudResumeMock = cloudCpClientMock.resumeSession;
-const cloudRetryStartupMock = cloudCpClientMock.retrySessionStartup;
-const cloudGetSessionMock = cloudCpClientMock.getSession;
-const getCloudSessionMock = cloudCpClientMock.getSession;
-const listSessionEventsMock = cloudCpClientMock.listChatEvents;
-const autoAttachSessionTerminal = vi.hoisted(() => ({ current: true }));
-const refreshCloudSessionLifecycleMock = vi.hoisted(() => vi.fn(async () => undefined));
 const subscribeSessionEventsMock = vi.hoisted(() => vi.fn(async (_options: {
 	onEvent: (event: { type: string; createdAt: string; sessionId: string; sequence: number; payload: unknown }) => void;
 }) => undefined));
@@ -83,15 +65,6 @@ const chatSurfaceWorkState = vi.hoisted(() => ({
 	hasRunningTurn: false,
 	queuedTurnCount: 0,
 }));
-const cloudSessionQueryState = vi.hoisted(() => ({
-	data: undefined as WorkspaceSession | undefined,
-	isLoading: false,
-	isError: false,
-	error: null as unknown,
-}));
-const cloudSessionLookup = vi.hoisted(() => vi.fn());
-const cloudSessionPoll = vi.hoisted(() => vi.fn());
-const cloudGateState = vi.hoisted(() => ({ cloudEnabled: true }));
 const workspaceSessionLookup = vi.hoisted(() => vi.fn());
 const resumeAgentPostMock = vi.hoisted(() => vi.fn());
 
@@ -463,7 +436,6 @@ vi.mock("./CenterPane", () => ({
 		onCloseShellTerminal,
 		onSelectShellTerminal,
 		onSelectSessionTerminal,
-		onSessionTerminalAttached,
 		onSelectReviewerTerminal,
 		topbarActions,
 		sessionTabAction,
@@ -482,7 +454,6 @@ vi.mock("./CenterPane", () => ({
 		onCloseShellTerminal?: (handleId: string) => void;
 		onSelectShellTerminal?: (handleId: string) => void;
 		onSelectSessionTerminal?: () => void;
-		onSessionTerminalAttached?: (attached: boolean) => void;
 		onSelectReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
 		topbarActions?: ReactNode;
 		sessionTabAction?: ReactNode;
@@ -494,11 +465,6 @@ vi.mock("./CenterPane", () => ({
 		terminalTarget?: { kind: string; handleId?: string };
 		auxiliaryTabOrder?: string[];
 	}) => {
-		useEffect(() => {
-			if (autoAttachSessionTerminal.current && session?.cloud && session.runtimeConnected && (session.cloud.observedState === "running" || session.terminalGeneration)) {
-				onSessionTerminalAttached?.(true);
-			}
-		}, [onSessionTerminalAttached, session?.cloud, session?.runtimeConnected, session?.terminalGeneration]);
 		return (
 		<div data-testid="terminal-center" data-agent-input-disabled={agentInputDisabled ? "true" : "false"} data-terminal-generation={terminalGeneration ?? ""}>
 
@@ -769,15 +735,6 @@ vi.mock("../lib/shell-context", () => ({
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
-	toCloudWorkspaceSession: vi.fn(),
-	refetchCloudProjectsForUnknownSessions: vi.fn(),
-	refreshCloudSessionLifecycle: refreshCloudSessionLifecycleMock,
-	useCloudSessionQuery: (orgId: string | undefined, sessionId: string, enabled: boolean, poll?: boolean) => {
-		cloudSessionLookup(orgId, sessionId, enabled);
-		cloudSessionPoll(poll);
-		return cloudSessionQueryState;
-	},
-	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProjectKind: () => undefined,
 	workspaceQueryKey: ["workspaces"],
 	useWorkspaceQuery: () => ({
@@ -945,7 +902,6 @@ describe("SessionView", () => {
 	}
 
 	beforeEach(() => {
-		cloudGateState.cloudEnabled = true;
 		for (const sessionId of ["sess-1", "sess-2", "sess-orch", "sess-cross-project"]) {
 			setChatDraftBoundary(sessionId, "composer", undefined);
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
@@ -959,17 +915,13 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
-			delete session.cloud;
 			delete session.previewUrl;
 			delete session.previewRevision;
 			delete session.isTerminated;
-			delete session.runtimeConnected;
 			delete session.needsResume;
-			delete session.cloud;
 			session.status = "working";
 			session.provider = "claude-code";
 			delete session.mode;
-			delete session.cloud;
 			session.prs = [];
 		}
 		workspaceQueryState.data = workspaces;
@@ -1011,20 +963,7 @@ describe("SessionView", () => {
 			optimistic: true,
 		}));
 		closeShellTerminalMock.mockReset();
-		cloudResumeMock.mockReset();
-		cloudResumeMock.mockResolvedValue({ session: {} });
-		cloudRetryStartupMock.mockReset();
-		cloudRetryStartupMock.mockResolvedValue({ session: {} });
-		cloudReviewGetMock.mockReset();
-		cloudReviewGetMock.mockResolvedValue({ sessionId: "sess-2", reviews: [], runs: [] });
-		cloudGetSessionMock.mockReset();
 		subscribeSessionEventsMock.mockClear();
-		refreshCloudSessionLifecycleMock.mockClear();
-		listSessionEventsMock.mockReset();
-		listSessionEventsMock.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
-		getCloudSessionMock.mockReset();
-		autoAttachSessionTerminal.current = true;
-		cloudGetSessionMock.mockResolvedValue({ session: { activityState: "idle", status: "idle" } });
 		interfaceTransitionMock.start.mockReset();
 		interfaceTransitionMock.refreshStatus.mockReset();
 		interfaceTransitionMock.refreshStatus.mockImplementation(
@@ -1039,10 +978,6 @@ describe("SessionView", () => {
 		interfaceTransitionState.settling = false;
 		interfaceTransitionState.startError = undefined;
 		interfaceTransitionState.status = undefined;
-		cloudSessionQueryState.data = undefined;
-		cloudSessionQueryState.isLoading = false;
-		cloudSessionQueryState.isError = false;
-		cloudSessionQueryState.error = null;
 		settingsState.chatHarnesses = undefined;
 		chatSurfaceWorkState.controllerBusy = false;
 		chatSurfaceWorkState.hasRunningTurn = false;
@@ -1562,24 +1497,6 @@ describe("SessionView", () => {
 		chooseNewTerminal();
 		expect(openShellTerminalMock).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-2" });
 		expect(useUiStore.getState().activeShellTerminalHandleId).toBe("pending-shell:test");
-	});
-
-	it("shows the live agent terminal (not the loader) while the sandbox is still bootstrapping", () => {
-		// Fresh spawn: the agent runs its first turn while observed is still
-		// "bootstrapping" (flips to "running" only afterwards). Once the agent
-		// terminal is minted (terminalGeneration set) and the relay is connected,
-		// the terminal is streaming and must be visible, not covered by the loader.
-		const session = workerSession("sess-2");
-		session.runtimeConnected = true;
-		session.terminalGeneration = "6234";
-		session.cloud = {
-			orgId: "cloud-org",
-			sandboxProvider: "coder",
-			desiredState: "running",
-			observedState: "bootstrapping",
-		};
-		render(<SessionView sessionId="sess-2" />);
-		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
 	});
 
 	it("shows a pending Terminal import archive and switches to Terminal after adoption", () => {

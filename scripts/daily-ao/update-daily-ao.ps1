@@ -51,7 +51,6 @@ function Get-ChangeKind([string]$Path) {
 		'\.d\.ts$' { return 'none' }
 		'^frontend/src/renderer/' { return 'renderer' }
 		'^frontend/src/styles/' { return 'renderer' }
-		'^frontend/src/docs/' { return 'renderer' }
 		'^frontend/src/api/' { return 'renderer' }
 		'^frontend/index\.html$' { return 'renderer' }
 		'^frontend/public/' { return 'renderer' }

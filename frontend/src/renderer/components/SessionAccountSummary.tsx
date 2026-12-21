@@ -23,7 +23,7 @@ export function SessionAccountSummary({ session, hostId }: { session: WorkspaceS
 	// other session asks the local daemon for accounts, its account or a move.
 	// Another computer is asked only while its connection is up.
 	const hostReady = !hostId || Boolean(useHostConnection(hostId).baseUrl);
-	const shown = Boolean(provider) && !session.cloud && !session.isTerminated && hostReady;
+	const shown = Boolean(provider) && !session.isTerminated && hostReady;
 	const shownId = shown ? session.id : undefined;
 	const accounts = useAgentAccounts(shown, hostId);
 	const current = useSessionAgentAccounts(shownId, hostId);

@@ -95,16 +95,4 @@ describe("useSessionBrowserLink", () => {
 		expect(openInBrowser.mock.calls[0]?.[0]).toMatch(/\/sessions\/sess-1\/preview\/files\/reports\/index\.html$/);
 		expect(resolveRequests()).toEqual([]);
 	});
-
-	it("opens a cloud session's web link in the Browser tab and never asks the local daemon about its files", async () => {
-		const cloudSession = { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession;
-		const { openInBrowser } = renderChat("See [the PR](https://github.com/o/r/pull/1) and [report](reports/index.html).", cloudSession);
-
-		await userEvent.click(screen.getByRole("link", { name: "the PR" }));
-		await userEvent.click(screen.getByRole("link", { name: "report" }));
-
-		await waitFor(() => expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/1"));
-		expect(getMock).not.toHaveBeenCalled();
-		expect(postMock).not.toHaveBeenCalled();
-	});
 });

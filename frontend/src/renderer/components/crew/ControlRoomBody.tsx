@@ -191,7 +191,7 @@ function ScopedExplorer({ mode, orchestrator, projectKind, session }: { mode: "c
 function CommitsTab({ now, orchestrator, rows }: { now: number; orchestrator: WorkspaceSession; rows: CrewRow[] }) {
 	const { t, i18n } = useTranslation();
 	const hostId = orchestrator.hostId;
-	const targets = rows.filter((row) => !row.session.cloud && !row.session.needsResume && row.session.workspacePublished !== false);
+	const targets = rows.filter((row) => !row.session.needsResume && row.session.workspacePublished !== false);
 	const histories = useQueries({
 		queries: targets.map((row) => ({
 			...sessionWorkspaceHistoryQueryOptions(row.session.id, undefined, hostId),

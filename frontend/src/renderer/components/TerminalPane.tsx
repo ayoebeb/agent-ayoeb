@@ -83,8 +83,6 @@ type TerminalPaneProps = {
 	focusRequested?: boolean;
 	/** Observe attachment state without taking ownership of the terminal lifecycle. */
 	onTerminalStateChange?: (state: TerminalSessionState) => void;
-	/** Cloud agent screen has painted nonblank terminal content. */
-	onTerminalContentReadyChange?: (ready: boolean) => void;
 	/** One-shot input initiated by an explicit UI action. */
 	inputRequest?: { id: number; data: string };
 	/** Reports whether the active attachment accepted a one-shot input request. */
@@ -159,7 +157,6 @@ function terminalPropsMatch(left: TerminalPaneProps, right: TerminalPaneProps): 
 		left.switchingLabel === right.switchingLabel &&
 		left.focusRequested === right.focusRequested &&
 		left.onTerminalStateChange === right.onTerminalStateChange &&
-		left.onTerminalContentReadyChange === right.onTerminalContentReadyChange &&
 		left.inputRequest === right.inputRequest &&
 		left.onInputRequestResult === right.onInputRequestResult &&
 		left.createMux === right.createMux &&
@@ -550,10 +547,6 @@ export function TerminalCacheProvider({
 				removeEntry(entry.cacheKey);
 				continue;
 			}
-			if (entry.kind === "worker" && session?.cloud && session.mode === "chat") {
-				removeEntry(entry.cacheKey);
-				continue;
-			}
 			if (entry.kind === "worker" && session) {
 				const sessionGen = session.terminalGeneration ?? "";
 				const entryGen = entry.generation ?? "";
@@ -727,7 +720,6 @@ export function TerminalPane({
 	switchingLabel,
 	focusRequested,
 	onTerminalStateChange,
-	onTerminalContentReadyChange,
 	inputRequest,
 	onInputRequestResult,
 	createMux,
@@ -831,7 +823,6 @@ export function TerminalPane({
 		switchingLabel,
 		focusRequested,
 		onTerminalStateChange,
-		onTerminalContentReadyChange,
 		inputRequest,
 		onInputRequestResult,
 		createMux,
@@ -842,13 +833,7 @@ export function TerminalPane({
 	if (cache && descriptor && !createMux) {
 		return <CachedTerminalSlot descriptor={descriptor} props={props} />;
 	}
-	// Reviewers mount fresh rather than through the cache, but a Cloud reviewer
-	// still runs in the sandbox: dial it through the control plane by its
-	// terminal ID. Without this it would reach the local daemon, which has no
-	// such terminal and reports it finished.
-	const attachedCreateMux = createMux ?? (cache && session?.cloud && terminalTarget.kind === "reviewer"
-		? cache.resolveCreateMux(session, terminalTarget)
-		: undefined);
+	const attachedCreateMux = createMux;
 
 	return (
 		<AttachedTerminal
@@ -865,7 +850,6 @@ export function TerminalPane({
 			onToggleFullscreen={onToggleFullscreen}
 			focusRequested={focusRequested}
 			onTerminalStateChange={onTerminalStateChange}
-			onTerminalContentReadyChange={onTerminalContentReadyChange}
 			inputRequest={inputRequest}
 			onInputRequestResult={onInputRequestResult}
 			createMux={attachedCreateMux}
@@ -1002,16 +986,10 @@ export function providerScrollsByKeyboard(provider?: string): boolean {
 function bannerText(
 	state: TerminalSessionState,
 	t: TFunction,
-	hasAttached: boolean,
-	isCloud: boolean,
 	error?: string,
 ): string | undefined {
-	// Cloud only: before the first successful open (the sandbox worker is still
-	// coming up), the centered connecting cover owns the "Connecting" message, so
-	// suppress the top-left banner entirely to avoid a second overlapping loader.
-	// A local terminal keeps its original "disconnected — reattaching" wording.
 	if (state === "reattaching") {
-		return isCloud && !hasAttached ? undefined : t("terminal.reattaching");
+		return t("terminal.reattaching");
 	}
 	if (state === "error") return t("terminal.error", { error: error ?? t("terminal.connectionFailed") });
 	return undefined;
@@ -1031,7 +1009,6 @@ function AttachedTerminal({
 	switchingLabel,
 	focusRequested,
 	onTerminalStateChange,
-	onTerminalContentReadyChange,
 	inputRequest,
 	onInputRequestResult,
 	createMux,
@@ -1065,11 +1042,8 @@ function AttachedTerminal({
 	// A shell pane has no session, so it hands the hook its handle directly
 	// instead of reading one off `attachSession`.
 	const shellTerminalHandleId = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-	const { attach, state, error, replaySettled, hasAttached, syncVisibleSize } = useTerminalSession(attachSession, {
+	const { attach, state, error, replaySettled, syncVisibleSize } = useTerminalSession(attachSession, {
 		coverInitialReplay: terminalTarget?.kind !== "reviewer",
-		// Cloud workers can acknowledge a terminal before the coding agent emits
-		// its first screen. Keep the loading surface visible through that gap.
-		waitForInitialOutput: Boolean(attachSession?.cloud),
 		createMux,
 		daemonReady,
 		exitNotice:
@@ -1085,21 +1059,6 @@ function AttachedTerminal({
 	useEffect(() => {
 		onTerminalStateChange?.(state);
 	}, [onTerminalStateChange, state]);
-	const cloudReviewExitAwaitingStatus = Boolean(
-		state === "exited" &&
-			session?.cloud &&
-			terminalTarget?.kind === "reviewer" &&
-			(!terminalTarget.reviewStatus ||
-				terminalTarget.reviewStatus === "running" ||
-				terminalTarget.reviewStatus === "complete"),
-	);
-	useEffect(() => {
-		if (!cloudReviewExitAwaitingStatus) return;
-		// A successful Cloud reviewer submits its result immediately before the
-		// dedicated PTY closes. Refresh the durable run state now so the transport
-		// exit is not mistaken for a failed review while the normal poll catches up.
-		void queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews"] });
-	}, [cloudReviewExitAwaitingStatus, queryClient]);
 	// The immediate reconnecting signal a restore/resume sets (terminal-reset
 	// store). Reactive so the "Connecting…" surface shows the instant restore is
 	// clicked, before the polled runtimeConnected catches up; cleared once the
@@ -1153,19 +1112,7 @@ function AttachedTerminal({
 			current = false;
 		};
 	}, [replayPaintPending, replaySettled, terminal]);
-	useEffect(() => {
-		if (!attachSession?.cloud) return;
-		onTerminalContentReadyChange?.(
-			(hasAttached && replaySettled && !replayPaintPending && hasVisibleContent)
-			|| state === "error" || state === "exited" || initFailed,
-		);
-	}, [attachSession?.cloud, hasAttached, hasVisibleContent, initFailed, onTerminalContentReadyChange, replayPaintPending, replaySettled, state]);
 	const handleId = shellTerminalHandleId ?? attachSession?.terminalHandleId;
-	const handleRetry = useCallback(() => {
-		// Re-attach from scratch: resets the connect-failure counter and starts a
-		// fresh connection attempt once the user has fixed their network policy.
-		if (terminal) attach(terminal);
-	}, [attach, terminal]);
 	const provider =
 		terminalTarget?.kind === "reviewer"
 			? terminalTarget.harness
@@ -1246,17 +1193,7 @@ function AttachedTerminal({
 		);
 	}
 
-	// A cloud pane that hit the connect-failure breaker (ticket minted but the
-	// WebSocket kept failing) shows a dedicated retryable overlay instead of the
-	// generic banner. Any other error (PTY crash, pane error) keeps the banner.
-	const isCloudConnectError =
-		state === "error" &&
-		Boolean(attachSession?.cloud) &&
-		!hasAttached &&
-		Boolean(error?.includes("WebSocket cannot connect"));
-	const banner = isCloudConnectError
-		? undefined
-		: bannerText(state, t, hasAttached, Boolean(attachSession?.cloud), error);
+	const banner = bannerText(state, t, error);
 	const showEmptyState = !handleId;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.
@@ -1272,53 +1209,11 @@ function AttachedTerminal({
 		Boolean(handleId) &&
 		(!replaySettled || replayPaintPending) &&
 		(state === "connecting" || state === "attached");
-	// A restored or resuming cloud session brings up a FRESH box (a new sandbox /
-	// container) that rehydrates the saved context. Until its worker connects,
-	// show a calm "Connecting…" instead of the previous box's dead terminal or
-	// the "process exited" strip: the user is connecting to a new box with their
-	// saved state, not looking at a broken session. Lifts the instant the new
-	// terminal attaches. Cloud only, so local terminals are unchanged.
-	// Show the Connecting cover for a restore in flight: from the restore click
-	// (isReconnecting, set synchronously) until the fresh worker's epoch appears
-	// past the baseline (isReconnecting is then cleared, above). This spans the
-	// entire provision+boot gap in which the only attachable terminal is the old,
-	// dead epoch's — so the user sees a calm "Connecting" the whole time instead of
-	// a terminal they cannot type into, and it never flickers back once the new
-	// epoch attaches (the epoch only moves forward). Cloud only.
-	const isBoxComingUp = Boolean(session?.cloud) && isReconnecting;
-	// The single connecting state for a cloud terminal: ONE opaque centered
-	// "Connecting" cover from first connect (or a restore box coming up) until the
-	// pane has been fully revealed once (attached, replay painted, content visible). It is
-	// LATCHED on that first reveal so a later transient reconnect (hasAttached
-	// briefly flips back to false) never flashes the cover back over an
-	// already-visible terminal. The latch resets when the terminal identity
-	// changes (a new session) so a fresh box connects cleanly again. It is keyed
-	// on the handle only, NOT the worker epoch: the epoch flips from unknown to its
-	// first value the instant the worker comes online, and keying on it would reset
-	// the latch and re-show the cover over an already-revealed pane (the second
-	// blank). A real re-provision (idle-resume or restore) remounts this component
-	// outright, giving a fresh latch anyway. Cloud only; local panes keep their
-	// existing messageless replay cover and reattaching banner. The top-right timer
-	// lives in SessionView's CloudLifecycleStatus.
-	const cloudTerminalIdentity = `${handleId ?? ""}`;
-	const cloudRevealedIdentityRef = useRef(cloudTerminalIdentity);
-	const cloudRevealedRef = useRef(false);
-	if (cloudRevealedIdentityRef.current !== cloudTerminalIdentity) {
-		cloudRevealedIdentityRef.current = cloudTerminalIdentity;
-		cloudRevealedRef.current = false;
-	}
-	if (hasAttached && replaySettled && !replayPaintPending && hasVisibleContent) cloudRevealedRef.current = true;
 	// Also when the agent exited but its pane survived on a keep-alive: the mux
 	// never reports "exited" there, so without this the strip — and the resume
 	// action on it — stays hidden in exactly the state that needs it (#3875).
 	const showEndedStatePreview =
 		state === "exited" || canRestoreSession || (terminalTarget?.kind === "worker" && sessionAgentExited(session));
-	const isCloudConnecting =
-		Boolean(attachSession?.cloud) &&
-		!isCloudConnectError &&
-		!showEmptyState &&
-		!showEndedStatePreview &&
-		!cloudRevealedRef.current;
 	// A terminal the move covered stays covered until the agent draws its first
 	// frame, even after the move commits. ponytail: no timeout; an agent that
 	// never draws exits, and the exited state ends the cover.
@@ -1327,19 +1222,13 @@ function AttachedTerminal({
 	if (hasVisibleContent || state === "exited" || state === "error") switchingHeldRef.current = undefined;
 	const coverLabel = switchingLabel ?? switchingHeldRef.current;
 	const switchingCover = Boolean(coverLabel) && !hasVisibleContent && state !== "exited" && state !== "error";
-	// A Cloud session's terminated row is explained by the session view's own
-	// Cloud notice, and its socket also closes for a pause, a handoff or a
-	// reviewer whose verdict is still landing, so the strip shows there only
-	// for the exit the control plane recorded: the agent process gone in a
-	// live session.
-	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" && sessionAgentExited(session);
-	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+	const showEndedState = showEndedStatePreview && !booting && !coverLabel;
 
 	return (
 		<div className="terminal-surface flex h-full min-h-0 flex-col" data-testid="session-terminal">
 			{showEndedState && (
 				<TerminalEndedStrip
-					canRestore={canRestoreSession && !session?.cloud}
+					canRestore={canRestoreSession}
 					error={restoreError}
 					isRestoring={isRestoring}
 					onRestore={restoreSession}
@@ -1392,18 +1281,7 @@ function AttachedTerminal({
 						)}
 					</div>
 				)}
-				{isCloudConnecting && (
-					<div
-						className="terminal-surface absolute inset-0 grid place-items-center font-mono text-control"
-						data-testid="terminal-connecting-cover"
-					>
-						<div className="text-terminal">{t("terminal.connecting")}</div>
-					</div>
-				)}
-				{showReplayCover && !isCloudConnecting && (
-					<ReplayCover message={attachSession?.cloud ? t("terminal.connecting") : undefined} />
-				)}
-				{isCloudConnectError && <CloudConnectError onRetry={handleRetry} />}
+				{showReplayCover && <ReplayCover />}
 				{banner && !showEndedState && (
 					<div className="absolute inset-x-3 top-2 rounded-md border border-border bg-surface/95 px-3 py-1.5 font-mono text-caption text-muted-foreground">
 						{banner}
@@ -1424,44 +1302,15 @@ function AttachedTerminal({
 	);
 }
 
-// Shown when a cloud terminal ticket was issued but the WebSocket permanently
-// failed to connect (proxy/firewall/CSP block). Distinct from a PTY error: it
-// is recoverable, so the user can retry once their network policy is fixed
-// without a full page reload.
-function CloudConnectError({ onRetry }: { onRetry: () => void }) {
-	const { t } = useTranslation();
+function ReplayCover() {
 	return (
-		<div className="absolute inset-0 z-10 grid place-items-center bg-terminal-opaque pointer-events-auto">
-			<div className="flex max-w-sm flex-col items-center gap-4 rounded-lg border border-border bg-surface p-6 text-center shadow-lg">
-				<div className="font-mono text-sm font-medium text-foreground">{t("terminal.cloudConnectTitle")}</div>
-				<div className="text-xs leading-relaxed text-muted-foreground">{t("terminal.cloudConnectDescription")}</div>
-				<Button
-					type="button"
-					id="cloud-terminal-retry"
-					className="font-mono"
-					onClick={onRetry}
-					size="sm"
-					variant="secondary"
-				>
-					<RotateCcw className="size-3" aria-hidden="true" />
-					{t("terminal.cloudConnectRetry")}
-				</Button>
-			</div>
-		</div>
-	);
-}
-
-function ReplayCover({ message }: { message?: string }) {
-	return (
-		// xterm remains live underneath. Cloud startup has no meaningful output
-		// until the agent TUI draws, so it gets one continuous Connecting surface;
-		// local replay stays deliberately silent to avoid covering settled output.
+		// xterm remains live underneath; the cover stays deliberately silent to
+		// avoid covering settled output.
 		<div
-			aria-hidden={message ? undefined : "true"}
+			aria-hidden="true"
 			className="bg-terminal-opaque pointer-events-none absolute inset-0 grid place-items-center"
 			data-testid="terminal-replay-cover"
 		>
-			{message ? <span className="font-mono text-sm text-terminal-dim">{message}</span> : null}
 		</div>
 	);
 }

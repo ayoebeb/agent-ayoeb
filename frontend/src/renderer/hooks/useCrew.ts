@@ -35,7 +35,7 @@ const EMPTY_SESSIONS: WorkspaceSession[] = [];
 
 /** A worker whose worktree the daemon can read. Cloud workers have none on this machine. */
 function hasReadableWorktree(session: WorkspaceSession): boolean {
-	return !isOrchestratorSession(session) && sessionIsActive(session) && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
+	return !isOrchestratorSession(session) && sessionIsActive(session) && !session.needsResume && sessionWorkspaceReady(session);
 }
 
 /** The current time, refreshed every `intervalMs` while `running`; frozen at mount otherwise. */
@@ -117,7 +117,7 @@ export function useCrewConversation(session: WorkspaceSession, enabled: boolean)
 	return usePendingRequest(
 		session.id,
 		session.hostId,
-		enabled && session.mode === "chat" && sessionIsActive(session) && !session.cloud && !session.needsResume,
+		enabled && session.mode === "chat" && sessionIsActive(session) && !session.needsResume,
 		session.status === "needs_input",
 	);
 }

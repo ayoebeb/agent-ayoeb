@@ -154,12 +154,6 @@ Orchestrator.inc sends structured events in a few broad categories:
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
   are sent, never the variables themselves
-- If you are signed in to AO Cloud: your AO Cloud user ID on every
-  desktop and daemon event, and a PostHog person profile holding your email
-  address, AO Cloud user ID, and GitHub username. The email is set at sign-in
-  and subsequent signed-in launches from the AO Cloud account itself. It is
-  never read from git config and is not attached to individual events. See
-  "Signing in to AO Cloud" below
 - Your GitHub username, when Orchestrator.inc can resolve the account signed in
   to its GitHub integration, on every desktop and daemon event (previously only
   session-start events)
@@ -682,56 +676,6 @@ The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free
 disk space for the rewrite.
 
-## Signing in to AO Cloud
-
-When you sign in to AO Cloud, the desktop app hands the AO Cloud user ID to the
-daemon, which records it (`telemetry_bound_user`), and then calls PostHog
-`identify` with your AO Cloud user ID as the identity and sets three person
-properties:
-`email`, `ao_cloud_user_id`, and `github_login`. The initial anonymous
-`distinct_id` is merged into that identity on first sign-in. While you stay
-signed in, desktop, daemon and CLI events all use the AO Cloud user ID as
-`distinct_id`: the desktop starts each launch identified when its stored
-sign-in matches the account the daemon recorded, and the daemon keeps the
-recorded account across restarts, including a daemon the CLI started. Signing
-out moves the desktop and the daemon to a new anonymous identifier, so later
-signed-out activity is not attributed to the account; signing in again
-returns to the AO Cloud user ID. `install_id` stays the same throughout. A paired phone keeps its own
-identity and carries the Cloud user ID only as an event property. Account fields
-on events are the user ID and, once resolved, the
-GitHub username (as `ao_cloud_user_id` and `github_actor`). The installation
-properties described above are also event fields. The email is a person
-property only. It comes from the AO Cloud
-account you signed in with and is never read from git config. The daemon and the
-mobile app never receive your email; they receive only the user ID. Signing out
-stops attributing new desktop events to you. Only the production WorkOS sign-in
-is identified.
-
-A release build returns from the sign-in page through
-`https://orchestrator.inc/app/auth/return/` on the Orchestrator.inc website.
-If you accepted analytics on that website, the page passes your website
-PostHog `distinct_id` to the desktop app along with the sign-in result. The
-desktop app uses it only when Share usage analytics is on: right after it
-identifies you, it calls PostHog `alias` once, which links your website visits
-to your AO Cloud person, and sends one `ao.renderer.cloud_web_visitor_link_requested`
-event carrying that website ID as `website_distinct_id`. The event records
-that the link was requested: PostHog can still refuse the merge, for example
-when that website ID already belongs to an identified person. This can link your
-website visit to your AO Cloud account. The website ID plays no part in signing
-in, is not written to disk, settings, or logs, and is not sent again on later
-launches, token refreshes, or a repeated return link. If you did not accept
-website analytics, or desktop analytics are off, nothing is linked. Builds that
-sign in against another WorkOS environment, and development builds, return
-through other pages that never add a website ID.
-
-AO Cloud itself reports a few server-side events for signed-in users, currently
-`invite.sent` (organization role and a hash of the organization ID, never the
-invitee's email). Event names for pricing, checkout, and subscriptions are
-reserved with fixed property allowlists but nothing sends them yet. These
-server-side events are off unless the AO Cloud operator configures PostHog and
-are not controlled by the desktop opt-out below, which cannot reach the hosted
-service. Contact us to have an account's data removed.
-
 ## Sharing your GitHub handle
 
 Orchestrator.inc resolves the GitHub account signed in to its GitHub integration (at
@@ -901,7 +845,6 @@ renamed event. Events not listed keep their names.
 | `ao.renderer.update_failures_daily` | `ao.usage.update_failures_daily` |
 | `ao.renderer.update_downloaded` | `ao.updates.downloaded` |
 | `ao.renderer.agents_available` | app log only |
-| `ao.renderer.cloud_offering_resolved` | app log only |
 | `ao.renderer.mobile_connect_opened` | `ao.mobile.connect_opened` |
 | `ao.renderer.mobile_bridge_toggled` | `ao.mobile.bridge_toggled` |
 | `ao.mobile.device_connected` | `ao.mobile.device_connected` (unchanged) |

@@ -288,11 +288,6 @@ func isIdentityProbe(r *http.Request) bool {
 // successful bearer check. Preview-scoped cookies never confer API authority.
 type lanBearerContextKey struct{}
 
-// lanAccountBearerContextKey additionally records that the bearer was the
-// account credential, which AO Cloud lists only to the account's signed-in
-// devices, rather than the pairing password a phone or a direct pairing holds.
-type lanAccountBearerContextKey struct{}
-
 type lanPreviewCookieContextKey struct{}
 
 func authenticatedLANBearer(r *http.Request) bool {
@@ -320,8 +315,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				conn.owner.mu.Lock()
 			}
 			// Record auth atomically with rotation's connection close.
-			accountCredential := mobilebridge.PasswordMatches(state.accountHash(), tok)
-			authenticated := accountCredential || mobilebridge.PasswordMatches(state.currentHash(), tok)
+			authenticated := mobilebridge.PasswordMatches(state.accountHash(), tok) || mobilebridge.PasswordMatches(state.currentHash(), tok)
 			if conn != nil {
 				if authenticated {
 					conn.tokenHash = mobilebridge.HashPassword(tok)
@@ -333,11 +327,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				connected.report(remoteSrc)
 				maybeSetPreviewAuthCookie(w, r, tok)
 				if bearerToken(r) != "" {
-					ctx := context.WithValue(r.Context(), lanBearerContextKey{}, true)
-					if accountCredential {
-						ctx = context.WithValue(ctx, lanAccountBearerContextKey{}, true)
-					}
-					r = r.WithContext(ctx)
+					r = r.WithContext(context.WithValue(r.Context(), lanBearerContextKey{}, true))
 				} else {
 					r = r.WithContext(context.WithValue(r.Context(), lanPreviewCookieContextKey{}, true))
 				}

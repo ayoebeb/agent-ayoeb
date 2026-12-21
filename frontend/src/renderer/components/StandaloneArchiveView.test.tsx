@@ -71,7 +71,6 @@ vi.mock("../lib/bridge", () => ({
 import { appI18n } from "../i18n";
 import { aoBridge } from "../lib/bridge";
 import { StandaloneArchiveView } from "./StandaloneArchiveView";
-import { ArchivedSessionCardAdapter } from "./SessionsBoardAdapters";
 import { TooltipProvider } from "./ui/tooltip";
 
 function renderArchive() {
@@ -312,23 +311,6 @@ describe("archived session delete", () => {
 
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Unable to delete the session");
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("offers no delete for a cloud session, whose record this daemon does not own", () => {
-		render(
-			<QueryClientProvider client={new QueryClient()}>
-				<TooltipProvider>
-					<ArchivedSessionCardAdapter
-						isRestoreDisabled={false}
-						isRestoring={false}
-						restoreAction={vi.fn()}
-						session={terminatedSession({ title: "cloud worker", cloud: { orgId: "org-1" } })}
-					/>
-				</TooltipProvider>
-			</QueryClientProvider>,
-		);
-		expect(screen.getByRole("button", { name: "Restore cloud worker" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Delete cloud worker permanently" })).not.toBeInTheDocument();
 	});
 });
 

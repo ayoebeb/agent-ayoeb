@@ -81,9 +81,8 @@ describe("buildProjectCards", () => {
 	it("lists local and linked-computer projects, and leaves out the scratchpad and cloud projects", () => {
 		expect(isOverviewProject(project("a", []))).toBe(true);
 		expect(isOverviewProject(project("scratch", [], { kind: "standalone" }))).toBe(false);
-		expect(isOverviewProject(project("c", [], { kind: "cloud" }))).toBe(false);
 		const cards = buildProjectCards(
-			[project("a", []), project("a", [], { hostId: "box" }), project("c", [], { kind: "cloud" })],
+			[project("a", []), project("a", [], { hostId: "box" })],
 			[],
 		);
 		expect(cards.map((card) => card.key)).toEqual(["local:a", "box:a"]);
