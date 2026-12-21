@@ -12,6 +12,17 @@ export default defineConfig({
 	reporter: process.env.CI ? [["list"], ["github"]] : "list",
 	use: {
 		baseURL: `http://127.0.0.1:${port}`,
+		// The board opens on its Stand; these specs drive the agents' lanes, so the
+		// boards they visit start on Agents (the choice is remembered per board).
+		storageState: {
+			cookies: [],
+			origins: [
+				{
+					origin: `http://127.0.0.1:${port}`,
+					localStorage: ["ao-demo", "fake-proj", "all"].map((project) => ({ name: `ao.board-view:local:${project}`, value: "agents" })),
+				},
+			],
+		},
 	},
 	webServer: {
 		// dev:web serves the renderer alone (VITE_NO_ELECTRON=1) — no Electron child to
