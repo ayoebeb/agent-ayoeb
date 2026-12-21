@@ -65,7 +65,7 @@ import { ensureWindowsToastIdentity } from "./main/windows-toast-identity";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
 import { readNativeAppIcon } from "./main/native-app-icon";
-import { blocksRenderFrameNavigation, cloudArtifactPrefix } from "./main/render-frame-guard";
+import { blocksRenderFrameNavigation } from "./main/render-frame-guard";
 import { agentPageRequestAllowed } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
@@ -183,7 +183,6 @@ import { clearShareSnapshots } from "./main/cloud-share";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { ShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
-import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled } from "./shared/telemetry";
@@ -213,7 +212,6 @@ import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
-import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
 import { BrowserProfileShareSource, BrowserProfileSharingSetting } from "./main/browser-profile-share";
 import { BrowserProfileCopyService } from "./main/browser-profile-copy";
@@ -1185,18 +1183,6 @@ async function createWindowInternal(): Promise<void> {
 		if (blocksRenderFrameNavigation(event.frame.url, event.url)) event.preventDefault();
 	});
 
-	// A cloud artifact frame's page can open another file of its session; the
-	// renderer follows it (the file's name, a refused link) by its URL.
-	shellWebContents.on("did-frame-navigate", (_event, url, httpResponseCode, _statusText, isMainFrame) => {
-		if (isMainFrame) return;
-		try {
-			if (cloudArtifactPrefix(new URL(url)) === undefined) return;
-		} catch {
-			return;
-		}
-		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode });
-	});
-
 	// Agent pages framed in the chat (renders, HTML artifacts) stay off this
 	// computer and its network, as the render check's window does: they may
 	// load public addresses and their own files. A request is judged by the
@@ -1305,9 +1291,9 @@ async function createWindowInternal(): Promise<void> {
 
 	browserViewHost = createBrowserViewHost({
 		onTabCloseFailure: createBrowserCloseDiagnostics(browserProfileStateDir(), app.getVersion()),
-		// Agent tabs: only a connected host's or a cloud session's own
+		// Agent tabs: only a connected host's own
 		// agent-browser viewer may report the remote page a Browser tab shows.
-		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
+		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url),
 		mainWindow,
 		shellWebContents,
 		ipcMain,
@@ -3872,20 +3858,6 @@ registerChatImageIpc({
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
 });
-registerCloudArtifactIpc({
-	ipcMain,
-	openInBrowser: (target) => openFileInDefaultBrowser(target),
-	openInFileManager: async (target, isFile) => {
-		if (isFile) shell.showItemInFolder(target);
-		else {
-			const error = await shell.openPath(target);
-			if (error) throw new Error(error);
-		}
-	},
-});
-// Copies made for "Show in" pile up under ~/.ao/cloud-artifacts; drop stale ones.
-void pruneCloudArtifactFolders().catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
-
 // Share links: publishing reads the file and holds the token here, in the main
 // process; the renderer asks for it when the person presses Publish.
 const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
@@ -4249,9 +4221,6 @@ const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
 		? { baseUrl: `http://127.0.0.1:${daemonStatus.port}`, key: `${daemonStatus.port}:${daemonStatus.pid ?? ""}` }
 		: null);
 
-// Cloud sessions' agent browsers, served to the Browser panel's agent tabs.
-const cloudAgentProxy = createCloudAgentProxy(cloudDataDir, cloudControlPlaneUrl);
-
 // A sign-in completed through the website's return page also hands over that
 // visit's id (see CloudSignInContext). It waits here until the renderer takes
 // it, once: on the notification below, or when it mounts. A sign-in link that
@@ -4278,8 +4247,6 @@ function notifyRenderersOfCloudSession(
 		void sessionShareUrls.clear().catch(() => undefined);
 	}
 	notifiedCloudUserId = account?.user.id;
-	// Remote hosts are direct hosts with no account: their connections outlive a sign-out.
-	if (!account) void cloudAgentProxy.close();
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);
@@ -4298,8 +4265,6 @@ installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
 // Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
 // CP calls go through main so the WorkOS bearer token never reaches a renderer.
 const cloudCpProxy = installCloudCpProxy(cloudDataDir, cloudControlPlaneUrl);
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
@@ -4720,7 +4685,6 @@ app.on("before-quit", (event) => {
 				disposeAllBrowserViewHosts(),
 				loopbackRoutes.closeAll(),
 				remoteRegistry.closeAll(),
-				cloudAgentProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
 				retireSides(),
 				flushDaemonUsage(),
