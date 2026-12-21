@@ -240,18 +240,8 @@ vi.mock("../hooks/useShellTerminals", () => ({
 
 vi.mock("../hooks/useAgentReadinessQuery", () => ({
 	agentReadinessQueryKey: ["agent-readiness"],
-	// The shell reports the install's agent inventory once per launch, so the
-	// mock has to answer this too. Undefined data means the hook reports nothing,
-	// which keeps these shortcut tests free of telemetry side effects.
 	useAgentReadinessQuery: () => ({ data: undefined }),
 	useEnsureAgentReadiness: vi.fn(),
-}));
-
-// ao.setup.checked reads the startup checks' react-query cache; these
-// shortcut tests render the shell without a QueryClient.
-vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useAgentInventoryTelemetry")>()),
-	useSetupCheckedTelemetry: () => undefined,
 }));
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));

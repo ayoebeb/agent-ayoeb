@@ -56,7 +56,6 @@ vi.mock("./config", () => ({
 vi.mock("./hosts", () => ({ saveHost: fixtures.saveHost, setActiveHost: fixtures.setActiveHost, renameHost: fixtures.renameHost }));
 vi.mock("./connectRuntime", () => ({ probeEndpoint: fixtures.probeEndpoint, probeIdentity: fixtures.probeIdentity }));
 vi.mock("./localNetworkStore", () => ({ setLocalNetworkConfirmed: vi.fn(async () => {}) }));
-vi.mock("./telemetry/runtime", () => ({ mobileTelemetry: () => null }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./ui", () => ({ Button: "RNButton", SHEET_SCROLL_CONTENT: {}, SheetHeader: "SheetHeader" }));

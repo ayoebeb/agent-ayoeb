@@ -52,9 +52,6 @@ const (
 	// daemon validates it at startup, but worker/orchestrator spawns resolve from
 	// explicit requests or project role config instead of falling back to it.
 	DefaultAgent = "claude-code"
-	// DefaultTelemetryPostHogHost is empty: this build has no remote telemetry
-	// host. Remote export is hard off (see Load).
-	DefaultTelemetryPostHogHost = ""
 
 	// defaultCloudControlPlaneURL is the control plane a build talks to when no
 	// override is set. Production, now that the hosted offering is live;
@@ -62,17 +59,7 @@ const (
 	defaultCloudControlPlaneURL = "https://api.aoagents.dev"
 )
 
-// TelemetryRemote selects the remote telemetry exporter.
-type TelemetryRemote string
-
-const (
-	// TelemetryRemoteOff disables remote telemetry export.
-	TelemetryRemoteOff TelemetryRemote = "off"
-	// TelemetryRemotePostHog exports allowlisted events to PostHog.
-	TelemetryRemotePostHog TelemetryRemote = "posthog"
-)
-
-// TelemetryConfig controls local and remote telemetry behavior.
+// TelemetryConfig controls local telemetry behavior. Nothing is exported.
 type TelemetryConfig struct {
 	Events bool
 	// EventsExplicit distinguishes an operator/supervisor choice from the
@@ -80,23 +67,12 @@ type TelemetryConfig struct {
 	// when AO_TELEMETRY_EVENTS was explicitly set to on.
 	EventsExplicit bool
 	Metrics        bool
-	Remote         TelemetryRemote
-	PostHogKey     string
-	PostHogHost    string
-	// DisabledEvents names event streams that must never reach the remote
-	// (billed) sink. This is the kill switch: a stream that turns out to be
-	// noisy or expensive can be silenced by configuration, without waiting for
-	// users to install a new build. Local storage still records everything.
+	// DisabledEvents names event streams that are silenced by configuration.
 	DisabledEvents []string
 	// AppVersion is the desktop app version the daemon was launched by, stamped
 	// on remote events so failures can be attributed to a release. The
 	// supervisor passes it in; the daemon applies its binary version if absent.
 	AppVersion string
-	// SentryDSN, when set (AO_SENTRY_DSN), enables daemon-side Sentry capture of
-	// genuine server faults (5xx and panics) with their Go stack. Blank keeps
-	// Sentry a no-op. Kept separate from the PostHog key: the two are different
-	// processors with different projects.
-	SentryDSN string
 	// LocalRetention controls how long local telemetry events are kept before
 	// pruning. Zero means use the default (30 days).
 	LocalRetention time.Duration
@@ -272,16 +248,12 @@ func (c Config) Addr() string {
 // The bind host is not configurable: the daemon is loopback-only by design.
 func Load() (Config, error) {
 	cfg := Config{
-		Host:            LoopbackHost,
-		Port:            DefaultPort,
-		RequestTimeout:  DefaultRequestTimeout,
-		ShutdownTimeout: DefaultShutdownTimeout,
-		Agent:           DefaultAgent,
-		AllowedOrigins:  DefaultAllowedOrigins,
-		Telemetry: TelemetryConfig{
-			Remote:      TelemetryRemoteOff,
-			PostHogHost: DefaultTelemetryPostHogHost,
-		},
+		Host:                   LoopbackHost,
+		Port:                   DefaultPort,
+		RequestTimeout:         DefaultRequestTimeout,
+		ShutdownTimeout:        DefaultShutdownTimeout,
+		Agent:                  DefaultAgent,
+		AllowedOrigins:         DefaultAllowedOrigins,
 		LocalOffering:          true,
 		HarnessUpdateChecks:    true,
 		HarnessUpdateInterval:  DefaultHarnessUpdateInterval,
@@ -440,16 +412,12 @@ func Load() (Config, error) {
 		}
 		cfg.Telemetry.Metrics = v
 	}
-	// Remote export is hard off in every build: AO_TELEMETRY_REMOTE,
-	// AO_TELEMETRY_POSTHOG_KEY and AO_TELEMETRY_POSTHOG_HOST are no longer read,
-	// so no environment can switch the PostHog sink on.
 	if raw := os.Getenv("AO_TELEMETRY_DISABLED_EVENTS"); raw != "" {
 		cfg.Telemetry.DisabledEvents = parseTelemetryDisabledEvents(raw)
 	}
 	if raw := os.Getenv("AO_TELEMETRY_APP_VERSION"); raw != "" {
 		cfg.Telemetry.AppVersion = strings.TrimSpace(raw)
 	}
-	// AO_SENTRY_DSN is no longer read: daemon-side Sentry stays a no-op.
 	if raw := os.Getenv("AO_TELEMETRY_RETENTION"); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil {
@@ -548,9 +516,9 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// telemetryEnvKeys are the variables the desktop stamps on the daemon so it
-// exports product telemetry. Load reads them once; nothing else in the daemon
-// does.
+// telemetryEnvKeys are the variables an older desktop build stamped on the
+// daemon. Load reads the live ones once; the retired export keys are still
+// scrubbed so they never reach a child process.
 var telemetryEnvKeys = []string{
 	"AO_TELEMETRY_EVENTS",
 	"AO_TELEMETRY_METRICS",
@@ -562,13 +530,12 @@ var telemetryEnvKeys = []string{
 	"AO_SENTRY_DSN",
 }
 
-// ScrubTelemetryEnv removes the telemetry export variables from the process
+// ScrubTelemetryEnv removes the telemetry variables from the process
 // environment after Load has consumed them. Every child the daemon starts
 // (tmux and pty shells, ACP agents, git) inherits os.Environ(), so without this
 // an agent working on the AO repo that boots a test daemon with a scratch
-// AO_DATA_DIR inherits the export settings and the host app's version, mints a
-// fresh install id, and reports to the production PostHog project as a new
-// install. The daemon keeps its own copy of the settings in Config.
+// AO_DATA_DIR would inherit the host app's settings. The daemon keeps its own
+// copy of the settings in Config.
 func ScrubTelemetryEnv() {
 	for _, key := range telemetryEnvKeys {
 		_ = os.Unsetenv(key)

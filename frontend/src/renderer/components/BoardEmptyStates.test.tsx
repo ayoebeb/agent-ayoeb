@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	initialize: vi.fn(async (_path: string) => undefined),
 	requestNewTask: vi.fn(),
-	completeWelcome: vi.fn(),
 }));
 
 vi.mock("../lib/shell-context", () => ({
@@ -14,7 +13,6 @@ vi.mock("../lib/shell-context", () => ({
 vi.mock("../stores/ui-store", () => ({
 	useUiStore: (select: (state: { requestNewTask: typeof mocks.requestNewTask }) => unknown) => select({ requestNewTask: mocks.requestNewTask }),
 }));
-vi.mock("../lib/onboarding-telemetry", () => ({ useOnboardingStep: () => mocks.completeWelcome }));
 vi.mock("./WelcomePanel", () => ({ WelcomePanel: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./CreateProjectFlow", () => ({
 	CreateProjectFlow: ({ onInitializeProject, onCreateStandaloneAgent }: {
@@ -34,24 +32,22 @@ describe("BoardWelcome onboarding completion", () => {
 		mocks.initialize.mockResolvedValue(undefined);
 	});
 
-	it("completes welcome after initializing a project", async () => {
+	it("initializes the project from the welcome flow", async () => {
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Initialize project" }));
-		await waitFor(() => expect(mocks.completeWelcome).toHaveBeenCalledOnce());
+		await waitFor(() => expect(mocks.initialize).toHaveBeenCalledOnce());
 	});
 
-	it("does not complete welcome when project initialization fails", async () => {
+	it("keeps the welcome flow when project initialization fails", async () => {
 		mocks.initialize.mockRejectedValueOnce(new Error("failed"));
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Initialize project" }));
 		await waitFor(() => expect(mocks.initialize).toHaveBeenCalledOnce());
-		expect(mocks.completeWelcome).not.toHaveBeenCalled();
 	});
 
-	it("completes welcome when opening a standalone agent", () => {
+	it("opens a standalone agent task", () => {
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Standalone agent" }));
-		expect(mocks.completeWelcome).toHaveBeenCalledOnce();
 		expect(mocks.requestNewTask).toHaveBeenCalledWith("__standalone__");
 	});
 });

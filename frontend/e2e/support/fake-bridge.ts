@@ -185,20 +185,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					openArtifacts: async () => ({ id: "file-manager" as const, name: "File Manager", kind: "file_manager" as const }),
 					openArtifactInBrowser: async () => undefined,
 				},
-				telemetry: {
-					getBootstrap: async () => null,
-					getAnalyticsOptOut: async () => false,
-					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
-					onAnalyticsOptOut: () => () => undefined,
-					getGithubLogin: async () => null,
-					getLifetimeSessions: async () => null,
-					claimFirstOpen: async () => "ineligible" as const,
-					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-					onPolicy: () => () => false,
-					onClearQueues: () => () => false,
-					capture: async () => false,
-				},
 				browser: {
 					reconnectRuntime: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
@@ -333,8 +319,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				appState: {
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
-					getExperimentCohort: async () => null,
-					claimFirstRunExperimentExposure: async () => false,
 					getFirstRunProjectPrompt: async () => "seen",
 					markFirstRunProjectPromptSeen: async () => undefined,
 				},
@@ -381,7 +365,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 							updateListeners.delete(listener);
 						};
 					},
-					onTelemetry: unsubscribe,
 				},
 				// UpdatesSection calls featureBuilds.getActive() immediately on mount; an
 				// omitted namespace would surface as a swallowed React Query error.
@@ -1095,20 +1078,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					openArtifacts: async () => ({ id: "file-manager" as const, name: "File Manager", kind: "file_manager" as const }),
 					openArtifactInBrowser: async () => undefined,
 				},
-				telemetry: {
-					getBootstrap: async () => null,
-					getAnalyticsOptOut: async () => false,
-					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
-					onAnalyticsOptOut: () => () => undefined,
-					getGithubLogin: async () => null,
-					getLifetimeSessions: async () => null,
-					claimFirstOpen: async () => "ineligible" as const,
-					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-					onPolicy: () => () => false,
-					onClearQueues: () => () => false,
-					capture: async () => false,
-				},
 				browser: {
 					reconnectRuntime: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
@@ -1238,7 +1207,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					reportSoundFailure: () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					setEnabled: async () => undefined,
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1279,7 +1248,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					isPostUpdateRelaunch: async () => false,
 					relaunch: async () => undefined,
 					onStatus: unsubscribe,
-					onTelemetry: unsubscribe,
 				},
 				// UpdatesSection calls featureBuilds.getActive() immediately on mount; an
 				// omitted namespace would surface as a swallowed React Query error.

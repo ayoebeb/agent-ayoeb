@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -146,7 +145,6 @@ func (r *Reaper) loop(ctx context.Context, done chan<- struct{}) {
 		case <-t.C:
 			if err := r.Tick(ctx); err != nil {
 				r.logger.Error("reaper: tick failed", "err", err)
-				sentryobs.CaptureBackground(ctx, err, "reaper", "reaper_tick", nil)
 			}
 		}
 	}
@@ -206,7 +204,6 @@ func (r *Reaper) Tick(ctx context.Context) error {
 			"dead", dead, "probed", len(observations))
 		// The outage signal: many agents "died" in one pass. The counts are
 		// logged locally; Sentry only needs to know the breaker tripped.
-		sentryobs.CaptureBackground(ctx, errMassDeath, "reaper", "reaper_breaker", map[string]string{"reason": "mass_death"})
 		for i := range observations {
 			if observations[i].facts.Runtime == ports.ProbeDead {
 				observations[i].facts.Runtime = ports.ProbeFailed
@@ -218,7 +215,6 @@ func (r *Reaper) Tick(ctx context.Context) error {
 		if err := r.sink.ApplyRuntimeObservation(ctx, obs.id, obs.facts); err != nil {
 			r.logger.Error("reaper: ApplyRuntimeObservation failed",
 				"session", obs.id, "err", err)
-			sentryobs.CaptureBackground(ctx, err, "reaper", "runtime_observation", nil)
 		}
 	}
 	return nil

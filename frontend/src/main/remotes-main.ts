@@ -7,7 +7,6 @@ import { IncompatibleRemoteVersionError, probeRemote, readRemoteIdentity, type R
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
 import { addRemote, holdsAccountToken, importRemotes, readRemotes, type RemoteChanges, type RemoteEntry } from "./remotes-store";
-import { ExpectedIpcError } from "./main-error-capture";
 
 // An isolated desktop run must not read or write the real user's credentials.
 // Without an override, keep the existing ~/.ao location.
@@ -58,7 +57,7 @@ export type RemotesIpcDeps = {
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
 };
 
-class LocalIdentityUnavailableError extends ExpectedIpcError {
+class LocalIdentityUnavailableError extends Error {
 	constructor() { super("Local Ayo identity is unavailable; remote connection is offline"); }
 }
 
@@ -73,7 +72,7 @@ export function registerRemotesIpc(
 ): void {
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
-		if (localHostId && hostId === localHostId) throw new ExpectedIpcError("This Ayo installation is already available locally; a remote connection to itself is not allowed.");
+		if (localHostId && hostId === localHostId) throw new Error("This Ayo installation is already available locally; a remote connection to itself is not allowed.");
 	};
 	const requireLocalIdentity = async () => {
 		const hostId = await localIdentity();
@@ -83,10 +82,10 @@ export function registerRemotesIpc(
 	const checkConnectionContext = async (localHostId: string) => {
 		const currentLocalHostId = await localIdentity();
 		if (!currentLocalHostId) throw new LocalIdentityUnavailableError();
-		if (currentLocalHostId !== localHostId) throw new ExpectedIpcError("Local Ayo identity changed; remote connection is offline");
+		if (currentLocalHostId !== localHostId) throw new Error("Local Ayo identity changed; remote connection is offline");
 	};
 	const checkedProbe = async (entry: RemoteEntry): Promise<RemoteHealth> => {
-		if (!entry.hostId) throw new ExpectedIpcError("remote host must be paired again to record its identity");
+		if (!entry.hostId) throw new Error("remote host must be paired again to record its identity");
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(entry.hostId, localHostId);
 		let actual: string;
@@ -97,7 +96,7 @@ export function registerRemotesIpc(
 			return "offline";
 		}
 		refuseSelf(actual, localHostId);
-		if (actual !== entry.hostId) throw new ExpectedIpcError(`remote host identity changed for ${entry.url}; connection refused`);
+		if (actual !== entry.hostId) throw new Error(`remote host identity changed for ${entry.url}; connection refused`);
 		await checkConnectionContext(localHostId);
 		const health = await probe(entry);
 		await checkConnectionContext(localHostId);
@@ -183,7 +182,7 @@ export function registerRemotesIpc(
 			if (error instanceof LocalIdentityUnavailableError && connected) return connected;
 			throw error;
 		}
-		if (health !== "online") throw new ExpectedIpcError(`host ${url} is ${health}`);
+		if (health !== "online") throw new Error(`host ${url} is ${health}`);
 		return registry.connect(entry);
 	}));
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));

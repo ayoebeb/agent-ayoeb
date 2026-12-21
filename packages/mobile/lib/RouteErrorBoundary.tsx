@@ -2,7 +2,6 @@ import { useNavigation, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { useEffect, useLayoutEffect } from "react";
 import { StyleSheet, View } from "react-native";
 import { haptics } from "./haptics";
-import { captureMobileException } from "./sentry";
 import { Button, EmptyState } from "./ui";
 import { space } from "./tokens";
 import { backOr } from "./backNavigation";
@@ -86,7 +85,6 @@ export function SheetErrorBoundary({ error }: ErrorBoundaryProps) {
 function useReportOnShow(error: Error) {
 	useEffect(() => {
 		haptics.error();
-		captureMobileException(error, { category: "render_crash", operation: "react_render" });
 	}, [error]);
 }
 

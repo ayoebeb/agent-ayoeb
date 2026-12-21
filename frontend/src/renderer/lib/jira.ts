@@ -1,7 +1,6 @@
 import type { components } from "../../api/schema";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
-import { markApiError } from "./reported-errors";
 
 export type JiraConnection = components["schemas"]["JiraConnection"];
 export type JiraConnectInput = components["schemas"]["JiraConnectRequest"];
@@ -20,7 +19,6 @@ export class JiraRequestError extends Error {
 	) {
 		super(message);
 		this.name = "JiraRequestError";
-		markApiError(this);
 	}
 }
 

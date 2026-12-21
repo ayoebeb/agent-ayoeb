@@ -6,7 +6,6 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../lib/agent-select-options";
 import { useNavigateToSession } from "../lib/navigate-to-session";
-import { captureRendererEvent } from "../lib/telemetry";
 import { useUiStore } from "../stores/ui-store";
 import { useAgentReadinessQuery } from "./useAgentReadinessQuery";
 import { useSettings } from "./useSettings";
@@ -39,7 +38,6 @@ export function useCreateArtifactSession() {
 
 	const create = useCallback(
 		async (projectId?: string) => {
-			const scope = projectId ? "project" : "standalone";
 			setPending(true);
 			try {
 				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
@@ -54,11 +52,9 @@ export function useCreateArtifactSession() {
 				});
 				if (error) throw apiErrorException(error, t("artifacts.createError"));
 				if (!data?.session.id) throw new Error(t("artifacts.createError"));
-				void captureRendererEvent("ao.renderer.artifact_create_succeeded", { scope });
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 				navigateToSession(projectId, data.session.id);
 			} catch (error) {
-				void captureRendererEvent("ao.renderer.artifact_create_failed", { scope });
 				useUiStore
 					.getState()
 					.showGlobalToast(error instanceof Error ? error.message : t("artifacts.createError"), undefined, "error");

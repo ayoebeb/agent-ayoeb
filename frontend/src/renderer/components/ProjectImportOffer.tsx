@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { agentLabel } from "../lib/agent-options";
 import { cn } from "../lib/utils";
-import { countBy, importableProject, projectChats, sessionImportPreviewQuery, useImportOfferShown } from "../lib/session-import";
+import { countBy, importableProject, projectChats, sessionImportPreviewQuery } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { AgentAvatar } from "./AgentAvatar";
 import { useImportRun } from "./SessionImportDialog";
@@ -23,11 +23,10 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 	const enabled = Boolean(project && importableProject(project)) && !dismissed;
 	const preview = useQuery({ ...sessionImportPreviewQuery, enabled, staleTime: 60_000 });
 	const chats = projectChats(preview.data?.candidates, projectId);
-	const { importing, error, run } = useImportRun("project_offer", (results) => {
+	const { importing, error, run } = useImportRun((results) => {
 		const created = results.filter((result) => result.status === "created").length;
 		if (created) recordImport(projectId, created);
 	});
-	useImportOfferShown("project_board", enabled && !importedCount && chats.length > 0);
 	if (!enabled || !project) return null;
 	const dismiss = (
 		<CloseButton size="icon-xs" className="shrink-0" aria-label={t("sessionImport.projectOfferDismiss")} onClick={() => dismissProject(projectId)} />

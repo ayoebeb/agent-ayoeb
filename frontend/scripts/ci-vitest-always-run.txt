@@ -5,7 +5,6 @@ src/renderer/i18n/renderer-coverage.test.ts
 src/browser-extension/manifest.test.ts
 src/main/daemon-auto-restart.integration.test.ts
 src/main/daemon-env.test.ts
-src/main/sentry-main.test.ts
 src/main/browser-profile-store.test.ts
 src/main/auto-updater.test.ts
 src/main/browser-download-manager.test.ts

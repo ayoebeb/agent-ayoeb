@@ -96,3 +96,27 @@ func (s *DenylistSink) blocks(name string) bool {
 	}
 	return false
 }
+
+// legacyEventNames lists the names an event was exported under before the
+// {product}.{object}.{past_tense_verb} rename. Export uses the current name only;
+// these exist so a kill-switch entry written against an old name
+// (AO_TELEMETRY_DISABLED_EVENTS) still silences the renamed stream.
+var legacyEventNames = map[string][]string{
+	"ao.sessions.spawned":            {"ao.session.spawned"},
+	"ao.sessions.spawn_failed":       {"ao.session.spawn_failed"},
+	"ao.sessions.input_wait_started": {"ao.session.waiting_input_entered"},
+	"ao.sessions.input_wait_ended":   {"ao.session.waiting_input_exited"},
+	"ao.sessions.first_spawned":      {"ao.onboarding.first_session_spawned"},
+	"ao.projects.first_added":        {"ao.onboarding.first_project_added"},
+	"ao.reviews.triggered":           {"ao.review.triggered"},
+	"ao.reviews.submitted":           {"ao.review.submitted"},
+	"ao.reviews.trigger_failed":      {"ao.review.trigger_failed"},
+	"ao.reviews.cancelled":           {"ao.review.cancelled"},
+	"ao.usage.cli_usage_errors":      {"ao.cli.usage_errors"},
+	"ao.harnesses.updated":           {"ao.harness.update"},
+	"ao.harnesses.version_switched":  {"ao.harness.version_switch"},
+	// ao.app.active is the desktop heartbeat's current name, so it does not
+	// silence the CLI one; the shared pre-rename ao.v2.app.active does.
+	"ao.cli.active":  {"ao.v2.app.active"},
+	"ao.cli.invoked": {"ao.v2.cli.invoked"},
+}

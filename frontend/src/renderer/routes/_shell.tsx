@@ -48,11 +48,8 @@ import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequ
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
-import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
 import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
-import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyWindowTranslucency } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
@@ -68,7 +65,6 @@ import {
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { hasConfiguredOrchestratorAgent, newestActiveOrchestrator, sessionIsActive, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
-import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -84,7 +80,6 @@ import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type S
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useAppShortcut } from "../hooks/useAppShortcut";
-import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
 import { SessionSplitView, useSessionRowDropTarget, type SessionPaneViewProps } from "../components/SessionSplitView";
 import { routedPaneKeyOf, useSplitWorkspaces } from "../hooks/useSplitWorkspaces";
 import { useSessionSplitStore } from "../stores/session-split-store";
@@ -176,10 +171,6 @@ function ShellOutlet({ startingChat }: { startingChat: ReactNode }) {
 	);
 }
 
-function captureSessionViewCrash(error: Error) {
-	void captureRendererException(error, { source: "react-error-boundary", operation: "session_view" });
-}
-
 /**
  * Project sessions and scratchpads are separate routes, so rendering
  * SessionView from each route remounted the whole session surface (chat,
@@ -249,7 +240,7 @@ function LocalSessionHost() {
 	// A remote route outside the split renders itself through the outlet.
 	if (remoteRoute || !sessionId) return null;
 	return (
-		<CatchBoundary errorComponent={LazyChunkErrorPanel} getResetKey={() => sessionId} onCatch={captureSessionViewCrash}>
+		<CatchBoundary errorComponent={LazyChunkErrorPanel} getResetKey={() => sessionId}>
 			<Suspense fallback={null}>{view}</Suspense>
 		</CatchBoundary>
 	);
@@ -347,8 +338,6 @@ const ShellCenter = memo(function ShellCenter({
 // instead of Zustand. The daemon-status effect runs here exactly once.
 function ShellLayout() {
 	// Reports how many agents this install has available, once per launch.
-	useAgentInventoryTelemetry();
-	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -563,11 +552,6 @@ function ShellLayout() {
 			.find((session) => session.id === routeParams.sessionId)
 		: undefined;
 	useEffect(() => {
-		recordSessionSurface(
-			scopedSession?.kind === "orchestrator" || scopedSession?.kind === "worker"
-				? { kind: scopedSession.kind, sessionId: sessionUiKey(scopedSession.id, routeParams.hostId) }
-				: null,
-		);
 	}, [routeParams.hostId, scopedSession?.id, scopedSession?.kind]);
 	// Warms the New Task composer's model-catalog cache while the user is just
 	// looking at the project, so the picker never shows a loading flash the
@@ -680,7 +664,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, []);
 	const openNavSession = useCallback(
 		(entry: SidebarNavSession) => {
-			if (entry.session.kind === "worker") recordManualWorkerOpen(sessionUiKey(entry.sessionId, entry.hostId));
 			void navigate(sessionNavigateTarget(entry.projectId, entry.sessionId, entry.hostId));
 		},
 		[navigate],
@@ -718,7 +701,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		async (
 			workspace: WorkspaceSummary,
 			input: CreateProjectConfigInput,
-			source: "project_add" | "project_clone",
 		) => {
 		// Safety: a hung spawn must never wedge the board behind the
 		// provisioning gate. If it outlives this budget, release the gate and
@@ -750,10 +732,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					: `Failed to spawn orchestrator (${spawnResponse.status})`;
 				throw new Error(message);
 			}
-			void captureRendererEvent("ao.orchestrators.spawned", {
-				project_id: workspace.id,
-				source,
-			});
 			const sessionId = spawnData.session.id;
 			// Publish before navigating so Chat does not wait for a list refresh.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
@@ -778,10 +756,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		} catch (spawnError) {
 			window.clearTimeout(provisioningGuard);
 			setProjectProvisioning(workspace.id, false);
-			void captureRendererEvent("ao.orchestrators.spawn_failed", {
-				project_id: workspace.id,
-				source,
-			});
 			const message = spawnError instanceof Error ? spawnError.message : "Could not start orchestrator";
 			const startupMessage = `Project added, but orchestrator did not start: ${message}`;
 			setOrchestratorStartupError(workspace.id, startupMessage);
@@ -794,7 +768,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		async (
 			project: components["schemas"]["Project"],
 			input: CreateProjectConfigInput,
-			source: "project_add" | "project_clone",
 		) => {
 			const workspace: WorkspaceSummary = {
 				id: project.id,
@@ -806,7 +779,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				orchestratorAgent: input.orchestratorAgent as WorkspaceSummary["orchestratorAgent"],
 				sessions: [],
 			};
-			void captureRendererEvent(source === "project_add" ? "ao.projects.added" : "ao.renderer.project_clone_succeeded", { project_id: workspace.id });
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			useSidebarOrderStore.getState().moveProjectToTop(workspace.id);
@@ -814,7 +786,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			setOrchestratorStartupError(workspace.id, null);
 			setProjectProvisioning(workspace.id, true);
 			await navigate({ to: "/projects/$projectId", params: { projectId: workspace.id } });
-			void provisionOrchestrator(workspace, input, source);
+			void provisionOrchestrator(workspace, input);
 		},
 		[navigate, provisionOrchestrator, queryClient, setOrchestratorStartupError, setProjectProvisioning, updateWorkspaces],
 	);
@@ -828,18 +800,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			asWorkspace?: boolean;
 			clonePreparationId?: string;
 		}) => {
-			void addRendererExceptionStep("Project add requested", {
-				source: "project-add",
-				operation: "project_add",
-				surface: "project_board",
-			});
-			const reportFailure = (code: string | undefined) => captureProjectAddFailed(
-				(event, properties) => { void captureRendererEvent(event, properties); },
-				code,
-			);
 			const status = await refreshDaemonStatus();
 			if (status.state !== "ready" || !status.port) {
-				reportFailure("DAEMON_NOT_READY");
 				throw new Error(status.message || "Daemon is not ready.");
 			}
 			const { data, error } = await apiClient.POST("/api/v1/projects", {
@@ -850,7 +812,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					config: createProjectConfig(input),
 				},
 			}).catch((requestError: unknown) => {
-				reportFailure("REQUEST_FAILED");
 				throw requestError;
 			});
 			if (error) {
@@ -891,7 +852,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							await navigate({ to: "/projects/$projectId", params: { projectId: registeredWorkspace.id } });
 							// Registration may have committed before its response was lost.
 							// The daemon reuses an active orchestrator under its project lock.
-							void provisionOrchestrator(registeredWorkspace, input, "project_add");
+							void provisionOrchestrator(registeredWorkspace, input);
 							return;
 						}
 						showGlobalToast("Project already added", "Opened the registered project for this folder.");
@@ -899,19 +860,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						return;
 					}
 				}
-				reportFailure(failure.code);
-				void captureRendererException(failure, {
-					source: "project-add",
-					operation: "project_add",
-					surface: "project_board",
-				});
 				throw failure;
 			}
 			if (!data?.project) {
-				reportFailure("NO_PROJECT");
 				throw new Error("Project creation returned no project");
 			}
-			await completeProjectCreation(data.project, input, "project_add");
+			await completeProjectCreation(data.project, input);
 		},
 		[completeProjectCreation, navigate, provisionOrchestrator, queryClient, setOrchestratorStartupError, setProjectProvisioning, showGlobalToast],
 	);
@@ -925,17 +879,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
 			signal?: AbortSignal;
 		}) => {
-			void addRendererExceptionStep("Project clone requested", {
-				source: "project-clone",
-				operation: "project_clone",
-				surface: "project_board",
-			});
-			const reportFailure = (code: string | undefined) => {
-				void captureRendererEvent("ao.projects.clone_failed", { error_code: code || "unknown" });
-			};
 			const status = await refreshDaemonStatus();
 			if (status.state !== "ready" || !status.port) {
-				reportFailure("DAEMON_NOT_READY");
 				throw new Error(status.message || "Daemon is not ready.");
 			}
 			const { data, error } = await apiClient.POST("/api/v1/projects/clone", {
@@ -947,7 +892,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				},
 			}).catch((requestError: unknown) => {
 				// A clone the user cancelled is not a failure.
-				if (!input.signal?.aborted) reportFailure("REQUEST_FAILED");
 				throw requestError;
 			});
 			if (error) {
@@ -959,19 +903,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				failure.code = apiErrorCode(error);
 				failure.details = apiErrorDetails(error);
 				failure.requestId = apiErrorRequestId(error);
-				reportFailure(failure.code);
-				void captureRendererException(failure, {
-					source: "project-clone",
-					operation: "project_clone",
-					surface: "project_board",
-				});
 				throw failure;
 			}
 			if (!data?.project) {
-				reportFailure("NO_PROJECT");
 				throw new Error("Project clone returned no project");
 			}
-			await completeProjectCreation(data.project, input, "project_clone");
+			await completeProjectCreation(data.project, input);
 		},
 		[completeProjectCreation],
 	);
@@ -1049,27 +986,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		async (projectId: string) => {
 			const isLastWorkspace =
               workspaces.length === 1 && workspaces[0]?.id === projectId;
-			void addRendererExceptionStep("Project removal requested", {
-				source: "project-remove",
-				operation: "project_remove",
-				surface: "project_board",
-				project_id: projectId,
-			});
 			const { error } = await apiClient.DELETE("/api/v1/projects/{id}", {
 				params: { path: { id: projectId } },
 			});
 			if (error) {
 				const failure = apiErrorException(error) as Error & { code?: string };
 				failure.code = apiErrorCode(error);
-				void captureRendererException(failure, {
-					source: "project-remove",
-					operation: "project_remove",
-					surface: "project_board",
-					project_id: projectId,
-				});
 				throw failure;
 			}
-			void captureRendererEvent("ao.projects.removed", { project_id: projectId });
 			updateWorkspaces((current) => current.filter((item) => item.id !== projectId));
 			if (isLastWorkspace) {
               void navigate({ to: "/" });
@@ -1125,9 +1049,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				setOrchestratorReplacementError,
 				mode,
 				approvalMode,
-				onError: (error) => {
-					captureOrchestratorReplacementFailure(error, projectId);
-				},
 			});
 		},
 		[navigate, queryClient, setOrchestratorReplacementError, setProjectRestarting],

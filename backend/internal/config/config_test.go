@@ -58,9 +58,6 @@ func TestLoadDefaults(t *testing.T) {
 	if wantStateDir := filepath.Join(homeDir, ".ao"); cfg.StateDir != wantStateDir {
 		t.Errorf("StateDir = %q, want %q", cfg.StateDir, wantStateDir)
 	}
-	if cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.PostHogHost != DefaultTelemetryPostHogHost {
-		t.Fatalf("Telemetry defaults = %+v", cfg.Telemetry)
-	}
 	if cfg.Telemetry.EventsExplicit {
 		t.Fatal("Telemetry.EventsExplicit = true for an absent setting")
 	}
@@ -111,9 +108,6 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("AO_DATA_DIR", dataDir)
 	t.Setenv("AO_TELEMETRY_EVENTS", "on")
 	t.Setenv("AO_TELEMETRY_METRICS", "off")
-	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
-	t.Setenv("AO_TELEMETRY_POSTHOG_KEY", "phc_test")
-	t.Setenv("AO_TELEMETRY_POSTHOG_HOST", "https://eu.i.posthog.com")
 
 	cfg, err := Load()
 	if err != nil {
@@ -145,10 +139,6 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if !cfg.Telemetry.EventsExplicit {
 		t.Fatal("Telemetry.EventsExplicit = false for AO_TELEMETRY_EVENTS=on")
-	}
-	// Remote export is hard off: the env above must not switch it on.
-	if cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.PostHogKey != "" || cfg.Telemetry.PostHogHost != "" {
-		t.Fatalf("Telemetry remote = %+v", cfg.Telemetry)
 	}
 }
 
@@ -712,7 +702,7 @@ func TestScrubTelemetryEnvKeepsLoadedConfigAndClearsProcessEnv(t *testing.T) {
 	}
 	ScrubTelemetryEnv()
 
-	if cfg.Telemetry.Remote != TelemetryRemoteOff || cfg.Telemetry.AppVersion != "0.13.7" || cfg.Telemetry.PostHogKey != "" || cfg.Telemetry.SentryDSN != "" {
+	if cfg.Telemetry.AppVersion != "0.13.7" {
 		t.Fatalf("loaded config lost telemetry settings: %+v", cfg.Telemetry)
 	}
 	for _, key := range telemetryEnvKeys {

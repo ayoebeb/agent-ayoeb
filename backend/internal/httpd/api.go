@@ -1,7 +1,6 @@
 package httpd
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -27,7 +26,6 @@ import (
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
-	UsageFlush    func(context.Context)
 	Awake         controllers.AwakeService
 	Agents        controllers.AgentCatalog
 	CodexAccounts controllers.CodexAccountService
@@ -87,19 +85,11 @@ type APIDeps struct {
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
-	Settings  controllers.SettingsService
-	DevImport controllers.DevImportService
-	CDC       cdc.Source
-	Events    cdcSubscriber
-	Telemetry ports.EventSink
-	// TelemetryIdentity is the live telemetry identity, served to the phone by
-	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
-	TelemetryIdentity ports.TelemetryIdentityStore
-	LifetimeSessions  func(context.Context) (int64, error)
-	// AllowPhoneTelemetry lets a paired phone adopt the desktop's telemetry
-	// identity. Production never sets it: remote telemetry is hard off, so the
-	// identity route tells every phone it is opted out (PostHog and Sentry).
-	AllowPhoneTelemetry      bool
+	Settings                 controllers.SettingsService
+	DevImport                controllers.DevImportService
+	CDC                      cdc.Source
+	Events                   cdcSubscriber
+	Telemetry                ports.EventSink
 	Mobile                   *controllers.MobileController
 	BrowserLive              *BrowserLiveHub
 	Browser                  controllers.BrowserService
@@ -203,7 +193,6 @@ type API struct {
 	system                 *controllers.SystemController
 	identity               *controllers.IdentityController
 	endpoints              *controllers.EndpointsController
-	telemetryID            *controllers.TelemetryIdentityController
 	systemInstall          *controllers.SystemInstallController
 	computerUse            *controllers.ComputerUseController
 	agentAuth              *controllers.AgentAuthController
@@ -282,7 +271,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
-		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, Allow: deps.AllowPhoneTelemetry},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
@@ -445,7 +433,6 @@ func (a *API) Register(root chi.Router) {
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)
-			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)
 			a.computerUse.Register(r)
 			a.agentAuth.Register(r)

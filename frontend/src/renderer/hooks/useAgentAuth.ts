@@ -1,5 +1,4 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { markApiError } from "../lib/reported-errors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AgentCheckError } from "../lib/agent-check-error";
 import type { components } from "../../api/schema";
@@ -26,7 +25,6 @@ async function viaMain<T>(hostId: string | undefined, request: AgentLoginRequest
 	if (!result) return null;
 	if (result.status >= 200 && result.status < 300) return { data: result.body as T, status: result.status };
 	const error = result.body ?? {};
-	markApiError(error);
 	return { error, status: result.status };
 }
 

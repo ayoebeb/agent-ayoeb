@@ -1,12 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TelemetryBoundary } from "./TelemetryBoundary";
-
-vi.mock("../lib/telemetry", () => ({
-	bindRendererErrorHandlers: vi.fn(),
-	captureRendererException: vi.fn(),
-}));
+import { AppErrorBoundary } from "./AppErrorBoundary";
 
 function Broken(): never {
 	throw new Error("view exploded");
@@ -17,12 +12,12 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe("TelemetryBoundary", () => {
+describe("AppErrorBoundary", () => {
 	it("renders its children when nothing fails", () => {
 		render(
-			<TelemetryBoundary>
+			<AppErrorBoundary>
 				<p>app</p>
-			</TelemetryBoundary>,
+			</AppErrorBoundary>,
 		);
 		expect(screen.getByText("app")).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -34,9 +29,9 @@ describe("TelemetryBoundary", () => {
 		vi.stubGlobal("location", { ...window.location, reload });
 
 		render(
-			<TelemetryBoundary>
+			<AppErrorBoundary>
 				<Broken />
-			</TelemetryBoundary>,
+			</AppErrorBoundary>,
 		);
 
 		expect(screen.getByRole("heading", { name: "Er ging iets mis" })).toBeInTheDocument();

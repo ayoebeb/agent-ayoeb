@@ -50,9 +50,6 @@ func TestStandaloneSessionKindsOnSpawnAndFailure(t *testing.T) {
 }
 
 func TestStandaloneKindOnRelaunchFailure(t *testing.T) {
-	oldCapture := captureRelaunchError
-	captureRelaunchError = func(context.Context, error, map[string]string, string) {}
-	t.Cleanup(func() { captureRelaunchError = oldCapture })
 	st := newFakeStore()
 	st.sessions["standalone-1"] = domain.SessionRecord{ID: "standalone-1", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
 	sink := &fakeTelemetrySink{}

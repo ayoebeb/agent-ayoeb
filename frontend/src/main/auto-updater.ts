@@ -25,19 +25,9 @@ import {
   type UpdateStatus,
   type UpdateInstallResult,
 } from "./update-settings";
+import { boundPlainReleaseNotes, isNetErrorMessage, normalizeReleaseNotes } from "../shared/release-notes";
 import { reconcileFeaturePin } from "./feature-builds";
-import { captureMainError, type MainErrorReason } from "./main-error-capture";
 import { evaluateEscalation } from "./escalation-evaluator";
-import {
-  boundPlainReleaseNotes,
-  isNetErrorMessage,
-  normalizeReleaseNotes,
-  updateFailureOutcome,
-  updateFailureCategory,
-  type UpdateOutcome,
-  type UpdatePhase,
-  type UpdateTrigger,
-} from "../shared/update-telemetry";
 import {
   describeUpdateFailure,
   isManifest404Error,
@@ -65,17 +55,8 @@ let lastAppliedUpdateSettings: UpdateSettings = FAIL_CLOSED_UPDATE_SETTINGS;
 let developerModeHydrated = false;
 let developerModeRequested = false;
 let differentialEligible = false;
-let pendingTargetBytes: number | undefined;
 let offeredUpdateVersion: string | undefined;
-let offeredMacFiles: Array<{ url: string; size?: number }> = [];
 
-function selectMacTargetBytes(arm64: boolean): void {
-  const hasArm64 = offeredMacFiles.some(file => file.url.includes("arm64"));
-  const file = offeredMacFiles.find(file =>
-    /\.zip(?:$|[?#])/i.test(file.url) && file.url.includes("arm64") === (arm64 && hasArm64));
-  pendingTargetBytes = typeof file?.size === "number" && Number.isFinite(file.size) && file.size >= 0
-    ? file.size : undefined;
-}
 let transferObservation = {
   eligible: false,
   attemptedDifferential: false,
@@ -117,7 +98,6 @@ function wireUpdaterLogger(): void {
     const message = typeof first === "string" ? first : "";
     if (message === "Checked for macOS Rosetta environment (isRosetta=true)" ||
         message === "Checked 'uname -a': arm64=true") {
-      selectMacTargetBytes(true);
     }
     if (message.startsWith("Download block maps") || message.startsWith("Differential download:")) {
       transferObservation.attemptedDifferential = true;
@@ -126,7 +106,7 @@ function wireUpdaterLogger(): void {
       transferObservation.fallback = true;
       base.warn("[auto-updater] differential transfer fell back to full download");
     } else if (level === "warn" || level === "error") {
-      base[level](`[auto-updater] ${updateFailureCategory(message)}`);
+      base[level](`[auto-updater] ${message}`);
     }
   };
   autoUpdater.logger = {
@@ -466,7 +446,6 @@ function beginNativePreparation(version: string, archiveBytes?: number): void {
     // No cancel API: do not start another native request on top of this one.
     // A matching late success can recover it; otherwise offer a plain relaunch.
     console.error(`native update preparation stalled after ${Math.round((preparationNow() - startedAt) / 1000)}s with no staging progress`);
-    captureMainError({ category: "update", reason: "stage", detail: "kind:stalled" });
     blockNativePreparation(STAGE_STALL_MESSAGE);
     timedOutNativePreparation = { version, error: nativePreparationBlocked! };
     preparation.finish(nativePreparationBlocked);
@@ -666,7 +645,7 @@ let automaticCheckNetFailureCounted = false;
 // Which stage the active operation reached, and what it was fetching. Tracked
 // here because the renderer cannot know either: automatic failures never
 // broadcast a status, and error statuses carry no version.
-let activeUpdaterPhase: UpdatePhase = "check";
+let activeUpdaterPhase: "check" | "download" = "check";
 let pendingUpdateVersion: string | undefined;
 // Stalled-download watchdog. electron-updater keeps its request open when a
 // download stops receiving bytes, so AO kept the last percentage forever, held
@@ -703,9 +682,6 @@ function armDownloadStallWatchdog(): void {
     // manual retry would just wait behind the dead download.
     activeDownloadCancellation?.cancel();
     activeDownloadCancellation = undefined;
-    emitUpdateOutcome(
-      updateFailureOutcome("download stalled", "download", activeUpdateTrigger(), pendingUpdateVersion),
-    );
     broadcast(
       withActiveRequest({
         state: "error",
@@ -751,33 +727,8 @@ function sendToRenderer(channel: string, payload: unknown): void {
   resolveRendererSink()?.send(channel, payload);
 }
 
-// emitUpdateOutcome pushes an update outcome to renderers on a channel separate
-// from "updates:status", so suppressing a status for UI reasons (as the
-// automatic path does) never suppresses the telemetry for it.
-function emitUpdateOutcome(outcome: UpdateOutcome): void {
-  if (outcome.phase === "download" && process.platform === "darwin") {
-    outcome = {
-      ...outcome,
-      differential_eligible: transferObservation.eligible,
-      transfer_mode: transferObservation.attemptedDifferential ? "differential" : "full",
-      fallback: transferObservation.fallback,
-      ...(transferObservation.transferred === undefined ? {} : { transferred_bytes: transferObservation.transferred }),
-      ...(pendingTargetBytes === undefined ? {} : { target_bytes: pendingTargetBytes }),
-    };
-  }
-  sendToRenderer("updates:telemetry", outcome);
-}
-
-function activeUpdateTrigger(): UpdateTrigger {
-  return activeUpdaterOperation === "automatic-check" ? "automatic" : "manual";
-}
-
 function emitUpdateFailure(err: unknown): void {
   recordUpdateDiagnostic("update-failure", {}, err);
-  const message = updateErrorText(err);
-  emitUpdateOutcome(
-    updateFailureOutcome(message, activeUpdaterPhase, activeUpdateTrigger(), pendingUpdateVersion),
-  );
 }
 
 // broadcast pushes the latest update status to every renderer window so the
@@ -1338,7 +1289,6 @@ function handleMacStagingFailure(err: unknown, requestId = activeUpdaterRequestI
     !/No such file or directory/i.test(message)
   ) return false;
   console.error("macOS update staging failed:", err);
-  reportUpdateFailure(err, "install", "stage");
   // AO's download event precedes native extraction. A failure can also arrive
   // before that stamp exists; neither case proves an installer is ready.
   discardStagedBuild();
@@ -1741,18 +1691,6 @@ function clearUnrecoverableRememberedBuild(): void {
 // to fetch its build again fails mid-check or mid-download, but the person asked
 // to install, and the restart dialog says the install failed, so Settings says
 // the same. Likewise a failed return-home check is a failed return.
-// Network loss, server outages, rate limits and a missing release are the
-// update server's or the connection's state, not AO faults; they stay out of
-// Sentry. Everything else (bad signature, unreadable feed, staging and install
-// failures, unrecognized errors) is reported under a fixed phase and kind.
-const UNREPORTED_UPDATE_KINDS = new Set(["timeout", "unreachable", "rate-limited", "not-found", "unavailable"]);
-
-export function reportUpdateFailure(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): void {
-  const kind = describeUpdateFailure(err, phase).info?.kind;
-  if (kind && UNREPORTED_UPDATE_KINDS.has(kind)) return;
-  captureMainError({ category: "update", reason: reason ?? phase, error: err, ...(kind ? { detail: `kind:${kind}` } : {}) });
-}
-
 function failedUpdatePhase(): UpdateErrorPhase {
   if (activeUpdaterOperation === "manual-install") return "install";
   if (activeUpdaterOperation === "return-home" && activeUpdaterPhase === "check") return "return";
@@ -2061,7 +1999,6 @@ function wireUpdaterEvents(): void {
       recordUpdateDiagnostic("native-error", { userMessage: shortStagingMessage(error) }, error);
       // Log the full detail; surface only a short line.
       console.error("native macOS updater error during staging:", error);
-      reportUpdateFailure(error, "install", "stage");
       const short = new Error(shortStagingMessage(error));
       nativePreparation?.finish(short);
       nativeReadyVersion = undefined;
@@ -2107,9 +2044,7 @@ function wireUpdaterEvents(): void {
     broadcastUpdaterStatus({ state: "checking" });
   });
   autoUpdater.on("update-available", (info) => {
-    offeredMacFiles = Array.isArray(info?.files) ? info.files : [];
     offeredUpdateVersion = info?.version;
-    selectMacTargetBytes(process.arch === "arm64");
     transferObservation = {
       eligible: differentialEligible,
       attemptedDifferential: false,
@@ -2138,7 +2073,6 @@ function wireUpdaterEvents(): void {
       forgetInstallRejections();
     }
     pendingUpdateVersion = info?.version;
-    emitUpdateOutcome({ event: "ao.renderer.update_check_succeeded", phase: "check", trigger: activeUpdateTrigger() });
     offeredReleaseNotes = normalizeReleaseNotes(info?.releaseNotes) ?? directFeedReleaseNotes;
     broadcastAvailable(info?.version);
     if (autoUpdater.autoDownload) {
@@ -2151,7 +2085,6 @@ function wireUpdaterEvents(): void {
     clearDownloadStallWatchdog();
   });
   autoUpdater.on("update-not-available", (info) => {
-    emitUpdateOutcome({ event: "ao.renderer.update_check_succeeded", phase: "check", trigger: activeUpdateTrigger() });
     // A successful check proves the network stack is healthy.
     consecutiveAutomaticNetFailures = 0;
     consecutiveAutomaticCheckFailures = 0;
@@ -2188,12 +2121,6 @@ function wireUpdaterEvents(): void {
     recordUpdateDiagnostic("archive-downloaded", { targetVersion: info?.version });
     clearDownloadStallWatchdog();
     downloadStalled = false;
-    emitUpdateOutcome({
-      event: "ao.updates.downloaded",
-      phase: "download",
-      trigger: activeUpdateTrigger(),
-      ...(info?.version ? { to_version: info.version } : {}),
-    });
     // Re-staging the SAME build must not restart the staged clock. electron-updater
     // re-runs its download task whenever a check finds a version it has already
     // cached, so this event repeats on every automatic check until the user quits.
@@ -2350,7 +2277,6 @@ function wireUpdaterEvents(): void {
         `staged update rejected at install time (attempt ${failures}${exhausted ? ", discarding cached download and stopping automatic retries" : ""}):`,
         err,
       );
-      reportUpdateFailure(err, "install");
       broadcast(
         withActiveRequest({
           state: "error",
@@ -2368,7 +2294,6 @@ function wireUpdaterEvents(): void {
     }
     if (activeUpdaterOperation === "automatic-check" && activeUpdaterPhase === "check") {
       console.error("auto-update check failed:", err);
-      reportUpdateFailure(err, "check");
       recordAutomaticCheckFailure(err);
       restoreAutomaticCheckPreviousStatus();
       publishFailingChecks();
@@ -2398,7 +2323,6 @@ function wireUpdaterEvents(): void {
     const failedAs = failedUpdatePhase();
     if (activeUpdaterOperation === undefined || activeUpdaterOperation === "automatic-check") {
       console.error(`update ${failedAs} failed:`, err);
-      reportUpdateFailure(err, failedAs);
     }
     const status: UpdateStatus = {
       state: "error",
@@ -2577,7 +2501,6 @@ async function runAutomaticUpdateCheck(
   } catch (err) {
     failed = true;
     console.error("auto-update check failed:", err);
-    reportUpdateFailure(err, "check");
   }
   if (failed || automaticCheckFailureCounted) {
     automaticRetryFailures = Math.min(automaticRetryFailures + 1, 5);
@@ -2717,12 +2640,6 @@ export async function checkForUpdatesNow(
   // Asking again IS the explicit retry the exhausted message points at.
   forgetInstallRejections();
 	if (!app.isPackaged) {
-    emitUpdateOutcome({
-      event: "ao.renderer.update_unsupported",
-      phase: activeUpdaterPhase,
-      trigger: activeUpdateTrigger(),
-      error_category: "not_supported",
-    });
     broadcast({
       state: "unsupported",
       message: "Updates are only available in the installed app.",
@@ -2735,7 +2652,7 @@ export async function checkForUpdatesNow(
   // can reset the module-level phase, so the distinction is captured locally
   // while the operation is still on the stack. Boxed because the assignment
   // happens inside the operation closure.
-  const failed: { phase: UpdatePhase } = { phase: "check" };
+  const failed: { phase: "check" | "download" } = { phase: "check" };
   try {
     await runSerializedUpdaterOperation(
       "manual-check",
@@ -2800,7 +2717,6 @@ export async function checkForUpdatesNow(
       }
     } else {
       console.error(`manual update ${failed.phase} failed:`, err);
-      reportUpdateFailure(err, failed.phase);
       broadcastCompletedCheck({
         state: "error",
         ...updateErrorFields(err, failed.phase),
@@ -2824,12 +2740,6 @@ export async function returnToHome(
   escalationStateDir = stateDir;
   wireUpdaterEvents();
   if (!app.isPackaged) {
-    emitUpdateOutcome({
-      event: "ao.renderer.update_unsupported",
-      phase: activeUpdaterPhase,
-      trigger: activeUpdateTrigger(),
-      error_category: "not_supported",
-    });
     broadcast({
       state: "unsupported",
       message: "Updates are only available in the installed app.",
@@ -2838,7 +2748,7 @@ export async function returnToHome(
     return;
   }
   // See checkForUpdatesNow: boxed so the closure assignment is visible here.
-  const failed: { phase: UpdatePhase } = { phase: "check" };
+  const failed: { phase: "check" | "download" } = { phase: "check" };
   try {
     await runSerializedUpdaterOperation(
       "return-home",
@@ -2873,7 +2783,6 @@ export async function returnToHome(
       return;
     }
     console.error(`return home ${failed.phase} failed:`, err);
-    reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
       ...updateErrorFields(err, failed.phase === "check" ? "return" : "download"),
@@ -2889,12 +2798,6 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
   wireUpdaterEvents();
   forgetInstallRejections();
 	if (!app.isPackaged) {
-    emitUpdateOutcome({
-      event: "ao.renderer.update_unsupported",
-      phase: activeUpdaterPhase,
-      trigger: activeUpdateTrigger(),
-      error_category: "not_supported",
-    });
     broadcast({
       state: "unsupported",
       message: "Updates are only available in the installed app.",
@@ -2931,7 +2834,6 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       return;
     }
     console.error("update download failed:", err);
-    reportUpdateFailure(err, "download");
     broadcast({
       state: "error",
       ...updateErrorFields(err, "download"),
@@ -3075,7 +2977,6 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         });
       } catch (err) {
         console.error("failed to prepare update for restart:", err);
-        reportUpdateFailure(err, "install", "restart_prep");
         throw userFacingInstallError(err);
       }
     }
@@ -3179,7 +3080,6 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       stagedInCurrentProcess = false;
       nativeReadyVersion = undefined;
       console.error("failed to prepare update for restart:", err);
-      reportUpdateFailure(err, "install", "restart_prep");
       const failure = describeUpdateFailure(err, "install");
       await progress?.fail(failure.message).catch(() => undefined);
       broadcast({ state: "error", ...failureFields(failure) });

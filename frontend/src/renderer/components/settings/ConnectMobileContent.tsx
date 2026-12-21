@@ -8,7 +8,6 @@ import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
-import { captureRendererEvent } from "../../lib/telemetry";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
 import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
@@ -408,7 +407,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 		if (initialEnabled === undefined || reportedOpen.current) return;
 		reportedOpen.current = true;
-		void captureRendererEvent("ao.mobile.connect_opened", { bridge_enabled: initialEnabled });
 	}, [active, initialEnabled]);
 
 	const keepAwakeStatus = query.data?.keepAwake;
@@ -572,21 +570,14 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 	};
 
-	const reportToggle = (next: boolean, outcome: "succeeded" | "failed") => {
-		void captureRendererEvent("ao.mobile.bridge_toggled", { enabled: next, outcome });
-	};
-
-	const turnOn = (report: boolean) => {
+	const turnOn = () => {
 		if (busy || enabled) return;
 		clearActionErrors();
 		setAnimateQr(true);
 		setOptimisticEnabled(true);
-		enable.mutate(undefined, report ? {
-			onSuccess: () => reportToggle(true, "succeeded"),
-			onError: () => reportToggle(true, "failed"),
-		} : undefined);
+		enable.mutate();
 	};
-	const startBridge = () => turnOn(true);
+	const startBridge = () => turnOn();
 
 	// From the sidebar, Connect Mobile turns on without a second click, once
 	// per opening, and only if a fresh read says it is off: every enable makes
@@ -597,7 +588,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		if (!startPairing || pairingHandledFor === settingsModal) return;
 		if (!active || !query.isFetchedAfterMount || query.isFetching || query.isError || busy) return;
 		pairingHandledFor = settingsModal;
-		if (query.data?.enabled === false) turnOn(false);
+		if (query.data?.enabled === false) turnOn();
 	});
 
 	const actionError =
@@ -613,10 +604,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const turnOff = () => {
 		clearActionErrors();
 		setOptimisticEnabled(false);
-		disable.mutate(undefined, {
-			onSuccess: () => reportToggle(false, "succeeded"),
-			onError: () => reportToggle(false, "failed"),
-		});
+		disable.mutate();
 	};
 
 	// Each return is one or more direct children of the settings card: the
