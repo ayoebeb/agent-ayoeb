@@ -34,8 +34,6 @@ import {
 	Folder,
 	FolderOpen,
 	Gauge,
-	LogIn,
-	LogOut,
 	MoreVertical,
 	PanelLeft,
 	Pin,
@@ -46,7 +44,6 @@ import {
 	Settings,
 	Smartphone,
 	Trash2,
-	User,
 	X,
 	ArrowLeft,
 	Zap,
@@ -110,8 +107,6 @@ import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
 import { useLatestCallback, useStableArray } from "../hooks/useStable";
-import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
-import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
 import { useSidebarUpdateDismissal } from "../hooks/useSidebarUpdateDismissal";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
@@ -129,7 +124,6 @@ import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
-	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import {
@@ -152,7 +146,6 @@ import { PRODUCT_NAME } from "../../shared/brand";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
 import { Badge } from "./ui/badge";
@@ -176,7 +169,6 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
-import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
@@ -1677,8 +1669,6 @@ export function Sidebar({
 						tabIndex={isCollapsed ? -1 : 0}
 					/>
 					{resourceStatusEnabled && daemonStatus?.state === "ready" && !isCollapsed ? <AppMemoryIndicator /> : null}
-					<CloudSignInRow tabIndex={isCollapsed ? -1 : 0} />
-					<CloudAccountRow tabIndex={isCollapsed ? -1 : 0} />
 					<UpdateInstallSlide
 						availableDismissed={updateDismissal.dismissed}
 						onRequestInstall={openUpdateInstallPrompt}
@@ -1725,8 +1715,6 @@ export function Sidebar({
 						status={updateStatus}
 						tabIndex={isCollapsed ? 0 : -1}
 					/>
-					<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
-					<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Pressable
@@ -2399,7 +2387,6 @@ const ProjectItem = memo(function ProjectItem({
 											/>
 										</span>
 									) : null}
-									{workspace.shared ? <SharedProjectMark share={workspace.shared} /> : null}
 									{/* The host badge shrinks and truncates in narrow sidebars so it never
 									    runs under the row actions; half the row stays for the name. */}
 									{hostLabel && (
@@ -3429,171 +3416,6 @@ const SessionActions = memo(function SessionActions({
 		</div>
 	);
 });
-
-// AO account sign-in is shared by Cloud execution and remote hosts.
-function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
-	const { t } = useTranslation();
-	const { configured, status, signIn } = useCloudSession();
-	// Dev + loopback CP: open the local email/password dialog instead of WorkOS.
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
-	const onSignIn = () => (localAuthAvailable ? openLocalSignIn() : signIn());
-	if (!configured || status !== "unauthenticated") return null;
-
-	return (
-		<Pressable
-			aria-label={t("shell.signInToAOCloud")}
-			className={FOOTER_NAV_BUTTON_CLASS}
-			onClick={onSignIn}
-			tabIndex={tabIndex}
-			type="button"
-		>
-			<NavRowHighlight />
-			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
-				<LogIn aria-hidden="true" />
-				<span className="tracking-tight">{t("shell.signInToAOCloud")}</span>
-			</span>
-		</Pressable>
-	);
-}
-
-// Icon-rail variant for the collapsed sidebar.
-function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
-	const { t } = useTranslation();
-	const { configured, status, signIn } = useCloudSession();
-	// Dev + loopback CP: open the local email/password dialog instead of WorkOS.
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
-	const onSignIn = () => (localAuthAvailable ? openLocalSignIn() : signIn());
-	if (!configured || status !== "unauthenticated") return null;
-
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Pressable
-					aria-label={t("shell.signInToAOCloud")}
-					className={FOOTER_RAIL_BUTTON_CLASS}
-					onClick={onSignIn}
-					tabIndex={tabIndex}
-					type="button"
-				>
-					<NavRowHighlight />
-					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
-						<LogIn aria-hidden="true" />
-					</span>
-				</Pressable>
-			</TooltipTrigger>
-			<TooltipContent side="right">{t("shell.signInToAOCloud")}</TooltipContent>
-		</Tooltip>
-	);
-}
-
-// CloudAccountRow: shown above the Settings button for an existing cloud
-// session (the signed-in state). The sign-in entry point is CloudSignInRow.
-function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
-	const { t } = useTranslation();
-	const { configured, session, status, signOut } = useCloudSession();
-	if (!configured || status !== "authenticated") return null;
-	const name = accountName(session?.user);
-
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<Pressable
-					aria-label={t("shell.signedInAs", {
-						email: session?.user.email ?? "Orchestrator Cloud",
-					})}
-					className={FOOTER_NAV_BUTTON_CLASS}
-					tabIndex={tabIndex}
-					title={session?.user.email}
-					type="button"
-				>
-					<NavRowHighlight />
-					<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
-						<AccountAvatar user={session?.user} />
-						<span className="min-w-0 truncate tracking-tight">{name}</span>
-					</span>
-				</Pressable>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent side="top" align="start" className="min-w-44">
-				<DropdownMenuItem
-					className="text-destructive focus:text-destructive [&_svg]:text-destructive"
-					onSelect={() => void signOut()}
-				>
-					<LogOut aria-hidden="true" />
-					{t("shell.signOut")}
-				</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
-
-/** The signed-in person's name, falling back to their email. */
-function accountName(user: { displayName?: string; email?: string } | undefined): string {
-	const display = user?.displayName?.trim();
-	if (display && display !== user?.email) return display;
-	return user?.email ?? "Orchestrator Cloud";
-}
-
-/** The profile picture from the sign-in provider, or the person's initials. */
-function AccountAvatar({ user }: { user: { displayName?: string; email?: string; avatarUrl?: string } | undefined }) {
-	const [broken, setBroken] = useState(false);
-	if (user?.avatarUrl && !broken) {
-		return (
-			<img
-				src={user.avatarUrl}
-				alt=""
-				aria-hidden="true"
-				referrerPolicy="no-referrer"
-				className="size-icon-md shrink-0 rounded-full object-cover"
-				onError={() => setBroken(true)}
-			/>
-		);
-	}
-	const source = accountName(user);
-	const initials = source.includes("@")
-		? source.charAt(0).toUpperCase()
-		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
-	if (!initials) return <User aria-hidden="true" />;
-	return (
-		<span aria-hidden="true" className="grid size-icon-md shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-[length:var(--font-size-xs)] font-medium leading-none text-settings-label">
-			{initials}
-		</span>
-	);
-}
-
-// Icon-rail variant for collapsed sidebar.
-function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
-	const { t } = useTranslation();
-	const { configured, session, status, signOut } = useCloudSession();
-	if (!configured || status !== "authenticated") return null;
-
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Pressable
-					aria-label={t("shell.signedInAs", {
-						email: session?.user.email ?? "Orchestrator Cloud",
-					})}
-					className={FOOTER_RAIL_BUTTON_CLASS}
-					onClick={() => void signOut()}
-					tabIndex={tabIndex}
-					type="button"
-				>
-					<NavRowHighlight />
-					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
-						<AccountAvatar user={session?.user} />
-					</span>
-				</Pressable>
-			</TooltipTrigger>
-			<TooltipContent side="right">
-				{t("shell.signOutWithEmail", {
-					email: session?.user.email ?? "Orchestrator Cloud",
-				})}
-			</TooltipContent>
-		</Tooltip>
-	);
-}
 
 /**
  * What the sidebar should act on, derived from the live update status.

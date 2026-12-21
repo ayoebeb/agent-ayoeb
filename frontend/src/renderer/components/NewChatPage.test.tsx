@@ -297,7 +297,6 @@ describe("NewChatPage", () => {
 	it.each([
 		{ status: 409, code: "WORKER_SLOTS_FULL", message: "All your plan's running sessions are in use." },
 		{ status: 402, code: "PLAN_REQUIRED", message: "Cloud sessions need a plan." },
-		{ status: 429, code: "WEEKLY_LIMIT_REACHED", message: "You have used this week's Cloud hours." },
 		{ status: 422, code: "validation_error", message: "The brief is too long." },
 	])("keeps a $status $code refusal final, with its own message", async ({ status, code, message }) => {
 		h.isCloudProject = true;

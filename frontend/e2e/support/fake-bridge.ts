@@ -150,20 +150,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
-				sessionShareUrls: {
-					remember: async () => undefined,
-					recall: async () => ({}),
-					forget: async () => undefined,
-				},
-				cloudShare: {
-					available: async () => true,
-					inspect: async () => ({ name: "", size: 0, secretFindings: [], unsupported: false, fingerprint: "" }),
-					list: async () => ({ shares: [], limit: 3, used: 0, unlimited: false }),
-					publish: async () => ({ status: "cancelled" as const }),
-					cancel: async () => undefined,
-					unpublish: async () => undefined,
-					onProgress: () => () => undefined,
-				},
 				// A fixed key: the page's routed daemon decides what a Run does.
 				commandRuns: { key: async () => "e2e-command-run-key" },
 				daemon: {
@@ -204,7 +190,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					getAnalyticsOptOut: async () => false,
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
-					setCloudUser: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
@@ -332,11 +317,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
-					getSharing: async () => ({ enabled: false }),
-					setSharing: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
-					listOtherMachines: async () => ({ signedIn: false, machines: [] }),
-					copyFromMachine: async () => ({ error: "Unavailable", code: "FAILED" as const }),
-					updateCopy: async () => ({ error: "Unavailable", code: "FAILED" as const }),
 				},
 				notifications: {
 					show: async () => undefined,
@@ -415,8 +395,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				remotes: {
 					list: async () => [],
-					syncAccountHosts: async () => undefined,
-					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
 					remove: async () => undefined,
@@ -429,32 +407,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
-				},
-				cloud: {
-					getSession: async () => null,
-					signIn: async () => undefined,
-					signOut: async () => undefined,
-					cancelProviderAuth: async () => undefined,
-					connectProviderAuth: async () => undefined,
-					localAuthAvailable: async () => false,
-					onOpenShareLink: () => () => undefined,
-					takePendingShareLink: async () => null,
-					takePendingSignIn: async () => null,
-					localRegister: async () => {
-						throw new Error("local auth is unavailable in e2e");
-					},
-					localLogin: async () => {
-						throw new Error("local auth is unavailable in e2e");
-					},
-					onSessionChanged: unsubscribe,
-				},
-				cloudCp: {
-					request: async () => ({ status: 401, headers: {}, body: "" }),
-					requestBinary: async () => ({ status: 401, headers: {}, body: new Uint8Array() }),
-					cancelBinary: () => undefined,
-					openStream: async () => ({ streamId: "stream_test" }),
-					closeStream: () => undefined,
-					onStreamEvent: unsubscribe,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { __aoFakeUpdates: { setStatus: (status: UpdateStatus) => void } }).__aoFakeUpdates = {
@@ -1108,20 +1060,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
-				sessionShareUrls: {
-					remember: async () => undefined,
-					recall: async () => ({}),
-					forget: async () => undefined,
-				},
-				cloudShare: {
-					available: async () => true,
-					inspect: async () => ({ name: "", size: 0, secretFindings: [], unsupported: false, fingerprint: "" }),
-					list: async () => ({ shares: [], limit: 3, used: 0, unlimited: false }),
-					publish: async () => ({ status: "cancelled" as const }),
-					cancel: async () => undefined,
-					unpublish: async () => undefined,
-					onProgress: () => () => undefined,
-				},
 				// A fixed key: the page's routed daemon decides what a Run does.
 				commandRuns: { key: async () => "e2e-command-run-key" },
 				daemon: {
@@ -1162,7 +1100,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					getAnalyticsOptOut: async () => false,
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
-					setCloudUser: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
@@ -1291,11 +1228,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
-					getSharing: async () => ({ enabled: false }),
-					setSharing: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
-					listOtherMachines: async () => ({ signedIn: false, machines: [] }),
-					copyFromMachine: async () => ({ error: "Unavailable", code: "FAILED" as const }),
-					updateCopy: async () => ({ error: "Unavailable", code: "FAILED" as const }),
 				},
 				notifications: {
 					show: async () => undefined,
@@ -1361,8 +1293,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				remotes: {
 					list: async () => [],
-					syncAccountHosts: async () => undefined,
-					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
 					remove: async () => undefined,
@@ -1375,32 +1305,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
-				},
-				cloud: {
-					getSession: async () => null,
-					signIn: async () => undefined,
-					signOut: async () => undefined,
-					cancelProviderAuth: async () => undefined,
-					connectProviderAuth: async () => undefined,
-					localAuthAvailable: async () => false,
-					onOpenShareLink: () => () => undefined,
-					takePendingShareLink: async () => null,
-					takePendingSignIn: async () => null,
-					localRegister: async () => {
-						throw new Error("local auth is unavailable in e2e");
-					},
-					localLogin: async () => {
-						throw new Error("local auth is unavailable in e2e");
-					},
-					onSessionChanged: unsubscribe,
-				},
-				cloudCp: {
-					request: async () => ({ status: 401, headers: {}, body: "" }),
-					requestBinary: async () => ({ status: 401, headers: {}, body: new Uint8Array() }),
-					cancelBinary: () => undefined,
-					openStream: async () => ({ streamId: "stream_test" }),
-					closeStream: () => undefined,
-					onStreamEvent: unsubscribe,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { ao: unknown }).ao = ao;

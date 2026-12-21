@@ -12,7 +12,7 @@ import { aoBridge } from "../lib/bridge";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, parseLocalScriptStep,
 	scriptStepTimeoutMinutes, serializeLocalScriptStep, type ScriptStepDraft,
-} from "../lib/cloud-project-repos";
+} from "../lib/project-script-steps";
 import { cn } from "../lib/utils";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";

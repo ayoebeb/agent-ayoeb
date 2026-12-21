@@ -5,13 +5,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Coffee, Copy, Globe, Info, Loader2, MonitorSmartphone, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
-import { useSettings } from "../../hooks/useSettings";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
-import { useCloudSession } from "../../lib/cloud-session";
-import { AccountHostSyncError, deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
-import { linkThisComputer } from "../../lib/link-this-computer";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
 import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
@@ -326,60 +322,12 @@ type KeepAwakeStatus = NonNullable<MobileStatus["keepAwake"]>;
  * Gives this computer a new connection password, which locks out every
  * device that holds the old one. Connect Mobile's Regenerate and the prompt
  * after removing a remote host both use it.
- *
- * A new password revokes the account link with the old one; link again so
- * the fixed address survives the next restart. Only while remote access is
- * on and the account still lists this computer: a LAN-only computer, or one
- * removed from the account, is not listed again. A lost device signed in to
- * the account is cut off by signing it out of the account; a new password is
- * for password-paired devices.
  */
-export async function rotatePairingPassword(options: RelinkOptions & { onRotated?: () => void }): Promise<MobileStatus | undefined> {
+export async function rotatePairingPassword(options: { onRotated?: () => void } = {}): Promise<MobileStatus | undefined> {
 	const { data, error } = await apiClient.POST("/api/v1/mobile/regenerate");
 	if (error) throw apiErrorException(error);
 	options.onRotated?.();
-	if (data) await relinkThisComputer(data, options);
 	return data;
-}
-
-type RelinkOptions = {
-	cloudBaseUrl: string;
-	accountId: string;
-	tunnelTimeoutMessage: string;
-	/** A failed link, reported once; the password is not changed again. */
-	onLinkError?: (cause: unknown) => void;
-};
-
-/**
- * Lists this computer in the account again with its current password, when
- * the account still lists it. Retries a link that failed after a new
- * password without changing the password again.
- */
-export async function relinkThisComputer(
-	data: Pick<MobileStatus, "hostId" | "password" | "noPublicTunnel">,
-	options: RelinkOptions,
-): Promise<void> {
-	if (data.noPublicTunnel || !options.cloudBaseUrl || !options.accountId || !data.password) return;
-	const link = (url?: string) =>
-		linkThisComputer(options.cloudBaseUrl, options.accountId, data.hostId ?? "", data.password ?? "", { ifListed: true, ...(url ? { url } : {}) });
-	const linked = await link().then(
-		(result) => ({ hostId: result.hostId, failed: false }),
-		(cause: unknown) => {
-			// An account that uses all of its fixed addresses keeps this
-			// computer at its quick tunnel's address, as without them.
-			if (cause instanceof AccountHostSyncError && cause.status === 409) return { hostId: "", failed: false };
-			options.onLinkError?.(cause);
-			return { hostId: "", failed: true };
-		},
-	);
-	// An AO Cloud without fixed addresses, or an account that uses all of them,
-	// links nothing without a url, and the account would keep the old token:
-	// it lists the tunnel's address instead.
-	if (!linked.hostId && !linked.failed) {
-		void waitForTunnel(options.tunnelTimeoutMessage)
-			.then((ready) => ready && link(ready.url))
-			.catch((cause: unknown) => options.onLinkError?.(cause));
-	}
 }
 
 const KEEP_AWAKE_STORAGE_KEY = "ao.mobile.keepAwake";
@@ -434,53 +382,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		};
 	}, []);
 
-	// A signed-in computer is linked, and its code carries a fixed address that
-	// survives restarts. Signed out, pairing works as it always has, with a
-	// quick tunnel whose address changes on restart.
-	const { session, status: sessionStatus, configured: signInConfigured } = useCloudSession();
-	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const accountId = session?.user.id ?? "";
-	const signedIn = Boolean(cloudBaseUrl && accountId);
-	// Why the last link left this computer out of the account.
-	const [linkError, setLinkError] = useState("");
-	const reportLinkError = (cause: unknown) =>
-		setLinkError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed"));
-	/** Returns the host id the account lists now and the one this call added, or "", and whether linking failed. */
-	const linkIfSignedIn = async (
-		password: string,
-		hostId: string,
-		options?: { ifListed?: boolean },
-	): Promise<{ linked: string; added: string; failed: boolean }> => {
-		setLinkError("");
-		if (!signedIn || !password) return { linked: "", added: "", failed: false };
-		// Not fatal: an unlinked computer still gets a quick tunnel, whose
-		// address changes on restart. Said, though: after a new password the
-		// account's devices hold the old one until a link lands. An AO Cloud
-		// without fixed addresses is not linked here, as before them.
-		return linkThisComputer(cloudBaseUrl, accountId, hostId, password, options).then(
-			(linked) => ({ linked: linked.hostId, added: linked.added ? linked.hostId : "", failed: false }),
-			(cause: unknown) => {
-				// An account that uses all of its fixed addresses keeps this
-				// computer at its quick tunnel's address, as without them.
-				if (cause instanceof AccountHostSyncError && cause.status === 409) return { linked: "", added: "", failed: false };
-				reportLinkError(cause);
-				return { linked: "", added: "", failed: true };
-			},
-		);
-	};
-	/** Links this computer when signed in, then starts remote access, which moves a running connector to the fixed address the link gave it, so the code stays valid after restarts. */
-	const linkAndStartRemoteAccess = async (password: string, hostId: string) => {
-		const { added } = await linkIfSignedIn(password, hostId);
-		const started = await apiClient.POST("/api/v1/mobile/remote-access");
-		if (started.error) {
-			// Not left listed at an address nothing serves.
-			if (added) await deleteAccountRemoteHost(cloudBaseUrl, added).catch(() => undefined);
-			throw apiErrorException(started.error);
-		}
-		return started.data;
-	};
-
 	// Opened from the sidebar's Connect mobile, the user asked to pair a phone.
 	const settingsModal = useUiStore((state) => state.settingsModal);
 	const startPairing = settingsModal?.scope === "global" && settingsModal.startPairing === true;
@@ -529,27 +430,18 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 	const enable = useMutation({
 		mutationFn: async () => {
-			// Signed in or not, it starts as before fixed addresses: an app that
-			// quits while the link runs leaves remote access on its quick tunnel,
-			// not a computer that only serves this network after a restart. The
-			// link usually lands before the quick tunnel's address is advertised.
 			const { data, error } = await apiClient.POST("/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
-			if (!signedIn) return data;
-			invalidate(); // the code shows while the computer is linked
-			return linkAndStartRemoteAccess(data?.password ?? "", data?.hostId ?? "");
+			return data;
 		},
 		// The first call can turn the bridge on before the second fails, so read back what is actually on.
 		onSettled: invalidate,
 		onError: () => setOptimisticEnabled(null),
 	});
 
-	// After cloudflared is installed. A bridge that started LAN-only, signed
-	// out, is linked first, as enable links it; one already serving remote
-	// access was linked when it started.
+	// After cloudflared is installed: starts the tunnel on a bridge that began LAN-only.
 	const startRemoteAccess = useMutation({
 		mutationFn: async () => {
-			if (query.data?.noPublicTunnel === true) return linkAndStartRemoteAccess(query.data.password, query.data.hostId ?? "");
 			const { data, error } = await apiClient.POST("/api/v1/mobile/remote-access");
 			if (error) throw apiErrorException(error);
 			return data;
@@ -558,22 +450,11 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	});
 
 	const regenerate = useMutation({
-		mutationFn: () => {
-			setLinkError("");
-			return rotatePairingPassword({
-				cloudBaseUrl,
-				accountId,
-				tunnelTimeoutMessage: t("remote.shareThisComputerTimeout"),
-				// The new password shows at once; linking can take a minute.
-				onRotated: invalidate,
-				onLinkError: reportLinkError,
-			});
-		},
+		// The new password shows at once.
+		mutationFn: () => rotatePairingPassword({ onRotated: invalidate }),
 		onSuccess: invalidate,
 	});
 
-	// Off is a pause: the computer stays in the account at its fixed address,
-	// and on brings it back there. Allow access is where it leaves the account.
 	const disable = useMutation({
 		mutationFn: async () => {
 			const { error } = await apiClient.POST("/api/v1/mobile/disable");
@@ -677,7 +558,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		disable.reset();
 		setSecure.reset();
 		setBrowserRemoteAccess.reset();
-		setLinkError("");
 	};
 
 	const copyPassword = async () => {
@@ -711,13 +591,11 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	// From the sidebar, Connect Mobile turns on without a second click, once
 	// per opening, and only if a fresh read says it is off: every enable makes
 	// a new password, so a cached "off" for a running bridge would disconnect
-	// its phones. Sign-in must have loaded, since enable links a signed-in
-	// computer. Not a toggle the user made, so not reported as one. Browsing
+	// its phones. Not a toggle the user made, so not reported as one. Browsing
 	// to this page from Settings turns nothing on.
 	useEffect(() => {
 		if (!startPairing || pairingHandledFor === settingsModal) return;
 		if (!active || !query.isFetchedAfterMount || query.isFetching || query.isError || busy) return;
-		if (sessionStatus === "loading" || settings === undefined) return;
 		pairingHandledFor = settingsModal;
 		if (query.data?.enabled === false) turnOn(false);
 	});
@@ -730,7 +608,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		(setSecure.error instanceof Error && setSecure.error.message) ||
 		(setBrowserRemoteAccess.error instanceof Error && setBrowserRemoteAccess.error.message) ||
 		stayAwake.error ||
-		linkError ||
 		null;
 
 	const turnOff = () => {
@@ -935,12 +812,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 									"mobile.remoteAccessFailed",
 									"Works on this network only — remote access couldn't start, so this machine can't be reached from elsewhere.",
 								)}
-					</p>
-				)}
-
-				{qrValue && signInConfigured && !signedIn && !status?.tunnel?.fixed && (
-					<p className="mt-4 text-xs leading-5 text-settings-muted" data-testid="mobile-sign-in-hint" role="status">
-						{t("mobile.signInForFixedAddress", "Sign in to Ayo to give this computer an address that stays the same after restarts.")}
 					</p>
 				)}
 

@@ -35,32 +35,9 @@ vi.mock("../hooks/useHostConnection", () => ({
 	useHostConnection: (hostId?: string) => ({ hostId, isRemote: Boolean(hostId), baseUrl: hostId && hostState.connected ? "http://10.0.0.5:3002" : undefined }),
 }));
 
-vi.mock("../hooks/useCloudCp", async (importOriginal) => ({
-	...await importOriginal<typeof import("../hooks/useCloudCp")>(),
-	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
-}));
-
 const session = (id: string, overrides: Partial<WorkspaceSession> = {}) =>
 	({ id, provider: "claude-code", isTerminated: false, ...overrides }) as WorkspaceSession;
 
-const sessionIdOf = (options: unknown) => (options as { params?: { path?: { sessionId?: string } } } | undefined)?.params?.path?.sessionId;
-
-// A cloud session has no row in the local daemon: its summary is hidden and
-// asks the local daemon for neither its account nor a move.
-it("asks the local daemon about a local session's account, never a cloud session's", async () => {
-	getMock.mockImplementation((path: string) => Promise.resolve({ data: path === "/api/v1/agents/accounts" ? { accounts: [] } : {} }));
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(<QueryClientProvider client={queryClient}>
-		<SessionAccountSummary session={session("s-cloud", { cloud: { orgId: "org-1" } })} />
-		<SessionAccountSummary session={session("s-local")} />
-	</QueryClientProvider>);
-
-	await waitFor(() => {
-		const paths = getMock.mock.calls.filter(([, options]) => sessionIdOf(options) === "s-local").map(([path]) => path);
-		expect(paths).toEqual(expect.arrayContaining(["/api/v1/agents/accounts/sessions/{sessionId}", "/api/v1/sessions/{sessionId}/interface-transition"]));
-	});
-	expect(getMock.mock.calls.filter(([, options]) => sessionIdOf(options) === "s-cloud")).toEqual([]);
-});
 
 const remoteAccounts = [
 	{ id: "acct-1", provider: "claude", device: false, email: "o***@example.com", default: true, signedIn: true, loggedIn: true },

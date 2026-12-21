@@ -6,8 +6,7 @@ import { useUiStore } from "../stores/ui-store";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { SettingsDialog } from "./SettingsPageTestHarness";
-import { globalSettingsItemsFor, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
-import { CloudCpError } from "../lib/cloud-cp";
+import { globalSettingsItemsFor, visibleGlobalSettings } from "./settings/settingsCatalog";
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
@@ -106,31 +105,6 @@ vi.mock("./ProjectScriptsSettings", () => ({
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
 }));
 
-// The dialog reads the cloud gate to decide whether the Cloud nav page exists;
-// mocked so these tests need no QueryClientProvider (same pattern as Sidebar).
-// Cloud is off unless a test turns it on (then the org can share, as for Teams).
-const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[] }));
-vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: teamsGate.cloudEnabled, localEnabled: true }),
-}));
-
-// The dialog reads the org's offering to gate the Coder page.
-// Nothing resolved here (signed out), so neither page is visible.
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ customCoder: false, ...(teamsGate.cloudEnabled ? { features: ["share"], org: { id: "org-1" } } : {}) }),
-}));
-vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => teamsGate.teams }));
-vi.mock("../hooks/useTeams", async (importOriginal) => ({
-	...await importOriginal<typeof import("../hooks/useTeams")>(),
-	useMyTeams: (enabled: boolean) => {
-		teamsGate.myTeamsAsked.push(enabled);
-		return { isPending: false, error: null, data: [] };
-	},
-}));
-vi.mock("../lib/cloud-session", () => ({
-	useCloudSession: () => ({ status: "unauthenticated", session: null }),
-}));
-
 describe("SettingsDialog", () => {
 	beforeEach(() => {
 		getMock.mockReset().mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", name: "Example", config: { env: { EXISTING: "old" } } } } });
@@ -143,29 +117,6 @@ describe("SettingsDialog", () => {
 		cloudProjectsState.error = null;
 		cloudProjectsState.refetch.mockReset();
 		localWorkspacesState.ids = [];
-		teamsGate.cloudEnabled = false;
-		teamsGate.teams = true;
-		teamsGate.myTeamsAsked = [];
-	});
-
-	it("lists Teams where the workspace can share, in a build with Teams", async () => {
-		teamsGate.cloudEnabled = true;
-		useUiStore.getState().openGlobalSettings();
-		renderSettingsDialog();
-		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-		expect(within(nav).getByRole("button", { name: "Teams" })).toBeInTheDocument();
-		expect(teamsGate.myTeamsAsked).toContain(true);
-	});
-
-	it("has no Teams page in a build without Teams, and never asks for the person's teams", async () => {
-		teamsGate.cloudEnabled = true;
-		teamsGate.teams = false;
-		useUiStore.getState().openGlobalSettings();
-		renderSettingsDialog();
-		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-		expect(within(nav).queryByRole("button", { name: "Teams" })).toBeNull();
-		expect(teamsGate.myTeamsAsked.length).toBeGreaterThan(0);
-		expect(teamsGate.myTeamsAsked).not.toContain(true);
 	});
 
 	afterEach(() => vi.restoreAllMocks());
@@ -430,8 +381,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("diagnostics");
 		expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
 		// The live monitor is a page of its own: the aggregate view never mounts it.
-		expect(globalSettingsItemsFor("all", { cloudEnabled: true, diagnostics: true }).map((item) => item.id)).not.toContain("diagnostics");
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: true }).map((item) => item.id)).toContain("diagnostics");
+		expect(globalSettingsItemsFor("all", { diagnostics: true }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ diagnostics: true }).map((item) => item.id)).toContain("diagnostics");
 	});
 
 	it("hides Diagnostics until its toggle is on in Developer mode, falling back to General if asked for", async () => {
@@ -441,7 +392,7 @@ describe("SettingsDialog", () => {
 
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ diagnostics: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {
@@ -455,27 +406,9 @@ describe("SettingsDialog", () => {
 
 	describe("offering gates", () => {
 		it("shows no Coder or Upgrade page", () => {
-			const ids = visibleGlobalSettings({ cloudEnabled: true, diagnostics: false }).map((item) => item.id);
+			const ids = visibleGlobalSettings({ diagnostics: false }).map((item) => item.id);
 			expect(ids).not.toContain("coder");
 			expect(ids).not.toContain("billing");
-		});
-
-		it("shows Teams only where sharing is on, or for teams the person is in elsewhere", () => {
-			const withTeams = (teams: TeamsPage, cloudEnabled = true) =>
-				visibleGlobalSettings({ cloudEnabled, diagnostics: false, teams }).map((item) => item.id);
-			expect(withTeams("manage")).toContain("teams");
-			expect(withTeams("member")).toContain("teams");
-			expect(withTeams("none")).not.toContain("teams");
-			expect(withTeams("manage", false)).not.toContain("teams");
-
-			const elsewhere = { isPending: false, error: null, data: [{ orgId: "org-acme" }] };
-			const here = { isPending: false, error: null, data: [{ orgId: "org-north" }] };
-			expect(teamsPageFor({ share: true, orgId: "org-north", mine: here })).toBe("manage");
-			expect(teamsPageFor({ share: false, orgId: "org-north", mine: elsewhere })).toBe("member");
-			expect(teamsPageFor({ share: false, orgId: "org-north", mine: here })).toBe("none");
-			// Not shown until the person's teams are known, nor by a control plane from before teams.
-			expect(teamsPageFor({ share: true, orgId: "org-north", mine: { isPending: true, error: null } })).toBe("none");
-			expect(teamsPageFor({ share: true, orgId: "org-north", mine: { isPending: false, error: new CloudCpError("404 page not found", { status: 404 }) } })).toBe("none");
 		});
 	});
 

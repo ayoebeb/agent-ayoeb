@@ -24,7 +24,6 @@ import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
-import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -132,19 +131,6 @@ vi.mock("../hooks/useWindowFullScreen", () => ({
 vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: cloudGateState.cloudEnabled, localEnabled: true, client: "" }),
 }));
-// A test that names the session organization's features gets them; the rest
-// read the offering as the real hook does.
-const sessionOfferingFeatures = vi.hoisted(() => ({ current: undefined as string[] | undefined }));
-vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../hooks/useCloudOffering")>();
-	return {
-		...actual,
-		useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
-			const offering = actual.useCloudOffering(...args);
-			return sessionOfferingFeatures.current ? { ...offering, features: sessionOfferingFeatures.current } : offering;
-		},
-	};
-});
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: ownCloudOrgState.org, isLoading: false, error: null, refetch: vi.fn(), ready: true }),
 }));
@@ -1088,7 +1074,6 @@ describe("SessionView", () => {
 		cloudSessionQueryState.isLoading = false;
 		cloudSessionQueryState.isError = false;
 		cloudSessionQueryState.error = null;
-		forgetSharedSessions();
 		settingsState.chatHarnesses = undefined;
 		chatSurfaceWorkState.controllerBusy = false;
 		chatSurfaceWorkState.hasRunningTurn = false;
@@ -1267,13 +1252,6 @@ describe("SessionView", () => {
 		view.rerender(<SessionView sessionId="sess-1" />);
 		await act(async () => {});
 		expect(resumeAgentPostMock).toHaveBeenCalledTimes(1);
-	});
-
-	it("still says not found for a missing session that was never shared, or shared with another account", () => {
-		rememberSharedSessions("https://cloud.example.test", "another-account", ["was-shared"]);
-		workspaceQueryState.data = [];
-		render(<SessionView projectId="my-project" sessionId="was-shared" />);
-		expect(screen.getByText(/Session not found/)).toBeInTheDocument();
 	});
 
 	it("does not use another project's cached session as a local route fallback", () => {

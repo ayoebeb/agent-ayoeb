@@ -6,7 +6,6 @@ import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } fr
 import { useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
-import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient } from "../lib/api-client";
@@ -58,7 +57,6 @@ import {
 import { useUiStore } from "../stores/ui-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
-import { requestOpenShareLink } from "./OpenShareLinkDialog";
 import { Button } from "./ui/button";
 import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
 
@@ -97,8 +95,6 @@ export function CommandPalette() {
 	const enabled = useCommandPaletteEnabled();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const cloud = useCloudCp();
-	const cloudReady = cloud.ready;
 	const restoreSessionById = useRestoreSession();
 	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const { cloneProject, createProject, initializeProjectRepository } = useShell();
@@ -294,13 +290,12 @@ export function CommandPalette() {
 				currentHostId: params.hostId,
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
-				cloudReady,
 				developerMode,
 			}, t),
 			...buildShortcutCommands(t, { splitPanes }),
 			...buildSettingsCommands(t, { developerMode, diagnostics }),
 		],
-		[workspaces, currentProjectId, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, t, i18n.resolvedLanguage],
+		[workspaces, currentProjectId, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, developerMode, diagnostics, splitPanes, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -521,7 +516,7 @@ export function CommandPalette() {
 					void navigate({ to: target.to, params: target.params });
 					break;
 				case "/projects/$projectId/settings":
-					useUiStore.getState().openProjectSettings(target.params.projectId, { cloudOrgId: workspaces.find((workspace) => workspace.id === target.params.projectId)?.cloudOrgId });
+					useUiStore.getState().openProjectSettings(target.params.projectId);
 					break;
 				case "/projects/$projectId/sessions/$sessionId":
 				case "/host/$hostId/project/$projectId/session/$sessionId":
@@ -627,10 +622,6 @@ export function CommandPalette() {
 						await aoBridge.clipboard.writeText(action.branch);
 						if (!isCurrentRun()) break;
 						closePalette();
-						break;
-					case "open-shared-link":
-						closePalette();
-						requestOpenShareLink();
 						break;
 				case "open-pr":
 					await aoBridge.app.openExternal(action.url);
@@ -1037,7 +1028,6 @@ function opensModal(action: NonNullable<CommandItemModel["action"]>): boolean {
 	switch (action.kind) {
 		case "open-new-project":
 		case "open-archive":
-		case "open-shared-link":
 		case "open-settings-section":
 			return true;
 		case "navigate":

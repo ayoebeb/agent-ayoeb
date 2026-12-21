@@ -11,7 +11,6 @@ import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
-import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopover";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
 import { Button } from "./ui/button";
@@ -32,7 +31,6 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 	const id = artifact ? artifactKey(artifact) : "";
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
-	const share = useArtifactShareFile(artifact);
 	const openInSession = () => {
 		if (!artifact) return;
 		onClose();
@@ -57,13 +55,11 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 							<DialogDescription className="min-w-0 shrink-[2] truncate text-caption">{projectName} · {artifact.sessionTitle}</DialogDescription>
 						</div>
 						<div className="relative z-10 flex shrink-0 items-center gap-0.5">
-							{share ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}
 								session={{ id: artifact.sessionId }}
 								iconOnly
 								verticalDots
-								share={share}
 								pinInMenu
 								pinned={pinned}
 								onTogglePin={() => togglePinnedArtifact(id)}

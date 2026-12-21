@@ -220,20 +220,6 @@ if (typeof window !== "undefined") {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 			save: async () => true,
 		},
-		sessionShareUrls: {
-			remember: async () => undefined,
-			recall: async () => ({}),
-			forget: async () => undefined,
-		},
-		cloudShare: {
-			available: async () => true,
-			inspect: async () => ({ name: "", size: 0, secretFindings: [], unsupported: false, fingerprint: "" }),
-			list: async () => ({ shares: [], limit: 3, used: 0, unlimited: false }),
-			publish: async () => ({ status: "cancelled" as const }),
-			cancel: async () => undefined,
-			unpublish: async () => undefined,
-			onProgress: () => () => undefined,
-		},
 		commandRuns: { key: async () => "test-command-run-key" },
 		daemon: {
 			getStatus: async () => ({ state: "stopped" }),
@@ -273,7 +259,6 @@ if (typeof window !== "undefined") {
 			getAnalyticsOptOut: async () => false,
 			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 			onAnalyticsOptOut: () => () => undefined,
-			setCloudUser: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
@@ -430,11 +415,6 @@ if (typeof window !== "undefined") {
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
-			getSharing: async () => ({ enabled: false }),
-			setSharing: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
-			listOtherMachines: async () => ({ signedIn: false, machines: [] }),
-			copyFromMachine: async () => ({ error: "Unavailable", code: "FAILED" as const }),
-			updateCopy: async () => ({ error: "Unavailable", code: "FAILED" as const }),
 		},
 		notifications: {
 			show: async () => undefined,
@@ -502,8 +482,6 @@ if (typeof window !== "undefined") {
 		},
 		remotes: {
 			list: async () => [],
-			syncAccountHosts: async () => undefined,
-			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
@@ -514,32 +492,6 @@ if (typeof window !== "undefined") {
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
-		},
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			cancelProviderAuth: async () => undefined,
-			connectProviderAuth: async () => undefined,
-			localAuthAvailable: async () => false,
-			localRegister: async () => {
-				throw new Error("not available in tests");
-			},
-			localLogin: async () => {
-				throw new Error("not available in tests");
-			},
-			onSessionChanged: () => () => undefined,
-			onOpenShareLink: () => () => undefined,
-			takePendingShareLink: async () => null,
-			takePendingSignIn: async () => null,
-		},
-		cloudCp: {
-			request: async () => ({ status: 401, headers: {}, body: "" }),
-			requestBinary: async () => ({ status: 401, headers: {}, body: new Uint8Array() }),
-			cancelBinary: () => undefined,
-			openStream: async () => ({ streamId: "stream_test" }),
-			closeStream: () => undefined,
-			onStreamEvent: () => () => undefined,
 		},
 	};
 } // end if (typeof window !== "undefined")

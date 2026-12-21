@@ -197,7 +197,6 @@ export function SessionTopbarActions({
 					<CueRunMenu
 						projectId={session.workspaceId}
 						sessionId={session.id}
-						cloudOrgId={session.cloud?.orgId}
 						disabled={!sessionCueTargetAvailable(session)}
 						onRun={() => captureTopbarAction("run_cue", view)}
 					/>

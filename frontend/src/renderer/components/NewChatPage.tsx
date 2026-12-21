@@ -8,7 +8,6 @@ import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
-import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { chatDraftScopeKey, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { clientForHost, labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -502,8 +501,7 @@ function sendIsUncertain(error: unknown): boolean {
 	const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
 	const status = "status" in error && typeof error.status === "number" ? error.status : undefined;
 	if (status !== undefined && (status === 0 || status >= 500)) return true;
-	// A plan's limit has its own message; any other 429 is retried.
-	if (status === 429) return !(code && PLAN_REFUSAL_CODES.has(code));
+	if (status === 429) return true;
 	if (code) return POST_START_ERRORS.has(code);
 	return error.name !== "TaskCreateError";
 }
