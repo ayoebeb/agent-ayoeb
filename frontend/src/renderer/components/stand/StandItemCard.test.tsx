@@ -214,6 +214,20 @@ describe("StandItemCard", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 	});
 
+	it("puts no limit on a reply: the box takes 20,000 characters and the whole text is sent", async () => {
+		renderCard(item({ id: "long-reply" }));
+		await expand();
+		await choose("Reply");
+		const box = screen.getByRole("textbox");
+		expect(box).not.toHaveAttribute("maxlength");
+		const long = "a".repeat(20_000);
+		fireEvent.change(box, { target: { value: long } });
+		expect(box).toHaveValue(long);
+		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+		expect((mocks.post.mock.calls.at(-1)![1] as { body: { text: string } }).body.text).toHaveLength(20_000);
+	});
+
 	it("shows only the confirmation while one is asked", async () => {
 		renderCard(item({ confirm: true }));
 		await expand();

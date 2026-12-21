@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -67,8 +67,14 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
 
 vi.mock("./ProjectImportOffer", () => ({ ProjectImportOffer: () => null }));
-vi.mock("./JiraBoardView", () => ({
-	JiraBoardView: (props: { projectId: string; onOpenSettings: () => void }) => <div data-testid="jira-board-stub" data-project-id={props.projectId}><button type="button" onClick={props.onOpenSettings}>stub-connect</button></div>,
+// The board opens on the Stand; the older tests are about the agents' lanes.
+const boardViewMock = vi.hoisted(() => ({ real: false }));
+vi.mock("../lib/board-view", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../lib/board-view")>();
+	return { ...actual, readBoardView: (key: string) => (boardViewMock.real ? actual.readBoardView(key) : "agents") };
+});
+vi.mock("./stand/StandKanban", () => ({
+	StandTab: ({ defaultProjectKey }: { defaultProjectKey?: string }) => <div data-testid="stand-tab-stub" data-default-project={defaultProjectKey ?? ""} />,
 }));
 
 vi.mock("./SessionTopbarActions", async (importOriginal) => ({ ...(await importOriginal<typeof import("./SessionTopbarActions")>()), SessionTopbarActions: () => null }));
@@ -1975,66 +1981,68 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 	};
 }
 
-describe("SessionsBoard Jira toggle", () => {
+describe("SessionsBoard Stand tab", () => {
 	const worker = () => boardSession({ id: "s1", title: "Fix login", status: "working" });
 	const openProject = () => workspaceQueryMock.mockReturnValue({ data: [workspaceWithSessions([worker()])], isSuccess: true, isError: false });
 
-	beforeEach(() => window.localStorage.clear());
-
-	it("offers an Agents and a Jira view on a project's board, opening on Agents", () => {
-		openProject();
-		renderBoard("p1");
-
-		expect(screen.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
-		expect(screen.getByRole("tab", { name: "Jira" })).toHaveAttribute("aria-selected", "false");
-		expect(screen.getByText("Fix login")).toBeInTheDocument();
-		expect(screen.queryByTestId("jira-board-stub")).not.toBeInTheDocument();
+	beforeEach(() => {
+		boardViewMock.real = true;
+		window.localStorage.clear();
+	});
+	afterEach(() => {
+		boardViewMock.real = false;
 	});
 
-	it("switches to the Jira board and back without losing the agents", async () => {
+	it("offers a Stand tab first and an Agents tab, opening on the Stand, and no Jira tab", () => {
 		openProject();
 		renderBoard("p1");
 
-		await userEvent.click(screen.getByRole("tab", { name: "Jira" }));
-		expect(screen.getByTestId("jira-board-stub")).toHaveAttribute("data-project-id", "p1");
+		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Stand", "Agents"]);
+		expect(screen.getByRole("tab", { name: "Stand" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.queryByRole("tab", { name: "Jira" })).not.toBeInTheDocument();
+		expect(screen.getByTestId("stand-tab-stub")).toHaveAttribute("data-default-project", "local:p1");
 		expect(screen.queryByText("Fix login")).not.toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Jira" })).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("switches to the agents' lanes and back", async () => {
+		openProject();
+		renderBoard("p1");
 
 		await userEvent.click(screen.getByRole("tab", { name: "Agents" }));
-		expect(screen.queryByTestId("jira-board-stub")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("stand-tab-stub")).not.toBeInTheDocument();
 		expect(screen.getByText("Fix login")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
+
+		await userEvent.click(screen.getByRole("tab", { name: "Stand" }));
+		expect(screen.getByTestId("stand-tab-stub")).toBeInTheDocument();
+		expect(screen.queryByText("Fix login")).not.toBeInTheDocument();
 	});
 
 	it("remembers the choice for the project", async () => {
 		openProject();
 		renderBoard("p1");
-		await userEvent.click(screen.getByRole("tab", { name: "Jira" }));
+		await userEvent.click(screen.getByRole("tab", { name: "Agents" }));
 		cleanup();
 
 		renderBoard("p1");
-		expect(screen.getByTestId("jira-board-stub")).toBeInTheDocument();
+		expect(screen.getByText("Fix login")).toBeInTheDocument();
+		expect(screen.queryByTestId("stand-tab-stub")).not.toBeInTheDocument();
 	});
 
-	it("opens project settings from the Jira view's connect action", async () => {
+	it("opens on the Stand for a project that had the removed Jira view chosen", () => {
 		openProject();
-		const openProjectSettings = vi.spyOn(useUiStore.getState(), "openProjectSettings").mockImplementation(() => undefined);
+		window.localStorage.setItem("ao.board-view:local:p1", "jira");
 		renderBoard("p1");
-		await userEvent.click(screen.getByRole("tab", { name: "Jira" }));
-		await userEvent.click(screen.getByRole("button", { name: "stub-connect" }));
 
-		expect(openProjectSettings).toHaveBeenCalledWith("p1", undefined);
-		openProjectSettings.mockRestore();
+		expect(screen.getByTestId("stand-tab-stub")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Stand" })).toHaveAttribute("aria-selected", "true");
 	});
 
-	it("shows no toggle on the all-projects board or for a guest of a shared project", () => {
+	it("shows the Stand tab on the all-projects board, with every project", () => {
 		openProject();
 		renderBoard();
-		expect(screen.queryByRole("tab", { name: "Jira" })).not.toBeInTheDocument();
-		cleanup();
 
-		const shared = boardSession({ id: "s2", title: "Shared work", status: "working", cloud: { orgId: "org-elsewhere", shared: true } });
-		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([shared]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha" } }], isSuccess: true });
-		renderBoard("p1");
-		expect(screen.queryByRole("tab", { name: "Jira" })).not.toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Stand" })).toBeInTheDocument();
+		expect(screen.getByTestId("stand-tab-stub")).toHaveAttribute("data-default-project", "");
 	});
 });

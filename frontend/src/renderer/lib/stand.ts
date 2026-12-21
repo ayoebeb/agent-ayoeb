@@ -224,10 +224,17 @@ export function isStandAwaitingDue(item: StandItem, now: number): boolean {
  */
 export function isStandItemStale(item: StandItem, now: number): boolean {
 	if (item.answeredAt || isStandAwaitingDue(item, now)) return false;
-	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
-	const since = Math.max(Date.parse(item.updatedAt), item.keptAt ? Date.parse(item.keptAt) : 0, due?.getTime() ?? 0);
-	return now - since >= STALE_AFTER_DAYS * 86_400_000;
+	return now - standQuietSince(item) >= STALE_AFTER_DAYS * 86_400_000;
 }
+
+/** When the item was last touched: updated, kept, or (for one set aside) the day it comes back. */
+function standQuietSince(item: StandItem): number {
+	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
+	return Math.max(Date.parse(item.updatedAt), item.keptAt ? Date.parse(item.keptAt) : 0, due?.getTime() ?? 0);
+}
+
+/** Whole days nobody has touched the item. */
+export const standQuietDays = (item: StandItem, now: number): number => Math.max(0, Math.floor((now - standQuietSince(item)) / 86_400_000));
 
 /**
  * The card for "Do now": the first open decision, else the first thing to test,

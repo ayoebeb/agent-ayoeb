@@ -49,13 +49,12 @@ const (
 	MaxOptions      = 6
 	MaxOptionRunes  = 80
 	MaxCommandRunes = 2000
-	MaxAnswerRunes  = 2000
 	// MaxItemsPerProject stops a runaway agent from filling the screen.
 	MaxItemsPerProject = 50
 
 	// AnsweredFor is how long an answered item stays visible when its
 	// orchestrator neither updates nor removes it.
-	AnsweredFor = 4 * time.Hour
+	AnsweredFor = 24 * time.Hour
 
 	// DoneAnswer is what the "done" button sends.
 	DoneAnswer = "Gedaan"
@@ -892,9 +891,7 @@ func answerText(item domain.StandItem, in AnswerInput) (string, error) {
 		if text == "" {
 			return "", apierr.Invalid("STAND_ANSWER_REQUIRED", "Write an answer first", nil)
 		}
-		if utf8.RuneCountInString(text) > MaxAnswerRunes {
-			return "", tooLong("answer", MaxAnswerRunes)
-		}
+		// No length cap: the user's own words go to the orchestrator whole.
 		return text, nil
 	default:
 		return "", apierr.Invalid("STAND_ANSWER_KIND_INVALID", `The answer kind must be "option", "done" or "text"`, nil)

@@ -53,10 +53,11 @@ import { useShellMaybe } from "../lib/shell-context";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { ProjectTerminationFeedback } from "./SessionTopbarActions";
 import { ProjectBoardActions } from "./ProjectBoardActions";
-import { JiraBoardView } from "./JiraBoardView";
+import { StandTab } from "./stand/StandKanban";
 import { BoardViewToggle } from "./BoardViewToggle";
 import { readBoardView, writeBoardView, type BoardView } from "../lib/board-view";
-import { startWorkerFromTicket } from "../lib/jira-new-task";
+import { useStand } from "../hooks/useStand";
+import { standProjectKey } from "../lib/stand-board";
 import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../hooks/useSessionMemory";
 import { toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
@@ -206,17 +207,16 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	activeScopeRef.current = scopeKey;
 	const [archiveOpen, setArchiveOpen] = useState(false);
 	useEffect(() => setArchiveOpen(false), [scopeKey]);
-	// Agents or Jira: remembered per project, so the board opens where it was left.
+	// Stand or agents: remembered per project, so the board opens where it was left.
 	const [boardView, setBoardView] = useState<BoardView>(() => readBoardView(scopeKey));
 	useEffect(() => setBoardView(readBoardView(scopeKey)), [scopeKey]);
 	const chooseBoardView = (view: BoardView) => {
 		setBoardView(view);
 		writeBoardView(scopeKey, view);
 	};
-	// Jira belongs to a real project the person can start work in: not the
-	// standalone shelf, not a project shared with them, not a host that is offline.
-	const jiraAvailable = Boolean(projectId && workspace) && projectId !== STANDALONE_WORKSPACE_ID && workspace?.kind !== STANDALONE_PROJECT_KIND && !guest && (!hostId || connected);
-	const showJira = jiraAvailable && boardView === "jira";
+	// A project with no agents yet shows its invitation, unless the Stand already has something.
+	const emptyProjectStand = useStand({ kind: "all" }, showProjectEmpty && boardView === "stand");
+	const showStand = !showWelcome && boardView === "stand" && (!showProjectEmpty || emptyProjectStand.items.length + emptyProjectStand.auto.length > 0);
 	// Cmd+K's "Open archive" asks this project's board to open it, from here or
 	// from a page that navigates here first.
 	const archiveOpenRequest = useUiStore((state) => state.archiveOpenRequest);
@@ -295,7 +295,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 							{boardLabel}
 							{hostId ? <span className="truncate text-muted-foreground">· {labelForHost(hostId) ?? hostId}</span> : null}
 						</PageTopbarTitle>
-						{jiraAvailable ? <BoardViewToggle value={boardView} onChange={chooseBoardView} /> : null}
+						<BoardViewToggle value={boardView} onChange={chooseBoardView} />
 					</>
 				)}
 				actions={showWelcome ? undefined : actions}
@@ -343,16 +343,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					</span>
 				</div>
 			) : null}
-					{showJira && projectId ? (
-						<JiraBoardView
-							projectId={projectId}
-							hostId={hostId}
-							sessions={workspace?.sessions ?? []}
-							onOpenSettings={() => useUiStore.getState().openProjectSettings(projectId, hostId)}
-							onOpenSession={openSession}
-							onOpenOrchestrator={(sessionId) => void navigate(sessionNavigateTarget(projectId, sessionId, hostId))}
-							onStartWorker={(ticket) => startWorkerFromTicket(ticket, projectId, hostId)}
-						/>
+					{showStand ? (
+						<StandTab defaultProjectKey={projectId ? standProjectKey({ hostId: hostId ?? LOCAL_HOST, projectId }) : undefined} />
 					) : !hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
 					<p className="py-10 text-center text-xs text-passive">{t("shell.couldNotLoadSessions")}</p>
 				) : hostId && !workspace ? null : showWelcome ? (
@@ -385,7 +377,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				)}
 			</div>
 
-			{hasArchive && !showJira ? (
+			{hasArchive && !showStand ? (
 				<div className="flex h-9 shrink-0 items-center border-t border-border px-2">
 					<Button
 						aria-haspopup="dialog"

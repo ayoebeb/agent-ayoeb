@@ -216,7 +216,7 @@ Three rules:
    `Antwoord op '<title>': <label>`, delivered like `ao send`. The card stays,
    collapsed to "Sent: ...", and no `notify-user` question closes.
 2. **A card goes away only** when its orchestrator updates or removes it, the
-   human dismisses it, or four hours after it was answered.
+   human dismisses it, or a day after it was answered.
 3. **A new revision is a new, open card.** An answer or dismissal names the
    `revision` the human saw; a replaced one is refused, and an answer already on
    its way stays with the old revision.

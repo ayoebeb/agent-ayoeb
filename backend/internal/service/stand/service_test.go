@@ -433,6 +433,22 @@ func TestAnswerSendsTheOwnersWordsOnce(t *testing.T) {
 	}
 }
 
+func TestAnswerTextHasNoLengthLimit(t *testing.T) {
+	f := newFixture(t)
+	stored, _ := f.set(merge())
+	long := strings.Repeat("a long reply ", 1539)[:20000]
+	item, err := f.answer("mer", "merge-42", stand.AnswerInput{Kind: stand.AnswerText, Text: long, Revision: stored.Revision})
+	if err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if item.Answer != strings.TrimSpace(long) {
+		t.Fatalf("stored answer has %d characters, want %d", len(item.Answer), len(strings.TrimSpace(long)))
+	}
+	if len(f.sessions.sent) != 1 || f.sessions.sent[0].message != stand.Message(item.Title, strings.TrimSpace(long)) {
+		t.Fatalf("the whole reply is delivered, got %d messages", len(f.sessions.sent))
+	}
+}
+
 func TestAnswerStagesPastedFilesAndNamesThemInTheMessage(t *testing.T) {
 	shots := []ports.SpawnAttachment{{Ext: ".png", Data: []byte("a")}, {Ext: ".png", Data: []byte("b")}}
 	for name, tc := range map[string]struct {

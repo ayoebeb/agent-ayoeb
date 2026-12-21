@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => mocks.navigate,
 }));
+vi.mock("../lib/board-view", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/board-view")>()), readBoardView: () => "agents" }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
 	cloudSessionsQueryKey: ["cloud-sessions"],

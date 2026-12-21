@@ -11,10 +11,11 @@ import {
 } from "@/components/app-icons";
 import { useControlRoom } from "../../hooks/useControlRoom";
 import { useStand } from "../../hooks/useStand";
-import { useStandAllProjects } from "../../hooks/useStandAllProjects";
 import { useCrew, useCrewConversation } from "../../hooks/useCrew";
-import { clientForSessionHost, labelForHost } from "../../lib/host-clients";
-import { LOCAL_HOST } from "../../lib/hosts";
+import { clientForSessionHost } from "../../lib/host-clients";
+import { writeBoardView } from "../../lib/board-view";
+import { LOCAL_HOST, refKey } from "../../lib/hosts";
+import { standWaitingCount } from "../../lib/stand";
 import {
 	compactAge,
 	crewRowWaitsOnYou,
@@ -26,12 +27,11 @@ import {
 	type FileOverlap,
 	type CrewModel,
 } from "../../lib/crew";
-import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { projectNavigateTarget, sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { getSessionStatusDotView, getSessionStatusView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
 import { primaryPR, type WorkspaceSession } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { StandBoard } from "../stand/StandBoard";
 import { ApprovalPrompt, QuestionPrompt } from "../stand/PendingRequest";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -50,33 +50,34 @@ export function shortBranch(branch: string | undefined): string | undefined {
 }
 
 /**
- * The Stand beside the orchestrator's chat: what waits on the user, then what
- * runs or waits on someone else. For this project the crew is part of it, one
- * row per worker: who is doing what, and does it need me, without opening a
- * session. For all projects it lists what every computer's Stand reports.
+ * The orchestrator's crew beside its chat: who works on what, and which of them
+ * waits on the user, one row per worker, without opening a session. What waits
+ * on the user is the Stand on the Board, which this rail counts and opens.
  */
 export function CrewRail({ active = true, orchestrator }: { active?: boolean; orchestrator: WorkspaceSession }) {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const { model, now } = useCrew(orchestrator, true);
 	const room = useControlRoom(orchestrator);
 	const [doneOpen, setDoneOpen] = useState(false);
-	const [allProjects, setAllProjects] = useStandAllProjects();
 	const hostId = orchestrator.hostId ?? LOCAL_HOST;
-	const stand = useStand(allProjects ? { kind: "all" } : { kind: "project", hostId, projectId: orchestrator.workspaceId }, active);
+	const stand = useStand({ kind: "project", hostId, projectId: orchestrator.workspaceId }, active);
 	const nowMs = now.getTime();
 
-	const rowsOf = (id: CrewGroupId) => (allProjects ? [] : (model.groups.find((group) => group.id === id)?.rows ?? []));
+	const rowsOf = (id: CrewGroupId) => model.groups.find((group) => group.id === id)?.rows ?? [];
 	// Only a worker with an approval or question waits on the person. One with a
 	// failing check or requested changes still runs, or waits on others.
 	const flagged = rowsOf("needsYou");
 	const needsYou = flagged.filter(crewRowWaitsOnYou);
 	const running = [...flagged.filter((row) => !crewRowWaitsOnYou(row)), ...rowsOf("working"), ...rowsOf("inReview")];
 	const done = rowsOf("done");
-	// This project's workers are the crew rows below, so their derived item would
-	// list them twice.
-	const auto = allProjects ? stand.auto : stand.auto.filter((item) => item.kind !== "worker");
 	const pausedReviews = new Set(stand.auto.filter((item) => item.review === "paused").map((item) => item.sessionId));
-	const hostLabel = (id: string) => (allProjects && id !== LOCAL_HOST ? (labelForHost(id) ?? id) : undefined);
+	// This project's workers are the rows below, so the Stand's count leaves their derived items out.
+	const waiting = standWaitingCount(stand, needsYou.length);
+	const openStand = () => {
+		writeBoardView(refKey({ host: hostId, id: orchestrator.workspaceId }), "stand");
+		void navigate(projectNavigateTarget(orchestrator.workspaceId, hostId));
+	};
 	const crewRow = (row: CrewRow) => (
 		<CrewRowView
 			active={active}
@@ -88,39 +89,41 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 			row={row}
 		/>
 	);
+	const list = "flex flex-col divide-y divide-border rounded-lg bg-interactive-hover";
 	return (
 		<section aria-label={t("stand.aria")} className="flex h-full min-h-0 flex-col" data-testid="crew-rail">
 			<header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5">
 				<h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{t("stand.title")}</h2>
-				<div aria-label={t("stand.scopeLabel")} className="flex shrink-0 items-center gap-1" role="group">
-					<Button aria-pressed={!allProjects} onClick={() => setAllProjects(false)} size="xs" variant="quiet">
-						{t("stand.scopeProject")}
-					</Button>
-					<Button aria-pressed={allProjects} onClick={() => setAllProjects(true)} size="xs" variant="quiet">
-						{t("stand.scopeAll")}
-					</Button>
-				</div>
+				<Button data-testid="crew-open-stand" onClick={openStand} size="xs" variant="secondary">
+					{t("stand.home.open")}
+					{waiting > 0 ? <span className="tabular-nums text-passive">{waiting}</span> : null}
+				</Button>
 			</header>
 			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pb-3">
 				{stand.isError ? <p className="px-3 py-1 text-caption text-destructive" role="alert">{t("stand.loadFailed")}</p> : null}
-				<div className="px-2">
-					<StandBoard
-						auto={auto}
-						decisionRows={needsYou.map(crewRow)}
-						empty={<p className="px-1 py-1 text-sm text-passive">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>}
-						hostLabel={hostLabel}
-						items={stand.items}
-						now={nowMs}
-						runningFooter={done.length > 0 ? (
-							<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
-								<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
-							</DoneGroup>
-						) : undefined}
-						runningRows={running.map(crewRow)}
-						showProject={allProjects}
-					/>
+				<div className="flex flex-col gap-3 px-2">
+					{needsYou.length > 0 ? (
+						<div data-testid="crew-needs-you">
+							<h3 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.category.decide")}</h3>
+							<ul className={list}>{needsYou.map(crewRow)}</ul>
+						</div>
+					) : null}
+					{running.length > 0 ? (
+						<div data-testid="crew-running">
+							<h3 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.othersSection")}</h3>
+							<ul className={list}>{running.map(crewRow)}</ul>
+						</div>
+					) : null}
+					{done.length > 0 ? (
+						<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
+							<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
+						</DoneGroup>
+					) : null}
+					{needsYou.length + running.length + done.length === 0 ? (
+						<p className="px-1 py-1 text-sm text-passive">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>
+					) : null}
 				</div>
-				{allProjects ? null : <OverlapNotice model={model} onReview={() => room.show("changes")} />}
+				<OverlapNotice model={model} onReview={() => room.show("changes")} />
 			</div>
 		</section>
 	);

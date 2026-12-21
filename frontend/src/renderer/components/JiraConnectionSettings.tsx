@@ -68,7 +68,6 @@ export function JiraConnectionSettings({ projectId, hostId }: { projectId: strin
 	const complete = draft.siteUrl.trim() !== "" && draft.email.trim() !== "" && (draft.apiToken.trim() !== "" || keepsSavedToken);
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: jiraQueryKeys.connection(projectId, hostId) });
-		void queryClient.invalidateQueries({ queryKey: jiraQueryKeys.board(projectId, hostId) });
 	};
 
 	const test = useMutation({

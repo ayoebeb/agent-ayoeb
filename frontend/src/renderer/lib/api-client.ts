@@ -156,8 +156,6 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/projects/{id}/config",
 	"/api/v1/projects/{id}/jira",
 	"/api/v1/projects/{id}/jira/test",
-	"/api/v1/projects/{id}/jira/board",
-	"/api/v1/projects/{id}/jira/tickets/{issueKey}/start",
 	"/api/v1/prs/{id}/merge",
 	"/api/v1/prs/{id}/resolve-comments",
 	"/api/v1/sessions",
