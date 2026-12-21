@@ -3,10 +3,7 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSummary } from "../../types/workspace";
-import { SessionAccessTag } from "./SessionAccessTag";
 import { SharedWithYouNotifier, shareArrivals } from "./SharedWithYouNotifier";
-import { sharedSessionVia, workspaceShareOf } from "../../hooks/useWorkspaceQuery";
-import type { CloudCpSharedProject } from "../../lib/cloud-cp";
 
 const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -124,98 +121,5 @@ describe("SharedWithYouNotifier", () => {
 		});
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p-store:s-fix:g-link", "p-old:s-old:g-old"]);
-	});
-});
-
-describe("workspaceShareOf", () => {
-	const item = (extra: Partial<CloudCpSharedProject>): CloudCpSharedProject => ({
-		grant: { id: "g", role: "viewer", status: "active", deniedCommands: [], redeemedAt: "2026-10-30T00:00:00Z" },
-		project: { id: "p", orgId: "o" } as CloudCpSharedProject["project"],
-		...extra,
-	});
-
-	it("keeps how each share reached the person", () => {
-		const share = workspaceShareOf([
-			item({ grant: { ...item({}).grant, id: "g-whole" }, source: "team", viaTeamName: "Platform" }),
-			item({ grant: { ...item({}).grant, id: "g-link" }, sessionId: "s1", source: "link" }),
-		]);
-		expect(share.wholeProject).toEqual({ grantId: "g-whole", viaTeamName: "Platform", source: "team" });
-		expect(share.sessions?.s1).toEqual({ grantId: "g-link", source: "link" });
-	});
-
-	it("names the whole project's team only for a session not shared on its own", () => {
-		const share = workspaceShareOf([
-			item({ grant: { ...item({}).grant, id: "g-whole" }, source: "team", viaTeamName: "Platform" }),
-			item({ grant: { ...item({}).grant, id: "g-direct" }, sessionId: "s-direct", source: "direct" }),
-			item({ grant: { ...item({}).grant, id: "g-team" }, sessionId: "s-team", source: "team", viaTeamName: "Data infra" }),
-		]);
-		expect(sharedSessionVia(share, "s-direct")).toBeUndefined();
-		expect(sharedSessionVia(share, "s-team")).toBe("Data infra");
-		expect(sharedSessionVia(share, "s-other")).toBe("Platform");
-	});
-});
-
-describe("SessionAccessTag", () => {
-	const SHARED_LIST = ["cloud-shared-workspaces", "https://cp.test"];
-	let queryClient: QueryClient;
-	const tag = (session: Parameters<typeof SessionAccessTag>[0]["session"]) => (
-		<QueryClientProvider client={queryClient}><SessionAccessTag session={session} /></QueryClientProvider>
-	);
-	beforeEach(() => {
-		mocks.liveCalls = 0;
-		mocks.live = undefined;
-		mocks.teams = true;
-		queryClient = new QueryClient();
-		queryClient.setQueryData(SHARED_LIST, []);
-	});
-
-	it("in a build without Teams shows no tag, and asks for nothing", () => {
-		mocks.teams = false;
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "viewer" }] };
-		const { container } = render(tag({ id: "s1", cloud: { orgId: "org", shared: true, sharedVia: "Platform" } as never }));
-		expect(container.textContent).toBe("");
-		expect(mocks.liveCalls).toBe(0);
-	});
-
-	it("does nothing, and asks for nothing, on the person's own sessions", () => {
-		const { container } = render(tag({ id: "s1", cloud: { orgId: "org" } as never }));
-		expect(container.textContent).toBe("");
-		expect(mocks.liveCalls).toBe(0);
-	});
-
-	it("asks for nothing on a session that has ended", () => {
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "viewer" }] };
-		const { container } = render(tag({ id: "s1", isTerminated: true, cloud: { orgId: "org", shared: true } as never }));
-		expect(container.textContent).toBe("");
-		expect(mocks.liveCalls).toBe(0);
-	});
-
-	it("shows the live role and the team it came through", () => {
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "viewer" }] };
-		const { container, rerender } = render(tag({ id: "s1", cloud: { orgId: "org", shared: true, sharedVia: "Platform" } as never }));
-		expect(container.textContent).toBe("Can watch · via Platform");
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "editor" }] };
-		rerender(tag({ id: "s1", cloud: { orgId: "org", shared: true } as never }));
-		expect(container.textContent).toBe("Can write");
-	});
-
-	it("names no team while the shared list catches up with a role change, and asks it at once", async () => {
-		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "viewer" }] };
-		const session = { id: "s1", cloud: { orgId: "org", shared: true, sharedVia: "Recipient QA" } as never };
-		const { container, rerender } = render(tag(session));
-		expect(container.textContent).toBe("Can watch · via Recipient QA");
-		// A direct share raises the role above the team's; the list still says
-		// the team until it is read again.
-		mocks.live = { you: "me", viewers: [{ userId: "me", role: "editor" }] };
-		rerender(tag(session));
-		expect(container.textContent).toBe("Can write");
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces"] });
-		// Once the list answers after the change, its team shows again.
-		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			queryClient.setQueryData(SHARED_LIST, []);
-		});
-		expect(container.textContent).toBe("Can write · via Recipient QA");
 	});
 });

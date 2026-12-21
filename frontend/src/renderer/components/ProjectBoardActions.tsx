@@ -10,11 +10,10 @@ import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorRep
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-export function ProjectBoardActions({ actions, placement, quiet = false, cloud = false, style }: {
+export function ProjectBoardActions({ actions, placement, quiet = false, style }: {
 	actions: ProjectOrchestratorAction;
 	placement: "header" | "empty";
 	quiet?: boolean;
-	cloud?: boolean;
 	style?: CSSProperties;
 }) {
 	const { t } = useTranslation();
@@ -70,7 +69,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 							openNewTask();
 						}}
 						// The header's one filled action is New task.
-						variant={header ? "primary" : quiet || cloud ? "quiet" : "secondary"}
+						variant={header ? "primary" : quiet ? "quiet" : "secondary"}
 					>
 						<Plus className="size-icon-md" aria-hidden="true" />
 						<span data-compact-label={header ? "" : undefined}>{t(header ? "newTask.task" : "shell.newTask")}</span>

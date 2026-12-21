@@ -5,23 +5,17 @@ import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
-import { cloudProjectsQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clearTerminateSessionState } from "../hooks/useTerminateSession";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudOffering } from "../hooks/useCloudOffering";
-import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import type { CloudCpProject } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, isOrgAdmin, projectSandboxProvider } from "../lib/cloud-offering";
 import {
-	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, gitHubFullName, parseLocalScriptStep,
-	parseScriptSteps, projectAdditionalRepos, repoDirName, scriptStepTimeoutMinutes, serializeLocalScriptStep, serializeScriptSteps, type ScriptStepDraft,
+	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, parseLocalScriptStep,
+	scriptStepTimeoutMinutes, serializeLocalScriptStep, type ScriptStepDraft,
 } from "../lib/cloud-project-repos";
 import { cn } from "../lib/utils";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";
-import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -69,59 +63,6 @@ export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: 
 			void client.invalidateQueries({ queryKey: ["project", projectId] });
 			void client.invalidateQueries({ queryKey: workspaceQueryKey });
 		}} />;
-}
-
-/**
- * A Cloud project's Setup and Cleanup commands: the same settings and editor as
- * a local project, stored on the Cloud project (config.postCreate and
- * config.preRemove) and run by the session's worker. Setup runs once per
- * session after the checkout; Cleanup runs before the workspace is deleted,
- * which today only a Coder workspace supports.
- */
-export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState }: { projectId: string; cloudOrgId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const { client, ready, baseUrl } = useCloudCp();
-	const offering = useCloudOffering();
-	const { org } = useCloudOrg();
-	// Setup and Cleanup run in every member's later sessions, so only owners and
-	// admins change them (the control plane enforces it too). A role the
-	// renderer does not know yet leaves the decision to the server.
-	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !isOrgAdmin(org);
-	const queryKey = cloudProjectSettingsQueryKey(baseUrl, cloudOrgId, projectId);
-	const query = useQuery({
-		queryKey, enabled: ready, retry: false,
-		queryFn: ({ signal }) => client.getProject(cloudOrgId, projectId, { signal }).then((response) => response.project),
-	});
-	if (!ready) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{t("settings.cloudProject.signIn")}</p>;
-	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
-	const project: CloudCpProject = query.data;
-	// A step can run in any of the project's repositories: the main one (the
-	// default) or one of the additional ones checked out beside it, named by the
-	// folder it checks out into.
-	const repositories = projectAdditionalRepos(project.config).map((repo) => ({ folder: repoDirName(repo.url), label: gitHubFullName(repo.url) ?? repo.url }));
-	const save = async (steps: ScriptSteps) => {
-		// Settings merge objects but replace arrays, so only the two lists are sent;
-		// an empty list clears it. Every other config key stays as stored.
-		const response = await client.updateProjectSettings(project.orgId, project.id, {
-			config: { postCreate: serializeScriptSteps(steps.postCreate), preRemove: serializeScriptSteps(steps.preRemove ?? []) },
-		});
-		queryClient.setQueryData(queryKey, response.project);
-	};
-	return <ScriptsEditor key={`${cloudOrgId}/${projectId}`} scratch={false}
-		postCreate={parseScriptSteps(project.config?.postCreate, project.repositoryUrl)} preRemove={parseScriptSteps(project.config?.preRemove, project.repositoryUrl)}
-		repositories={repositories}
-		cloud={{ cleanupRuns: cleanupRunsOn(projectSandboxProvider(project.config, offering)), readOnly }}
-		save={save} onSaveState={onSaveState} onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
-}
-
-/** The cloud providers that run a project's Cleanup before deleting a session's workspace. */
-const CLEANUP_PROVIDERS = new Set([CODER_PROVIDER, FREESTYLE_PROVIDER, "docker"]);
-
-/** Whether Cleanup runs on provider; an unresolved provider ("") is not said not to. */
-function cleanupRunsOn(provider: string): boolean {
-	return provider === "" || CLEANUP_PROVIDERS.has(provider);
 }
 
 type ScriptSteps = { postCreate: ScriptStepDraft[]; preRemove?: ScriptStepDraft[] };

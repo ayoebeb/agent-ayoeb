@@ -11,7 +11,6 @@ import {
 } from "@aoagents/product-ui";
 import { AlertTriangle, Archive, RotateCw } from "@/components/app-icons";
 import {
-	CLOUD_PROJECT_KIND,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSession,
@@ -30,11 +29,8 @@ import {
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { useTerminateSession } from "../hooks/useTerminateSession";
-import { useCloudCp } from "../hooks/useCloudCp";
 import { useSessionParticipants } from "../hooks/useSessionParticipants";
-import { useCloudProjectsQuery, useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { useCloudOffering } from "../hooks/useCloudOffering";
-import { FREESTYLE_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
+import { useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { BoardWelcome, ProjectBoardEmpty } from "./BoardEmptyStates";
 import { ProjectImportOffer } from "./ProjectImportOffer";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
@@ -95,17 +91,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
 		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
-	// A Freestyle cloud project's orchestrator starts in place (see
-	// OrchestratorStartingChat); its session does not exist yet, so the
-	// project's provider decides, as the control plane's does.
-	// Only this machine's cloud projects start in place: a remote host's board
-	// never reads this machine's cloud settings (as useCloudCp below).
-	const localCloudBoard = !hostId && workspace?.kind === CLOUD_PROJECT_KIND;
-	const cloudProjects = useCloudProjectsQuery({ enabled: localCloudBoard });
-	const offering = useCloudOffering(localCloudBoard);
-	const cloudProject = cloudProjects.data?.find((candidate) => candidate.id === projectId);
-	const startsInPlace = localCloudBoard && cloudProject !== undefined &&
-		projectSandboxProvider(cloudProject.config, offering) === FREESTYLE_PROVIDER;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
 	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
@@ -122,25 +107,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		hostId,
 	});
 	const { isProjectRestarting, isProvisioning } = projectActions;
-	// A Freestyle cloud project just created starts its orchestrator on its own
-	// (only those are flagged, see CreateProjectFlow), so it opens on the
-	// orchestrator starting in place rather than on an empty board.
-	const autoStartFlagged = useUiStore((state) => !hostId && projectId !== undefined && state.autoStartOrchestratorProjectIds.has(projectId));
-	const autoStartPending = autoStartFlagged && !orchestrator;
-	const { openOrchestrator } = projectActions;
-	useEffect(() => {
-		if (!autoStartFlagged || !projectId) return;
-		if (orchestrator) {
-			useUiStore.getState().setAutoStartOrchestrator(projectId, false);
-			return;
-		}
-		if (workspace?.kind !== CLOUD_PROJECT_KIND || !startsInPlace) return;
-		// Read the store, not this render: the flag is consumed exactly once.
-		const ui = useUiStore.getState();
-		if (!ui.autoStartOrchestratorProjectIds.has(projectId)) return;
-		ui.setAutoStartOrchestrator(projectId, false);
-		openOrchestrator();
-	}, [autoStartFlagged, openOrchestrator, orchestrator, projectId, startsInPlace, workspace?.kind]);
 	useSessionShortcut("open-orchestrator", () => {
 		if (!projectId || projectId === STANDALONE_WORKSPACE_ID || workspace?.kind === STANDALONE_PROJECT_KIND || workspace?.shared) return;
 		projectActions.openOrchestrator();
@@ -163,7 +129,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
 	// Who is in each shared cloud session, read without joining any of them.
 	const participantsBySession = useSessionParticipants(activeSessions, !hostId);
-	const { userId: cloudUserId } = useCloudCp(!hostId && activeSessions.some((session) => Boolean(session.cloud)));
 	const boardSessions = activeSessions.map((session) =>
 		session.status === "no_signal" || session.displayStatus === "No signal"
 			? { ...session, kanbanColumn: "building" as const }
@@ -273,15 +238,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const actions = projectId && (!hostId || connected) ? (
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
-			{guest ? null : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} cloud={workspace?.kind === CLOUD_PROJECT_KIND} />}
+			{guest ? null : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} />}
 		</>
 	) : undefined;
 
-	if (projectId && (isProvisioning || projectActions.isSpawning || autoStartPending)) {
+	if (projectId && (isProvisioning || projectActions.isSpawning)) {
 		return <OrchestratorStartingChat
-			cloud={workspace?.kind === CLOUD_PROJECT_KIND || autoStartPending}
-			freestyle={startsInPlace || autoStartPending}
-			coderWorkspaceUrl={workspace?.sessions.find((session) => session.kind === "orchestrator")?.cloud?.coderWorkspaceUrl}
 			harness={workspace?.orchestratorAgent ?? workspace?.sessions.find((session) => session.kind === "orchestrator")?.provider}
 		/>;
 	}
@@ -362,7 +324,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						renderSessionCard={(session) => (
 							<BoardSessionCardAdapter
 								participants={participantsBySession.get(session.id)}
-								me={cloudUserId}
 								memory={memoryBySession?.get(session.id)}
 								memoryTone={chipToneOf(session)}
 								onOpen={() => openSession(session)}

@@ -8,10 +8,9 @@ import { useTranslation } from "react-i18next";
 import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
-import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
 	buildChatSearchCommands,
 	buildCommands,
@@ -33,7 +32,6 @@ import {
 import {
 	type CommandPaletteFileSearchResponse,
 	commandPaletteChatSearchQueryOptions,
-	commandPaletteCloudChatSearchQueryOptions,
 	commandPaletteContentSearchQueryOptions,
 	commandPaletteFileSearchAvailable,
 	commandPaletteFileSearchQueryOptions,
@@ -51,7 +49,6 @@ import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import {
-	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	hasConfiguredOrchestratorAgent,
 	openPRs,
@@ -191,12 +188,11 @@ export function CommandPalette() {
 	const normalizedFileQuery = debouncedQuery.trim();
 	const fileSearchEnabled = isOpen
 		&& normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS
-		&& commandPaletteFileSearchAvailable(activeFileTarget, cloud.ready);
+		&& commandPaletteFileSearchAvailable(activeFileTarget);
 	const fileSearchOptions = commandPaletteFileSearchQueryOptions({
 		target: activeFileTarget ?? { projectId: "", sessionId: "" },
 		query: normalizedFileQuery,
 		errorMessage: t("command.searchFilesError"),
-		cloud,
 	});
 	// Each search keeps its last answer on screen until the next one lands, so
 	// typing never blanks the rows the user is reading. File answers are kept
@@ -209,12 +205,11 @@ export function CommandPalette() {
 			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, normalizedFileQuery) ? previous : undefined,
 	});
 	// File contents (this session's daemon) and chats (this machine) are searched
-	// beside file names; Cloud sessions have no daemon to search their contents.
+	// beside file names.
 	const searchQueryReady = isOpen && normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS;
-	// A Cloud session's contents are searched by its worker, once Cloud is signed in.
-	const contentTarget = activeFileTarget && (!activeFileTarget.cloudOrgId || cloudReady) ? activeFileTarget : undefined;
+	const contentTarget = activeFileTarget;
 	const contentSearchEnabled = searchQueryReady && (view.mode === "root" || view.mode === "file-search") && Boolean(contentTarget);
-	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"), cloud);
+	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"));
 	const contentSearchQuery = useQuery({
 		...contentSearchOptions,
 		enabled: contentSearchEnabled,
@@ -225,16 +220,6 @@ export function CommandPalette() {
 	const chatSearchQuery = useQuery({
 		...commandPaletteChatSearchQueryOptions(normalizedFileQuery, t("command.searchChatsError")),
 		enabled: chatSearchEnabled,
-		placeholderData: keepPreviousData,
-	});
-	// Cloud chats are searched in the control plane, one organization at a time.
-	const cloudChatOrgIds = useMemo(
-		() => [...new Set(workspaces.flatMap((workspace) => workspace.kind === "cloud" && workspace.cloudOrgId ? [workspace.cloudOrgId] : []))],
-		[workspaces],
-	);
-	const cloudChatSearchQuery = useQuery({
-		...commandPaletteCloudChatSearchQueryOptions(cloud, cloudChatOrgIds, normalizedFileQuery),
-		enabled: chatSearchEnabled && cloudReady && cloudChatOrgIds.length > 0,
 		placeholderData: keepPreviousData,
 	});
 
@@ -346,26 +331,16 @@ export function CommandPalette() {
 	);
 	const findLocalChatWorkspace = useCallback(
 		(sessionId: string | undefined) => workspaces.find((workspace) =>
-			!workspace.hostId && workspace.kind !== "cloud"
-			&& workspace.sessions.some((session) => session.id === sessionId && !session.hostId && !session.cloud)),
+			!workspace.hostId
+			&& workspace.sessions.some((session) => session.id === sessionId && !session.hostId)),
 		[workspaces],
 	);
-	const findCloudChatWorkspace = useCallback(
-		(sessionId: string | undefined) => workspaces.find((workspace) =>
-			workspace.kind === "cloud" && workspace.sessions.some((session) => session.id === sessionId && session.cloud)),
-		[workspaces],
-	);
-	// A chat this machine or Cloud holds; Cloud's hits are kept only for sessions listed here.
-	const findChatWorkspace = useCallback(
-		(sessionId: string | undefined) => findLocalChatWorkspace(sessionId) ?? findCloudChatWorkspace(sessionId),
-		[findCloudChatWorkspace, findLocalChatWorkspace],
-	);
+	const findChatWorkspace = findLocalChatWorkspace;
 	const chatItems = useMemo(
 		() => {
 			if (!chatSearchEnabled) return [];
 			const hits = [
 				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId)),
-				...(cloudReady ? cloudChatSearchQuery.data?.results ?? [] : []).filter((hit) => findCloudChatWorkspace(hit.sessionId)),
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
 				const workspace = findChatWorkspace(hit.sessionId);
@@ -375,7 +350,7 @@ export function CommandPalette() {
 				};
 			});
 		},
-		[chatSearchEnabled, chatSearchQuery.data, cloudChatSearchQuery.data, cloudReady, findChatWorkspace, findCloudChatWorkspace, findLocalChatWorkspace, t],
+		[chatSearchEnabled, chatSearchQuery.data, findChatWorkspace, findLocalChatWorkspace, t],
 	);
 
 	const groups = useMemo(() => {
@@ -397,8 +372,7 @@ export function CommandPalette() {
 	const searchStale = normalizedFileQuery !== query.trim()
 		|| fileSearchQuery.isPlaceholderData
 		|| contentSearchQuery.isPlaceholderData
-		|| chatSearchQuery.isPlaceholderData
-		|| cloudChatSearchQuery.isPlaceholderData;
+		|| chatSearchQuery.isPlaceholderData;
 	const autoSelectable = (item: CommandItemModel) => !item.disabled && !(searchStale && isSearchGroup(item.group));
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
@@ -596,16 +570,6 @@ export function CommandPalette() {
 				return;
 			}
 			const workspace = workspaces.find((candidate) => candidate.id === projectId);
-			// Cloud projects carry no local orchestrator-agent config; spawn the
-			// orchestrator as a cloud session in its own sandbox instead of falling
-			// through to the project-settings page.
-			if (workspace?.kind === "cloud") {
-				const sessionId = await spawnCloudOrchestrator(queryClient, projectId);
-				await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-				navigateToTarget(sessionRoute(projectId, sessionId));
-				if (isCurrentRun()) closePalette();
-				return;
-			}
 			if (!hasConfiguredOrchestratorAgent(workspace)) {
 				if (workspace) {
 					navigateToTarget({ to: "/projects/$projectId/settings", params: { projectId } });
@@ -649,10 +613,7 @@ export function CommandPalette() {
 					useUiStore.getState().restartingProjectIds.has(action.projectId)
 					|| useUiStore.getState().provisioningProjectIds.has(sessionUiKey(action.projectId, params.hostId))
 				);
-				// New task opens a modal only for a cloud project; others get a page.
-				const taskOpensModal = action.kind === "open-new-task"
-					&& workspaces.some((workspace) => workspace.id === action.projectId && workspace.kind === CLOUD_PROJECT_KIND);
-				if (opensModal(action, taskOpensModal) && !blockedTask) beginModalHandoff();
+				if (opensModal(action) && !blockedTask) beginModalHandoff();
 				switch (action.kind) {
 					case "navigate":
 						navigateToTarget(action.target);
@@ -1072,10 +1033,8 @@ export function CommandPalette() {
 }
 
 /** Whether a palette action closes the palette into another modal. */
-function opensModal(action: NonNullable<CommandItemModel["action"]>, taskOpensModal: boolean): boolean {
+function opensModal(action: NonNullable<CommandItemModel["action"]>): boolean {
 	switch (action.kind) {
-		case "open-new-task":
-			return taskOpensModal;
 		case "open-new-project":
 		case "open-archive":
 		case "open-shared-link":

@@ -41,9 +41,4 @@ describe("useSessionLinkSource", () => {
 		expect(renderHook(() => useSessionLinkSource("box-a"), { wrapper }).result.current.isLoading).toBe(true);
 	});
 
-	it("does not stay loading for a signed-out Cloud source", () => {
-		mocks.org.mockReturnValue({ org: undefined, ready: false });
-		const { result } = renderHook(() => useSessionLinkSource(undefined, "cloud"), { wrapper: wrapperFor(new QueryClient()) });
-		expect(result.current).toMatchObject({ isLoading: false, ready: false });
-	});
 });

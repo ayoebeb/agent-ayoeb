@@ -5,8 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorMessage } from "../../lib/api-client";
 import { useCueHost, useInvokeCueMutation, useProjectCuesQuery } from "../../hooks/useCuesQuery";
-import { fetchProjectCues, invokeCloudCue, projectCuesQueryKey, type CueDTO } from "../../lib/cues";
-import { shellTerminalsQueryKey, toShellTerminal, useOpenShellTerminal, type ShellTerminal } from "../../hooks/useShellTerminals";
+import { fetchProjectCues, projectCuesQueryKey, type CueDTO } from "../../lib/cues";
+import { shellTerminalsQueryKey, toShellTerminal, type ShellTerminal } from "../../hooks/useShellTerminals";
 import { markTerminalHandleFresh } from "../../lib/fresh-terminal-handles";
 import { terminalShellRequestValue, useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { Button } from "../ui/button";
@@ -89,7 +89,6 @@ function CueRunMenuTrigger({
 	const openedByPointer = useRef(false);
 	const invokeMutation = useInvokeCueMutation();
 	const cloud = useCueHost(cloudOrgId);
-	const openShellTerminal = useOpenShellTerminal();
 	const [invokingId, setInvokingId] = useState<string | null>(null);
 	const busy = invokingId !== null;
 	const spinner = busy || runningLastCue;
@@ -157,20 +156,6 @@ function CueRunMenuTrigger({
 		const origin = generation.current;
 		setInvokingId(cue.id);
 		try {
-			if (cloud) {
-				// A Cloud agent cue was sent to the session; a command cue runs in a
-				// new shell of its sandbox, which types the command once it is up.
-				// The command is queued as the shell is created, before its tab
-				// appears and its terminal connects.
-				const result = await invokeCloudCue(cloud, cue.id, sessionId);
-				rememberLastRunCue(projectId, cue.id);
-				if (result.kind !== "command" || !result.command) return;
-				const shell = await openShellTerminal.mutateAsync({ projectId, sessionId, cloud: { orgId: cloud.orgId }, initialInput: `${result.command}\r` });
-				if (!shell) return;
-				if (origin !== generation.current) return;
-				setActiveShellTerminal(shell.handleId);
-				return;
-			}
 			await useTerminalShellStore.getState().load();
 			if (origin !== generation.current) return;
 			const shell = terminalShellRequestValue(useTerminalShellStore.getState().preference);

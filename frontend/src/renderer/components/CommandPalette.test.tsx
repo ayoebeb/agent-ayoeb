@@ -443,55 +443,6 @@ describe("CommandPalette workspace file search", () => {
 		));
 	});
 
-	it("uses Cloud workspace search for a Cloud session", async () => {
-		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
-		ctx.workspaces[0].kind = "cloud";
-		ctx.workspaces[0].sessions[1]!.cloud = { orgId: "org-1" };
-		cloudSearchMock.mockResolvedValue({
-			query: "cloud",
-			results: [{ path: "src/cloud.ts", status: "added", size: 10, binary: false, fileFingerprint: "v1" }],
-			truncated: false,
-		});
-		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
-		fireEvent.change(input, { target: { value: "cloud" } });
-
-		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
-		expect(cloudSearchMock).toHaveBeenCalledWith(
-			"org-1",
-			"w-fix",
-			{ query: "cloud", limit: 20 },
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
-		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
-	});
-
-	it("goes quiet and stops asking while Cloud chat search is rate limited", async () => {
-		const { CloudCpError } = await import("../lib/cloud-cp/errors");
-		ctx.workspaces[0].kind = "cloud";
-		ctx.workspaces[0].cloudOrgId = "org-limited";
-		ctx.workspaces[0].sessions[1]!.cloud = { orgId: "org-limited" };
-		try {
-			cloudChatSearchMock.mockRejectedValue(new CloudCpError("Too many searches. Try again in a minute.", { status: 429, code: "rate_limited", retryAfterMs: 60_000 }));
-			getMock.mockResolvedValue({ data: { results: [], truncated: false } });
-			renderPalette();
-			act(() => useUiStore.getState().setCommandPaletteOpen(true));
-			const input = await screen.findByPlaceholderText(/search sessions/i);
-			fireEvent.change(input, { target: { value: "rate" } });
-			await waitFor(() => expect(cloudChatSearchMock).toHaveBeenCalledTimes(1), { timeout: 2_000 });
-			for (const value of ["rate l", "rate li", "rate limit"]) {
-				fireEvent.change(input, { target: { value } });
-				await new Promise((resolve) => setTimeout(resolve, 600));
-			}
-			expect(cloudChatSearchMock).toHaveBeenCalledTimes(1);
-			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-			expect(useUiStore.getState().globalToasts).toEqual([]);
-		} finally {
-			delete ctx.workspaces[0].cloudOrgId;
-		}
-	});
-
 	it("navigates to the selected connected-host worktree before opening its file", async () => {
 		ctx.params = { hostId: "host-a", projectId: "proj-1" };
 		ctx.workspaces[0].hostId = "host-a";
@@ -558,24 +509,6 @@ describe("CommandPalette content search", () => {
 		expect(screen.queryByText(rowTitle("Removed session hit"))).not.toBeInTheDocument();
 		expect(screen.queryByText(rowTitle("Unbound conversation hit"))).not.toBeInTheDocument();
 		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
-	it.each(["remote", "cloud"])("does not open a local chat hit in a %s session with the same ID", async (location) => {
-		const localSession = ctx.workspaces[0].sessions[0];
-		const originalSessions = ctx.workspaces[1].sessions;
-		ctx.workspaces[1].sessions = [{ ...localSession, id: "local-result", workspaceId: "proj-2" }];
-		if (location === "remote") ctx.workspaces[0].hostId = "other-host";
-		else ctx.workspaces[0].kind = "cloud";
-		try {
-			mockSearch([], [], [chatHit, { ...chatHit, messageId: "local", sessionId: "local-result", title: "Local chat hit" }]);
-			renderPalette();
-			act(() => useUiStore.getState().setCommandPaletteOpen(true));
-			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "close palette" } });
-			await screen.findByText(rowTitle("Local chat hit"), {}, { timeout: 2_000 });
-			expect(screen.queryByText(rowTitle("Palette cleanup"))).not.toBeInTheDocument();
-		} finally {
-			ctx.workspaces[1].sessions = originalSessions;
-		}
 	});
 
 	it.each([

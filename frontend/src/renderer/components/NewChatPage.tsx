@@ -118,8 +118,8 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 		attachmentsProject.current = projectId;
 		writeChatAttachments(draftScope, []);
 	}
-	// "/" skills come from this computer's agent; a Cloud task's agent runs in its sandbox without them.
-	const skills = useMemo(() => task.isCloudProject ? [] : readChatSkills(task.agent.value, hostId), [hostId, task.agent.value, task.isCloudProject]);
+	// "/" skills come from this computer's agent.
+	const skills = useMemo(() => readChatSkills(task.agent.value, hostId), [hostId, task.agent.value]);
 	const snapshot = useMemo<ConversationSnapshot>(
 		() => ({ ...startingConversationSnapshot(draftId, task.agent.value || "claude-code"), controller: { state: "ready" } }),
 		[draftId, task.agent.value],
@@ -141,9 +141,6 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 			configOptions: providerOptions,
 			showApprovalMode: !task.approvalModes || task.approvalModes.length > 0,
 			approvalModes: task.approvalModes,
-			// A Cloud task with no model picked runs the project's or the agent's
-			// default, as the New Task picker words it; it needs no choice.
-			...(task.isCloudProject ? { unsetModelLabel: t("newTask.cloudConfiguredDefault") } : {}),
 		};
 	};
 	const barSettings = barFor(task.turnSettings);
@@ -206,13 +203,6 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 		};
 	}, [router]);
 
-	// A Coder project keeps the New Task dialog and its own start-up: a link here hands over to it.
-	useEffect(() => {
-		if (!task.isCoderCloudProject) return;
-		void navigate({ to: "/new", search: { host: hostId }, replace: true });
-		useUiStore.getState().requestNewTask(projectId, hostId);
-	}, [hostId, navigate, projectId, task.isCoderCloudProject]);
-
 	// Load the session page's code now: a first visit otherwise renders the
 	// router's empty pending frame between this page and the session.
 	useEffect(() => {
@@ -226,15 +216,14 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 		interfaceMode: "chat" | "tui",
 		target: { projectId: string; hostId?: string },
 	) => {
-		// The session's chat shows the brief from its first frame; cloud and
-		// terminal sessions open on their own surfaces and need none of it.
-		if (!taskRef.current.isCloudProject && interfaceMode === "chat") {
+		// The session's chat shows the brief from its first frame; terminal
+		// sessions open on their own surface and need none of it.
+		if (interfaceMode === "chat") {
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
 		}
-		// A Cloud task is already on the board (the launch refreshed the Cloud list).
-		if (!taskRef.current.isCloudProject) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
@@ -399,8 +388,7 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 				centerInWindow
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
-				// A Cloud task cannot carry files yet, so its composer offers none.
-				holdAttachments={!task.isCloudProject}
+				holdAttachments
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
 				onStageAttachments={workspaceReady ? stagePrepared : undefined}
 				filePaths={workspaceFiles.data?.paths}
@@ -433,7 +421,6 @@ export function NewChatPage({ projectId, hostId }: { projectId: string; hostId?:
 							// session to switch yet, picking another agent changes it at once.
 							agentSwitch={{
 								projectId: task.catalogProjectId,
-								cloudOrgId: task.catalogCloudOrgId,
 								hostId,
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,

@@ -11,8 +11,6 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
  * lifecycle decisions all belong to the daemon. Nothing here recomputes them.
  */
 
-import type { ScriptRun } from "../lib/cloud-script-runs";
-import type { CloudAttachment } from "../lib/cloud-attachments";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -233,7 +231,6 @@ export interface ConversationMessage {
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
 	/** Files a cloud message carries, read back from the control plane. */
-	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
 }
 
@@ -510,8 +507,6 @@ export interface SystemEventDetail {
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable";
-	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
-	scriptRun?: ScriptRun;
 	/** account.switched: the account a stopped turn's conversation continues on. */
 	accountId?: string;
 	/** workspace.setup: how the project's Setup commands ended (exitCode, durationMs and output carry the rest). */

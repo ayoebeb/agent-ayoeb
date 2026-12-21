@@ -57,7 +57,7 @@ export function UsageView() {
 	const host = linkedComputers?.find((candidate) => candidate.hostId === chosenComputer);
 	const hostId = host?.hostId;
 	const hostReady = !host || host.status === "connected";
-	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
+	const workspaces = useWorkspaceQuery().data;
 	const projects = useMemo(
 		() => (workspaces ?? []).filter((workspace) => workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND),
 		[workspaces, hostId],

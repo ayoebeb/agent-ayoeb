@@ -44,7 +44,7 @@ describe("ReauthBanner", () => {
 		render(<ReauthBanner account={{ reauthRequiredAt: "2026-08-03T00:00:00Z" }} harness="codex" />);
 		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
-			focusAgentId: "codex", harnessView: "local", startLogin: true, preserveProject: true,
+			focusAgentId: "codex", startLogin: true, preserveProject: true,
 		});
 	});
 
@@ -53,7 +53,7 @@ describe("ReauthBanner", () => {
 		render(<ReauthBanner account={failed} harness="claude-code" sessionId="s1" />);
 		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
-			focusAgentId: "claude-code", harnessView: "local", loginAccountId: "acct-b", preserveProject: true,
+			focusAgentId: "claude-code", loginAccountId: "acct-b", preserveProject: true,
 		});
 	});
 
@@ -62,7 +62,7 @@ describe("ReauthBanner", () => {
 		render(<ReauthBanner account={failed} harness="claude-code" sessionId="s1" />);
 		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
-			focusAgentId: "claude-code", harnessView: "local", loginAccountId: "device-claude", preserveProject: true,
+			focusAgentId: "claude-code", loginAccountId: "device-claude", preserveProject: true,
 		});
 	});
 
@@ -78,14 +78,8 @@ describe("ReauthBanner", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Your Claude Code login on Macbook Air M1 has expired.");
 		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
-			focusAgentId: "claude-code", hostId: "host-air", harnessView: "local", startLogin: true, preserveProject: true,
+			focusAgentId: "claude-code", hostId: "host-air", startLogin: true, preserveProject: true,
 		});
-	});
-
-	it("logs a cloud session in on the cloud connection", async () => {
-		render(<ReauthBanner account={failed} harness="codex" cloud />);
-		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
-		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "codex", harnessView: "cloud" }));
 	});
 
 	it("stays silent for an account with no credential demand", () => {

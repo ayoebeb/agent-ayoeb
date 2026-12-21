@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Globe, Share } from "@/components/app-icons";
 import { type CloudShareFile, type CloudShareInspection, type CloudShareLink, type CloudShareLinks, type CloudSharePublishResult, artifactShareUrl } from "../../shared/cloud-share";
-import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
@@ -107,19 +106,11 @@ export function useShareAccess(): { baseUrl: string; signedIn: boolean } {
 }
 
 /**
- * The file an artifact is shared as, or undefined where the person cannot
- * share it: only the person who started a cloud session publishes its files,
- * and not once they are shared. A Scratchpad file belongs to the Scratchpad
- * workspace, as in the session view.
+ * The file an artifact is shared as. A Scratchpad file belongs to the
+ * Scratchpad workspace, as in the session view.
  */
-export function useArtifactShareFile(artifact: Pick<ArtifactRow, "cloud" | "sessionId" | "path" | "projectId"> | null): Omit<CloudShareFile, "baseUrl" | "shareId"> | undefined {
-	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
+export function useArtifactShareFile(artifact: Pick<ArtifactRow, "sessionId" | "path" | "projectId"> | null): Omit<CloudShareFile, "baseUrl" | "shareId"> | undefined {
 	if (!artifact) return undefined;
-	if (artifact.cloud) {
-		const owner = Boolean(cloudUserId) && artifact.cloud.createdByUserId === cloudUserId;
-		if (artifact.cloud.shared || !owner) return undefined;
-		return { source: "cloud", orgId: artifact.cloud.orgId, sessionId: artifact.sessionId, path: artifact.path, projectId: "" };
-	}
 	return { sessionId: artifact.sessionId, path: artifact.path, projectId: artifact.projectId ?? STANDALONE_WORKSPACE_ID };
 }
 

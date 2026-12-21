@@ -1,24 +1,9 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StrictMode, type ReactElement, type ReactNode } from "react";
+import { StrictMode, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	ActivityRow,
-	AdaptiveStreamPacingContext,
-	AssistantMessage,
-	calendarDayKey,
-	ChatHostId,
-	DaySeparator,
-	formatDayLabel,
-	HumanMessage,
-	humanBubbleClass,
-	LiveResponseStatus,
-	liveTaskLabel,
-	ProviderSwitchMarker,
-	TurnOutcome,
-} from "./ChatTimelineItems";
+import { ActivityRow, AssistantMessage, calendarDayKey, ChatHostId, DaySeparator, formatDayLabel, HumanMessage, humanBubbleClass, LiveResponseStatus, liveTaskLabel, ProviderSwitchMarker, TurnOutcome } from "./ChatTimelineItems";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
-import { groupScriptRuns } from "../../lib/cloud-script-runs";
 import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -47,10 +32,6 @@ function message(overrides: Partial<ConversationMessage> = {}): ConversationMess
 		createdAt: "2026-08-24T00:00:00Z",
 		...overrides,
 	};
-}
-
-function Cloud({ children }: { children: ReactNode }) {
-	return <AdaptiveStreamPacingContext.Provider value>{children}</AdaptiveStreamPacingContext.Provider>;
 }
 
 function runFrame(now: number) {
@@ -672,63 +653,6 @@ describe("AssistantMessage streaming", () => {
 		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
 	});
 
-	it("in Cloud chat, plays out a finished reply's buffered text quickly", () => {
-		const view = render(<Cloud><AssistantMessage message={message()} showCopy /></Cloud>);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: true })} showCopy /></Cloud>);
-		runFrame(0);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: false })} showCopy /></Cloud>);
-		// The remainder plays out over a few frames rather than landing at once.
-		expect(document.querySelector("p")?.textContent).not.toBe("aThe complete answer");
-		drain(32);
-		expect(document.querySelector("p")?.textContent).toBe("aThe complete answer");
-		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
-	});
-
-	it("in Cloud chat, shows a finished reply whole when its unrevealed remainder is too long to play out", () => {
-		const view = render(<Cloud><AssistantMessage message={message()} /></Cloud>);
-		// Long enough to leave more than a playout's worth after one frame, short
-		// enough to be smoothed at all.
-		const text = "a".padEnd(4_000, "x");
-		view.rerender(<Cloud><AssistantMessage message={message({ text, streaming: true })} /></Cloud>);
-		runFrame(0);
-		expect(document.querySelector("p")?.textContent).not.toBe(text);
-		view.rerender(<Cloud><AssistantMessage message={message({ text, streaming: false })} /></Cloud>);
-		expect(document.querySelector("p")?.textContent).toBe(text);
-		expect(frames.size).toBe(0);
-	});
-
-	it("in Cloud chat, shows a finished long reply whole instead of waiting on its queued snapshot", () => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		const text = "x".repeat(4001);
-		const view = render(<Cloud><AssistantMessage message={message({ text })} /></Cloud>);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: text + " pending" })} /></Cloud>);
-		expect(document.querySelector("p")?.textContent).toBe(text);
-		expect(vi.getTimerCount()).toBeGreaterThan(0);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: text + " pending", streaming: false })} /></Cloud>);
-		expect(document.querySelector("p")?.textContent).toBe(text + " pending");
-		expect(frames.size).toBe(0);
-		act(() => vi.advanceTimersByTime(200));
-		expect(document.querySelector("p")?.textContent).toBe(text + " pending");
-		expect(frames.size).toBe(0);
-	});
-
-	it("in Cloud chat, spreads bursts that arrive far apart over most of the gap between them", () => {
-		const view = render(<Cloud><AssistantMessage message={message()} /></Cloud>);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "a".padEnd(200, "x") })} /></Cloud>);
-		drain(0);
-		frameTime = 3_000;
-		const text = "a".padEnd(400, "x");
-		view.rerender(<Cloud><AssistantMessage message={message({ text })} /></Cloud>);
-		runFrame(3_000);
-		runFrame(3_032);
-		// A 140ms settle would reveal about a fifth of the burst in one frame; a
-		// second-apart stream reveals only a few percent.
-		const shown = document.querySelector("p")?.textContent?.length ?? 0;
-		expect(shown - 200).toBeLessThan(20);
-		drain(3_032);
-		expect(document.querySelector("p")?.textContent).toBe(text);
-	});
-
 	it("hides message actions while text is still buffered", () => {
 		const view = render(<AssistantMessage message={message()} showCopy />);
 		view.rerender(<AssistantMessage message={message({ text: "a buffered answer" })} showCopy />);
@@ -806,24 +730,6 @@ describe("ActivityRow", () => {
 		act(() => screen.getByRole("button", { name: "Show output" }).click());
 		expect(screen.getByRole("button", { name: "Hide output" })).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByText(/compose up/)).toBeInTheDocument();
-	});
-
-	it("draws a script run as the step log panel", () => {
-		const run = groupScriptRuns([{
-			sessionId: "s1", sequence: 1, type: "workspace.script.step", createdAt: "2026-10-13T00:00:00Z",
-			payload: { phase: "setup", runId: "r", step: 1, total: 1, command: "make", repository: "", status: "failed", exitCode: 2, durationMs: 1000, output: "boom" },
-		}])[0];
-		render(
-			<ActivityRow activity={{
-				kind: "activity", id: "run", sequence: 1, revision: 1, createdAt: "2026-10-13T00:00:00Z",
-				activityKind: "system", status: "failed", summary: "Setup failed",
-				detail: { event: "workspace.script.run", scriptRun: run },
-			}} />,
-		);
-		expect(screen.getByTestId("script-run-panel")).toHaveAttribute("data-run-status", "failed");
-		expect(screen.getByText("Failed at step 1")).toBeInTheDocument();
-		expect(screen.getByText("boom")).toBeInTheDocument();
-		expect(screen.queryByTestId("project-setup-row")).toBeNull();
 	});
 
 	it("shows the failed setup step with its exit code", () => {

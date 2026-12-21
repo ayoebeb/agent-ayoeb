@@ -48,7 +48,6 @@ import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
-import { useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
 
 export interface PendingAgentSwitch {
 	harness: string;
@@ -105,7 +104,6 @@ export interface AgentSwitchProps {
 	/** The agents to offer in place of the chat switch targets, for choosing one before a session exists. */
 	agents?: Array<{ id: string; label: string }>;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
-	harnessView?: "local" | "cloud";
 }
 
 export interface PickerModel {
@@ -228,12 +226,8 @@ export function AgentModelPicker({
 }) {
 	const { t } = useTranslation();
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
-	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
-	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
-	// Both resolve to the pickers' catalog shape (Cloud's through its select),
-	// which is all the queries below read.
-	const catalogOptions = (harness: string) =>
-		(cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
+	// Each agent's model list is this computer's.
+	const catalogOptions = (harness: string) => agentModelsQueryOptions(harness, projectId, hostId);
 	// The agents to offer before a session exists, in place of the chat switch targets.
 	const choices = agentSwitch.agents;
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;
@@ -266,7 +260,7 @@ export function AgentModelPicker({
 			return agent && !isLaunchableAgent(agent) ? [] : [{ id: id as string, label }];
 		}),
 	], [chatUnavailable, choices, currentHarness, readiness, terminal]);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	const management = useAgentManagementMenu(undefined, hostId);
 	const [open, setOpen] = useState(false);
 	const favorites = useModelFavorites();
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };

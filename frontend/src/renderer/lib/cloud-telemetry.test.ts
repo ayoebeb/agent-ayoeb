@@ -13,13 +13,10 @@ vi.mock("./telemetry", () => ({
 }));
 
 import type { CloudCpClient } from "./cloud-cp/client";
-import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpMeResponse, CloudCpSession } from "./cloud-cp/types";
-import { createCloudSession } from "./cloud-session-create";
 import {
 	instrumentCloudClient,
 	noteCloudSession,
-	observeCloudSessions,
 	reportCloudOffering,
 	reportPlanRefusal,
 	resetCloudTelemetryForTest,
@@ -70,78 +67,6 @@ beforeEach(() => {
 });
 
 describe("cloud funnel telemetry", () => {
-	it("reports a session request, then ready with time-to-ready from the first connected snapshot", async () => {
-		const client = instrumentCloudClient(fakeClient());
-		const { session: created } = await createCloudSession(client, "org-1", {
-			projectId: "project-1", kind: "worker", harness: "claude-code", displayName: "x", prompt: "secret prompt", provider: "freestyle",
-			interfaceMode: "tui",
-		});
-		expect(created.id).toBe("session-1");
-		expect(events()).toEqual(["ao.renderer.cloud_session_create_requested"]);
-		expect(JSON.stringify(captured)).not.toContain("secret prompt");
-
-		observeCloudSessions([session({ observedState: "bootstrapping" })]);
-		expect(events()).toHaveLength(1);
-		observeCloudSessions([session({ runtimeConnected: true, observedState: "running" })], Date.now() + 4200);
-		observeCloudSessions([session({ runtimeConnected: true, observedState: "running" })], Date.now() + 9000);
-		expect(events()).toEqual(["ao.renderer.cloud_session_create_requested", "ao.renderer.cloud_session_ready"]);
-		const ready = captured[1]?.properties ?? {};
-		expect(ready.provider).toBe("freestyle");
-		expect(ready.ttr_ms).toBeGreaterThanOrEqual(4000);
-	});
-
-	it("reports a startup the control plane gave up on, and a refused create, without changing the error", async () => {
-		const refusal = new CloudCpError("Choose a plan", { status: 402, code: "PLAN_REQUIRED" });
-		const client = instrumentCloudClient(fakeClient({
-			createSession: vi.fn(async () => {
-				throw refusal;
-			}),
-		} as Partial<CloudCpClient>));
-		await expect(client.createSession("org-1", {
-			projectId: "p", kind: "orchestrator", harness: "codex", displayName: "o", prompt: "",
-		})).rejects.toBe(refusal);
-		expect(captured.at(-1)).toMatchObject({
-			event: "ao.renderer.cloud_session_failed",
-			properties: { stage: "create", code: "PLAN_REQUIRED", status: 402, session_kind: "orchestrator" },
-		});
-
-		const startup = instrumentCloudClient(fakeClient());
-		await startup.createSession("org-1", { projectId: "p", kind: "worker", harness: "codex", displayName: "w", prompt: "" });
-		await startup.listSessions("org-1");
-		observeCloudSessions([session({ runtimeState: "terminated", startupError: { code: "bootstrap_failed", message: "m", at: "" } })]);
-		expect(captured.at(-1)).toMatchObject({
-			event: "ao.renderer.cloud_session_failed",
-			properties: { stage: "startup", code: "bootstrap_failed" },
-		});
-	});
-
-	it("does not report the older control plane's rejection of the default interface, which the create retries", async () => {
-		const rejection = new CloudCpError("The request body is invalid.", { status: 400, code: "invalid_request" });
-		const createSession = vi.fn(async (_orgId: string, body: { interfaceMode?: string }) => {
-			if (body.interfaceMode !== undefined) throw rejection;
-			return { session: session() };
-		});
-		const client = instrumentCloudClient(fakeClient({ createSession } as unknown as Partial<CloudCpClient>));
-		const body = { projectId: "p", kind: "worker" as const, harness: "claude-code", displayName: "w", prompt: "" };
-		await createCloudSession(client, "org-1", { ...body, interfaceMode: "chat" });
-		expect(createSession).toHaveBeenCalledTimes(2);
-		expect(events()).not.toContain("ao.renderer.cloud_session_failed");
-		// One user create is one request, however many calls it takes.
-		expect(events().filter((event) => event === "ao.renderer.cloud_session_create_requested")).toHaveLength(1);
-
-		// The same 400 without the field is a real failure.
-		const invalid = instrumentCloudClient(fakeClient({
-			createSession: vi.fn(async () => {
-				throw rejection;
-			}),
-		} as Partial<CloudCpClient>));
-		await expect(invalid.createSession("org-1", body)).rejects.toBe(rejection);
-		expect(captured.at(-1)).toMatchObject({
-			event: "ao.renderer.cloud_session_failed",
-			properties: { stage: "create", code: "invalid_request", status: 400 },
-		});
-	});
-
 	it("counts a sign-in only when a new user signs in, not on mount or token refresh", () => {
 		const account = { authProvider: "workos", user: { id: "user-1" } };
 		noteCloudSession(null, true);

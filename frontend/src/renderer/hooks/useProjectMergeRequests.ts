@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { CloudCpMergeRequest } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
-import { useCloudSessionLive } from "./useCloudSessionLive";
 
 /**
  * A fallback re-read for while a live stream is reconnecting; a request
@@ -16,20 +15,11 @@ export function projectMergeRequestsQueryKey(baseUrl: string, orgId: string, pro
 
 /**
  * A shared cloud project's merge requests: all of them for its owner, a
- * guest's own for the guest. Pending ones come first. They are re-read the
- * moment one is asked for or decided, from the live state of liveSessionId,
- * the session on screen (its stream is already open, so watching it adds no
- * presence anywhere else).
+ * guest's own for the guest. Pending ones come first.
  */
-export function useProjectMergeRequests(orgId: string | undefined, projectId: string | undefined, enabled = true, liveSessionId?: string) {
+export function useProjectMergeRequests(orgId: string | undefined, projectId: string | undefined, enabled = true) {
 	const { client, baseUrl, ready } = useCloudCp();
-	const queryClient = useQueryClient();
 	const queryKey = useMemo(() => projectMergeRequestsQueryKey(baseUrl, orgId ?? "", projectId ?? ""), [baseUrl, orgId, projectId]);
-	const version = useCloudSessionLive(orgId, liveSessionId, enabled && Boolean(liveSessionId))?.mergeRequestsVersion;
-	useEffect(() => {
-		if (version === undefined) return;
-		void queryClient.invalidateQueries({ queryKey });
-	}, [queryClient, queryKey, version]);
 	return useQuery({
 		queryKey,
 		enabled: enabled && ready && Boolean(orgId && projectId),

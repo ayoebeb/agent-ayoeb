@@ -12,7 +12,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import type { CloudCpInterfaceTransition } from "../lib/cloud-cp";
 import { conversationQueryKey } from "./useConversation";
 import { useCloudCp } from "./useCloudCp";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type SessionInterfaceTransition = components["schemas"]["SessionInterfaceTransition"];
 export type SessionInterfaceTransitionStatus =
@@ -345,10 +345,7 @@ export function useSessionInterfaceTransition(
 				// Cloud's session projection owns interfaceMode. Refetch it as soon
 				// as POST accepts the handoff rather than leaving the source TUI
 				// mounted until the ordinary five-second Cloud polling interval.
-				refreshes.push(
-					queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey }),
-					queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
-				);
+				refreshes.push(queryClient.invalidateQueries({ queryKey: ["cloud-session"] }));
 			}
 			return Promise.all(refreshes).catch(() => undefined);
 		},
@@ -470,10 +467,7 @@ export function useSessionInterfaceTransition(
 			queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) }),
 		];
 		if (isCloud) {
-			refreshes.push(
-				queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey }),
-				queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
-			);
+			refreshes.push(queryClient.invalidateQueries({ queryKey: ["cloud-session"] }));
 		}
 		void Promise.all(refreshes).finally(() => {
 			setRefreshingTransition((refreshing) =>
