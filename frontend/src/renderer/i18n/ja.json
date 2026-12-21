@@ -4731,6 +4731,7 @@
 	"stand.board.moreLikeThis_one": "同様の項目があと {{count}} 件あります",
 	"stand.board.moreLikeThis_other": "同様の項目があと {{count}} 件あります",
 	"stand.home.open": "状況を開く",
+	"stand.rail.crew": "クルー",
 	"stand.home.more_one": "テスト・対応・確認があと {{count}} 件",
 	"stand.home.more_other": "テスト・対応・確認があと {{count}} 件",
 	"stand.auto.orchestratorInput": "オーケストレーターが承認または入力を待っています",

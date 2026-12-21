@@ -4731,6 +4731,7 @@
 	"stand.board.moreLikeThis_one": "비슷한 항목이 {{count}}개 더 열려 있습니다",
 	"stand.board.moreLikeThis_other": "비슷한 항목이 {{count}}개 더 열려 있습니다",
 	"stand.home.open": "현황 열기",
+	"stand.rail.crew": "크루",
 	"stand.home.more_one": "테스트·처리·확인할 항목 {{count}}개 더",
 	"stand.home.more_other": "테스트·처리·확인할 항목 {{count}}개 더",
 	"stand.auto.orchestratorInput": "오케스트레이터가 승인 또는 입력을 기다립니다",

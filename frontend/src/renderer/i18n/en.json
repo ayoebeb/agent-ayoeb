@@ -4712,6 +4712,7 @@
 	"stand.board.moreLikeThis_one": "{{count}} more like this is open",
 	"stand.board.moreLikeThis_other": "{{count}} more like this are open",
 	"stand.home.open": "Open the Stand",
+	"stand.rail.crew": "Crew",
 	"stand.home.more_one": "{{count}} more to test, do or read",
 	"stand.home.more_other": "{{count}} more to test, do or read",
 	"stand.auto.orchestratorInput": "The orchestrator is waiting for your approval or input",

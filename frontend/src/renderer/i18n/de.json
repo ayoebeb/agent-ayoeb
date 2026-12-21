@@ -4731,6 +4731,7 @@
 	"stand.board.moreLikeThis_one": "{{count}} weiterer gleicher Eintrag ist offen",
 	"stand.board.moreLikeThis_other": "{{count}} weitere gleiche Einträge sind offen",
 	"stand.home.open": "Stand öffnen",
+	"stand.rail.crew": "Crew",
 	"stand.home.more_one": "{{count}} weiterer zum Testen, Erledigen oder Lesen",
 	"stand.home.more_other": "{{count}} weitere zum Testen, Erledigen oder Lesen",
 	"stand.auto.orchestratorInput": "Der Orchestrator wartet auf Ihre Freigabe oder Eingabe",

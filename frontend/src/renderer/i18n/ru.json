@@ -4954,6 +4954,7 @@
 	"stand.board.moreLikeThis_many": "Открыто ещё {{count}} таких же",
 	"stand.board.moreLikeThis_other": "Открыто ещё {{count}} таких же",
 	"stand.home.open": "Открыть сводку",
+	"stand.rail.crew": "Команда",
 	"stand.home.more_one": "Ещё {{count}}: проверить, сделать или прочитать",
 	"stand.home.more_few": "Ещё {{count}}: проверить, сделать или прочитать",
 	"stand.home.more_many": "Ещё {{count}}: проверить, сделать или прочитать",
