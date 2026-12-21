@@ -2640,6 +2640,18 @@ async function requestAutomaticUpdateCheck(
   }
 }
 
+// Ayo no longer takes updates from the original vendor's release feed. The
+// packaged updater stays in the tree but main.ts never starts it and routes
+// manual checks here, so no vendor feed is ever contacted. Ayo's own update
+// path is the daily-update controller (daily-update.ts), which is separate.
+export function reportVendorUpdatesDisabled(requestId?: string): void {
+  broadcast({
+    state: "unsupported",
+    message: "Automatic updates from the original vendor are switched off in Ayo.",
+    requestId,
+  });
+}
+
 // startAutoUpdates configures electron-updater from the user's ~/.ao settings.
 // Channel controls discovery; enabled controls whether a discovered build is
 // downloaded automatically. Both preferences come from update-settings.
