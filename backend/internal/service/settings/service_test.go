@@ -115,7 +115,6 @@ func TestOfferingFromConfigCarriesTrackerIntake(t *testing.T) {
 	}
 }
 
-
 func (*hibernationSettingsStore) SetHarnessDefault(context.Context, domain.AgentHarness, domain.HarnessDefault, time.Time) error {
 	return nil
 }

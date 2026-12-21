@@ -765,8 +765,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersInstallIDParam":                "InstallIDParam",
 	"ControllersPushPairingIDParam":            "PushPairingIDParam",
 	// httpd/controllers: browser profiles shared with linked machines
-	"ControllersSealedBrowserProfilePayload":         "SealedBrowserProfilePayload",
-	"ControllersRemoteHostKeyResponse":               "RemoteHostKeyResponse",
+	"ControllersRemoteHostKeyResponse": "RemoteHostKeyResponse",
 	// devimport report
 	"DevimportReport":   "DevImportProjectsReport",
 	"DevimportConflict": "DevImportProjectsConflict",

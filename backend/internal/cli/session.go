@@ -81,8 +81,8 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind,omitempty"`
+	Path string `json:"path"`
+	Kind string `json:"kind,omitempty"`
 }
 
 type branchStateDTO struct {
