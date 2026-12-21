@@ -4713,6 +4713,7 @@
 	"stand.board.moreLikeThis_one": "还有 {{count}} 个类似项未处理",
 	"stand.board.moreLikeThis_other": "还有 {{count}} 个类似项未处理",
 	"stand.home.open": "打开概况",
+	"stand.rail.crew": "团队",
 	"stand.home.more_one": "还有 {{count}} 项待测试、处理或阅读",
 	"stand.home.more_other": "还有 {{count}} 项待测试、处理或阅读",
 	"stand.auto.orchestratorInput": "编排器正在等待你的批准或输入",

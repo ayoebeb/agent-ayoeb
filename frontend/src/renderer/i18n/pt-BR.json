@@ -4846,6 +4846,7 @@
 	"stand.board.moreLikeThis_other": "Mais {{count}} iguais a este estão abertos",
 	"stand.board.moreLikeThis_many": "Mais {{count}} iguais a este estão abertos",
 	"stand.home.open": "Abrir a situação",
+	"stand.rail.crew": "Equipe",
 	"stand.home.more_one": "Mais {{count}} para testar, fazer ou ler",
 	"stand.home.more_other": "Mais {{count}} para testar, fazer ou ler",
 	"stand.home.more_many": "Mais {{count}} para testar, fazer ou ler",

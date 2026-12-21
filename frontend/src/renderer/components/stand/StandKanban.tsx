@@ -62,6 +62,49 @@ export function StandTab({ defaultProjectKey }: { /** The project of the board t
 	);
 }
 
+/**
+ * What the board and the rail share: the Stand laid out in columns, the card
+ * that is opened (Esc closes it, except while typing in it) and the cards held
+ * in their column while a reply or a confirmation is open on them.
+ */
+export function useStandSelection({ items, auto, now, projectKey }: { items: StandItem[]; auto: StandAutoItem[]; now: number; projectKey?: string }) {
+	// A card with a reply or a confirmation open stays in the column it was in,
+	// whatever a refresh brings.
+	const [held, setHeld] = useState<ReadonlyMap<string, StandColumn>>(new Map());
+	const model = useMemo(() => buildStandBoard({ items, auto, now, projectKey, held }), [items, auto, now, projectKey, held]);
+	const [selectedKey, setSelectedKey] = useState<string>();
+	const every: { item: StandItem; column: StandColumn | "info"; entry?: StandEntry }[] = [
+		...STAND_COLUMNS.flatMap((column) => model.columns[column].flatMap((entry) => [entry.item, ...entry.duplicates].map((item) => ({ item, column, entry })))),
+		...model.info.map((item) => ({ item, column: "info" as const })),
+	];
+	const selected = selectedKey ? every.find(({ item }) => standItemKey(item) === selectedKey) : undefined;
+
+	useEffect(() => {
+		if (!selected) return;
+		const onKey = (event: KeyboardEvent) => {
+			// Esc inside the reply box (or any field) is not for the panel: it must not drop what the user is writing.
+			const target = event.target instanceof HTMLElement ? event.target : undefined;
+			if (target?.closest("textarea, input, select, [contenteditable=\"true\"]")) return;
+			if (event.key === "Escape" && !event.defaultPrevented) setSelectedKey(undefined);
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [selected]);
+
+	const onBusyChange = (busy: boolean) => {
+		if (!selected) return;
+		setHeld((current) => {
+			const key = standItemKey(selected.item);
+			if (busy === current.has(key)) return current;
+			const next = new Map(current);
+			if (busy && selected.column !== "info") next.set(key, selected.column);
+			else next.delete(key);
+			return next;
+		});
+	};
+	return { model, selected, setSelectedKey, onBusyChange };
+}
+
 export function StandKanban({ items, auto, now, defaultProjectKey, hostLabel, isError = false, isPending = false, loadingLabel }: {
 	/** As useStand orders them: open first, newest first. */
 	items: StandItem[];
@@ -78,30 +121,8 @@ export function StandKanban({ items, auto, now, defaultProjectKey, hostLabel, is
 	const [chosen, setChosen] = useState<string | undefined | null>(null);
 	// Until the user picks a chip, the board's own project; a project with nothing on the Stand falls back to all.
 	const projectKey = chosen === null ? (projects.some((project) => project.key === defaultProjectKey) ? defaultProjectKey : undefined) : chosen;
-	// A card with a reply or a confirmation open stays in the column it was in,
-	// whatever a refresh brings.
-	const [held, setHeld] = useState<ReadonlyMap<string, StandColumn>>(new Map());
-	const model = useMemo(() => buildStandBoard({ items, auto, now, projectKey, held }), [items, auto, now, projectKey, held]);
-	const [selectedKey, setSelectedKey] = useState<string>();
-
-	const every: { item: StandItem; column: StandColumn | "info"; entry?: StandEntry }[] = [
-		...STAND_COLUMNS.flatMap((column) => model.columns[column].flatMap((entry) => [entry.item, ...entry.duplicates].map((item) => ({ item, column, entry })))),
-		...model.info.map((item) => ({ item, column: "info" as const })),
-	];
-	const selected = selectedKey ? every.find(({ item }) => standItemKey(item) === selectedKey) : undefined;
+	const { model, selected, setSelectedKey, onBusyChange } = useStandSelection({ items, auto, now, projectKey });
 	const doneThisWeek = useMemo(() => standDoneThisWeek(items, now), [items, now]);
-
-	useEffect(() => {
-		if (!selected) return;
-		const onKey = (event: KeyboardEvent) => {
-			// Esc inside the reply box (or any field) is not for the panel: it must not drop what the user is writing.
-			const target = event.target instanceof HTMLElement ? event.target : undefined;
-			if (target?.closest("textarea, input, select, [contenteditable=\"true\"]")) return;
-			if (event.key === "Escape" && !event.defaultPrevented) setSelectedKey(undefined);
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, [selected]);
 
 	return (
 		<section aria-label={t("stand.board.aria")} className="flex h-full min-h-0 flex-col" data-testid="stand-kanban">
@@ -151,16 +172,7 @@ export function StandKanban({ items, auto, now, defaultProjectKey, hostLabel, is
 						item={selected.item}
 						key={standItemKey(selected.item)}
 						now={now}
-						onBusyChange={(busy) =>
-							setHeld((current) => {
-								const key = standItemKey(selected.item);
-								if (busy === current.has(key)) return current;
-								const next = new Map(current);
-								if (busy && selected.column !== "info") next.set(key, selected.column);
-								else next.delete(key);
-								return next;
-							})
-						}
+						onBusyChange={onBusyChange}
 						onClose={() => setSelectedKey(undefined)}
 						onSelect={(item) => setSelectedKey(standItemKey(item))}
 					/>
@@ -174,7 +186,7 @@ export function StandKanban({ items, auto, now, defaultProjectKey, hostLabel, is
 }
 
 /** What is only for information: one thin bar, each item dismissible. */
-function InfoBar({ infos, onOpen }: { infos: StandItem[]; onOpen: (item: StandItem) => void }) {
+export function InfoBar({ infos, onOpen }: { infos: StandItem[]; onOpen: (item: StandItem) => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [failed, setFailed] = useState<string>();
@@ -254,7 +266,7 @@ function Column({ column, cards, auto, count, now, nowKey, selectedKey, showProj
 }
 
 /** One card of a column: the title, who and how old, and the one thing to do as a pill. */
-function KanbanCard({ item, column, copies, isNow, now, onOpen, selected, showProject, hostLabel }: {
+export function KanbanCard({ item, column, copies, isNow, now, onOpen, selected, showProject, hostLabel }: {
 	item: StandItem;
 	column: StandColumn;
 	copies: number;
@@ -332,7 +344,9 @@ const pillTone = (column: StandColumn) =>
 	})[column];
 
 /** The right-hand panel of the opened card: where it is, what to do (every action), and the explanation. */
-function DetailPanel({ item, column, duplicates, hostLabel, now, onClose, onBusyChange, onSelect }: {
+export function DetailPanel({ item, column, duplicates, hostLabel, now, onClose, onBusyChange, onSelect, inline = false }: {
+	/** In the narrow rail the panel takes the place of the list: full width, no divider. */
+	inline?: boolean;
 	item: StandItem;
 	column: StandColumn | "info";
 	duplicates: StandItem[];
@@ -347,7 +361,12 @@ function DetailPanel({ item, column, duplicates, hostLabel, now, onClose, onBusy
 	const label = column === "info" ? t("stand.category.info") : t(column === "others" ? "stand.column.others" : `stand.category.${column}`);
 	const open = duplicates.filter((other) => stillWaits(other));
 	return (
-		<aside aria-label={t("stand.board.panelAria", { title: item.title })} className="board-scrollbar flex w-[400px] max-w-[45%] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background px-4 py-3" data-testid="stand-detail">
+		<aside aria-label={t("stand.board.panelAria", { title: item.title })} className={cn(
+				"board-scrollbar flex flex-col gap-3 overflow-y-auto bg-background px-4 py-3",
+				inline ? "min-h-0 flex-1" : "w-[400px] max-w-[45%] shrink-0 border-l border-border",
+			)}
+			data-testid="stand-detail"
+		>
 			<header className="flex min-w-0 items-start gap-2">
 				<div className="min-w-0 flex-1">
 					<p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-passive">

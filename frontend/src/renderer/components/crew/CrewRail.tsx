@@ -12,7 +12,7 @@ import {
 import { useControlRoom } from "../../hooks/useControlRoom";
 import { useStand } from "../../hooks/useStand";
 import { useCrew, useCrewConversation } from "../../hooks/useCrew";
-import { clientForSessionHost } from "../../lib/host-clients";
+import { clientForSessionHost, labelForHost } from "../../lib/host-clients";
 import { writeBoardView } from "../../lib/board-view";
 import { LOCAL_HOST, refKey } from "../../lib/hosts";
 import { standWaitingCount } from "../../lib/stand";
@@ -33,6 +33,7 @@ import { cn } from "../../lib/utils";
 import { primaryPR, type WorkspaceSession } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
 import { ApprovalPrompt, QuestionPrompt } from "../stand/PendingRequest";
+import { StandRail } from "../stand/StandRail";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -99,32 +100,41 @@ export function CrewRail({ active = true, orchestrator }: { active?: boolean; or
 					{waiting > 0 ? <span className="tabular-nums text-passive">{waiting}</span> : null}
 				</Button>
 			</header>
-			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pb-3">
-				{stand.isError ? <p className="px-3 py-1 text-caption text-destructive" role="alert">{t("stand.loadFailed")}</p> : null}
-				<div className="flex flex-col gap-3 px-2">
-					{needsYou.length > 0 ? (
-						<div data-testid="crew-needs-you">
-							<h3 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.category.decide")}</h3>
-							<ul className={list}>{needsYou.map(crewRow)}</ul>
+			<StandRail
+				auto={stand.auto}
+				crewEmpty={needsYou.length + running.length + done.length === 0}
+				hostLabel={(id) => (id === LOCAL_HOST ? undefined : (labelForHost(id) ?? id))}
+				isError={stand.isError}
+				isPending={stand.isPending}
+				items={stand.items}
+				now={nowMs}
+			>
+				{needsYou.length + running.length + done.length === 0 ? null : (
+					<section aria-label={t("stand.rail.crew")} data-testid="crew-section">
+						<h3 className="px-3 pb-1 pt-3 text-caption font-medium text-muted-foreground">{t("stand.rail.crew")}</h3>
+						<div className="flex flex-col gap-3 px-2">
+							{needsYou.length > 0 ? (
+								<div data-testid="crew-needs-you">
+									<h4 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.category.decide")}</h4>
+									<ul className={list}>{needsYou.map(crewRow)}</ul>
+								</div>
+							) : null}
+							{running.length > 0 ? (
+								<div data-testid="crew-running">
+									<h4 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.othersSection")}</h4>
+									<ul className={list}>{running.map(crewRow)}</ul>
+								</div>
+							) : null}
+							{done.length > 0 ? (
+								<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
+									<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
+								</DoneGroup>
+							) : null}
 						</div>
-					) : null}
-					{running.length > 0 ? (
-						<div data-testid="crew-running">
-							<h3 className="py-1.5 text-caption font-medium text-muted-foreground">{t("stand.othersSection")}</h3>
-							<ul className={list}>{running.map(crewRow)}</ul>
-						</div>
-					) : null}
-					{done.length > 0 ? (
-						<DoneGroup count={done.length} onOpenChange={setDoneOpen} open={doneOpen}>
-							<ul className="flex flex-col divide-y divide-border">{done.map(crewRow)}</ul>
-						</DoneGroup>
-					) : null}
-					{needsYou.length + running.length + done.length === 0 ? (
-						<p className="px-1 py-1 text-sm text-passive">{stand.isPending ? t("common.loading") : t("stand.empty")}</p>
-					) : null}
-				</div>
+					</section>
+				)}
 				<OverlapNotice model={model} onReview={() => room.show("changes")} />
-			</div>
+			</StandRail>
 		</section>
 	);
 }

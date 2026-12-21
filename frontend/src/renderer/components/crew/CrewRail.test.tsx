@@ -46,6 +46,10 @@ vi.mock("../../lib/host-clients", () => ({
 	labelForHost: (hostId: string) => hostId,
 	clientForHost: (hostId: string) => hostClient(hostId),
 }));
+vi.mock("../stand/StandExplanation", () => ({
+	StandExplanation: ({ item }: { item: { title: string } }) => <div data-testid="stand-explanation">Explanation of {item.title}</div>,
+}));
+vi.mock("../../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => vi.fn() }));
 vi.mock("../../hooks/useOrchestratorWaiting", () => ({ useOrchestratorWaiting: () => ({ waiting: [] }) }));
 vi.mock("../../hooks/useStand", () => ({
 	useStand: (scope: unknown) => {
@@ -147,12 +151,12 @@ describe("CrewRail", () => {
 		renderRail();
 		const you = screen.getByTestId("crew-needs-you");
 		const others = screen.getByTestId("crew-running");
-		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere");
+		expect(others.querySelector("h4")?.textContent).toBe("Running elsewhere");
 		expect(within(you).getByTestId("crew-row")).toHaveTextContent("Anchor links");
 		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId)).toEqual(["builds", "reviewed"]);
 	});
 
-	it("lists only the crew here, derives no second row for a worker, and leaves the Stand's cards to the Board", () => {
+	it("derives no second row for a worker: the crew rows are the workers, the cards are the Stand", () => {
 		setCrew([worker({ id: "builds", title: "Jira toggle" })]);
 		const base = { hostId: "local", projectId: "p", projectName: "Mercury", sessionId: "p-orchestrator", who: "", link: "", command: "", confirm: false, answer: "", detail: "", options: [], createdAt: ago(MIN), updatedAt: ago(MIN) };
 		const fact = { hostId: "local", projectId: "p", projectName: "Mercury", detail: "", who: "claude-code", status: "working", review: "" };
@@ -169,13 +173,79 @@ describe("CrewRail", () => {
 			isError: false,
 		};
 		renderRail();
-		expect(screen.queryByTestId("stand-item")).toBeNull();
-		expect(screen.queryByText("Merge the export?")).toBeNull();
+		expect(screen.getAllByTestId("stand-card").map((card) => card.dataset.itemId)).toEqual(["merge", "store"]);
 		expect(screen.queryByTestId("stand-auto-row")).toBeNull();
 		expect(screen.getAllByTestId("crew-row")).toHaveLength(1);
-		// The decision and the parked item wait on the user: that is the count on the way to the Stand.
+		// The decision and the parked item wait on the user: that is the count on the way to the Board.
 		expect(screen.getByTestId("crew-open-stand")).toHaveTextContent("Open the Stand2");
 		expect(row("builds")).toHaveTextContent("review paused (usage limit)");
+	});
+
+	describe("the Stand in the rail", () => {
+		const base = { hostId: "local", projectId: "p", projectName: "Mercury", sessionId: "p-orchestrator", who: "Claude", link: "", command: "", confirm: false, answer: "", detail: "", options: [], createdAt: ago(MIN), updatedAt: ago(MIN) };
+		const card = (id: string, over: Record<string, unknown> = {}) => ({ ...base, id, group: "you", category: "decide", title: id, ...over });
+		const columns = () => screen.getAllByTestId(/^stand-rail-column-/).map((section) => section.dataset.testid?.replace("stand-rail-column-", ""));
+		const give = (items: unknown[]) => {
+			stand.current = { items, auto: [], isPending: false, isError: false };
+		};
+
+		it("groups the cards by the Board columns with their counts, and leaves out the empty ones", () => {
+			setCrew([]);
+			give([card("d1"), card("d2"), card("t1", { category: "test" }), card("w1", { group: "others", category: "" }), card("l1", { category: "later" })]);
+			renderRail();
+			expect(columns()).toEqual(["decide", "test", "others", "later"]);
+			const decide = screen.getByTestId("stand-rail-column-decide");
+			expect(within(decide).getByTestId("stand-rail-count")).toHaveTextContent("2");
+			expect(within(screen.getByTestId("stand-rail-column-others")).getByRole("heading")).toHaveTextContent("Waiting on others");
+			expect(screen.getByTestId("stand-rail-column-test")).toHaveTextContent("t1");
+		});
+
+		it("puts the Do now card on top, once", () => {
+			setCrew([]);
+			give([card("later-one", { category: "later" }), card("pick-me")]);
+			renderRail();
+			const top = screen.getByTestId("stand-rail-now");
+			expect(within(top).getByTestId("stand-card")).toHaveAttribute("data-item-id", "pick-me");
+			expect(within(top).getByTestId("stand-card-now")).toBeInTheDocument();
+			expect(screen.getAllByTestId("stand-card").filter((each) => each.dataset.itemId === "pick-me")).toHaveLength(1);
+			expect(screen.getAllByTestId("stand-card")[0]).toBe(within(top).getByTestId("stand-card"));
+		});
+
+		it("opens the detail panel of the Board in place of the list, and closing it brings the list and crew back", async () => {
+			setCrew([worker({ id: "builds", title: "Jira toggle" })]);
+			give([card("ship-it", { title: "Ship the export?", options: [{ label: "Yes" }, { label: "No" }] })]);
+			renderRail();
+			await userEvent.click(within(screen.getByTestId("stand-card")).getByRole("button"));
+			const panel = screen.getByTestId("stand-detail");
+			expect(within(panel).getByTestId("stand-detail-title")).toHaveTextContent("Ship the export?");
+			expect(screen.queryByTestId("stand-card")).toBeNull();
+			expect(screen.queryByTestId("crew-row")).toBeNull();
+			await userEvent.click(within(panel).getByRole("button", { name: "Close details" }));
+			expect(screen.queryByTestId("stand-detail")).toBeNull();
+			expect(screen.getByTestId("stand-card")).toBeInTheDocument();
+			expect(screen.getAllByTestId("crew-row")).toHaveLength(1);
+		});
+
+		it("closes the panel with Esc, but not while typing a reply", async () => {
+			setCrew([]);
+			give([card("esc-card", { title: "Pick a colour?" })]);
+			renderRail();
+			await userEvent.click(within(screen.getByTestId("stand-card")).getByRole("button"));
+			await userEvent.click(within(screen.getByTestId("stand-detail")).getByRole("button", { name: "Reply" }));
+			const box = within(screen.getByTestId("stand-detail")).getByRole("textbox");
+			await userEvent.type(box, "blue{Escape}");
+			expect(screen.getByTestId("stand-detail")).toBeInTheDocument();
+			(box as HTMLElement).blur();
+			await userEvent.keyboard("{Escape}");
+			expect(screen.queryByTestId("stand-detail")).toBeNull();
+		});
+
+		it("says the Stand is empty only when the crew is too", () => {
+			setCrew([worker({ id: "builds", title: "Jira toggle" })]);
+			renderRail();
+			expect(screen.queryByText("Nothing right now.")).toBeNull();
+			expect(screen.getAllByTestId("crew-row")).toHaveLength(1);
+		});
 	});
 
 	it("reads this project's Stand and opens it on the Board", async () => {
