@@ -75,13 +75,9 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 	}} />;
 }
 
-function VariablesEditor({ initial, description, note, readOnly = false, persist, onSaveState, onSaved }: {
+function VariablesEditor({ initial, description, persist, onSaveState, onSaved }: {
 	initial?: Record<string, string>;
 	description: string;
-	/** Who can read the values once they are set, under the description. */
-	note?: string;
-	/** Names only: a Cloud member who is not an owner or admin cannot see or change the values. */
-	readOnly?: boolean;
 	persist: (env: Record<string, string>) => Promise<void>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	onSaved: () => void;
@@ -155,7 +151,6 @@ function VariablesEditor({ initial, description, note, readOnly = false, persist
 		onSaveState?.({ phase: "failed", dirty, requestPending: false, error: message });
 	};
 	const save = () => {
-		if (readOnly) return;
 		if (activeTab === "paste" && pasteText.trim()) {
 			reject(t("settings.project.envPastePending"));
 			return;
@@ -179,7 +174,7 @@ function VariablesEditor({ initial, description, note, readOnly = false, persist
 	};
 	// Autosave: a draft with valid, unique names saves shortly after the last edit.
 	useEffect(() => {
-		if (readOnly || !dirty || mutation.isPending || activeTab !== "variables" || envDraft === null) return;
+		if (!dirty || mutation.isPending || activeTab !== "variables" || envDraft === null) return;
 		const key = JSON.stringify(envDraft);
 		if (attempted.current === key) return;
 		const timer = window.setTimeout(() => { attempted.current = key; mutation.mutate(envDraft); }, 700);
@@ -187,14 +182,7 @@ function VariablesEditor({ initial, description, note, readOnly = false, persist
 	}, [activeTab, dirty, mutation, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 	return <form id="project-settings-form" className="project-settings-form flex min-h-full flex-col gap-(--size-settings-section-inner-gap)" onSubmit={(event) => { event.preventDefault(); save(); }}>
 		<p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{description}</p>
-		{note ? <p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{note}</p> : null}
-		{readOnly ? <ProjectSettingsSection title={t("settings.project.environmentVariables")} titleHidden grouped>
-			{rows.length === 0 ? <div className="settings-row-bar"><span className="text-sm leading-5 text-settings-label">{t("settings.project.environmentEmptyTitle")}</span></div>
-				: rows.map((row) => <div className="settings-row-bar gap-2" key={row.name}>
-					<span className="min-w-0 flex-1 truncate font-mono text-sm text-settings-label">{row.name}</span>
-					<span aria-hidden="true" className="text-sm text-settings-muted">••••••••</span>
-				</div>)}
-		</ProjectSettingsSection> : showEmpty ? <ProjectSettingsSection title={t("settings.project.environmentVariables")} titleHidden grouped>
+		{showEmpty ? <ProjectSettingsSection title={t("settings.project.environmentVariables")} titleHidden grouped>
 			<div className="settings-row-bar">
 				<span className="text-sm leading-5 text-settings-label">{t("settings.project.environmentEmptyTitle")}</span>
 				<div className="flex items-center gap-2">

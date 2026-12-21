@@ -19,7 +19,7 @@
 
 <br />
 
-[**Télécharger Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuer](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Télécharger Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuer](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Français** · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -61,7 +61,7 @@ Choisissez l'agent et le modèle pour chaque tâche, puis travaillez dans le Cha
 
 #### Agents pris en charge
 
-La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) présentent la matrice à jour.
+La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les guides de configuration des agents présentent la matrice à jour.
 
 <table>
   <tr valign="middle">
@@ -139,16 +139,6 @@ Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. I
 
 <img src="../docs/assets/readme/site/mobile.jpg" alt="L'application mobile montrant un agent qui demande quel fournisseur de messagerie utiliser et la réponse envoyée depuis le téléphone" width="100%" />
 
-### Cloud Agents
-
-Exécutez des workers dans des espaces de travail hébergés plutôt que sur votre machine. Choisissez **Clone to the cloud** puis un dépôt GitHub pour commencer.
-
-- **Toujours actif.** Les tâches continuent, même ordinateur portable fermé.
-- **Suivi en direct.** Ouvrez le chat, les fichiers et le terminal depuis l'application de bureau.
-- **Rien sur votre machine.** Le code, les worktrees et les agents se trouvent entièrement dans le cloud.
-
-Consultez le [guide Cloud](https://docs.orchestrator.inc/guides/cloud) pour la configuration.
-
 ## Installation
 
 Téléchargez l'application depuis [orchestrator.inc/download](https://orchestrator.inc/download/) ou les [GitHub Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest). Elle se met à jour automatiquement.
@@ -162,13 +152,12 @@ Téléchargez l'application depuis [orchestrator.inc/download](https://orchestra
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Ouvrez Orchestrator.inc et sélectionnez le dépôt qu'il doit gérer. L'application de bureau exécute le daemon pour vous, aucune CLI n'est donc nécessaire. Consultez le [guide d'installation](https://docs.orchestrator.inc/installation) pour configurer les CLI des agents et résoudre les problèmes.
+Ouvrez Orchestrator.inc et sélectionnez le dépôt qu'il doit gérer. L'application de bureau exécute le daemon pour vous, aucune CLI n'est donc nécessaire. Consultez le guide d'installation pour configurer les CLI des agents et résoudre les problèmes.
 
 ## Documentation
 
 | Document | Commencez ici pour |
 | :-- | :-- |
-| [Documentation produit](https://docs.orchestrator.inc) | Installation, configuration des agents et utilisation quotidienne du produit. |
 | [docs/documentation-map.md](../docs/documentation-map.md) | Quels documents s'adressent aux humains, lesquels sont des contrats lisibles par machine, et lequel fait foi en cas de divergence. |
 | [docs/architecture.md](../docs/architecture.md) | Modèle mental du backend, cycle de vie, persistance, CDC, dérivation de l'état et limites du daemon. |
 | [docs/backend-code-structure.md](../docs/backend-code-structure.md) | Responsabilité des paquets et emplacement de chaque domaine du backend. |
@@ -200,10 +189,6 @@ Rejoignez [Discord](https://discord.com/invite/UZv7JjxbwG) pour obtenir de l'aid
     <img src="https://api.star-history.com/svg?repos=OrchestratorInc/agent-orchestrator&type=Date" alt="Graphique de l'historique des étoiles d'OrchestratorInc/agent-orchestrator" width="100%" />
   </picture>
 </a>
-
-## Télémétrie produit
-
-Orchestrator.inc collecte une télémétrie limitée d'usage et de fiabilité, jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion. Elle inclut un identifiant d'installation et votre nom d'utilisateur GitHub ; si vous vous connectez à AO Cloud, elle inclut aussi votre identifiant utilisateur AO Cloud et l'adresse e-mail de ce compte, définie une seule fois comme propriété de personne PostHog (jamais lue depuis la configuration git). Désactivez-la entièrement dans Settings > General > Privacy > Share usage analytics, ce qui couvre l'application de bureau, le daemon et un téléphone associé. [Découvrez précisément ce que nous collectons et comment la désactiver](../docs/telemetry.md).
 
 ## Licence
 
