@@ -438,7 +438,7 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"working","prs":[],"artifactFiles":[`+
-			`{"path":"explainer.html","kind":"html","shareUrl":"https://share.test/abc"},{"path":"notes.md","kind":"markdown"}]}}`)
+			`{"path":"explainer.html","kind":"html"},{"path":"notes.md","kind":"markdown"}]}}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -448,8 +448,8 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session get failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "artifacts:\n  explainer.html (public link: https://share.test/abc)\n  notes.md\n") {
-		t.Fatalf("artifacts not listed with their links:\n%s", out)
+	if !strings.Contains(out, "artifacts:\n  explainer.html\n  notes.md\n") {
+		t.Fatalf("artifacts not listed:\n%s", out)
 	}
 
 	out, errOut, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
@@ -460,7 +460,7 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	if want := []sessionArtifactDTO{{Path: "explainer.html", Kind: "html", ShareURL: "https://share.test/abc"}, {Path: "notes.md", Kind: "markdown"}}; !reflect.DeepEqual(got.Session.ArtifactFiles, want) {
+	if want := []sessionArtifactDTO{{Path: "explainer.html", Kind: "html"}, {Path: "notes.md", Kind: "markdown"}}; !reflect.DeepEqual(got.Session.ArtifactFiles, want) {
 		t.Fatalf("artifactFiles = %#v, want %#v", got.Session.ArtifactFiles, want)
 	}
 }

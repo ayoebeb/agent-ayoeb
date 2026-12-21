@@ -4658,50 +4658,6 @@ paths:
       summary: Allow or deny paired-device access to the desktop browser
       tags:
       - mobile
-  /api/v1/mobile/browser-profile-ticket:
-    post:
-      operationId: issueBrowserProfileTicket
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BrowserProfileTicketRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BrowserProfileTicketResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Sign a ticket with this machine's host key to read another machine's
-        shared browser profiles
-      tags:
-      - mobile
   /api/v1/mobile/devices:
     get:
       operationId: listMobileDevices
@@ -15744,161 +15700,6 @@ paths:
       summary: Choose whether idle open sessions move to newly installed harness releases
       tags:
       - settings
-  /api/v1/shared-browser-profiles:
-    get:
-      operationId: listSharedBrowserProfiles
-      parameters:
-      - description: Signed receiver ticket, unpadded base64url, from the receiving
-          machine's POST /api/v1/mobile/browser-profile-ticket.
-        in: header
-        name: X-AO-Receiver-Ticket
-        schema:
-          description: Signed receiver ticket, unpadded base64url, from the receiving
-            machine's POST /api/v1/mobile/browser-profile-ticket.
-          type: string
-      - description: The receiving machine's Ed25519 host key signature over the ticket,
-          unpadded base64url.
-        in: header
-        name: X-AO-Receiver-Signature
-        schema:
-          description: The receiving machine's Ed25519 host key signature over the
-            ticket, unpadded base64url.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SealedBrowserProfilePayload'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Gateway Timeout
-      summary: List the browser profiles this machine shares, sealed to the linked
-        machine whose ticket the request carries
-      tags:
-      - browser
-  /api/v1/shared-browser-profiles/{profileId}/export:
-    get:
-      operationId: exportSharedBrowserProfile
-      parameters:
-      - description: Browser profile identifier on this machine.
-        in: path
-        name: profileId
-        required: true
-        schema:
-          description: Browser profile identifier on this machine.
-          type: string
-      - description: Opaque cursor from the previous page's nextCursor; omit for the
-          first page.
-        in: query
-        name: cursor
-        schema:
-          description: Opaque cursor from the previous page's nextCursor; omit for
-            the first page.
-          type: string
-      - description: Signed receiver ticket, unpadded base64url, from the receiving
-          machine's POST /api/v1/mobile/browser-profile-ticket.
-        in: header
-        name: X-AO-Receiver-Ticket
-        schema:
-          description: Signed receiver ticket, unpadded base64url, from the receiving
-            machine's POST /api/v1/mobile/browser-profile-ticket.
-          type: string
-      - description: The receiving machine's Ed25519 host key signature over the ticket,
-          unpadded base64url.
-        in: header
-        name: X-AO-Receiver-Signature
-        schema:
-          description: The receiving machine's Ed25519 host key signature over the
-            ticket, unpadded base64url.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SealedBrowserProfilePayload'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Gateway Timeout
-      summary: Read one page of a shared browser profile's cookies and history, sealed
-        to the linked machine whose ticket the request carries
-      tags:
-      - browser
   /api/v1/shell-terminals:
     get:
       operationId: listShellTerminals
@@ -19280,26 +19081,6 @@ components:
       - sessionId
       - action
       - result
-      type: object
-    BrowserProfileTicketRequest:
-      properties:
-        key:
-          type: string
-        sourceHostId:
-          type: string
-      required:
-      - sourceHostId
-      - key
-      type: object
-    BrowserProfileTicketResponse:
-      properties:
-        signature:
-          type: string
-        ticket:
-          type: string
-      required:
-      - ticket
-      - signature
       type: object
     BrowserStatusResponse:
       properties:
@@ -25550,22 +25331,6 @@ components:
       - path
       - name
       type: object
-    SealedBrowserProfilePayload:
-      properties:
-        data:
-          type: string
-        iv:
-          type: string
-        key:
-          type: string
-        version:
-          type: integer
-      required:
-      - version
-      - key
-      - iv
-      - data
-      type: object
     SendConversationMessageRequest:
       properties:
         attachments:
@@ -25730,8 +25495,6 @@ components:
         previewUrl:
           type: string
         rawUrl:
-          type: string
-        shareUrl:
           type: string
         size:
           format: int64
@@ -26911,8 +26674,6 @@ components:
           type: string
         cloudControlPlaneUrl:
           type: string
-        cloudEnabled:
-          type: boolean
         computerUse:
           description: New chat sessions get tools to drive desktop apps through Cua
             Driver (Settings, Computer use agents).
@@ -26981,7 +26742,6 @@ components:
       - orchestratorWaitingEnabled
       - orchestratorWaitingRenotifyMinutes
       - autopilotMaxIterations
-      - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
       type: object

@@ -21,17 +21,8 @@ const cloudMocks = vi.hoisted(() => ({
 	connections: [] as Array<{ provider: string; label?: string; validationState: string }>,
 }));
 
-vi.mock("../../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: cloudMocks.cloudEnabled, localEnabled: true, client: "" }),
-}));
 
-vi.mock("../../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: cloudMocks.org, isLoading: false, error: null, ready: cloudMocks.org !== undefined }),
-}));
 
-vi.mock("../../hooks/useProviderConnections", () => ({
-	useProviderConnections: () => ({ data: cloudMocks.connections, isSuccess: true }),
-}));
 
 // A connected remote host, off by default; the remote diagnostics test turns it on.
 const hostMocks = vi.hoisted(() => {

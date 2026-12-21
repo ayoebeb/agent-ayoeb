@@ -1823,23 +1823,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/mobile/browser-profile-ticket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Sign a ticket with this machine's host key to read another machine's shared browser profiles */
-        post: operations["issueBrowserProfileTicket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/mobile/devices": {
         parameters: {
             query?: never;
@@ -5140,40 +5123,6 @@ export interface paths {
         patch: operations["updateVersionRefresh"];
         trace?: never;
     };
-    "/api/v1/shared-browser-profiles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the browser profiles this machine shares, sealed to the linked machine whose ticket the request carries */
-        get: operations["listSharedBrowserProfiles"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/shared-browser-profiles/{profileId}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read one page of a shared browser profile's cookies and history, sealed to the linked machine whose ticket the request carries */
-        get: operations["exportSharedBrowserProfile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/shell-terminals": {
         parameters: {
             query?: never;
@@ -6479,14 +6428,6 @@ export interface components {
             requestId: string;
             result: unknown;
             sessionId: string;
-        };
-        BrowserProfileTicketRequest: {
-            key: string;
-            sourceHostId: string;
-        };
-        BrowserProfileTicketResponse: {
-            signature: string;
-            ticket: string;
         };
         BrowserStatusResponse: {
             client?: string;
@@ -8894,12 +8835,6 @@ export interface components {
             /** @description The file, relative to the session's artifact directory. */
             path: string;
         };
-        SealedBrowserProfilePayload: {
-            data: string;
-            iv: string;
-            key: string;
-            version: number;
-        };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
@@ -8963,7 +8898,6 @@ export interface components {
             path: string;
             previewUrl?: string;
             rawUrl?: string;
-            shareUrl?: string;
             /** Format: int64 */
             size: number;
             /** Format: date-time */
@@ -9444,7 +9378,6 @@ export interface components {
             chatHibernationEnabled: boolean;
             client: string;
             cloudControlPlaneUrl: string;
-            cloudEnabled: boolean;
             /** @description New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents). */
             computerUse: boolean;
             /** @enum {string} */
@@ -16807,66 +16740,6 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    issueBrowserProfileTicket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BrowserProfileTicketRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserProfileTicketResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30135,179 +30008,6 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listSharedBrowserProfiles: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Signed receiver ticket, unpadded base64url, from the receiving machine's POST /api/v1/mobile/browser-profile-ticket. */
-                "X-AO-Receiver-Ticket"?: string;
-                /** @description The receiving machine's Ed25519 host key signature over the ticket, unpadded base64url. */
-                "X-AO-Receiver-Signature"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SealedBrowserProfilePayload"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Gateway Timeout */
-            504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    exportSharedBrowserProfile: {
-        parameters: {
-            query?: {
-                /** @description Opaque cursor from the previous page's nextCursor; omit for the first page. */
-                cursor?: string;
-            };
-            header?: {
-                /** @description Signed receiver ticket, unpadded base64url, from the receiving machine's POST /api/v1/mobile/browser-profile-ticket. */
-                "X-AO-Receiver-Ticket"?: string;
-                /** @description The receiving machine's Ed25519 host key signature over the ticket, unpadded base64url. */
-                "X-AO-Receiver-Signature"?: string;
-            };
-            path: {
-                /** @description Browser profile identifier on this machine. */
-                profileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SealedBrowserProfilePayload"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Gateway Timeout */
-            504: {
                 headers: {
                     [name: string]: unknown;
                 };

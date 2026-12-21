@@ -12,7 +12,6 @@ const remotes = vi.hoisted(() => ({
 const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", cloudUrl: "" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
-vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: "user-a" } } : null }) }));
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));
 
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";

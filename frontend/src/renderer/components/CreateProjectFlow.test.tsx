@@ -123,68 +123,10 @@ const cloudMocks = vi.hoisted(() => ({
 	signIn: vi.fn(),
 }));
 
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => {
-		const providers = cloudMocks.providers ?? (cloudMocks.coderAvailable ? ["freestyle", "coder"] : ["freestyle"]);
-		const defaultProvider = cloudMocks.coderDefault ? "coder" : providers[0] ?? "";
-		return {
-			providers,
-			defaultProvider,
-			hasCoder: providers.includes("coder"),
-			offersProviderChoice: providers.length > 1,
-			ready: true,
-			loaded: true,
-			isLoading: false,
-		};
-	},
-}));
 
-vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: cloudMocks.cloudEnabled, localEnabled: true, client: "", loading: cloudMocks.gateLoading }),
-}));
 
-vi.mock("../lib/cloud-session", () => ({
-	useCloudSession: () => ({
-		configured: true,
-		session: null,
-		status: cloudMocks.sessionStatus,
-		signIn: cloudMocks.signIn,
-		signOut: async () => undefined,
-	}),
-}));
 
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		client: {
-			createProject: cloudMocks.createProject,
-			listUserProviderConnections: cloudMocks.listUserProviderConnections,
-			putGitHubPAT: cloudMocks.putGitHubPAT,
-			validateSavedRepositoryAccess: cloudMocks.validateSavedRepositoryAccess,
-			startGitHubInstallation: cloudMocks.startGitHubInstallation,
-			getGitHubUser: cloudMocks.getGitHubUser,
-			listGitHubInstallations: cloudMocks.listGitHubInstallations,
-			syncGitHubInstallation: cloudMocks.syncGitHubInstallation,
-			listGitHubRepositories: cloudMocks.listGitHubRepositories,
-			createGitHubProject: cloudMocks.createGitHubProject,
-			createStandaloneProject: cloudMocks.createStandaloneProject,
-			getCoderTemplateParameters: cloudMocks.getCoderTemplateParameters,
-			evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) =>
-				cloudMocks.getCoderTemplateParameters(orgId, templateId, options),
-			listProjects: cloudMocks.listProjects,
-		},
-		ready: cloudMocks.cloudEnabled && cloudMocks.sessionStatus === "authenticated",
-		baseUrl: "https://cp.example.com",
-	}),
-}));
 
-vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({
-		org: { id: "org-1", slug: "acme", displayName: "Acme", role: "admin" },
-		isLoading: false,
-		error: undefined,
-		ready: true,
-	}),
-}));
 
 // Probe stand-in: the real sheet needs a QueryClientProvider + agent catalog to
 // render. These tests only care which path/kind CreateProjectFlow hands it and

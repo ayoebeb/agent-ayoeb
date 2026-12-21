@@ -218,11 +218,6 @@ type Config struct {
 	// daemon: the cloud offering (B2B/B2C, providers, billing) is decided per
 	// organization by the cloud control plane.
 	Client string
-	// CloudOffering reports whether the cloud offering is available
-	// (AO_CLOUD_OFFERING). It defaults to true; only an explicit false/0
-	// switches it off. The settings service still requires a configured
-	// control plane.
-	CloudOffering bool
 	// LocalOffering reports whether the local offering is available
 	// (AO_LOCAL_OFFERING). It defaults to true; only an explicit false/0
 	// switches it off.
@@ -269,7 +264,6 @@ func (c Config) Addr() string {
 //	AO_GITLAB_ALLOWED_HOSTS    comma-separated self-managed GitLab hosts (each may include :port)
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
 //	AO_CLIENT                  client identity reported to clients (trimmed, default empty)
-//	AO_CLOUD_OFFERING          cloud offering off|on (default on)
 //	AO_LOCAL_OFFERING          local offering off|on (default on)
 //	AO_CLOUD_CONTROL_PLANE_URL cloud control plane base URL (trimmed, must be http(s))
 //	AO_AGENT_BROWSER_URL       the host's agent browser (loopback http URL, default none)
@@ -288,7 +282,6 @@ func Load() (Config, error) {
 			Remote:      TelemetryRemoteOff,
 			PostHogHost: DefaultTelemetryPostHogHost,
 		},
-		CloudOffering:          true,
 		LocalOffering:          true,
 		HarnessUpdateChecks:    true,
 		HarnessUpdateInterval:  DefaultHarnessUpdateInterval,
@@ -502,13 +495,6 @@ func Load() (Config, error) {
 
 	if raw := os.Getenv("AO_CLIENT"); raw != "" {
 		cfg.Client = strings.TrimSpace(raw)
-	}
-	if raw := os.Getenv("AO_CLOUD_OFFERING"); raw != "" {
-		v, err := parseToggleEnv("AO_CLOUD_OFFERING", raw)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.CloudOffering = v
 	}
 	if raw := os.Getenv("AO_LOCAL_OFFERING"); raw != "" {
 		v, err := parseToggleEnv("AO_LOCAL_OFFERING", raw)

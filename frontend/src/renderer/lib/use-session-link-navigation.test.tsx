@@ -20,7 +20,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
 
 describe("useSessionLinkNavigation", () => {
 	beforeEach(() => {

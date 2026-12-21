@@ -7,7 +7,6 @@ import { useSessionLinkSource } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ org: vi.fn(), projects: vi.fn(), sessions: vi.fn() }));
 
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => mocks.org() }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	toCloudWorkspace: vi.fn(),

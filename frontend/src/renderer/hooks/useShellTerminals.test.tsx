@@ -33,9 +33,6 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../lib/platform", () => ({ isWindowsPlatform: isWindowsMock }));
-vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
-}));
 vi.mock("../stores/terminal-shell-store", () => ({
 	terminalShellRequestValue: (preference: { kind: string; path?: string }) =>
 		preference.kind === "custom" ? preference.path?.trim() || "auto" : preference.kind,

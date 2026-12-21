@@ -95,9 +95,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	workspaceQueryKey: ["workspaces"],
 }));
-vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, isLoading: false, markAllRead: vi.fn() }),
-}));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: (hostId: string) => mocks.clientForHost(hostId) }));
 // Which orchestrators are waiting is not what this file covers; its hook reads the connected hosts.

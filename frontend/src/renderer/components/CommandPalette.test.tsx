@@ -109,14 +109,6 @@ vi.mock("../hooks/useCommandPaletteEnabled", () => ({
 	useAppVersion: () => "0.0.0-test",
 }));
 
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		client: { searchWorkspaceReview: cloudSearchMock, searchChats: cloudChatSearchMock },
-		ready: true,
-		baseUrl: "https://cloud.example.test",
-		userId: "user-1",
-	}),
-}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: (options: { subscribed?: boolean }) => {
