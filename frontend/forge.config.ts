@@ -20,7 +20,8 @@ import { PRODUCT_NAME } from "./src/shared/brand";
 
 // Default GitHub release target. Ayo is a fork and no longer takes releases
 // from the original vendor (the runtime updater is switched off, see
-// main.ts); this only names where a packaged build would look. Builds cut by CI must NOT rely on this fallback: the
+// main.ts); this only names where a packaged build would look. Builds cut by
+// CI must NOT rely on this fallback: the
 // workflows set AO_RELEASE_REPO to the repo they run in, and build-artifacts.yml
 // asserts the baked app-update.yml matches it, so a future org/repo rename
 // fails the build instead of stranding the fleet on a redirect (#3523).
