@@ -11,7 +11,7 @@
   0. First puts back the scheduled tasks the switch changed: the boot task
      (a task that started the installed app at boot, if there was one) gets its
      exact original definition (one UAC prompt, only if you may not change it).
-  3. Copies the newest cloud sign-in / saved remotes back, puts the original
+  3. Copies the newest saved remotes back, puts the original
      shortcuts and login items back, takes the stable daily `ao` off the user
      PATH (the old PATH comes back exactly) and deletes <daily>\bin.
   4. Starts the installed app; it adopts the running sessions. Sessions that do
