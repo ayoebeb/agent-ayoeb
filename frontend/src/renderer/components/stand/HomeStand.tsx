@@ -1,20 +1,23 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { useNow } from "../../hooks/useNow";
 import { useStand } from "../../hooks/useStand";
-import { labelForHost } from "../../lib/host-clients";
-import { LOCAL_HOST } from "../../lib/hosts";
+import { writeBoardView } from "../../lib/board-view";
+import { LOCAL_HOST, refKey } from "../../lib/hosts";
+import { projectNavigateTarget } from "../../lib/navigate-to-session";
 import type { OrchestratorWaiting } from "../../lib/orchestrator-waiting";
-import { standQuestionId, standWaitingCount } from "../../lib/stand";
+import { standCategory, standQuestionId, standWaitingCount, stillWaits } from "../../lib/stand";
 import { HomeWaitingLine } from "../HomeWaitingLine";
-import { StandBoard } from "./StandBoard";
+import { Button } from "../ui/button";
 
 /**
- * Home's "Waiting on you": the Stand of every project of this computer and of
- * the linked ones. On a first run, with nothing to show, it stays out of the way.
+ * Home's "Waiting on you": a short summary of the Stand of every project of
+ * this computer and of the linked ones, with a way to the Stand on the Board,
+ * which is the one place that lists it. On a first run, with nothing to show,
+ * it stays out of the way.
  */
 export function HomeStand({ headingClassName, showEmpty }: { headingClassName?: string; showEmpty: boolean }) {
 	const { t } = useTranslation();
-	const now = useNow(60_000).getTime();
+	const navigate = useNavigate();
 	const stand = useStand({ kind: "all" });
 	const items = stand.items.filter((item) => item.group === "you");
 	const auto = stand.auto.filter((item) => item.group === "you");
@@ -31,8 +34,17 @@ export function HomeStand({ headingClassName, showEmpty }: { headingClassName?: 
 
 	if (stand.isPending || (total === 0 && !showEmpty)) return <HomeWaitingLine covered={covered} />;
 
-	const hostLabel = (id: string) => (id === LOCAL_HOST ? undefined : (labelForHost(id) ?? id));
 	const waiting = standWaitingCount(stand);
+	// What else waits on the user (to test, to do, to read, for later): counted, not listed.
+	const more = items.filter((item) => stillWaits(item) && standCategory(item) !== "decide").length;
+	// The Stand opens on the project of what waits first.
+	const target = items.find(stillWaits) ?? auto[0] ?? stand.items[0] ?? stand.auto[0];
+	const openStand = () => {
+		if (!target) return;
+		const hostId = target.hostId;
+		writeBoardView(refKey({ host: hostId, id: target.projectId }), "stand");
+		void navigate(projectNavigateTarget(target.projectId, hostId === LOCAL_HOST ? undefined : hostId));
+	};
 
 	return (
 		<section aria-label={t("stand.groupYou")} className="space-y-2 pb-3" data-testid="home-stand">
@@ -42,14 +54,13 @@ export function HomeStand({ headingClassName, showEmpty }: { headingClassName?: 
 			</h2>
 			<HomeWaitingLine covered={covered} />
 			{stand.isError ? <p className="text-sm text-destructive" role="alert">{t("stand.loadFailed")}</p> : null}
-			<StandBoard
-				auto={stand.auto}
-				empty={stand.isError ? null : <p className="text-sm text-passive" data-testid="home-stand-empty">{t("stand.empty")}</p>}
-				hostLabel={hostLabel}
-				items={stand.items}
-				now={now}
-				showProject
-			/>
+			{waiting + more === 0 && !stand.isError ? <p className="text-sm text-passive" data-testid="home-stand-empty">{t("stand.empty")}</p> : null}
+			{more > 0 ? <p className="text-sm text-muted-foreground" data-testid="home-stand-more">{t("stand.home.more", { count: more })}</p> : null}
+			{target ? (
+				<Button data-testid="home-stand-open" onClick={openStand} size="sm" variant="secondary">
+					{t("stand.home.open")}
+				</Button>
+			) : null}
 		</section>
 	);
 }

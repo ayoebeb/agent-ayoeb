@@ -27,6 +27,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
+vi.mock("../../lib/board-view", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../lib/board-view")>()), readBoardView: () => "agents" }));
 
 // One ordinary project with one worker session that has multiple PRs.
 function respondWithProjectAndPRs() {

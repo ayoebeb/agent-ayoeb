@@ -132,9 +132,10 @@ describe("CrewRail", () => {
 	it("says there is nothing right now when nothing waits or runs", () => {
 		setCrew([]);
 		renderRail();
-		expect(screen.getByTestId("stand-empty-you")).toHaveTextContent("Nothing right now.");
-		// An empty section is not shown.
-		expect(screen.queryByTestId("stand-group-others")).toBeNull();
+		expect(screen.getByText("Nothing right now.")).toBeInTheDocument();
+		// An empty group is not shown.
+		expect(screen.queryByTestId("crew-running")).toBeNull();
+		expect(screen.queryByTestId("crew-needs-you")).toBeNull();
 	});
 
 	it("puts the workers that need the person under Waiting on you and the rest below", () => {
@@ -144,15 +145,14 @@ describe("CrewRail", () => {
 			worker({ id: "reviewed", title: "Chat polish", status: "pr_open", kanbanColumn: "validating", displayStatus: "Reviewing" }),
 		]);
 		renderRail();
-		const you = screen.getByTestId("stand-group-you");
-		const others = screen.getByTestId("stand-group-others");
-		expect(within(you).getByTestId("stand-now")).toHaveTextContent("Anchor links");
-		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere2");
+		const you = screen.getByTestId("crew-needs-you");
+		const others = screen.getByTestId("crew-running");
+		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere");
 		expect(within(you).getByTestId("crew-row")).toHaveTextContent("Anchor links");
 		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId)).toEqual(["builds", "reviewed"]);
 	});
 
-	it("shows the orchestrator's items with the crew, and derives no second row for a worker", () => {
+	it("lists only the crew here, derives no second row for a worker, and leaves the Stand's cards to the Board", () => {
 		setCrew([worker({ id: "builds", title: "Jira toggle" })]);
 		const base = { hostId: "local", projectId: "p", projectName: "Mercury", sessionId: "p-orchestrator", who: "", link: "", command: "", confirm: false, answer: "", detail: "", options: [], createdAt: ago(MIN), updatedAt: ago(MIN) };
 		const fact = { hostId: "local", projectId: "p", projectName: "Mercury", detail: "", who: "claude-code", status: "working", review: "" };
@@ -169,35 +169,24 @@ describe("CrewRail", () => {
 			isError: false,
 		};
 		renderRail();
-		const you = screen.getByTestId("stand-group-you");
-		expect(within(you).getByTestId("stand-item")).toHaveTextContent("Merge the export?");
-		expect(within(you).getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autopilot");
-		expect(within(you).getByTestId("stand-section-decide").querySelector("h3")?.textContent).toBe("Decide1");
-		const others = screen.getByTestId("stand-group-others");
-		expect(within(others).getByTestId("stand-others-row")).toHaveTextContent("Apple");
-		expect(within(others).queryByTestId("stand-auto-row")).toBeNull();
+		expect(screen.queryByTestId("stand-item")).toBeNull();
+		expect(screen.queryByText("Merge the export?")).toBeNull();
+		expect(screen.queryByTestId("stand-auto-row")).toBeNull();
+		expect(screen.getAllByTestId("crew-row")).toHaveLength(1);
+		// The decision and the parked item wait on the user: that is the count on the way to the Stand.
+		expect(screen.getByTestId("crew-open-stand")).toHaveTextContent("Open the Stand2");
 		expect(row("builds")).toHaveTextContent("review paused (usage limit)");
 	});
 
-	it("switches between this project and all projects, and remembers it", async () => {
+	it("reads this project's Stand and opens it on the Board", async () => {
 		setCrew([worker({ id: "builds", title: "Jira toggle" })]);
-		stand.current = {
-			items: [],
-			auto: [{ hostId: "box", kind: "worker", group: "others", key: "w", sessionId: "w", projectId: "v", projectName: "Venus", title: "Other project work", detail: "", who: "codex", status: "working", review: "" }],
-			isPending: false,
-			isError: false,
-		};
-		const { unmount } = renderRail();
-		expect(stand.scopes.at(-1)).toEqual({ kind: "project", hostId: "local", projectId: "p" });
-		await userEvent.click(screen.getByRole("button", { name: "All projects" }));
-		expect(stand.scopes.at(-1)).toEqual({ kind: "all" });
-		expect(screen.getByRole("button", { name: "All projects" })).toHaveAttribute("aria-pressed", "true");
-		expect(screen.queryByTestId("crew-row")).toBeNull();
-		expect(screen.getByTestId("stand-auto-row")).toHaveTextContent("Venus");
-		expect(screen.getByTestId("stand-auto-row")).toHaveTextContent("box");
-		unmount();
+		window.localStorage.setItem("ao.board-view:local:p", "agents");
 		renderRail();
-		expect(screen.getByRole("button", { name: "All projects" })).toHaveAttribute("aria-pressed", "true");
+		expect(stand.scopes.at(-1)).toEqual({ kind: "project", hostId: "local", projectId: "p" });
+		expect(screen.queryByRole("button", { name: "All projects" })).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Open the Stand" }));
+		expect(navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "p" } });
+		expect(window.localStorage.getItem("ao.board-view:local:p")).toBeNull();
 	});
 
 	it("counts only real waits on the person, the same on the rail, its tab and Home", () => {
@@ -238,15 +227,11 @@ describe("CrewRail", () => {
 		stand.current = data;
 
 		const rail = renderRail();
-		const you = screen.getByTestId("stand-group-you");
-		const others = screen.getByTestId("stand-group-others");
-		// Two open items, the parked item, the limit prompt and two waiting workers.
-		expect(within(you).getByTestId("stand-now")).toHaveTextContent("Merge the export?");
-		expect(within(you).getByTestId("stand-section-decide").querySelector("h3")?.textContent).toBe("Decide5");
-		// Something to test is listed, and is not part of the count.
-		expect(within(you).getByTestId("stand-section-test")).toHaveTextContent("Try the export");
+		const you = screen.getByTestId("crew-needs-you");
+		const others = screen.getByTestId("crew-running");
+		// Two open items, the parked item, the limit prompt and two waiting workers; something to test is not counted.
+		expect(screen.getByTestId("crew-open-stand")).toHaveTextContent("Open the Stand6");
 		expect(within(you).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["approval", "blocked"]);
-		expect(others.querySelector("h3")?.textContent).toBe("Running elsewhere5");
 		expect(within(others).getAllByTestId("crew-row").map((element) => element.dataset.sessionId).sort()).toEqual(["changes", "ci", "comments", "human"]);
 		rail.unmount();
 

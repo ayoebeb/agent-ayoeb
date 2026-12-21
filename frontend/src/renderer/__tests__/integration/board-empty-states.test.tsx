@@ -29,6 +29,7 @@ const { getMock, postMock, deleteMock, navigateMock, chooseDirectoryMock, clipbo
 	paramsMock: { projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
 }));
 
+vi.mock("../../lib/board-view", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../lib/board-view")>()), readBoardView: () => "agents" }));
 vi.mock("../../lib/platform", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../lib/platform")>(),
 }));

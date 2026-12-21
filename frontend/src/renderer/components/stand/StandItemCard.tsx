@@ -20,6 +20,7 @@ import {
 	type StandAnswer,
 	type StandItem,
 } from "../../lib/stand";
+import { recordStandDone } from "../../lib/stand-board";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
@@ -46,7 +47,7 @@ type MenuEntry = { key: string; label: string; onSelect: () => void };
  * performed here. An answered card stays, collapsed, until its orchestrator
  * updates or removes it, the user dismisses it, or it expires.
  */
-export function StandItemCard({ item, now, copies = 1, nested = false, opened: openedByList, onOpenedChange, onBusyChange, highlighted = false, showProject = false, hostLabel }: {
+export function StandItemCard({ item, now, copies = 1, nested = false, opened: openedByList, onOpenedChange, onBusyChange, highlighted = false, showProject = false, hostLabel, layout = "row" }: {
 	item: StandItem;
 	now: number;
 	/** How many open items this card stands for; the list shows the others while it is opened. */
@@ -64,16 +65,19 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	showProject?: boolean;
 	/** The linked computer the item is from. */
 	hostLabel?: string;
+	/** "panel": the item's detail panel on the Stand board, always opened, its explanation inline. */
+	layout?: "row" | "panel";
 }) {
 	const { t, i18n } = useTranslation();
+	const panel = layout === "panel";
 	const [ownOpened, setOwnOpened] = useState(false);
-	const opened = openedByList ?? ownOpened;
+	const opened = panel || (openedByList ?? ownOpened);
 	const setOpened = (next: boolean) => {
 		setOwnOpened(next);
 		onOpenedChange?.(next);
 	};
 	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
-	const [explaining, setExplaining] = useState(false);
+	const [explaining, setExplaining] = useState(panel);
 	const showExplanation = () => {
 		setExplaining(true);
 		setOpened(true);
@@ -166,8 +170,16 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 			setSending(false);
 		}
 	};
-	const send = (answer: StandAnswer, revision: string) => run(() => answerStandItem({ ...item, revision }, answer));
-	const dismiss = () => void run(() => dismissStandItem(item));
+	const send = (answer: StandAnswer, revision: string) =>
+		run(async () => {
+			await answerStandItem({ ...item, revision }, answer);
+			recordStandDone(item);
+		});
+	const dismiss = () =>
+		void run(async () => {
+			await dismissStandItem(item);
+			recordStandDone(item);
+		});
 	// --confirm items show what will be sent before a button sends it. Words the
 	// user typed and sent themselves need no second step.
 	const pick = (answer: StandAnswer, label: string) => {
@@ -205,9 +217,10 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		}]
 		: [];
 	const link: MenuEntry[] = item.link ? [{ key: "link", label: t("stand.openLink"), onSelect: () => openLink(item.link) }] : [];
-	const all = [...item.options.map(option), reply, ...done, ...copy, ...link, dismissEntry];
+	// What runs or waits on someone else is not answered: it can be read, opened and removed.
+	const all = item.group === "others" ? [...link, dismissEntry] : [...item.options.map(option), reply, ...done, ...copy, ...link, dismissEntry];
 	const recommended = item.options.findIndex((entry) => entry.recommended);
-	const primaryKey = item.options.length > 0
+	const primaryKey = item.group === "others" ? (link.length > 0 ? "link" : "dismiss") : item.options.length > 0
 		? `option-${Math.max(recommended, 0)}`
 		: isStandQuestion(item) ? "reply"
 		: copy.length > 0 ? "copy"
@@ -283,7 +296,6 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 			autoFocus
 			className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
 			id={textId}
-			maxLength={2000}
 			onChange={(event) => setDraft({ ...draft, text: event.target.value })}
 			onPaste={onPaste}
 			onKeyDown={(event) => {
@@ -321,19 +333,21 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	</form>
 	) : null;
 
+	const Root = panel ? "div" : "li";
 	return (
-		<li
+		<Root
 			className={cn(
-				"flex min-w-0 flex-col gap-2 rounded-lg border border-transparent bg-interactive-hover px-3 py-2.5",
-				stale && "border-dashed border-border bg-transparent",
-				highlighted && "border-accent bg-interactive-active py-3",
+				"flex min-w-0 flex-col gap-2",
+				!panel && "rounded-lg border border-transparent bg-interactive-hover px-3 py-2.5",
+				!panel && stale && "border-dashed border-border bg-transparent",
+				!panel && highlighted && "border-accent bg-interactive-active py-3",
 				nested && "ml-3",
 			)}
 			data-item-id={item.id}
 			data-stale={stale || undefined}
 			data-testid="stand-item"
 		>
-			<div className="flex min-w-0 flex-wrap items-center gap-2">
+			{panel ? null : <div className="flex min-w-0 flex-wrap items-center gap-2">
 				<Pressable
 					aria-expanded={expanded}
 					className="min-w-0 flex-[999_1_10rem] text-left focus-visible:outline-2 focus-visible:outline-ring"
@@ -364,7 +378,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 						{moreMenu(menu)}
 					</div>
 				)}
-			</div>
+			</div>}
 			{/* An extra line: the card keeps its normal answers, also on a computer whose build cannot keep an item. */}
 			{stale && !writing && !pending ? (
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="stand-stale">
@@ -395,10 +409,12 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} copied={copied} onCopy={showActions ? undefined : copyCommand} /> : null}
 					{item.link && !showActions ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
-					<Button aria-expanded={explaining} className="h-auto px-0" onClick={() => setExplaining(!explaining)} size="xs" variant="link">
-						<MessageSquare aria-hidden="true" className="shrink-0" />
-						{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
-					</Button>
+					{panel ? null : (
+						<Button aria-expanded={explaining} className="h-auto px-0" onClick={() => setExplaining(!explaining)} size="xs" variant="link">
+							<MessageSquare aria-hidden="true" className="shrink-0" />
+							{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
+						</Button>
+					)}
 					{explaining ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
 				</div>
 			) : null}
@@ -432,7 +448,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 
 			{droppedDraft && !answered ? <p className="text-caption text-destructive" role="alert">{t("stand.draftDropped")}</p> : null}
 			{error ? <p className="break-words text-caption text-destructive" role="alert">{t("stand.failed", { error })}</p> : null}
-		</li>
+		</Root>
 	);
 }
 
