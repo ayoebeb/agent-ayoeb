@@ -119,7 +119,6 @@ const OpenChatLink = createContext<{
 	openFile?: (path: string, line?: number) => void;
 	remoteHost?: boolean;
 	sessionLinkHostId?: string;
-	sessionLinkSourceKind?: "cloud";
 	openSession?: (url: string) => void;
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
@@ -132,7 +131,6 @@ export function ChatLinkProvider({
 	onFileOpen,
 	remoteHost,
 	sessionLinkHostId,
-	sessionLinkSourceKind,
 	onSessionLinkOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
 	children,
@@ -142,7 +140,6 @@ export function ChatLinkProvider({
 	onFileOpen?: (path: string, line?: number) => void;
 	remoteHost?: boolean;
 	sessionLinkHostId?: string;
-	sessionLinkSourceKind?: "cloud";
 	onSessionLinkOpen?: (url: string) => void;
 	workspacePaths?: string[];
 	children: ReactNode;
@@ -155,18 +152,18 @@ export function ChatLinkProvider({
 	const canOpenFile = Boolean(onFileOpen);
 	const canOpenSession = Boolean(onSessionLinkOpen);
 	const value = useMemo(
-		() => ({ open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile }),
-		[canOpenLink, canOpenFile, canOpenSession, openLink, openFile, openSession, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile],
+		() => ({ open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, remoteHost, sessionLinkHostId, workspacePaths, findFile }),
+		[canOpenLink, canOpenFile, canOpenSession, openLink, openFile, openSession, remoteHost, sessionLinkHostId, workspacePaths, findFile],
 	);
 	const pathMenuValue = useMemo(
-		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
-		[sessionId, remoteHost, sessionLinkHostId, sessionLinkSourceKind],
+		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId) }),
+		[sessionId, remoteHost, sessionLinkHostId],
 	);
 	// Run executes on the daemon that owns the session (this machine or a
 	// paired host). A Cloud session's commands would need its sandbox: no Run.
 	const runTarget = useMemo(
-		() => (sessionId && sessionLinkSourceKind !== "cloud" ? { sessionId, hostId: sessionLinkHostId } : null),
-		[sessionId, sessionLinkHostId, sessionLinkSourceKind],
+		() => (sessionId ? { sessionId, hostId: sessionLinkHostId } : null),
+		[sessionId, sessionLinkHostId],
 	);
 	return <ChatPathMenuContext.Provider value={pathMenuValue}>
 		<CodeRunTargetContext.Provider value={runTarget}>
@@ -415,7 +412,7 @@ const MARKDOWN_LINK_CLASS = "text-markdown-link underline decoration-markdown-li
 
 function MarkdownLink({ href, children, className, menuPath }: { href?: string; children?: ReactNode; className?: string; menuPath?: string }) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, sessionLinkHostId, workspacePaths, findFile } = useContext(OpenChatLink);
 	const filePath = href && onFileOpen
 		? workspaceFilePath(href, workspacePaths) ?? findFile(href) ?? explicitWorkspaceFilePath(href)
 		: undefined;
@@ -459,8 +456,8 @@ function MarkdownLink({ href, children, className, menuPath }: { href?: string; 
 			onFileOpen={onFileOpen}
 			hoverPreview={sessionLink
 				? () => isSessionLink(href!)
-					? <SessionLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(href!))} />
-					: <ArtifactLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					? <SessionLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(href!))} />
+					: <ArtifactLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} />
 				: undefined}
 			onClick={(event) => {
 				if (href && sessionLink) {

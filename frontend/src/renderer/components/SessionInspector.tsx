@@ -94,7 +94,6 @@ import { ReviewerSelect } from "./ReviewerSelect";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { Switch } from "./ui/switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -2092,16 +2091,6 @@ function mockProjectConfig(): ProjectConfig {
 }
 
 function ReviewPanel({
-	cloud = false,
-	readOnly = false,
-	notice,
-	cloudReviewerHarnesses = [],
-	cloudReviewerHarness = "",
-	cloudHarnessStatuses = [],
-	cloudReviewerReady = true,
-	isInstallingCloudHarness = false,
-	onCloudReviewerHarnessChange,
-	onCloudInstallHarness,
 	autoReviewEnabled,
 	session,
 	hostId,
@@ -2157,19 +2146,6 @@ function ReviewPanel({
 	onAutoReviewChange: (enabled: boolean) => void;
 	isAutoReviewSaving: boolean;
 	onKill: () => void;
-	/** Cloud sessions choose from only credentials connected for the session owner. */
-	cloud?: boolean;
-	/** Reached through a share: the reviews show, but only the owner runs them. */
-	readOnly?: boolean;
-	/** Cloud-only: the trigger declined to run and says why. */
-	notice?: string | null;
-	cloudReviewerHarnesses?: string[];
-	cloudReviewerHarness?: string;
-	cloudHarnessStatuses?: Array<{ harness: string; status: string; error?: string }>;
-	cloudReviewerReady?: boolean;
-	isInstallingCloudHarness?: boolean;
-	onCloudReviewerHarnessChange?: (harness: string) => void;
-	onCloudInstallHarness?: () => void;
 }) {
 	const { t } = useTranslation();
 	// A failed run stores its reason in body. Show it for manual triggers too:
@@ -2220,7 +2196,7 @@ function ReviewPanel({
 	const reviewLive = reviewHasLiveActivity(openReviewStates, reviewerActivityState, hasReviewerSession);
 	const reviewHasRun = reviewRunning || Boolean(latest);
 	const runAction = reviewSessionRunAction(openReviewStates, isTriggering);
-	const runDisabled = isKilling || isSwitchingReviewer || (cloud && !cloudReviewerReady) || reviewRunDisabled(openReviewStates, isTriggering);
+	const runDisabled = isKilling || isSwitchingReviewer || reviewRunDisabled(openReviewStates, isTriggering);
 	const primaryReviewActionLabel = reviewRunning
 		? isCancelling
 			? t("inspector.review.cancelling")
@@ -2246,63 +2222,7 @@ function ReviewPanel({
 						{reviewFailure.body.trim()}
 					</p>
 				) : null}
-				{notice ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={notice}
-								className="flex max-w-full shrink-0 items-start gap-1 self-start rounded-sm text-2xs font-medium leading-normal text-muted-foreground transition-colors hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="mt-px size-icon-2xs shrink-0" />
-								<span className="min-w-0 text-xs">{t("inspector.reviewAlreadyRanShort")}</span>
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className="max-w-56 leading-normal">{notice}</TooltipContent>
-					</Tooltip>
-				) : null}
-				{readOnly ? null : (
 				<div className="review-run-controls-container flex min-w-0 flex-col text-xs">
-					{cloud ? (
-						<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-							<span className="min-w-0 text-sm text-settings-label">{t("inspector.selectReviewerAgent")}</span>
-							<div className="flex min-w-0 items-center justify-end gap-1.5">
-								<Select
-									disabled={reviewRunning || isTriggering || isCancelling || isInstallingCloudHarness}
-									onValueChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
-									value={cloudReviewerHarness}
-								>
-									<SelectTrigger
-										aria-label={t("inspector.selectReviewerAgent")}
-										className="h-control-md max-w-[11rem] text-xs"
-										size="sm"
-									>
-										<SelectValue placeholder={t("inspector.selectReviewerAgent")} />
-									</SelectTrigger>
-									<SelectContent align="end">
-										{["claude-code", "codex", "cursor"].map((harness) => (
-											<SelectItem key={harness} value={harness}>
-												{agentLabel(harness)}
-												{cloudReviewerHarnesses.includes(harness) ? "" : " · Connect credential"}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-								{cloudHarnessStatuses.some(
-									(entry) => entry.harness === cloudReviewerHarness && entry.status !== "ready",
-								) ? (
-									<Button
-										disabled={isInstallingCloudHarness || reviewRunning}
-										onClick={onCloudInstallHarness}
-										size="sm"
-										type="button"
-										variant="secondary"
-									>
-										{isInstallingCloudHarness ? "Installing…" : "Install"}
-									</Button>
-								) : null}
-							</div>
-						</div>
-					) : (
 					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
 						<span className="min-w-0 text-sm text-settings-label">
 							{t("inspector.selectReviewerAgent")}
@@ -2323,7 +2243,6 @@ function ReviewPanel({
 							value={reviewerOverride}
 						/>
 					</div>
-					)}
 					{/* Several reviewers can work on one worker at once (an agent may
 					    ask a reviewer other than the selected one). The reviewer tab
 					    shows one at a time, so each live reviewer gets a row to open it
@@ -2372,7 +2291,6 @@ function ReviewPanel({
 								{reviewRunning ? <X aria-hidden="true" /> : <Play aria-hidden="true" />}
 								<span className="review-run-action-label">{primaryReviewActionLabel}</span>
 							</Button>
-							{!cloud ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
 									<span className="inline-flex">
@@ -2391,11 +2309,9 @@ function ReviewPanel({
 								</TooltipTrigger>
 								<TooltipContent>{archiveActionLabel}</TooltipContent>
 							</Tooltip>
-							) : null}
 						</div>
 					</div>
 				</div>
-				)}
 				{reviewLive ? (
 					<div className="flex items-center gap-2 border-t border-border pt-3">
 						<Loader2 aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-muted-foreground" />

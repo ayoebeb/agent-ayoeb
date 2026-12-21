@@ -38,7 +38,7 @@ import type { ConversationActivity } from "../../types/conversation";
 
 const POWERSHELL_BLOCK = "Run this:\n\n```powershell\nGet-Date\n```\n";
 
-function renderChat(content: ReactNode, provider: { sessionId?: string; sessionLinkSourceKind?: "cloud"; sessionLinkHostId?: string } = { sessionId: "s1" }) {
+function renderChat(content: ReactNode, provider: { sessionId?: string; sessionLinkHostId?: string } = { sessionId: "s1" }) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
@@ -70,7 +70,6 @@ describe("Run on chat code blocks", () => {
 		["third-party content", <ChatMarkdown key="safe" text={POWERSHELL_BLOCK} safeOrigin />, { sessionId: "s1" }],
 		["the person's own message", <UserMarkdown key="user" text={POWERSHELL_BLOCK} />, { sessionId: "s1" }],
 		["a chat without a session", <ChatMarkdown key="nosession" text={POWERSHELL_BLOCK} />, {}],
-		["a Cloud session", <ChatMarkdown key="cloud" text={POWERSHELL_BLOCK} />, { sessionId: "s1", sessionLinkSourceKind: "cloud" as const }],
 	])("does not offer Run for %s", (_name, content, provider) => {
 		renderChat(content, provider);
 		expect(screen.queryByTestId("command-run-start")).toBeNull();

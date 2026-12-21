@@ -2935,7 +2935,6 @@ export function Timeline({
 	snapshot: sourceSnapshot,
 	assetBaseUrl,
 	remoteHost,
-	findUnavailable = false,
 	sideChat = false,
 	draftScope,
 	draftPersistenceAvailable = true,
@@ -2977,7 +2976,6 @@ export function Timeline({
 	snapshot: ConversationSnapshot;
 	assetBaseUrl?: string;
 	remoteHost?: boolean;
-	findUnavailable?: boolean;
 	sideChat?: boolean;
 	draftScope: ChatDraftScope;
 	/** False when drafts can't be saved; persisted inline edits are then ignored. */
@@ -3021,7 +3019,7 @@ export function Timeline({
 	const findScrollWritten = useRef<(top: number) => void>(() => {});
 	const findPausedFollow = useRef(false);
 	const [findTarget, setFindTarget] = useState<FindOccurrence>();
-	const find = useChatFind({ source: sourceSnapshot, root: findSurface, viewport: scroller, hostId: useContext(ChatHostId), unavailable: findUnavailable, sideChat, pauseFollow: () => pauseFindFollow.current(), onScrollWritten: (top) => findScrollWritten.current(top), reveal: (hit) => setFindTarget({ ...hit }) });
+	const find = useChatFind({ source: sourceSnapshot, root: findSurface, viewport: scroller, hostId: useContext(ChatHostId), sideChat, pauseFollow: () => pauseFindFollow.current(), onScrollWritten: (top) => findScrollWritten.current(top), reveal: (hit) => setFindTarget({ ...hit }) });
 	const snapshot = find.snapshot;
 	const hasTranscript = snapshot.items.length > 0;
 	const arrivedEmpty = useRef(false);

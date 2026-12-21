@@ -349,7 +349,6 @@ describe("ChatMarkdown", () => {
 		expect(sessionPreview).toHaveBeenCalledWith({
 			href: "ao://sessions/project/session",
 			sourceHostId: "box-a",
-			sourceKind: undefined,
 			onOpen: expect.any(Function),
 		});
 
