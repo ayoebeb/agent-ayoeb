@@ -7,7 +7,6 @@ import { TurnWorkSummary } from "./TurnWorkSummary";
 import { StepSurface } from "./step-surface";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { isSettingsPageOpen } from "../../hooks/useAppShortcut";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
@@ -434,12 +433,6 @@ export interface ChatWorkspaceProps {
 	agentInputDisabled?: boolean;
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
-	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
-	 * drawn as that session's in-place start (prompt suggestions and the queue
-	 * placeholder) so the handoff to it changes nothing on screen.
-	 */
-	pendingInPlaceStart?: boolean;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
 	reviewerChat?: { reviewId: string; harness: string };
@@ -611,7 +604,6 @@ export interface ChatWorkspaceProps {
 	 */
 	onStageAttachments?: (attachments: { mimeType: string; data: string; name?: string }[], signal?: AbortSignal) => Promise<string[]>;
 	/** Staged files are uploaded to AO Cloud, up to maxBytes each; see ChatComposer. */
-	cloudAttachments?: { maxBytes: number };
 	/** The provider negotiated native image prompt blocks. */
 	nativeImages?: boolean;
 	/**
@@ -772,7 +764,6 @@ function ChatWorkspaceContent({
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
-	pendingInPlaceStart = false,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
 	reviewerChat,
@@ -857,7 +848,6 @@ function ChatWorkspaceContent({
 	composerStarting = false,
 	localEchos,
 	onStageAttachments,
-	cloudAttachments,
 	nativeImages,
 	onSteer,
 	showSteerButton,
@@ -1819,12 +1809,8 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
-	// the composer shimmers and its messages wait in the control plane's turn
-	// queue until the worker connects (cloudChatStartingInPlace).
-	const cloudStarting = cloudChatStartingInPlace(session);
-	// A local or other-provider orchestrator opens its composer once it is up.
-	const startupQueues = cloudStarting || (session?.provisionState === "provisioning" && sessionRole !== "orchestrator");
+	// An orchestrator opens its composer once it is up.
+	const startupQueues = (session?.provisionState === "provisioning" && sessionRole !== "orchestrator");
 	const orchestratorBlocksComposer = orchestratorStarting && !startupQueues;
 	const currentSetupStep = provisionSteps?.find((step) => step.status === "running")?.id;
 	const setupPlaceholder = currentSetupStep === "fetch" ? "Getting the latest code"
@@ -2148,8 +2134,7 @@ function ChatWorkspaceContent({
 									openingStartedAt={openingStartedAt}
 									// A Freestyle Chat session started from this device: the row under its
 									// brief says the sandbox is still coming up until its worker connects.
-									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.sandbox") : undefined}
-									arriving={arrivingInChat}
+																		arriving={arrivingInChat}
 								/>
 							</ChatTokenSkills.Provider>
 							</ChatHostId.Provider>
@@ -2183,9 +2168,9 @@ function ChatWorkspaceContent({
 									</h1>
 								) : null}
 								<WelcomePromptSuggestions
-									open={conversationEmpty && composerEmpty && (!newWorkDisabled || pendingInPlaceStart)}
+									open={conversationEmpty && composerEmpty && !newWorkDisabled}
 									artifact={artifactSession}
-									onPick={(text) => { if (!pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
+									onPick={(text) => { composerFocusRef.current?.setDraft(text); }}
 								/>
 								<div ref={composerBoxRef} className="relative z-10" data-composer-tray={conversationEmpty && composerTray ? "" : undefined}>
 									{welcomeLeaving ? (
@@ -2261,18 +2246,18 @@ function ChatWorkspaceContent({
 										busy={busy}
 										willQueue={Boolean(turn) || startupQueues || accountMoveQueues}
 										queuePlaceholder={
-											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
+											session?.provisionState === "provisioning" || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || cloudStarting || composerStarting}
+										starting={orchestratorStarting || arrivingInChat || composerStarting}
 										disabled={(orchestratorBlocksComposer || (openingStarting && !session) || loadingQuietly || (snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues && (!resumingAgent || session?.provisionState === "failed" || terminated)) || (controllerTransitioning && !accountMoveQueues) || newWorkDisabled || composerLockedPlaceholder !== undefined) && !queueEdit?.clientMessageId}
 										disabledPlaceholder={
 											composerLockedPlaceholder !== undefined
 												? composerLockedPlaceholder
 												: arrivingInChat
 												? arrivingPlaceholder
-												: (openingStarting && !session) || pendingInPlaceStart
+												: (openingStarting && !session)
 												// Same words the session shows once it can queue, so nothing changes on handoff.
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: orchestratorBlocksComposer
@@ -2299,7 +2284,6 @@ function ChatWorkspaceContent({
 										filePathsTruncated={filePathsTruncated}
 										onFileQuery={onFileQuery}
 										onStageAttachments={newWorkDisabled ? undefined : onStageAttachments}
-										cloudAttachments={cloudAttachments}
 										holdAttachments={newWorkDisabled ? undefined : holdAttachments}
 										onHeldAttachmentsChange={onHeldAttachmentsChange}
 										nativeImages={queueEdit?.clientMessageId ? queueEdit.nativeImages ?? nativeImages : nativeImages}
@@ -5795,7 +5779,7 @@ const TurnGroup = memo(function TurnGroup({
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
-						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true, startLogin: true })
+						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), preserveProject: true, startLogin: true })
 						: undefined}
 					usageLimit={group.outcome.usageLimit}
 					retry={group.outcome.state === "failed" ? retry : undefined}

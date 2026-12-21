@@ -141,17 +141,6 @@ export const aoBridge: AoBridge =
 			},
 			onProgress: () => () => undefined,
 		},
-		cloudArtifact: {
-			fetch: async (url: string) => {
-				const response = await fetch(url);
-				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
-			},
-			openFolder: async () => {
-				throw new Error("Opening a folder needs the desktop app");
-			},
-			onFrameNavigated: () => () => undefined,
-		},
 		// Outside the desktop app there is no key, so local Run is refused.
 		commandRuns: { key: async () => "" },
 		daemon: {
@@ -491,6 +480,5 @@ export const aoBridge: AoBridge =
 			},
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
-			agentBrowserUrl: async () => "",
 		},
 	} satisfies AoBridge);

@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, Loader2, Play, Square, SquareTerminal, X } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
-import { formatScriptDuration } from "../../lib/cloud-script-runs";
 import {
 	defaultRunShell,
 	fetchTerminalShells,
@@ -179,7 +178,12 @@ function useNow(active: boolean): number {
 }
 
 function formatRunDuration(ms: number): string {
-	return ms < 10_000 ? `${(Math.max(0, ms) / 1000).toFixed(1)}s` : formatScriptDuration(ms);
+	if (ms < 10_000) return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+	const total = Math.floor(ms / 1000);
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const seconds = String(total % 60).padStart(2, "0");
+	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
 function StatusIcon({ run }: { run: CommandRun }) {

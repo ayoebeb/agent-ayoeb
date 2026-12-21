@@ -45,9 +45,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { cloudProjectsQueryKey, cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
@@ -70,7 +68,7 @@ import {
 	hidesShellTopbar,
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, hasConfiguredOrchestratorAgent, newestActiveOrchestrator, sessionIsActive, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { hasConfiguredOrchestratorAgent, newestActiveOrchestrator, sessionIsActive, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
@@ -79,7 +77,6 @@ import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignI
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
-import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
@@ -219,8 +216,6 @@ function LocalSessionHost() {
 		select: (match) => match.params,
 	});
 	const remoteRoute = hostProjectSession ?? hostScratchSession;
-	const { org } = useCloudOrg();
-	const cloudOrgId = org?.id;
 	const localSessionId = projectSession?.sessionId ?? scratchpadSessionId;
 	const liveSessionId = remoteRoute?.sessionId ?? localSessionId;
 	const liveProjectId = projectSession?.projectId;
@@ -241,14 +236,13 @@ function LocalSessionHost() {
 	const sessionId = leavingSplit ? localSessionId : held.sessionId;
 	const projectId = leavingSplit ? liveProjectId : held.projectId;
 	const view = useMemo(
-		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} /> : null),
-		[cloudOrgId, projectId, sessionId],
+		() => (sessionId ? <SessionView projectId={projectId} sessionId={sessionId} /> : null),
+		[projectId, sessionId],
 	);
 	useSessionRowDropTarget(liveSessionId, Boolean(liveSessionId), routedHostId);
 	if (split && routedPaneKey && liveSessionId) {
 		return (
 			<SessionSplitView
-				cloudOrgId={cloudOrgId}
 				renderSession={renderPaneSession}
 				routedHostId={routedHostId}
 				routedPaneKey={routedPaneKey}
@@ -319,9 +313,7 @@ const ShellCenter = memo(function ShellCenter({
 	isNewChatRoute,
 	selfFramedCenterPanel,
 	startingOrchestrator,
-	startingCloudOrchestrator,
 	startingSteps,
-	startingCoderWorkspaceUrl,
 	startingHarness,
 }: {
 	isSessionRoute: boolean;
@@ -329,13 +321,11 @@ const ShellCenter = memo(function ShellCenter({
 	isNewChatRoute: boolean;
 	selfFramedCenterPanel: boolean;
 	startingOrchestrator: boolean;
-	startingCloudOrchestrator: boolean;
 	startingSteps?: WorkspaceSession["provisionSteps"];
-	startingCoderWorkspaceUrl?: string;
 	startingHarness?: string;
 }) {
 	const panelClassName = isSessionRoute || startingOrchestrator ? "center-panel-shell--session" : undefined;
-	const startingChat = startingOrchestrator ? <LazyChunkBoundary><Suspense fallback={null}><OrchestratorStartingChat steps={startingSteps} cloud={startingCloudOrchestrator} coderWorkspaceUrl={startingCoderWorkspaceUrl} harness={startingHarness} /></Suspense></LazyChunkBoundary> : null;
+	const startingChat = startingOrchestrator ? <LazyChunkBoundary><Suspense fallback={null}><OrchestratorStartingChat steps={startingSteps} harness={startingHarness} /></Suspense></LazyChunkBoundary> : null;
 	// Settings is a self-framed route, so its starting chat gets its own panel.
 	const selfFramedOutlet = <>
 		<div className={startingOrchestrator ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingOrchestrator || undefined}><Outlet /></div>
@@ -373,8 +363,6 @@ function ShellLayout() {
 	const settingsPage = useSettingsPage();
 	const matchRoute = useMatchRoute();
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp();
-	const { org: cloudOrg } = useCloudOrg();
 	useWorkspacePolling();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
@@ -488,18 +476,10 @@ function ShellLayout() {
 	const routeParamsRef = useRef(routeParams);
 	routeParamsRef.current = routeParams;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
-	const { status: accountStatus, session: cloudAccount } = useCloudSession();
+	const { status: accountStatus } = useCloudSession();
 	useEffect(() => {
 		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId) void navigate({ to: "/", replace: true });
 	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId]);
-	useCloudAccountSwitchReset({
-		userId: cloudAccount?.user.id ?? null,
-		ready: accountStatus !== "loading",
-		queryClient,
-		onLocalPage: !routeParams.projectId ||
-			workspaces.some((workspace) => workspace.id === routeParams.projectId && workspace.kind !== CLOUD_PROJECT_KIND),
-		leavePage: () => void navigate({ to: "/", replace: true }),
-	});
 	const linkSession = routeParams.hostId ? undefined : workspaces.flatMap((workspace) => workspace.sessions).find((session) => session.id === routeParams.sessionId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
 	const canOpenBrowserLink = linkSession?.kind === "worker" && sessionIsActive(linkSession);
@@ -892,7 +872,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (failure.code === "PATH_ALREADY_REGISTERED") {
 					const existingProjectId = failure.details?.existingProjectId;
 					const findRegisteredWorkspace = (items: WorkspaceSummary[]) => {
-						const local = items.filter((workspace) => workspace.kind !== "cloud");
+						const local = items;
 						// The daemon resolves symlinks/canonical paths. Prefer its identity
 						// over renderer path spelling, but only open a known local project.
 						return typeof existingProjectId === "string" && existingProjectId !== ""
@@ -1082,49 +1062,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				surface: "project_board",
 				project_id: projectId,
 			});
-			// Cloud projects live in the control plane, not the local daemon: route
-			// their delete to the CP (which archives the project and all its
-			// sessions) instead of the local project endpoint.
-			const isCloudProject =
-				workspaces.find((item) => item.id === projectId)?.kind === CLOUD_PROJECT_KIND;
-			if (isCloudProject) {
-				if (!cloudOrg?.id) {
-					const failure = new Error("The cloud control plane is not ready. Sign in and try again.") as Error & {
-						code?: string;
-					};
-					failure.code = "cloud_not_ready";
-					void captureRendererException(failure, {
-						source: "project-remove",
-						operation: "project_remove",
-						surface: "project_board",
-						project_id: projectId,
-					});
-					throw failure;
-				}
-				try {
-					await cloudClient.deleteProject(cloudOrg.id, projectId);
-				} catch (error) {
-					const failure = new Error(
-						error instanceof Error ? error.message : "Unable to delete cloud project",
-					) as Error & { code?: string };
-					void captureRendererException(failure, {
-						source: "project-remove",
-						operation: "project_remove",
-						surface: "project_board",
-						project_id: projectId,
-					});
-					throw failure;
-				}
-				void captureRendererEvent("ao.projects.removed", { project_id: projectId });
-				// The archive is asynchronous (202); refresh the cloud queries so the
-				// merged board drops the project and its sessions on the next fetch.
-				await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
-				await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-				if (isLastWorkspace) {
-					void navigate({ to: "/" });
-				}
-				return;
-			}
 			const { error } = await apiClient.DELETE("/api/v1/projects/{id}", {
 				params: { path: { id: projectId } },
 			});
@@ -1145,7 +1082,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
               void navigate({ to: "/" });
 }
 		},
-		[cloudClient, cloudOrg?.id, navigate, queryClient, updateWorkspaces, workspaces],
+		[navigate, queryClient, updateWorkspaces, workspaces],
 	);
 	const removeRemoteProject = useCallback(async (hostId: string, projectId: string) => {
 		const selectedProject = routeParams.hostId === hostId && (
@@ -1447,7 +1384,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		const shell = openShellTerminal.open({
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
 			sessionId: routeParams.sessionId,
-			cloud: scopedSession?.cloud,
 		});
 		if (!shell) return;
 		setActiveShellTerminal(shell.handleId);
@@ -1455,7 +1391,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		newShellTerminalNonce,
 		openShellTerminal,
 		scopedProjectId,
-		scopedSession?.cloud,
 		routeParams.sessionId,
 		routeParams.hostId,
 		routeParams.projectId,
@@ -1643,9 +1578,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								isNewChatRoute={isNewChatRoute}
 								selfFramedCenterPanel={selfFramedCenterPanel}
 								startingOrchestrator={openingOrchestrator}
-								startingCloudOrchestrator={!routeParams.hostId && startingWorkspace?.kind === CLOUD_PROJECT_KIND}
 								startingSteps={startingSteps}
-								startingCoderWorkspaceUrl={startingOrchestratorSession?.cloud?.coderWorkspaceUrl}
 								startingHarness={startingWorkspace?.orchestratorAgent ?? startingOrchestratorSession?.provider}
 							/>
 							<SwipeNavigation containerRef={centerPaneRef} navigation={settingsPage?.navigation ?? {

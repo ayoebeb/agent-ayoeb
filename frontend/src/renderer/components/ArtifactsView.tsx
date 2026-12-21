@@ -1,26 +1,19 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, Clock, Cloud, File, Filter, Folder, List, Loader2, Package, Pin, Plus, Search, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, Clock, File, Filter, Folder, List, Loader2, Package, Pin, Plus, Search, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useTranslation } from "react-i18next";
-import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import {
 	ARTIFACT_TYPES,
-	artifactChangeError,
 	artifactCount,
 	artifactKey,
-	artifactLocation,
-	canChangeSessionArtifacts,
 	filterArtifactGroups,
 	groupArtifactsByProject,
 	type ArtifactGroup,
-	type ArtifactLocation,
 	type ArtifactRow,
 	type ArtifactType,
 } from "../lib/artifacts";
@@ -29,7 +22,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { useArtifactShareFile } from "./ShareArtifactPopover";
 import { ArtifactGalleryCard, type ArtifactCardSelection } from "./ArtifactGalleryCard";
@@ -59,20 +52,15 @@ const MAX_LIVE_PREVIEWS = 4;
 /** How many selected names the bulk delete confirmation lists before "+N more". */
 const MAX_CONFIRM_NAMES = 5;
 
-/**
- * Every artifact agents have written, grouped by project: on this machine, and
- * in cloud sessions when the control plane keeps artifacts.
- */
+/** Every artifact agents have written on this machine, grouped by project. */
 export function ArtifactsView() {
 	const fadeRef = useEdgeFadeRef<HTMLDivElement>();
 	const { t } = useTranslation();
-	const cloudArtifacts = useCloudOffering().artifacts;
-	const workspaceQuery = useWorkspaceQuery({ includeCloud: cloudArtifacts });
+	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data;
 	const groups = useMemo(() => groupArtifactsByProject(workspaces ?? []), [workspaces]);
 	const [query, setQuery] = useState("");
 	const [projectId, setProjectId] = useState("");
-	const [location, setLocation] = useState<ArtifactLocation | undefined>();
 	const [type, setType] = useState<ArtifactType | undefined>();
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string } | null>(null);
 	const openPreview = (row: ArtifactRow, projectName: string) => setPreview({ row, projectName });
@@ -88,8 +76,8 @@ export function ArtifactsView() {
 	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
 	const scratchpadName = t("standalone.workspaceName");
 	const visibleGroups = useMemo(
-		() => filterArtifactGroups(groups, { query, projectId, location, type }, scratchpadName),
-		[groups, query, projectId, location, type, scratchpadName],
+		() => filterArtifactGroups(groups, { query, projectId, type }, scratchpadName),
+		[groups, query, projectId, type, scratchpadName],
 	);
 	const hasArtifacts = artifactCount(groups) > 0;
 	const showProjectSections = visibleGroups.length > 1;
@@ -118,8 +106,8 @@ export function ArtifactsView() {
 		];
 		for (const section of sections) {
 			for (const row of section.rows) {
-				const page = row.kind === "html" && (row.cloud || (row.inlineUrl && row.rawUrl));
-				const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
+				const page = row.kind === "html" && row.inlineUrl && row.rawUrl;
+				const pdf = /\.pdf$/i.test(row.path) && row.rawUrl;
 				if (!page && !pdf) continue;
 				const key = artifactKey(row);
 				if (!owners.has(key) && owners.size < MAX_LIVE_PREVIEWS) owners.set(key, section.id);
@@ -131,22 +119,11 @@ export function ArtifactsView() {
 	const clearFilters = () => {
 		setQuery("");
 		setProjectId("");
-		setLocation(undefined);
 		setType(undefined);
 	};
-	const locationOptions: { value: ArtifactLocation | undefined; label: string }[] = [
-		{ value: undefined, label: t("artifacts.locationAll") },
-		{ value: "local", label: t("artifacts.locationLocal") },
-		// Cloud artifacts show only where the control plane keeps them.
-		...(cloudArtifacts ? [{ value: "cloud" as const, label: t("artifacts.locationCloud") }] : []),
-	];
 	const projectName = (group: ArtifactGroup) => (group.isScratchpad ? scratchpadName : group.name);
 	const selectedProject = groups.find((group) => group.id === projectId);
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp(cloudArtifacts);
-	const cloudUserId = useCloudMeUserId(cloudArtifacts);
-	// Another member's cloud session files are view only, so they cannot be selected.
-	const deleteBlockedReason = (row: ArtifactRow) => canChangeSessionArtifacts(row.cloud, cloudUserId) ? undefined : t("artifacts.viewOnly");
 	const [selecting, setSelecting] = useState(false);
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
@@ -165,7 +142,7 @@ export function ArtifactsView() {
 		() => groups.flatMap((group) => group.rows).filter((row) => selectedIds.has(artifactKey(row))),
 		[groups, selectedIds],
 	);
-	const selectableVisibleIds = cards.filter(({ row }) => !deleteBlockedReason(row)).map(({ row }) => artifactKey(row));
+	const selectableVisibleIds = cards.map(({ row }) => artifactKey(row));
 	const allVisibleSelected = selectableVisibleIds.length > 0 && selectableVisibleIds.every((id) => selectedIds.has(id));
 	const toggleSelected = (id: string) => setSelectedIds((current) => {
 		const next = new Set(current);
@@ -188,18 +165,13 @@ export function ArtifactsView() {
 	// the person can retry them.
 	const bulkDelete = useMutation({
 		mutationFn: async (rows: readonly ArtifactRow[]) => {
-			const results = await Promise.allSettled(rows.map((row) => row.cloud
-				? cloudClient.deleteSessionArtifact(row.cloud.orgId, row.sessionId, row.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
-				: deleteSessionArtifactFile({ path: row.path, sessionId: row.sessionId })));
+			const results = await Promise.allSettled(rows.map((row) => deleteSessionArtifactFile({ path: row.path, sessionId: row.sessionId })));
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
 			const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
 			const { unpinArtifact } = useArtifactsViewStore.getState();
 			for (const id of deleted) unpinArtifact(id);
 			setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))));
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
-				...(rows.some((row) => row.cloud) ? [queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey })] : []),
-			]);
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() });
 			if (failures.length > 0) {
 				const reason = failures[0];
 				throw new Error(t("artifacts.bulkDeleteFailed", {
@@ -234,7 +206,6 @@ export function ArtifactsView() {
 		const id = artifactKey(row);
 		return {
 			selected: selectedIds.has(id),
-			disabledReason: deleteBlockedReason(row),
 			label: t("artifacts.selectArtifact", { name: row.name }),
 			description: `${projectName} · ${row.sessionTitle} · ${row.path}`,
 			onToggle: () => toggleSelected(id),
@@ -246,22 +217,6 @@ export function ArtifactsView() {
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-md" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
-					{hasArtifacts ? (
-						<div role="group" aria-label={t("artifacts.location")} className="flex min-w-0 items-center gap-1">
-							{locationOptions.map((option) => (
-								<Button
-									key={option.value ?? "all"}
-									type="button"
-									size="sm"
-									variant="ghost"
-									aria-pressed={location === option.value}
-									onClick={() => setLocation(option.value)}
-								>
-									{option.label}
-								</Button>
-							))}
-						</div>
-					) : null}
 					<div className="ms-auto flex shrink-0 items-center gap-0.5">
 						{hasArtifacts ? (
 							<>
@@ -282,7 +237,6 @@ export function ArtifactsView() {
 										<DropdownMenuRadioGroup value={projectId} onValueChange={setProjectId}>
 											<DropdownMenuRadioItem value="">{t("artifacts.allProjects")}</DropdownMenuRadioItem>
 											{groups
-												.filter((group) => !location || group.rows.some((row) => artifactLocation(row, group) === location))
 												.map((group) => <DropdownMenuRadioItem key={group.id} value={group.id}><span className="truncate">{projectName(group)}</span></DropdownMenuRadioItem>)}
 										</DropdownMenuRadioGroup>
 										<DropdownMenuSeparator />
@@ -400,7 +354,7 @@ export function ArtifactsView() {
 												key={group.id}
 												sectionId={`project:${group.id}`}
 												name={projectName}
-												icon={group.isScratchpad ? File : group.cloud ? Cloud : Folder}
+												icon={group.isScratchpad ? File : Folder}
 												view={view}
 												collapsible={showProjectSections}
 												updatedAt={groups.find((project) => project.id === group.id)?.rows[0]?.updatedAt}
@@ -608,7 +562,7 @@ function ArtifactCard({ row, projectName, view, showProjectName = false, preview
 					{selection ? null : <div className="relative z-[2] ms-auto flex shrink-0 items-center gap-1">
 						<ArtifactActionsMenu
 							artifact={row}
-							session={{ id: row.sessionId, cloud: row.cloud }}
+							session={{ id: row.sessionId }}
 							iconOnly
 							share={share}
 							onOpenInSession={openInSession}
@@ -635,7 +589,7 @@ function ArtifactCard({ row, projectName, view, showProjectName = false, preview
 			actions={selection ? null : (
 				<ArtifactActionsMenu
 					artifact={row}
-					session={{ id: row.sessionId, cloud: row.cloud }}
+					session={{ id: row.sessionId }}
 					iconOnly
 					share={share}
 					onOpenInSession={openInSession}
@@ -652,10 +606,8 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
-	const hasCloudProject = workspaces.some((workspace) => workspace.kind === CLOUD_PROJECT_KIND && Boolean(workspace.cloudOrgId));
 
-	// Without a local agent a cloud project, which runs its own, can still start one.
-	if (!agentReady && !hasCloudProject) {
+	if (!agentReady) {
 		return (
 			<div className="flex flex-col items-center gap-1 py-24 text-center">
 				<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.noAgent.title")}</h2>
@@ -696,25 +648,18 @@ function CreateArtifactMenu({
 	localDisabledReason,
 }: {
 	workspaces: readonly WorkspaceSummary[];
-	create: (projectId?: string, cloudOrgId?: string) => Promise<void>;
+	create: (projectId?: string) => Promise<void>;
 	pending: boolean;
 	label?: "create" | "new";
 	align: "center" | "end";
 	className?: string;
-	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
+	/** Why Scratchpad and local projects cannot start a session. */
 	localDisabledReason?: string;
 }) {
 	const { t } = useTranslation();
-	// Cloud workspaces are listed only when the control plane keeps artifacts.
-	const projects = workspaces.filter(
-		(workspace) =>
-			workspace.id !== STANDALONE_WORKSPACE_ID &&
-			!workspace.hostId &&
-			(workspace.kind !== CLOUD_PROJECT_KIND || Boolean(workspace.cloudOrgId)),
-	);
+	const projects = workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.hostId);
 	const localBlocked = Boolean(localDisabledReason);
-	const hasCloudProject = projects.some((project) => project.kind === CLOUD_PROJECT_KIND);
-	const disabledReason = localBlocked && !hasCloudProject ? localDisabledReason : undefined;
+	const disabledReason = localBlocked ? localDisabledReason : undefined;
 	const disabled = pending || Boolean(disabledReason);
 	const trigger =
 		label === "new" ? (
@@ -763,7 +708,6 @@ function CreateArtifactMenu({
 				<DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
 			)}
 			<DropdownMenuContent align={align} className="min-w-56">
-				{/* Says why Scratchpad and local projects are disabled while cloud ones are not. */}
 				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : null}
 				<DropdownMenuItem disabled={localBlocked} onSelect={() => void create()}>
 					<File aria-hidden="true" className="size-icon-sm" />
@@ -773,14 +717,10 @@ function CreateArtifactMenu({
 				{projects.map((project) => (
 					<DropdownMenuItem
 						key={project.id}
-						disabled={localBlocked && project.kind !== CLOUD_PROJECT_KIND}
-						onSelect={() => void create(project.id, project.kind === CLOUD_PROJECT_KIND ? project.cloudOrgId : undefined)}
+						disabled={localBlocked}
+						onSelect={() => void create(project.id)}
 					>
-						{project.kind === CLOUD_PROJECT_KIND ? (
-							<Cloud aria-hidden="true" className="size-icon-sm" />
-						) : (
-							<Folder aria-hidden="true" className="size-icon-sm" />
-						)}
+						<Folder aria-hidden="true" className="size-icon-sm" />
 						<span className="truncate">{project.name}</span>
 					</DropdownMenuItem>
 				))}

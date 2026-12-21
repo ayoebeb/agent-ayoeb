@@ -103,7 +103,6 @@ function ReauthLogInButton({ harness, sessionId, hostId, cloud }: { harness: str
 			onClick={() => openGlobalSettings("harness", {
 				focusAgentId: harness,
 				...(hostId ? { hostId } : {}),
-				harnessView: cloud ? "cloud" : "local",
 				...(sessionAccountId ? { loginAccountId: sessionAccountId } : { startLogin: true }),
 				preserveProject: true,
 			})}>

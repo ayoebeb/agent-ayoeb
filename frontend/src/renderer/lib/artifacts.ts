@@ -4,9 +4,7 @@ import {
 	workerSessions,
 	type ArtifactKind,
 	type WorkspaceSummary,
-	type WorkspaceSession,
 } from "../types/workspace";
-import { CloudCpError } from "./cloud-cp/errors";
 import { fileMediaKind } from "./file-media";
 import { isSvgPath } from "./image-files";
 import { isArchivedSession } from "./standalone-archive";
@@ -22,37 +20,9 @@ export type ArtifactRow = {
 	updatedAt: string;
 	sessionId: string;
 	sessionTitle: string;
-	cloud?: WorkspaceSession["cloud"];
 	/** Undefined for a Scratchpad session. */
 	projectId?: string;
 };
-
-/**
- * Whether this person may change or take a copy of a session's artifact files:
- * edit, restore a version, delete, download, copy their contents or copy them
- * to this machine. A local session's files are always theirs. A cloud
- * session's belong to the person who started it, and every other member of
- * the organization only views them; the control plane refuses their edits,
- * restores and deletes. A control plane too old to name the creator leaves
- * the decision to the server. `cloudUserId` is the control-plane ID
- * (useCloudMeUserId), not the desktop's account ID, and undefined until known,
- * when the files stay view only.
- */
-export function canChangeSessionArtifacts(cloud: WorkspaceSession["cloud"], cloudUserId: string | undefined): boolean {
-	if (!cloud?.createdByUserId) return true;
-	return cloud.createdByUserId === cloudUserId;
-}
-
-/**
- * What to show when the control plane refused a change to a session's artifact
- * file: its 403 artifact_not_owner reads as `viewOnly`, anything else as is.
- * canChangeSessionArtifacts offers the change on a session with no creator on
- * record, since that looks the same as an older control plane, so this is what
- * a member sees when they try it.
- */
-export function artifactChangeError(error: unknown, viewOnly: string): unknown {
-	return error instanceof CloudCpError && error.code === "artifact_not_owner" ? new Error(viewOnly) : error;
-}
 
 export function artifactKey(artifact: Pick<ArtifactRow, "sessionId" | "path">): string {
 	return JSON.stringify([artifact.sessionId, artifact.path]);
@@ -64,13 +34,11 @@ export type ArtifactGroup = {
 	id: string;
 	name: string;
 	isScratchpad: boolean;
-	/** A Cloud project's group. */
-	cloud: boolean;
 	rows: ArtifactRow[];
 };
 
 /**
- * Groups every artifact from live local and cloud worker sessions by project.
+ * Groups every artifact from live worker sessions by project.
  * Remote-host projects, archived sessions and projects without artifacts are
  * left out; rows sort newest first and groups by their newest row.
  */
@@ -92,13 +60,12 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[])
 					updatedAt: artifact.updatedAt,
 					sessionId: session.id,
 					sessionTitle: session.title,
-					cloud: session.cloud,
 					projectId: isScratchpad ? undefined : workspace.id,
 				})),
 			)
 			.sort(newestFirst);
 		if (rows.length === 0) continue;
-		groups.push({ id: workspace.id, name: workspace.name, isScratchpad, cloud: workspace.kind === "cloud", rows });
+		groups.push({ id: workspace.id, name: workspace.name, isScratchpad, rows });
 	}
 	return groups.sort((left, right) => newestFirst(left.rows[0], right.rows[0]));
 }
@@ -107,9 +74,6 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[])
 export function artifactCount(groups: readonly ArtifactGroup[]): number {
 	return groups.reduce((total, group) => total + group.rows.length, 0);
 }
-
-/** Where an artifact lives: written on this machine or in a cloud session. */
-export type ArtifactLocation = "local" | "cloud";
 
 /** The file type the Artifacts page filters by; pages, Markdown, PDFs and other files are documents. */
 export type ArtifactType = "image" | "video" | "document";
@@ -124,28 +88,21 @@ export function artifactType(row: Pick<ArtifactRow, "path">): ArtifactType {
 	return "document";
 }
 
-/** Whether a row lives in a cloud session; a Cloud project's rows always do. */
-export function artifactLocation(row: Pick<ArtifactRow, "cloud">, group: Pick<ArtifactGroup, "cloud">): ArtifactLocation {
-	return group.cloud || row.cloud ? "cloud" : "local";
-}
-
 export type ArtifactFilters = {
 	query: string;
 	/** Empty for every project. */
 	projectId: string;
-	/** Undefined for both locations. */
-	location?: ArtifactLocation;
 	/** Undefined for every type. */
 	type?: ArtifactType;
 };
 
 /**
- * Keeps groups matching the project filter, and rows matching the location
- * and type filters whose project, file name or session title contains the
+ * Keeps groups matching the project filter, and rows matching the type
+ * filter whose project, file name or session title contains the
  * query. Groups left without rows are dropped.
  */
 export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: ArtifactFilters, scratchpadName?: string): ArtifactGroup[] {
-	const { projectId, location, type } = filters;
+	const { projectId, type } = filters;
 	const needle = filters.query.trim().toLocaleLowerCase();
 	return groups
 		.filter((group) => !projectId || group.id === projectId)
@@ -155,8 +112,7 @@ export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: 
 			return {
 				...group,
 				rows: group.rows.filter((row) =>
-					(!location || artifactLocation(row, group) === location)
-					&& (!type || artifactType(row) === type)
+					(!type || artifactType(row) === type)
 					&& (groupMatches
 						|| row.name.toLocaleLowerCase().includes(needle)
 						|| row.sessionTitle.toLocaleLowerCase().includes(needle)),

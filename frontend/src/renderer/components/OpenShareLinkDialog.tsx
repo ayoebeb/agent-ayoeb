@@ -1,10 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { sharedCloudWorkspacesQueryKey } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -62,8 +61,7 @@ export function redeemShareTarget(client: Pick<CloudCpClient, "redeemShareLink" 
  */
 export function ShareLinkHost() {
 	const { t } = useTranslation();
-	const { client, baseUrl, ready } = useCloudCp();
-	const queryClient = useQueryClient();
+	const { client, ready } = useCloudCp();
 	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const [text, setText] = useState("");
@@ -76,7 +74,6 @@ export function ShareLinkHost() {
 			return (await redeemShareTarget(client, target)).shared;
 		},
 		onSuccess: async (shared) => {
-			await queryClient.invalidateQueries({ queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl] });
 			setOpen(false);
 			setText("");
 			void navigate(shared.sessionId

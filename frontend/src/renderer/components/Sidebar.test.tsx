@@ -502,11 +502,8 @@ async function openCreateProjectDialog(
 	return user;
 }
 
-// Cloud is on by default here, so the add-project flow first asks Local or
-// Cloud; these tests exercise the local sources behind "Local".
 async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>) {
 	await user.click(screen.getByLabelText("New project"));
-	await user.click(await screen.findByRole("button", { name: "On this computer" }));
 }
 
 function fireDrag(
@@ -642,8 +639,6 @@ describe("Sidebar", () => {
 
 		await user.click(screen.getByRole("button", { name: "New project" }));
 		const chooser = await screen.findByRole("dialog");
-		// Remote machines are connected, so the local tile covers them too.
-		await user.click(within(chooser).getByRole("button", { name: "On your machines" }));
 		expect(screen.queryByRole("button", { name: "New project on Host B" })).not.toBeInTheDocument();
 		await user.click(within(chooser).getByRole("combobox", { name: "Machine" }));
 		await user.click(screen.getByRole("option", { name: "Host B" }));
@@ -652,40 +647,6 @@ describe("Sidebar", () => {
 		await user.click(within(chooser).getByRole("combobox", { name: "Machine" }));
 		await user.click(screen.getByRole("option", { name: "This computer" }));
 		expect(screen.getByRole("dialog")).toBe(chooser);
-	});
-
-	it("lists remote projects beside local and Cloud projects with host-qualified sessions", () => {
-		mockParams.hostId = "box-b";
-		mockParams.projectId = "proj-1";
-		mockParams.sessionId = "proj-1-1";
-		const remoteSession = (hostId: string, title: string): WorkspaceSession => ({
-			...session, hostId, title,
-		});
-		renderSidebar({
-			workspaces: [{ ...workspace, sessions: [session] }],
-			remoteHosts: [
-				{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" },
-				{ hostId: "box-b", label: "Host B", url: "http://box-b:3001", status: "connected" },
-			],
-			remoteWorkspaces: [
-				{ ...workspace, hostId: "box-a", sessions: [remoteSession("box-a", "Task on A")] },
-				{ ...workspace, hostId: "box-b", sessions: [remoteSession("box-b", "Task on B")] },
-			],
-		});
-
-		const projects = screen.getByTestId("sidebar-projects-scroller");
-		expect(within(projects).getByText("Host A")).toBeInTheDocument();
-		expect(within(projects).getByText("Host B")).toBeInTheDocument();
-		expect(screen.queryByText("Remote hosts")).not.toBeInTheDocument();
-		const remoteSessions = within(projects).getAllByTestId("remote-session-row");
-		expect(remoteSessions).toHaveLength(2);
-		expect(remoteSessions[0]).not.toHaveAttribute("aria-current");
-		expect(remoteSessions[1]).toHaveAttribute("aria-current", "page");
-		fireEvent.click(remoteSessions[0]);
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/host/$hostId/project/$projectId/session/$sessionId",
-			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
-		});
 	});
 
 	it("Ctrl/Cmd-clicking sessions on different computers selects them for one split instead of opening them", () => {
@@ -712,45 +673,6 @@ describe("Sidebar", () => {
 		expect(selection?.keys).toEqual(["session:remote:box-b:proj-1-1", "session:remote:box-a:proj-1-1"]);
 		expect(useSidebarSelectionStore.getState().refs["session:remote:box-a:proj-1-1"]).toMatchObject({ kind: "session", hostId: "box-a", sessionId: "proj-1-1" });
 		useSidebarSelectionStore.getState().clear();
-	});
-
-	it("shows the cloud sign-in entry point while signed out", () => {
-		cloudSessionState.configured = true;
-		renderSidebar();
-
-		const signInControls = screen.getAllByLabelText("Sign in to cloud");
-		expect(signInControls).toHaveLength(2);
-		const activeControl = signInControls.find((control) => control.tabIndex === 0);
-		expect(activeControl).toBeDefined();
-		fireEvent.click(activeControl!);
-		expect(cloudSessionState.signIn).toHaveBeenCalledOnce();
-	});
-
-	it("keeps cloud account controls visible while signed in", () => {
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
-	});
-
-	it("keeps AO account controls visible for remote hosts when Cloud execution is off", () => {
-		cloudGateState.cloudEnabled = false;
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
-	});
-
-	it("shows AO sign-in for remote hosts when Cloud execution is off", () => {
-		cloudGateState.cloudEnabled = false;
-		cloudSessionState.configured = true;
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Sign in to cloud")).toHaveLength(2);
 	});
 
 	it("shows the Artifacts row under Automations with a count of live artifacts", async () => {

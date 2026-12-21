@@ -2,77 +2,45 @@ import type { FirstRunPromptAction } from "../lib/experiments";
 import { apiErrorException } from "../lib/api-error-exception";
 import { AppLink } from "./AppLink";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckCircle2,
 	CircleDashed,
 	ChevronRight,
-	Cloud,
 	Folder,
 	FolderClosed,
 	Folders,
 	GitBranch,
 	GitFork,
 	Globe,
-	Laptop,
 	LoaderCircle,
 	Lock,
 	MessageSquarePlus,
 	XCircle,
 } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../preload";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudOffering } from "../hooks/useCloudOffering";
-import { CoderTemplatePicker } from "./CoderTemplatePicker";
-import { CoderTemplateOptions } from "./CoderTemplateOptions";
-import { useCoderTemplates } from "../hooks/useCoderTemplates";
-import { SearchablePicker } from "./SearchablePicker";
-import { CloudAdditionalReposEditor } from "./CloudAdditionalReposEditor";
-import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
-import { additionalReposProblem, canonicalGitHubUrl, sameRepository } from "../lib/cloud-project-repos";
-import { buildCoderRequestOptions, useCoderSessionOptionsStore } from "../stores/coder-session-options-store";
-import { useCloudGate } from "../hooks/useCloudGate";
-import { useCloudOrg } from "../hooks/useCloudOrg";
-import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
 import { clientForSessionHost } from "../lib/host-clients";
-import { useProviderConnections } from "../hooks/useProviderConnections";
-import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { cloudAgentInfos } from "../lib/cloud-agents";
 import { aoBridge } from "../lib/bridge";
-import { CloudCpError } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
-import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
-import { useCloudSession } from "../lib/cloud-session";
 import { useUiStore } from "../stores/ui-store";
-import { useShellMaybe } from "../lib/shell-context";
 import {
-	onboardingAlertErrorClass,
-	onboardingFieldErrorClass,
-	onboardingFieldHintClass,
-	onboardingFooterActionsClass,
-	onboardingFormLabelClass,
-	onboardingPanelBodyClass,
 	onboardingPanelClass,
 	onboardingPanelDescriptionClass,
 	onboardingPanelTitleClass,
 } from "../lib/onboarding-ui";
 import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
-import { CreateProjectAgentSheet, RequiredAgentField, type CreateProjectAgentSelection } from "./CreateProjectAgentSheet";
+import { CreateProjectAgentSheet, type CreateProjectAgentSelection } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
 import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
-// GitHubTokenField is used via inline Input components in CloudProjectCard
 import { PathRow } from "./PathRow";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -120,8 +88,6 @@ type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" |
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
 
-/** Where the new project should live: on this machine or in AO Cloud. */
-type ProjectOffering = "local" | "cloud";
 type RemoteBrowseRequest = { kind: ProjectKind; preserveCurrentDialog: boolean } | { kind: "clone_destination" };
 
 function initialCloneDetails(hostId?: string): CloneRepositoryDetails {
@@ -197,7 +163,7 @@ export function CreateProjectFlow({
 	// create-project flow instead of a separate delegating component.
 	openSignal?: number;
 	// Home-page action cards: each new nonce jumps straight to its source.
-	sourceSignal?: { source: ProjectSource | "cloud"; nonce: number } | null;
+	sourceSignal?: { source: ProjectSource; nonce: number } | null;
 }) {
 	const { t } = useTranslation();
 	const resolvedIdleLabel = idleLabel ?? t("createProject.newProject");
@@ -233,16 +199,6 @@ export function CreateProjectFlow({
 	// A path that arrived via droppedPath, staged until the user confirms
 	// Workspace vs Project. Consumed exactly once by openFolderStep.
 	const [pendingDropPath, setPendingDropPath] = useState<string | null>(null);
-
-	// Cloud is exposed as another project source. Creating one still requires
-	// authentication, but discovery stays alongside clone/folder/workspace.
-	const { cloudEnabled, loading: cloudGateLoading } = useCloudGate();
-	const { status: cloudSessionStatus, signIn: cloudSignIn } = useCloudSession();
-	const cloudAvailable = cloudEnabled && cloudSessionStatus === "authenticated";
-	const [offering, setOffering] = useState<ProjectOffering>("local");
-	// Whether the user already answered "Local or Cloud?" by picking Local.
-	// Lives here so backing out of a local sub-step returns to the local list.
-	const [localChosen, setLocalChosen] = useState(false);
 
 	const hasModePicker = mode === "choose";
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
@@ -450,10 +406,8 @@ export function CreateProjectFlow({
 		}
 	};
 
-	const startFlow = (presetPath?: string, initialOffering: ProjectOffering = "local") => {
+	const startFlow = (presetPath?: string) => {
 		setPendingDropPath(presetPath ?? null);
-		setOffering(initialOffering);
-		setLocalChosen(false);
 		resetProjectImportState();
 		setCloneDetails(initialCloneDetails(hostId));
 		if (hasModePicker) {
@@ -463,17 +417,6 @@ export function CreateProjectFlow({
 			return;
 		}
 		void chooseDirectory(mode, presetPath);
-	};
-
-	// Cloud create finished: the list refetch is already invalidated by the
-	// form; just close the picker and fall back to the default Local choice.
-	// Like a local project, a new cloud project opens straight onto its board.
-	const shell = useShellMaybe();
-	const onCloudProjectCreated = (projectId: string) => {
-		setModePickerOpen(false);
-		setOffering("local");
-		setLocalChosen(false);
-		shell?.openProject?.(projectId);
 	};
 
 	// Seed with the current value so we never open on mount; open when it changes.
@@ -499,10 +442,6 @@ export function CreateProjectFlow({
 		if (!sourceSignal || sourceSignal.nonce === lastSourceNonce.current) return;
 		lastSourceNonce.current = sourceSignal.nonce;
 		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
-		if (sourceSignal.source === "cloud") {
-			if (cloudEnabled) startFlow(undefined, "cloud");
-			return;
-		}
 		void selectSource(sourceSignal.source);
 	}, [sourceSignal]);
 
@@ -799,15 +738,7 @@ export function CreateProjectFlow({
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
 			{hasModePicker && embedded && !modePickerOpen && !cloneDialogOpen && selectedPath === null && (
 				<div className="flex w-full flex-col items-center gap-3">
-					{!hostId && cloudEnabled && offering === "cloud" ? (
-						cloudAvailable ? (
-							<CloudProjectCard onAuthRequired={cloudSignIn} onBack={() => setOffering("local")} onCreated={onCloudProjectCreated} />
-						) : (
-							<CloudSignInPanel disabled={isBusy} onBack={() => setOffering("local")} onSignIn={cloudSignIn} />
-						)
-					) : (
-						<ImportSourcePicker cloudEnabled={cloudEnabled} cloudGateLoading={cloudGateLoading} localChosen={localChosen} onLocalChosenChange={setLocalChosen} disabled={isBusy || !connected} onCloudSelect={() => setOffering("cloud")} onSelect={selectSource} onCreateStandaloneAgent={onCreateStandaloneAgent} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} />
-					)}
+					<ImportSourcePicker disabled={isBusy || !connected} onSelect={selectSource} onCreateStandaloneAgent={onCreateStandaloneAgent} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} />
 					{error && !folderPickerOpen && selectedPath === null && (
 						<p className="text-caption leading-body text-error" role="status">
 							{error}
@@ -819,21 +750,11 @@ export function CreateProjectFlow({
 				<>
 					<CreateProjectSourceDialog
 						childOpen={childTransitioning || cloneDialogOpen || folderDialogOpen || projectImportOpen || selectedPath !== null || remoteBrowse !== null}
-						cloudAvailable={cloudAvailable}
-						cloudEnabled={cloudEnabled}
-						cloudGateLoading={cloudGateLoading}
 						closeDisabled={isBusy}
 						disabled={isBusy || !connected}
 						hostLabel={hostLabel}
 						hostId={hostId}
 						remoteHosts={remoteHosts}
-						offering={offering}
-						localChosen={localChosen}
-						onLocalChosenChange={setLocalChosen}
-						onCloudCreated={onCloudProjectCreated}
-						onCloudSelect={() => setOffering("cloud")}
-						onCloudBack={() => setOffering("local")}
-						onSignIn={cloudSignIn}
 						onCreateStandaloneAgent={onCreateStandaloneAgent}
 						open={modePickerOpen && !settingsOpen}
 						onOpenChange={(open) => {
@@ -844,8 +765,6 @@ export function CreateProjectFlow({
 							// on the default Local choice.
 							if (!open) {
 								setPendingDropPath(null);
-								setOffering("local");
-								setLocalChosen(false);
 								onDismiss?.();
 							}
 						}}
@@ -1218,20 +1137,10 @@ function CreateProjectFlowBackdrop({ open }: { open: boolean }) {
 function CreateProjectSourceDialog({
 	childOpen,
 	closeDisabled,
-	cloudAvailable,
-	cloudEnabled,
-	cloudGateLoading,
 	disabled,
 	hostLabel,
 	hostId,
 	remoteHosts,
-	offering,
-	localChosen,
-	onLocalChosenChange,
-	onCloudCreated,
-	onCloudSelect,
-	onCloudBack,
-	onSignIn,
 	onOpenChange,
 	onCreateStandaloneAgent,
 	onSelect,
@@ -1240,20 +1149,10 @@ function CreateProjectSourceDialog({
 }: {
 	childOpen: boolean;
 	closeDisabled: boolean;
-	cloudAvailable: boolean;
-	cloudEnabled: boolean;
-	cloudGateLoading: boolean;
 	disabled: boolean;
 	hostLabel?: string;
 	hostId?: string;
 	remoteHosts: readonly RemoteHost[];
-	offering: ProjectOffering;
-	localChosen: boolean;
-	onLocalChosenChange: (chosen: boolean) => void;
-	onCloudCreated: (projectId: string) => void;
-	onSignIn: () => void;
-	onCloudSelect: () => void;
-	onCloudBack: () => void;
 	onOpenChange: (open: boolean) => void;
 	onCreateStandaloneAgent?: () => void;
 	onSelect: (source: ProjectSource) => void;
@@ -1276,15 +1175,7 @@ function CreateProjectSourceDialog({
 					<Dialog.Title className="sr-only">{hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle")}</Dialog.Title>
 					<Dialog.Description className="sr-only">{t("createProject.addCodeDescription")}</Dialog.Description>
 					<div className="flex w-full flex-col items-center gap-3">
-						{!hostId && cloudEnabled && offering === "cloud" ? (
-							cloudAvailable ? (
-								<CloudProjectCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} />
-							) : (
-								<CloudSignInPanel dialog disabled={disabled} onBack={onCloudBack} onSignIn={onSignIn} />
-							)
-						) : (
-							<ImportSourcePicker cloudEnabled={cloudEnabled} cloudGateLoading={cloudGateLoading} localChosen={localChosen} onLocalChosenChange={onLocalChosenChange} closeDisabled={closeDisabled} disabled={disabled} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} onCloudSelect={onCloudSelect} onClose={() => onOpenChange(false)} onSelect={onSelect} onCreateStandaloneAgent={onCreateStandaloneAgent} dialog />
-						)}
+						<ImportSourcePicker closeDisabled={closeDisabled} disabled={disabled} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} onClose={() => onOpenChange(false)} onSelect={onSelect} onCreateStandaloneAgent={onCreateStandaloneAgent} dialog />
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
@@ -1292,890 +1183,36 @@ function CreateProjectSourceDialog({
 	);
 }
 
-/**
- * Shown when the user picks Cloud but is not signed in yet. Keeps the Cloud
- * option discoverable and actionable from the create-project flow instead of
- * silently hiding it: a single button starts the WorkOS sign-in.
- */
-function CloudSignInPanel({
-	disabled,
-	onBack,
-	onSignIn,
-}: {
-	dialog?: boolean;
-	disabled: boolean;
-	onBack: () => void;
-	onSignIn: () => void;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className={cn(onboardingPanelClass, "flex flex-col items-center gap-4 px-4 py-6 text-center")}>
-			<Button type="button" variant="secondary" size="icon" className="absolute left-3 top-3" aria-label={t("createProject.backToSource")} onClick={onBack}>
-				<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
-			</Button>
-			<Cloud className="size-6 text-foreground" aria-hidden="true" />
-			<p className="text-[13px] leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
-			<Button disabled={disabled} onClick={onSignIn} type="button" variant="primary">
-				{t("shell.signInToAOCloud")}
-			</Button>
-		</div>
-	);
-}
-
-// sleepWithAbort resolves after `ms`, or rejects with an AbortError the moment
-// the signal aborts, so a polling loop can stop immediately on unmount/cancel.
-function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise<void>((resolve, reject) => {
-		if (signal.aborted) {
-			reject(new DOMException("Aborted", "AbortError"));
-			return;
-		}
-		const id = setTimeout(() => {
-			signal.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		const onAbort = () => {
-			clearTimeout(id);
-			reject(new DOMException("Aborted", "AbortError"));
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-// Cloud project creation goes straight to the control plane
-// (client.createGitHubProject) instead of the daemon POST the local flow uses;
-// the repository is cloned in a cloud sandbox, so no folder picker.
-
-/** Second half of cloud project creation: which agent runs the worker and
- * which plans as orchestrator. Reuses the exact field local's own agent
- * sheet uses (RequiredAgentField) against cloud provider-connection state
- * instead of daemon agent readiness — same component, different source of
- * truth, per the onboarding design. */
-function CloudAgentSetupStep({
-	onBack,
-	onCreate,
-	isCreating,
-	createError,
-	templateMissing,
-	createBlocked = false,
-}: {
-	onBack: () => void;
-	onCreate: (selection: { workerAgent: string; orchestratorAgent: string }) => void;
-	isCreating: boolean;
-	createError: string | null;
-	templateMissing: boolean;
-	/** Another field (e.g. an invalid Coder workspace prefix) blocks create; it shows its own error. */
-	createBlocked?: boolean;
-}) {
-	const { t } = useTranslation();
-	const connections = useProviderConnections();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data), [connections.data]);
-	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
-	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
-	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);
-
-	// A login made from Harness settings (opened by the nudge below) lands here
-	// once the connections list refetches — fill the still-empty selects with it
-	// rather than forcing the user to reopen this step.
-	useEffect(() => {
-		if (readyAgentId === "") return;
-		setWorkerAgent((current) => (current === "" ? readyAgentId : current));
-		setOrchestratorAgent((current) => (current === "" ? readyAgentId : current));
-	}, [readyAgentId]);
-
-	const anyAgentReady = cloudAgents.some((agent) => agent.authentication.state === "authorized");
-	const canCreate = !isCreating && workerAgent !== "" && orchestratorAgent !== "" && !templateMissing && !createBlocked;
-
-	return (
-		<div className="flex flex-col gap-5">
-			{createError ? (
-				<div className={onboardingAlertErrorClass} role="alert">
-					{createError}
-				</div>
-			) : null}
-			{/* Only harnesses connected for cloud are offered; the menu links to
-			    Harness settings' Cloud view to connect more. */}
-			<div className="grid grid-cols-2 gap-3">
-				<RequiredAgentField
-					id="cloudWorkerAgent"
-					manageView="cloud"
-					label={t("createProject.workerAgent", { defaultValue: "Worker" })}
-					placeholder={t("createProject.chooseAgent", { defaultValue: "Choose an agent" })}
-					agents={cloudAgents}
-					value={workerAgent}
-					onChange={setWorkerAgent}
-				/>
-				<RequiredAgentField
-					id="cloudOrchestratorAgent"
-					manageView="cloud"
-					label={t("createProject.orchestratorAgent", { defaultValue: "Orchestrator" })}
-					placeholder={t("createProject.chooseAgent", { defaultValue: "Choose an agent" })}
-					agents={cloudAgents}
-					value={orchestratorAgent}
-					onChange={setOrchestratorAgent}
-				/>
-			</div>
-			{/* Harness login lives only in Harness settings; project creation just
-			    points there when no cloud harness is logged in yet. */}
-			{connections.isSuccess && !anyAgentReady ? (
-				<div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-[var(--color-bg-import-card)] px-4 py-3">
-					<p className={onboardingFieldHintClass}>
-						{t("createProject.cloudHarnessLoginNeeded", {
-							defaultValue: "No harness is logged in for cloud yet. Log in to Claude Code, Codex, Cursor, or OpenCode to run this project's sessions.",
-						})}
-					</p>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						className="shrink-0"
-						onClick={() => openGlobalSettings("harness", { harnessView: "cloud", preserveProject: true })}
-					>
-						{t("createProject.openHarnessSettings", { defaultValue: "Go to Harness settings" })}
-					</Button>
-				</div>
-			) : null}
-			{templateMissing ? (
-				<p className="text-[12px] leading-5 text-muted-foreground" role="alert">
-					{t("createProject.coderTemplateRequiredHint", { defaultValue: "Select a Coder template above before creating this project." })}
-				</p>
-			) : null}
-			<div className={onboardingFooterActionsClass}>
-				<Button type="button" variant="secondary" onClick={onBack} disabled={isCreating}>
-					{t("createProject.back", { defaultValue: "Back" })}
-				</Button>
-				<Button
-					type="button"
-					variant="primary"
-					disabled={!canCreate}
-					onClick={() => onCreate({ workerAgent, orchestratorAgent })}
-				>
-					{isCreating ? t("createProject.creating") : t("createProject.create")}
-				</Button>
-			</div>
-		</div>
-	);
-}
-
-function CloudProjectCard({
-	dialog = false,
-	onAuthRequired,
-	onBack,
-	onClose,
-	onCreated,
-}: {
-	dialog?: boolean;
-	onAuthRequired: () => void;
-	onBack: () => void;
-	onClose?: () => void;
-	onCreated: (projectId: string) => void;
-}) {
-	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
-	const { org } = useCloudOrg();
-	const queryClient = useQueryClient();
-	// The org's offering decides where the project's sessions run: the org's
-	// default provider, chosen in Settings. With more than one provider the
-	// project records it (config.sandboxProvider), so changing the default later
-	// moves no existing project. The coder template picker, size and workspace
-	// prefix appear only when that provider is coder.
-	const offering = useCloudOffering();
-	const offersSandboxChoice = offering.offersProviderChoice;
-	const effectiveSandboxProvider = offering.defaultProvider;
-	const usesCoder = effectiveSandboxProvider === CODER_PROVIDER;
-	// A project is either made from repositories (one main repository plus any
-	// additional ones every session clones beside it) or standalone: no
-	// repository at all, so its sessions start in an empty folder (the cloud
-	// counterpart of a local standalone agent).
-	const [projectSource, setProjectSource] = useState<"repositories" | "standalone">("repositories");
-	const standalone = projectSource === "standalone";
-	const chooseProjectSource = (source: "repositories" | "standalone") => {
-		setProjectSource(source);
-		setSubmitError(null);
-	};
-	const [standaloneName, setStandaloneName] = useState("");
-	const standaloneNameTrimmed = standaloneName.trim();
-	const standaloneNameInvalid = standalone && (standaloneNameTrimmed === "" || [...standaloneNameTrimmed].length > 120);
-	const [extraRepoUrls, setExtraRepoUrls] = useState<string[]>([]);
-	// A coder project must pick a concrete template before it is created. With no
-	// template, session start fails later with a 422 (coder_template_required) —
-	// there is no implicit org-default for a bring-your-own-Coder deployment. So
-	// require a selection whenever coder is active and the org has selectable
-	// templates, and block create until one is chosen.
-	const coderTemplates = useCoderTemplates(org?.id, usesCoder);
-	const coderTemplateId = useCoderSessionOptionsStore((s) => s.templateId);
-	const coderTemplateMissing =
-		usesCoder &&
-		coderTemplates.templates.length > 0 &&
-		coderTemplateId.trim() === "";
-	const coderParameters = useCoderSessionOptionsStore((s) => s.parameters);
-	const setCoderParameters = useCoderSessionOptionsStore((s) => s.setParameters);
-	const coderWorkspaceNamePrefix = useCoderSessionOptionsStore((s) => s.workspaceNamePrefix);
-	const setCoderWorkspaceNamePrefix = useCoderSessionOptionsStore((s) => s.setWorkspaceNamePrefix);
-	// Workspace naming is a bring-your-own-Coder control: only an org that
-	// connected its own Coder deployment sees and sends the prefix.
-	const orgOwnsCoder = useOrgCoderConfig(offering.hasCoder).data != null;
-	const showCoderWorkspaceNamePrefix = usesCoder && orgOwnsCoder;
-	const coderWorkspaceNamePrefixInvalid =
-		showCoderWorkspaceNamePrefix && !isValidCoderWorkspaceNamePrefix(coderWorkspaceNamePrefix.trim());
-	const resetCoderOptions = useCoderSessionOptionsStore((s) => s.reset);
-	useEffect(() => {
-		resetCoderOptions();
-		return () => resetCoderOptions();
-	}, [resetCoderOptions]);
-
-	const [githubOAuthBusy, setGithubOAuthBusy] = useState(false);
-	const [githubOAuthError, setGithubOAuthError] = useState<string | null>(null);
-	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [isCreating, setIsCreating] = useState(false);
-	// Repositories come from the GitHub App installation and are selected by
-	// their numeric id (create goes through POST /github/projects). The project
-	// takes the repository's name; there is no separate name to configure.
-	const [selectedRepoId, setSelectedRepoId] = useState("");
-	const connectAbortRef = useRef<AbortController | null>(null);
-	useEffect(() => () => connectAbortRef.current?.abort(), []);
-
-	// GitHub App connection: the control plane owns the
-	// installation, so connection and repository access are read from it, never
-	// from a desktop-held secret.
-	const githubInstallations = useQuery({
-		queryKey: ["cloud-github-installations", baseUrl, org?.id],
-		enabled: org !== undefined,
-		staleTime: 0,
-		refetchOnMount: "always",
-		refetchInterval: (query) => {
-			const installations = query.state.data ?? [];
-			const syncing = installations.some(
-				(installation) => installation.status === "active" && installation.syncStatus !== "ready",
-			);
-			if (syncing) return 2500;
-			// GitHub may have removed an installation while this step stays open.
-			return installations.some((installation) => installation.status === "active") ? 15_000 : false;
-		},
-		queryFn: async () => {
-			if (!org) return [];
-			const { installations } = await client.listGitHubInstallations(org.id);
-			return installations;
-		},
-	});
-	const activeInstallations = githubInstallations.data?.filter((installation) => installation.status === "active") ?? [];
-	const installationNeedingSync =
-		activeInstallations.find((installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed") ??
-		activeInstallations.find((installation) => installation.syncStatus !== "ready");
-	const appConnected = activeInstallations.length > 0;
-	const appRepositoriesReady = activeInstallations.some((installation) => installation.syncStatus === "ready");
-	const allActiveInstallationsReady = appConnected && installationNeedingSync === undefined;
-	const appRepositorySyncFailed = activeInstallations.some(
-		(installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed",
-	);
-	const readyInstallationKey = activeInstallations
-		.filter((installation) => installation.syncStatus === "ready")
-		.map((installation) => installation.id)
-		.sort()
-		.join(":");
-
-	const githubAppRepos = useCloudGitHubAppRepositories(org?.id, appRepositoriesReady);
-	useEffect(() => {
-		if (readyInstallationKey === "") return;
-		void queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos", baseUrl, org?.id] });
-	}, [baseUrl, org?.id, queryClient, readyInstallationKey]);
-	const selectedRepo = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === selectedRepoId);
-	const mainRepoUrl = selectedRepo ? canonicalGitHubUrl(selectedRepo.fullName) : undefined;
-	const extraReposInvalid = !standalone && additionalReposProblem(mainRepoUrl, extraRepoUrls) !== undefined;
-	const selectMainRepo = (nextId: string) => {
-		setSelectedRepoId(nextId);
-		setSubmitError(null);
-		// The new main repository is no longer an additional one.
-		const next = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === nextId);
-		if (next) setExtraRepoUrls((current) => current.filter((url) => !sameRepository(url, canonicalGitHubUrl(next.fullName))));
-	};
-	// "Make main" swaps an additional repository with the main one.
-	const makeMainRepo = (url: string) => {
-		const next = githubAppRepos.data?.find((repo) => sameRepository(canonicalGitHubUrl(repo.fullName), url));
-		if (!next) return;
-		setExtraRepoUrls((current) => current.map((item) => (sameRepository(item, url) ? mainRepoUrl ?? "" : item)).filter((item) => item !== ""));
-		setSelectedRepoId(next.githubRepositoryId);
-		setSubmitError(null);
-	};
-	// GitHub is connected but grants no repositories yet: same next step as a
-	// fresh start, so show the same "Connect repository" card.
-	const noRepositoriesShared = appConnected && allActiveInstallationsReady && githubAppRepos.isSuccess && githubAppRepos.data.length === 0;
-
-	// If the selected repository disappears from the installation (access revoked,
-	// archived, or removed from the App's repo list), drop the stale selection so
-	// we never submit a githubRepositoryId the installation no longer grants.
-	useEffect(() => {
-		if (!appConnected || selectedRepoId === "" || githubAppRepos.data === undefined) return;
-		if (!githubAppRepos.data.some((repo) => repo.githubRepositoryId === selectedRepoId)) setSelectedRepoId("");
-	}, [appConnected, selectedRepoId, githubAppRepos.data]);
-
-	// connectGitHub runs the secure GitHub App flow: the control plane builds the
-	// install/authorize URL (it holds the client id and secret), the browser
-	// completes it against the CP's own callback, and we poll the CP until the
-	// installation is recorded, then ask it to enumerate the granted
-	// repositories before we read them. No GitHub credential ever touches the
-	// desktop.
-	const connectGitHub = async () => {
-		if (githubOAuthBusy) return;
-		if (!org) {
-			onAuthRequired();
-			return;
-		}
-		const abort = new AbortController();
-		connectAbortRef.current?.abort();
-		connectAbortRef.current = abort;
-		setGithubOAuthBusy(true);
-		setGithubOAuthError(null);
-		try {
-			const { installations: installationsBeforeConnect } = await client.listGitHubInstallations(org.id, { signal: abort.signal });
-			const previousUpdatedAtByID = new Map(
-				installationsBeforeConnect.map((installation) => [installation.id, installation.updatedAt]),
-			);
-			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
-			await aoBridge.app.openExternal(installationUrl);
-			// Poll for the installation the CP records once the user finishes in the
-			// browser. Bounded so a browser left open does not spin forever.
-			const deadline = Date.now() + 5 * 60_000;
-			let connectedInstallation;
-			for (;;) {
-				await sleepWithAbort(2500, abort.signal);
-				const { installations } = await client.listGitHubInstallations(org.id, { signal: abort.signal });
-				connectedInstallation = installations.find(
-					(installation) =>
-						installation.status === "active" &&
-						previousUpdatedAtByID.get(installation.id) !== installation.updatedAt,
-				);
-				if (connectedInstallation !== undefined) break;
-				if (Date.now() > deadline) {
-					setGithubOAuthError(
-						t("createProject.githubConnectTimeout", {
-							defaultValue: "GitHub did not finish connecting. Try again.",
-						}),
-					);
-					return;
-				}
-			}
-			// Always sync before reading repositories. A new installation's grants
-			// may still be syncing, and an existing installation that just gained
-			// repositories ("Connect more repositories") is already marked ready
-			// while GitHub's webhook for the new grant can land seconds later. The
-			// sync endpoint enumerates the grants from GitHub before it returns, so
-			// the repository query below sees exactly what was just granted.
-			await client.syncGitHubInstallation(org.id, connectedInstallation.id, { signal: abort.signal });
-		} catch (err) {
-			if (abort.signal.aborted) return;
-			// If the AO Cloud session lapsed mid-connect, the control plane returns
-			// a 401 from its auth middleware. Re-authenticate rather than reporting
-			// it as a GitHub failure.
-			if (err instanceof CloudCpError && err.status === 401) {
-				setGithubOAuthError(
-					t("createProject.cloudSessionExpiredForConnect", {
-						defaultValue: "Your Cloud session expired. Sign in again, then connect GitHub.",
-					}),
-				);
-				onAuthRequired();
-			} else {
-				setGithubOAuthError(err instanceof Error ? err.message : t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
-			}
-		} finally {
-			if (!abort.signal.aborted) {
-				await Promise.allSettled([
-					queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
-					queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos"] }),
-				]);
-			}
-			if (connectAbortRef.current === abort) connectAbortRef.current = null;
-			setGithubOAuthBusy(false);
-		}
-	};
-
-	const retryGitHubRepositorySync = async () => {
-		if (!org || !installationNeedingSync || githubOAuthBusy) return;
-		setGithubOAuthBusy(true);
-		setGithubOAuthError(null);
-		try {
-			await client.syncGitHubInstallation(org.id, installationNeedingSync.id);
-		} catch (err) {
-			if (err instanceof CloudCpError && err.status === 401) onAuthRequired();
-			setGithubOAuthError(err instanceof Error ? err.message : t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
-		} finally {
-			await Promise.allSettled([
-				queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
-				queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos"] }),
-			]);
-			setGithubOAuthBusy(false);
-		}
-	};
-
-	const cancelConnectGitHub = () => {
-		connectAbortRef.current?.abort();
-		connectAbortRef.current = null;
-		setGithubOAuthBusy(false);
-	};
-
-	const createProject = async (selection: { workerAgent: string; orchestratorAgent: string }) => {
-		if (isCreating || org === undefined || (!standalone && selectedRepo === undefined)) return;
-		setSubmitError(null);
-		setIsCreating(true);
-		try {
-			const coderOptions = useCoderSessionOptionsStore.getState();
-			const coder = usesCoder
-				? buildCoderRequestOptions({ ...coderOptions, workspaceNamePrefix: showCoderWorkspaceNamePrefix ? coderOptions.workspaceNamePrefix : "" })
-				: undefined;
-			if (coderTemplateMissing) {
-				setSubmitError(t("createProject.coderTemplateRequired", { defaultValue: "Select a Coder template before creating this project." }));
-				setIsCreating(false);
-				return;
-			}
-			// The fields show their own errors; create stays blocked until they are valid.
-			if (coderWorkspaceNamePrefixInvalid || extraReposInvalid || standaloneNameInvalid) {
-				setIsCreating(false);
-				return;
-			}
-			const additionalRepos = standalone ? [] : extraRepoUrls.filter((url) => url !== "");
-			const config = {
-				worker: { agent: selection.workerAgent },
-				orchestrator: { agent: selection.orchestratorAgent },
-				...(coder ? { coder } : {}),
-				...(offersSandboxChoice && effectiveSandboxProvider ? { sandboxProvider: effectiveSandboxProvider } : {}),
-				// Every session clones these beside the main repository.
-				...(additionalRepos.length > 0 ? { repos: additionalRepos.map((url) => ({ url })) } : {}),
-			};
-			// The App path authorizes by repository id and derives the default
-			// branch server-side. Coder config nests under `config.coder`, which
-			// the control plane reads for the dev-kit template. A standalone
-			// project has no repository to authorize.
-			const { project } = standalone || selectedRepo === undefined
-				? await client.createStandaloneProject(org.id, { displayName: standaloneNameTrimmed, config })
-				: await client.createGitHubProject(org.id, {
-					githubRepositoryId: selectedRepo.githubRepositoryId,
-					displayName: selectedRepo.name,
-					config,
-				});
-			useSidebarOrderStore.getState().moveProjectToTop(project.id);
-			await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
-			// A Freestyle project opens on its orchestrator, already starting; a
-			// Coder one opens on its board as before.
-			if (projectSandboxProvider(project.config, offering) === FREESTYLE_PROVIDER) {
-				useUiStore.getState().setAutoStartOrchestrator(project.id, true);
-			}
-			onCreated(project.id);
-		} catch (err) {
-			// A repository backs at most one active project per workspace; the
-			// control plane rejects a duplicate with `project_repository_exists`.
-			// That is not a failure the user needs to act on (the project they
-			// asked for already exists), so open that project instead of showing
-			// a conflict error. If it cannot be located, close quietly rather
-			// than surface a message the user cannot act on.
-			if (
-				err instanceof CloudCpError &&
-				err.code === "project_repository_exists" &&
-				!standalone &&
-				org !== undefined &&
-				selectedRepo !== undefined
-			) {
-				const repoId = selectedRepo.githubRepositoryId;
-				const repoFullName = selectedRepo.fullName.toLowerCase();
-				try {
-					let cursor: string | undefined;
-					let existingId: string | undefined;
-					for (let page = 0; page < 20 && existingId === undefined; page += 1) {
-						const { items, page: info } = await client.listProjects(org.id, { limit: 100, cursor });
-						const match =
-							items.find((candidate) => candidate.githubRepositoryId === repoId) ??
-							// Fallback for legacy projects stored without a repository id: match
-							// the full `owner/name` path segment (not a loose substring, which
-							// would let `acme/repo` match a sibling `acme/repo-two`).
-							items.find((candidate) =>
-								candidate.repositoryUrl.toLowerCase().replace(/\.git$/, "").endsWith(`/${repoFullName}`),
-							);
-						existingId = match?.id;
-						if (!info.hasMore || info.nextCursor === undefined || info.nextCursor === cursor) break;
-						cursor = info.nextCursor;
-					}
-					await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
-					if (existingId !== undefined) {
-						onCreated(existingId);
-						return;
-					}
-				} catch {
-					// Lookup failed: fall through to the quiet close below.
-				}
-				setIsCreating(false);
-				(onClose ?? onBack)();
-				return;
-			}
-			setSubmitError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
-			setIsCreating(false);
-		}
-	};
-
-	return (
-		<div className={onboardingPanelClass}>
-			{dialog ? (
-				<>
-					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{t("createProject.cloudCreate")}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("createProject.cloudDescription")}</Dialog.Description>
-				</>
-			) : (
-				<h2 className={onboardingPanelTitleClass}>{t("createProject.cloudCreate")}</h2>
-			)}
-			{dialog && onClose ? (
-				<CloseButton
-					className="absolute right-3 top-3 z-10"
-					aria-label={t("createProject.closeDialog")}
-					disabled={isCreating}
-					onClick={onClose}
-				/>
-			) : null}
-
-			<div className={cn(onboardingPanelBodyClass, "pt-4")}>
-				{standalone ? (
-					<div className="flex flex-col gap-2 text-sm">
-						<Label htmlFor="cloudStandaloneName" className={onboardingFormLabelClass}>
-							{t("createProject.projectName", { defaultValue: "Project name" })}
-						</Label>
-						<Input
-							id="cloudStandaloneName"
-							value={standaloneName}
-							onChange={(event) => {
-								setStandaloneName(event.target.value);
-								setSubmitError(null);
-							}}
-							maxLength={120}
-							disabled={isCreating}
-							autoComplete="off"
-							aria-describedby="cloudStandaloneNameHint"
-						/>
-						<p id="cloudStandaloneNameHint" className={onboardingFieldHintClass}>
-							{t("createProject.cloudStandaloneHint", {
-								defaultValue: "Sessions start in an empty folder",
-							})}
-						</p>
-						<Button
-							type="button"
-							variant="link"
-							className="self-start text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
-							disabled={isCreating}
-							onClick={() => chooseProjectSource("repositories")}
-						>
-							{t("createProject.cloudUseRepositories", { defaultValue: "Use a repo instead" })}
-						</Button>
-					</div>
-				) : (
-				<div className="space-y-2">
-					<Label className={onboardingFormLabelClass}>
-						{t("createProject.cloudMainRepository", { defaultValue: "Main repository" })}
-					</Label>
-
-					{!appConnected || noRepositoriesShared ? (
-						<Pressable
-							className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-[var(--color-bg-import-card)] px-4 py-3 transition-colors hover:bg-accent/50 disabled:opacity-60"
-							disabled={isCreating || githubOAuthBusy}
-							onClick={() => void connectGitHub()}
-						>
-							<span className="grid size-9 shrink-0 place-items-center text-muted-foreground">
-								<GitHubIcon className="size-5" />
-							</span>
-							<span className="min-w-0">
-								<span className="block text-[14px] font-medium text-foreground">
-									{githubOAuthBusy
-										? t("createProject.githubWaiting", { defaultValue: "Waiting for GitHub..." })
-										: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
-								</span>
-								<span className="mt-0.5 block text-[12px] leading-5 text-muted-foreground">
-									{githubOAuthBusy
-										? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-										: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Ayo can work on" })}
-								</span>
-							</span>
-							{githubOAuthBusy && (
-								<span className="ml-auto size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-							)}
-						</Pressable>
-					) : (
-						<SearchablePicker
-							ariaLabel={t("createProject.selectRepository", { defaultValue: "Select a repository" })}
-							fixedScroll
-							placeholder={!appRepositoriesReady || githubAppRepos.isLoading
-								? t("createProject.githubReposLoading", { defaultValue: "Loading repositories..." })
-								: t("createProject.selectRepository", { defaultValue: "Select a repository" })}
-							searchPlaceholder={t("createProject.searchRepositories", { defaultValue: "Search repositories" })}
-							disabled={isCreating || !appRepositoriesReady || githubAppRepos.isLoading}
-							value={selectedRepoId}
-							options={(githubAppRepos.data ?? []).map((repo) => ({ value: repo.githubRepositoryId, label: repo.fullName, private: repo.isPrivate }))}
-							onChange={selectMainRepo}
-							action={{
-								label: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
-								disabled: isCreating || githubOAuthBusy,
-								onSelect: () => void connectGitHub(),
-							}}
-						/>
-					)}
-					<div className="flex items-center justify-between gap-3">
-						<Button
-							type="button"
-							variant="link"
-							className="text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
-							disabled={isCreating}
-							onClick={() => chooseProjectSource("standalone")}
-						>
-							{t("createProject.cloudStartWithoutRepository", { defaultValue: "Start without a repo" })}
-						</Button>
-						{appConnected && (githubAppRepos.data?.length ?? 0) > 0 ? (
-							<Button
-								type="button"
-								variant="link"
-								className="text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
-								disabled={isCreating || githubOAuthBusy}
-								onClick={() => void connectGitHub()}
-							>
-								{t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
-							</Button>
-						) : null}
-					</div>
-
-					{/* While GitHub is open in the browser: what to do there, and a way out. */}
-					{githubOAuthBusy ? (
-						<div className="flex items-center justify-between gap-3 text-[12px] leading-5 text-muted-foreground">
-							<span>
-								{appConnected
-									? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-									: null}
-							</span>
-							<Button
-								type="button"
-								variant="quiet"
-								size="xs"
-								className="-mr-2 font-medium"
-								onClick={cancelConnectGitHub}
-							>
-								{t("createProject.cancel", { defaultValue: "Cancel" })}
-							</Button>
-						</div>
-					) : null}
-
-					{appConnected ? (
-						githubAppRepos.isError ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive" role="alert">
-								<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
-								<Button type="button" variant="link" disabled={githubAppRepos.isFetching} onClick={() => void githubAppRepos.refetch()}>
-									{t("createProject.retry")}
-								</Button>
-							</div>
-						) : !appRepositoriesReady || (!allActiveInstallationsReady && !githubAppRepos.isLoading && (githubAppRepos.data?.length ?? 0) === 0) ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-muted-foreground">
-								<span>
-									{appRepositorySyncFailed
-										? t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })
-										: t("createProject.githubReposLoading", { defaultValue: "Loading repositories..." })}
-								</span>
-								{githubOAuthError || appRepositorySyncFailed ? (
-									<Button type="button" variant="link" disabled={githubOAuthBusy} onClick={() => void retryGitHubRepositorySync()}>
-										{t("createProject.retry")}
-									</Button>
-								) : null}
-							</div>
-						) : noRepositoriesShared ? null : appRepositorySyncFailed ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive">
-								<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
-								<Button type="button" variant="link" disabled={githubOAuthBusy} onClick={() => void retryGitHubRepositorySync()}>
-									{t("createProject.retry")}
-								</Button>
-							</div>
-						) : null
-					) : null}
-					{githubOAuthError ? (
-						<p className="text-[12px] leading-5 text-destructive" role="alert">{githubOAuthError}</p>
-					) : null}
-
-					{/* More repositories every session clones beside the main one. */}
-					{selectedRepo !== undefined ? (
-						<div className="space-y-2 pt-2">
-							<Label className={onboardingFormLabelClass}>
-								{t("createProject.cloudAdditionalRepositories", { defaultValue: "Additional repositories" })}
-							</Label>
-							<p className={onboardingFieldHintClass}>
-								{t("createProject.cloudAdditionalRepositoriesHint", {
-									defaultValue: "Each session clones these beside the main repository, on the same branch, so one task can change them together. The agent starts in the main repository.",
-								})}
-							</p>
-							<CloudAdditionalReposEditor
-								available={githubAppRepos.data ?? []}
-								mainUrl={mainRepoUrl}
-								value={extraRepoUrls}
-								onChange={(next) => {
-									setExtraRepoUrls(next);
-									setSubmitError(null);
-								}}
-								onMakeMain={makeMainRepo}
-								disabled={isCreating}
-								loading={githubAppRepos.isLoading}
-							/>
-						</div>
-					) : null}
-				</div>
-				)}
-
-				{/* Coder template and size are inherited by every session. */}
-				{usesCoder && (standalone || selectedRepo !== undefined) ? (
-					<div className="space-y-4">
-						<CoderTemplatePicker orgId={org?.id} />
-						{coderTemplateId.trim() !== "" ? (
-							<CoderTemplateOptions
-								orgId={org?.id}
-								templateId={coderTemplateId}
-								overrides={coderParameters}
-								onChange={setCoderParameters}
-								disabled={isCreating}
-								repositoryUrls={standalone || !mainRepoUrl ? [] : [mainRepoUrl, ...extraRepoUrls]}
-							/>
-						) : null}
-						{showCoderWorkspaceNamePrefix ? <div className="flex flex-col gap-2 text-sm">
-							<Label htmlFor="coderWorkspaceNamePrefix" className="font-medium text-foreground">
-								{t("coder.workspacePrefix.label")}
-							</Label>
-							<Input
-								id="coderWorkspaceNamePrefix"
-								value={coderWorkspaceNamePrefix}
-								onChange={(event) => setCoderWorkspaceNamePrefix(event.target.value)}
-								placeholder={coderWorkspaceNamePrefixFor(standalone ? standaloneNameTrimmed : selectedRepo?.name ?? "")}
-								maxLength={20}
-								spellCheck={false}
-								autoCapitalize="off"
-								autoComplete="off"
-								className="font-mono"
-								aria-invalid={coderWorkspaceNamePrefixInvalid || undefined}
-								aria-describedby="coderWorkspaceNamePrefixHint"
-							/>
-							<p
-								id="coderWorkspaceNamePrefixHint"
-								className={coderWorkspaceNamePrefixInvalid ? onboardingFieldErrorClass : onboardingFieldHintClass}
-								role={coderWorkspaceNamePrefixInvalid ? "alert" : undefined}
-							>
-								{coderWorkspaceNamePrefixInvalid ? t("coder.workspacePrefix.invalid") : t("coder.workspacePrefix.hint")}
-							</p>
-						</div> : null}
-					</div>
-				) : null}
-
-				{/* Agents, once a repository is chosen (a standalone project needs none). */}
-				{(standalone || selectedRepo !== undefined) && org !== undefined ? (
-					<CloudAgentSetupStep
-						onBack={onBack}
-						onCreate={(selection) => void createProject(selection)}
-						isCreating={isCreating}
-						createError={submitError}
-						templateMissing={coderTemplateMissing}
-						createBlocked={coderWorkspaceNamePrefixInvalid || extraReposInvalid || standaloneNameInvalid}
-					/>
-				) : null}
-
-				{/* The agent step carries its own Back; show one here until it appears. */}
-				{!standalone && selectedRepo === undefined ? (
-					<div className={onboardingFooterActionsClass}>
-						<Button type="button" variant="secondary" onClick={onBack} disabled={isCreating}>
-							{t("createProject.back", { defaultValue: "Back" })}
-						</Button>
-					</div>
-				) : null}
-			</div>
-		</div>
-	);
-}
-
 /** Shared source chooser for first-run and subsequent project creation. */
 function ImportSourcePicker({
-	cloudEnabled = false,
-	cloudGateLoading = false,
 	closeDisabled,
 	dialog = false,
 	disabled,
 	hostLabel,
 	hostId,
-	localChosen,
 	remoteHosts = [],
-	onCloudSelect,
 	onClose,
 	onCreateStandaloneAgent,
-	onLocalChosenChange,
 	onSelect,
 	onSelectHost,
 }: {
-	cloudEnabled?: boolean;
-	cloudGateLoading?: boolean;
-	localChosen: boolean;
-	onLocalChosenChange: (chosen: boolean) => void;
 	closeDisabled?: boolean;
 	dialog?: boolean;
 	disabled: boolean;
 	hostLabel?: string;
 	hostId?: string;
 	remoteHosts?: readonly RemoteHost[];
-	onCloudSelect?: () => void;
 	onClose?: () => void;
 	onCreateStandaloneAgent?: () => void;
 	onSelect: (source: ProjectSource) => void;
 	onSelectHost?: (hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
-	// With Cloud available, ask "Local or Cloud?" first so cloud and local
-	// sources never share one list. Cloud never runs on a remote machine, so a
-	// preselected host skips the question.
-	const cloudOffered = cloudEnabled && Boolean(onCloudSelect);
-	const askPlacement = cloudOffered && !hostId && !localChosen;
-	const reduceMotion = useReducedMotion();
-	// Until the cloud gate is known, render no step: showing the local list and
-	// then swapping in the Local/Cloud tiles reads as a glitch. A daemon that is
-	// still booting retries for a while, so stop waiting after a beat.
-	const [gateWaitOver, setGateWaitOver] = useState(false);
-	useEffect(() => {
-		if (!cloudGateLoading) return;
-		const timer = window.setTimeout(() => setGateWaitOver(true), 500);
-		return () => window.clearTimeout(timer);
-	}, [cloudGateLoading]);
-	const gateKnown = !cloudGateLoading || gateWaitOver;
-	// Switching steps only resizes the panel: it springs to the new content's
-	// height while the two steps cross-fade in place (popLayout overlaps them).
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const [bodyHeight, setBodyHeight] = useState<number | "auto">("auto");
-	useLayoutEffect(() => {
-		const body = bodyRef.current;
-		if (!body || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => setBodyHeight(body.offsetHeight));
-		observer.observe(body);
-		return () => observer.disconnect();
-	}, []);
-	// The outgoing step overlaps the incoming one while it fades, so it stops
-	// taking clicks at once: a quick double-click must not hit the next step.
-	const fade = {
-		initial: { opacity: 0 },
-		animate: { opacity: 1 },
-		exit: { opacity: 0, pointerEvents: "none" as const },
-		transition: { duration: reduceMotion ? 0 : 0.12, ease: "easeOut" as const },
-	};
-	// The focused tile unmounts when the step changes; hand focus to the new
-	// step's first control so keyboard users are not dropped to the top.
-	const step = !gateKnown ? "none" : askPlacement ? "placement" : "sources";
-	const previousStep = useRef(step);
-	useEffect(() => {
-		const previous = previousStep.current;
-		previousStep.current = step;
-		if (previous === "none" || previous === step) return;
-		bodyRef.current?.querySelector<HTMLElement>(`[data-step="${step}"] button:not(:disabled)`)?.focus({ preventScroll: true });
-	}, [step]);
-	const showBack = cloudOffered && !askPlacement;
 	const hasRemoteHosts = remoteHosts.length > 0 && Boolean(onSelectHost);
-	const backToPlacement = () => {
-		if (hostId) onSelectHost?.(undefined);
-		onLocalChosenChange(false);
-	};
 	const createStandaloneAgent = () => {
 		onClose?.();
 		onCreateStandaloneAgent?.();
 	};
-	// Both steps use the same tile so they read as one family.
 	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void) => (
 		<Pressable
 			key={key}
@@ -2212,74 +1249,39 @@ function ImportSourcePicker({
 		},
 	];
 	const title = hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle");
-	// A non-breaking space keeps the subtitle's line while the step is unknown.
-	const description = !gateKnown
-		? "\u00a0"
-		: askPlacement
-		? t("createProject.placementQuestion")
-		: hostLabel
-			? t("remote.projectPathHint", { label: hostLabel, defaultValue: "How do you want to start on {{label}}?" })
-			: t("createProject.addCodeDescription");
+	const description = hostLabel
+		? t("remote.projectPathHint", { label: hostLabel, defaultValue: "How do you want to start on {{label}}?" })
+		: t("createProject.addCodeDescription");
 	return (
 		<div className={onboardingPanelClass}>
-			{showBack ? (
-				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} disabled={disabled} onClick={backToPlacement}>
-					<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
-				</Button>
-			) : null}
 			{dialog ? (
-				<Dialog.Title className={cn(onboardingPanelTitleClass, showBack && "pl-12")}>{title}</Dialog.Title>
+				<Dialog.Title className={onboardingPanelTitleClass}>{title}</Dialog.Title>
 			) : (
-				<h2 className={cn(onboardingPanelTitleClass, showBack && "pl-12")}>{title}</h2>
+				<h2 className={onboardingPanelTitleClass}>{title}</h2>
 			)}
 			{dialog ? (
-				<Dialog.Description className={cn(onboardingPanelDescriptionClass, showBack && "pl-12")}>{description}</Dialog.Description>
+				<Dialog.Description className={onboardingPanelDescriptionClass}>{description}</Dialog.Description>
 			) : (
-				<p className={cn(onboardingPanelDescriptionClass, showBack && "pl-12")}>{description}</p>
+				<p className={onboardingPanelDescriptionClass}>{description}</p>
 			)}
-			<motion.div
-				className="relative overflow-hidden"
-				initial={false}
-				animate={{ height: bodyHeight }}
-				transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
-			>
-			<div ref={bodyRef} className="flow-root">
-			<AnimatePresence mode="popLayout" initial={false}>
-			{!gateKnown ? null : askPlacement ? (
-				<motion.div key="placement" data-step="placement" {...fade} className="grid grid-cols-2 gap-3 px-4 pb-4">
-					{tile(
-						"local",
-						<Laptop className="size-6" aria-hidden="true" />,
-						// With remote machines connected, the machine picker lives behind this tile.
-						hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
-						hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
-						() => onLocalChosenChange(true),
-					)}
-					{tile("cloud", <Cloud className="size-6" aria-hidden="true" />, t("createProject.placementCloud"), t("createProject.placementCloudDesc"), onCloudSelect)}
-				</motion.div>
-			) : (
-				<motion.div key="sources" data-step="sources" {...fade}>
-					{hasRemoteHosts && onSelectHost && <div className="mx-4 mb-4 flex items-center justify-between gap-3">
-						<Label htmlFor="create-project-machine">{t("createProject.machine")}</Label>
-						<Select value={hostId ?? "__local__"} onValueChange={(value) => onSelectHost(value === "__local__" ? undefined : value)}>
-							<SelectTrigger id="create-project-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
-							<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
-								<SelectItem value="__local__">{t("settings.harness.thisComputer")}</SelectItem>
-								{remoteHosts.map((host) => <SelectItem key={host.hostId} value={host.hostId} disabled={host.status !== "connected"}>{host.label}</SelectItem>)}
-							</SelectContent>
-						</Select>
-					</div>}
-					<div className="grid grid-cols-2 gap-3 px-4 pb-4">
-						{localSources.map(({ source, icon, label, description }) => tile(source, icon, label, description, () => onSelect(source)))}
-						{onCreateStandaloneAgent
-							? tile("standalone", <MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
-							: null}
-					</div>
-				</motion.div>
-			)}
-			</AnimatePresence>
+			<div>
+				{hasRemoteHosts && onSelectHost && <div className="mx-4 mb-4 flex items-center justify-between gap-3">
+					<Label htmlFor="create-project-machine">{t("createProject.machine")}</Label>
+					<Select value={hostId ?? "__local__"} onValueChange={(value) => onSelectHost(value === "__local__" ? undefined : value)}>
+						<SelectTrigger id="create-project-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
+						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
+							<SelectItem value="__local__">{t("settings.harness.thisComputer")}</SelectItem>
+							{remoteHosts.map((host) => <SelectItem key={host.hostId} value={host.hostId} disabled={host.status !== "connected"}>{host.label}</SelectItem>)}
+						</SelectContent>
+					</Select>
+				</div>}
+				<div className="grid grid-cols-2 gap-3 px-4 pb-4">
+					{localSources.map(({ source, icon, label, description }) => tile(source, icon, label, description, () => onSelect(source)))}
+					{onCreateStandaloneAgent
+						? tile("standalone", <MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
+						: null}
+				</div>
 			</div>
-			</motion.div>
 			{dialog && onClose ? (
 				<CloseButton
 					className="absolute right-3 top-3"

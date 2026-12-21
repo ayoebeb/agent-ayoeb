@@ -4,8 +4,6 @@ import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
-import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
-import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { artifactKey, type ArtifactRow } from "../lib/artifacts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -15,8 +13,7 @@ import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopover";
 import { ArtifactFileView } from "./ArtifactFileView";
-import { CloudArtifactFrame } from "./CloudArtifactFrame";
-import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
+import { PanelMessage } from "./WorkspaceDiffView";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogContentClass } from "./ui/dialog";
@@ -63,7 +60,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 							{share ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}
-								session={{ id: artifact.sessionId, cloud: artifact.cloud }}
+								session={{ id: artifact.sessionId }}
 								iconOnly
 								verticalDots
 								share={share}
@@ -98,25 +95,10 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 
 function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRow }) {
 	const { t } = useTranslation();
-	const cloud = Boolean(artifact.cloud);
-	const access = useCloudArtifactAccess({ id: artifact.sessionId, cloud: artifact.cloud }, cloud);
-	const pinned = usePinnedArtifactUrl(cloud ? access.data : undefined, cloud ? artifact.path : undefined, artifact.updatedAt);
-	const { client: cloudClient } = useCloudCp(cloud);
 	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	const contentUrl = artifactContentUrl(artifact.sessionId, artifact.path, artifact.rawUrl);
 	// A file the agent rewrites while it is open shows the new content.
-	useArtifactFileChanges({ id: artifact.sessionId, cloud: artifact.cloud }, true);
-	if (artifact.cloud) {
-		const orgId = artifact.cloud.orgId;
-		if (access.isError) return <PanelMessage action={<RetryButton onClick={() => { void access.refetch(); }} />}>{t("artifacts.accessError")}</PanelMessage>;
-		if (!pinned.url) return <PanelMessage>{t("files.loading")}</PanelMessage>;
-		const accessRefused = () => {
-			pinned.repin();
-			void access.refetch();
-		};
-		if (artifact.kind === "html") return <CloudArtifactFrame onAccessRefused={accessRefused} title={artifact.name} url={pinned.url} />;
-		return <ArtifactFileView artifactName={artifact.name} artifactRoot={pinned.root} cloud onAccessRefused={accessRefused} path={artifact.path} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
-	}
+	useArtifactFileChanges({ id: artifact.sessionId }, true);
 	if (page) {
 		return <iframe className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} sandbox="allow-scripts allow-same-origin" src={page} title={artifact.name} />;
 	}

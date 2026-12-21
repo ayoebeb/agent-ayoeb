@@ -47,31 +47,6 @@ describe("useSessionLinkNavigation", () => {
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
-	it("resolves a remote chat link on its source host without querying local or Cloud", () => {
-		mocks.workspace.mockReturnValue({ isSuccess: true, data: [{ id: "project", sessions: [{ id: "session", isTerminated: true }] }] });
-		const queryClient = new QueryClient();
-		queryClient.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [{ id: "session", isTerminated: false }] }]);
-		queryClient.setQueryData(["remote-workspaces", "box-b"], [{ id: "project", sessions: [{ id: "session", isTerminated: true }] }]);
-		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
-		act(() => expect(result.current("ao://sessions/project/session")).toBe(true));
-		expect(mocks.navigate).toHaveBeenCalledWith("project", "session", "box-a");
-		expect(mocks.workspace).not.toHaveBeenCalled();
-		expect(mocks.cloudProjects).not.toHaveBeenCalled();
-		expect(mocks.cloudSessions).not.toHaveBeenCalled();
-	});
-
-	it("resolves a Cloud chat link without querying local or remote workspaces", () => {
-			mocks.workspace.mockReturnValue({ isSuccess: false, data: undefined });
-			mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [{ id: "project" }] });
-			mocks.cloudSessions.mockReturnValue({ isSuccess: true, data: [{ id: "session", projectId: "project", isTerminated: false }] });
-			const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"));
-			act(() => expect(result.current("ao://sessions/project/session")).toBe(true));
-			expect(mocks.navigate).toHaveBeenCalledWith("project", "session");
-			expect(useUiStore.getState().globalToasts).toEqual([]);
-			expect(mocks.workspace).not.toHaveBeenCalled();
-	});
-
 	it("shows feedback instead of navigating to a terminated session", () => {
 		const { result } = renderHook(() => useSessionLinkNavigation());
 		act(() => expect(result.current("ao://sessions/project/terminated")).toBe(false));

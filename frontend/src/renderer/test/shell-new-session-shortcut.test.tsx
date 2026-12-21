@@ -716,16 +716,6 @@ describe("shell workspace startup", () => {
 		});
 	});
 
-	it("shows the Cloud loader while opening a cloud orchestrator", async () => {
-		shellMocks.state.workspaces = [{ ...workspaces[0], kind: "cloud", sessions: [] }];
-		shellMocks.state.workspaceQuery.data = shellMocks.state.workspaces;
-		shellMocks.state.routeParams = { projectId: workspaces[0].id };
-		useUiStore.getState().setProjectProvisioning(workspaces[0].id, true);
-		await renderShell();
-		expect(await screen.findByTestId("cloud-session-loader-screen")).toBeInTheDocument();
-		expect(screen.queryByLabelText("Message the agent")).not.toBeInTheDocument();
-	});
-
 	it("opens optimistic chat during submission without a loading page", async () => {
 		useUiStore.getState().setProjectCreationPending(true);
 		const view = await renderShell();
@@ -990,24 +980,6 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		expect(shellMocks.openShellTerminal).toHaveBeenCalledWith(
 			expect.objectContaining({ projectId: "proj-1", sessionId: "sess-1" }),
 		);
-	});
-
-	it("preserves the cloud identity for a session-scoped terminal", async () => {
-		const session = workspaces[0]!.sessions[0]!;
-		session.cloud = { orgId: "cloud-org" };
-		shellMocks.state.routeParams = { sessionId: "sess-1" };
-		await renderShell();
-
-		pressNewShellTerminal();
-
-		expect(shellMocks.openShellTerminal).toHaveBeenCalledWith(
-			expect.objectContaining({
-				projectId: "proj-1",
-				sessionId: "sess-1",
-				cloud: { orgId: "cloud-org" },
-			}),
-		);
-		delete session.cloud;
 	});
 
 	// Session terminals always belong to the session on screen — there is no

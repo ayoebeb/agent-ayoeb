@@ -606,8 +606,8 @@ export function useChatBrowserOpen() {
 
 /** The workspaces this chat's session links resolve against: the local daemon's, a remote host's, or Cloud's. */
 export function useChatLinkWorkspaces() {
-	const { sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
-	return useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind).workspaces;
+	const { sessionLinkHostId } = useContext(OpenChatLink);
+	return useSessionLinkSource(sessionLinkHostId).workspaces;
 }
 
 /** Inline code naming a listed session artifact, linked to that artifact. */

@@ -71,20 +71,6 @@ describe("NewTaskNavigator", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/new", search: { project: "proj-1", host: undefined }, replace: true });
 	});
 
-	it("opens the new chat page for cloud projects too", () => {
-		renderNavigator();
-		act(() => useUiStore.getState().requestNewTask("cloud-1"));
-		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: { project: "cloud-1", host: undefined } }));
-		expect(dialog.props).toMatchObject({ open: false });
-	});
-
-	it("keeps the New Task dialog for a Coder project", () => {
-		renderNavigator();
-		act(() => useUiStore.getState().requestNewTask("coder-1"));
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
-	});
-
 	it("does not replay a request raised before it mounted", () => {
 		act(() => useUiStore.getState().requestNewTask("proj-1"));
 		renderNavigator();

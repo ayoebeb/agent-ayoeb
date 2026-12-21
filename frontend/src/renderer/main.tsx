@@ -13,7 +13,6 @@ import { createAppRouter } from "./router";
 import { dropRecordedMeasures } from "./lib/drop-dev-measures";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
-import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { UsageLimitPromptDialog } from "./components/UsageLimitPromptDialog";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
 import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent } from "./lib/telemetry";
@@ -135,7 +134,6 @@ async function renderApp(): Promise<void> {
 		<I18nextProvider i18n={appI18n}>
 			<TelemetryBoundary>
 				<QueryClientProvider client={queryClient}>
-					<CloudNotificationRuntime />
 					<TelemetryIdentityRuntime />
 					<RouterProvider router={router} />
 					<CloudOnboardingGate />

@@ -1,8 +1,6 @@
 import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { captureFileReference } from "../../../shared/chat-file-reference";
-import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, useState } from "react";
@@ -215,14 +213,6 @@ beforeEach(() => {
 });
 
 describe("ChatWorkspace prompt suggestions", () => {
-	it("shows cloud captured previews without querying the local daemon", async () => {
-		const snapshot={...chatFixtureEmpty,sessionId:"cloud-preview"};
-		const reference=captureFileReference({path:"cloud.ts",side:"file",line:1,endLine:1,lines:[{kind:"context",oldNo:1,newNo:1,text:"CLOUD_STATIC_PREVIEW"}]},snapshot.sessionId);
-		const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-		render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} fileReferenceDelivery="text" headerActions={<FileAnnotationPreview reference={reference}/>}/></QueryClientProvider>);
-		expect(await screen.findByText("CLOUD_STATIC_PREVIEW")).toBeInTheDocument();
-		expect(client.getQueryCache().findAll({queryKey:["file-annotation-source"]})).toHaveLength(0);
-	});
 	it("inserts a contextual suggestion into the normal draft on Tab without sending it", async () => {
 		const onSend = vi.fn();
 		const promptSuggestion = { id: "context-1", text: "Explain the fix." };
@@ -3095,50 +3085,6 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByLabelText("Message the agent")).toBe(composer);
 		expect(composer.closest("form")).not.toHaveAttribute("data-starting");
 		expect(await screen.findByText("Ask anything about this project")).toBeInTheDocument();
-	});
-
-	it("shimmers the composer and queues messages while a Freestyle Chat session starts or wakes", () => {
-		const cloudSession = (role: "orchestrator" | "worker", observedState: string, sandboxProvider = "freestyle") => ({
-			...chatSession, kind: role, mode: "chat" as const, runtimeConnected: false,
-			cloud: { orgId: "org-1", sandboxProvider, desiredState: "running", observedState },
-		});
-		for (const [role, observedState] of [["orchestrator", "provisioning"], ["worker", "bootstrapping"], ["worker", "stopped"]] as const) {
-			const view = render(<ChatWorkspace sessionRole={role} snapshot={chatFixtureEmpty} session={cloudSession(role, observedState)} />);
-			const composer = screen.getByRole("combobox", { name: "Message the agent" });
-			expect(composer.closest("form")).toHaveAttribute("data-starting", "true");
-			expect(composer).toHaveAttribute("contenteditable", "true");
-			expect(screen.getByText(/Queue a follow-up while .* gets ready/)).toBeInTheDocument();
-			// No startup checklist in the conversation: the composer carries the start.
-			expect(screen.queryByText("Preparing your workspace")).not.toBeInTheDocument();
-			view.unmount();
-		}
-		// Once its worker connects the composer settles.
-		const connected = render(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={{ ...cloudSession("worker", "running"), runtimeConnected: true }} />);
-		expect(screen.getByRole("combobox", { name: "Message the agent" }).closest("form")).not.toHaveAttribute("data-starting");
-		connected.unmount();
-		// A Coder orchestrator still opens its composer only once it is up.
-		render(<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty, controller: { state: "connecting" } }} session={cloudSession("orchestrator", "provisioning", "coder")} />);
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
-	});
-
-	it("says the sandbox is starting under the brief a Freestyle session was started with, until its worker connects", () => {
-		const startedAt = new Date().toISOString();
-		const cloudSession = (observedState: string, runtimeConnected = false, sandboxProvider = "freestyle") => ({
-			...chatSession, kind: "worker" as const, mode: "chat" as const, runtimeConnected,
-			cloud: { orgId: "org-1", sandboxProvider, desiredState: "running", observedState },
-		});
-		const echo = [{ clientMessageId: "req-1", text: "Fix the login bug", createdAt: startedAt, opening: true }];
-		const view = render(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("provisioning")} localEchos={echo} openingStartedAt={startedAt} />);
-		expect(screen.getByText("Fix the login bug")).toBeInTheDocument();
-		expect(screen.getByText("Starting sandbox")).toBeInTheDocument();
-		// Connected: the row under the brief goes back to timing the reply.
-		view.rerender(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("running", true)} localEchos={echo} openingStartedAt={startedAt} />);
-		expect(screen.queryByText("Starting sandbox")).not.toBeInTheDocument();
-		expect(screen.getByText("Fix the login bug")).toBeInTheDocument();
-		view.unmount();
-		// A Coder session starts behind its own startup screen: the chat names no sandbox start.
-		render(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("provisioning", false, "coder")} localEchos={echo} openingStartedAt={startedAt} />);
-		expect(screen.queryByText("Starting sandbox")).not.toBeInTheDocument();
 	});
 
 	it.each([

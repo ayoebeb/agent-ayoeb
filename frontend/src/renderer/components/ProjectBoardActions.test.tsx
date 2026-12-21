@@ -18,20 +18,6 @@ const actions: ProjectOrchestratorAction = {
 };
 
 describe("ProjectBoardActions", () => {
-	it("keeps New task the one filled header action on a cloud board", () => {
-		render(
-			<TooltipProvider>
-				<ProjectBoardActions actions={actions} cloud placement="header" />
-			</TooltipProvider>,
-		);
-		expect(screen.getByRole("button", { name: "New task" })).toHaveClass("button-raised", "text-primary-foreground");
-		expect(screen.getByRole("button", { name: /orchestrator/i })).toHaveClass("before:bg-interactive-hover");
-		expect(screen.getByRole("button", { name: /orchestrator/i })).not.toHaveClass("button-raised");
-		// Orchestrator leads, matching the session top bar.
-		const buttons = screen.getAllByRole("button");
-		expect(buttons.indexOf(screen.getByRole("button", { name: /orchestrator/i }))).toBeLessThan(buttons.indexOf(screen.getByRole("button", { name: "New task" })));
-	});
-
 	it("keeps New task the one filled header action on an empty local board", () => {
 		render(
 			<TooltipProvider>

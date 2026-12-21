@@ -276,7 +276,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 				return;
 			}
 			// A login runs in a terminal on the Harness page, which starts it once on open.
-			openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true, startLogin: true });
+			openSettings("harness", { focusAgentId: agentId, preserveProject: true, startLogin: true });
 		};
 		return <SwipeCard key={key} variant={variant} label={agentLabel(agentId)} onDismiss={() => dismiss(key)}
 			dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
@@ -293,12 +293,12 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 					<TooltipTrigger asChild><Button size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(plan.documentationUrl)}>{t("settings.harness.manualUpdate")}</Button></TooltipTrigger>
 					<TooltipContent side="top" className="max-w-64">{method?.updateReason || t("settings.harness.ownershipUnknown")}</TooltipContent>
 				</Tooltip>
-				: <Button size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true })}>{t("settings.harness.viewDetails")}</Button>}
+				: <Button size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, preserveProject: true })}>{t("settings.harness.viewDetails")}</Button>}
 			</div>
 			{/* One click to the Harness page with this failure's diagnostics open, ready to copy. */}
 			{error && !busy ? <div className="mt-2 flex flex-col items-start gap-1.5">
 				<p role="alert" className="line-clamp-3 break-words text-caption text-error">{error}</p>
-				<Button type="button" size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true, showDiagnostics: { jobStartedAt: failedJobStartedAt, error } })}>{t("settings.harness.showDiagnostics")}</Button>
+				<Button type="button" size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, preserveProject: true, showDiagnostics: { jobStartedAt: failedJobStartedAt, error } })}>{t("settings.harness.showDiagnostics")}</Button>
 			</div> : null}
 		</SwipeCard>;
 	};

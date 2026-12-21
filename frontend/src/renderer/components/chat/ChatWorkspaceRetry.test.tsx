@@ -271,7 +271,7 @@ describe("ChatWorkspace retry", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Set up DeepSeek" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({
 			scope: "global", section: "harness", focusAgentId: "deepseek-harness",
-			hostId: "host-a", harnessView: "local", startLogin: true,
+			hostId: "host-a", startLogin: true,
 		});
 		useUiStore.getState().closeSettings();
 	});

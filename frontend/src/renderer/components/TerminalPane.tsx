@@ -39,13 +39,7 @@ import { cn } from "../lib/utils";
 import { useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useShellTerminals } from "../hooks/useShellTerminals";
-import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attachments";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudOffering } from "../hooks/useCloudOffering";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
-import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
 // xterm and its WebGL addon (~700 KB) load on first terminal render instead of
@@ -223,10 +217,6 @@ function cacheDescriptor(
 	};
 }
 
-export function cloudTerminalKind(terminalTarget?: TerminalTarget): "agent" | "workspace" {
-	return terminalTarget?.kind === "shell" ? "workspace" : "agent";
-}
-
 function blurTerminal(container: HTMLElement): void {
 	const active = document.activeElement;
 	if (active instanceof HTMLElement && container.contains(active)) {
@@ -364,78 +354,8 @@ export function TerminalCacheProvider({
 		);
 	}
 	const muxPool = muxPoolRef.current;
-	// Cloud sessions do not share the pooled local-daemon socket: each runs in its
-	// own control-plane sandbox reached over its own ticketed WebSocket. Resolve a
-	// stable, per-session cloud mux factory so terminal props stay referentially
-	// equal across renders; local sessions keep the pooled daemon mux untouched.
-	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
-	// A cloud pane must never fall back to the local daemon mux, even during the
-	// startup window before settings resolve the control-plane URL: the local
-	// daemon does not know a cloud session's handle and would report it as exited.
-	// Read the control-plane client/URL through a ref so the factory (cached once
-	// per session for referential stability) always uses the current values at
-	// connect time rather than whatever was resolved on first render.
-	const cloudCpRef = useRef({ client: cloudClient, baseUrl: cloudBaseUrl });
-	cloudCpRef.current = { client: cloudClient, baseUrl: cloudBaseUrl };
-	const cloudMuxFactoriesRef = useRef(new Map<string, () => TerminalMux>());
 	const resolveCreateMux = useCallback(
-		(paneSession?: WorkspaceSession, terminalTarget?: TerminalTarget): (() => TerminalMux) => {
-			const cloud = paneSession?.cloud;
-			if (!cloud) return muxPool.acquire;
-			const kind = cloudTerminalKind(terminalTarget);
-			// A reviewer shares the agent mux kind but is its own terminal: key it by
-			// handle so it never reuses the agent's or an earlier review's factory.
-			const identity = terminalTarget?.kind === "shell"
-				? terminalTarget.handleId
-				: terminalTarget?.kind === "reviewer" ? `reviewer:${terminalTarget.handleId}` : "agent";
-			// Include the reset nonce so a restored session (new worker epoch) gets a
-			// brand-new factory closure — and therefore a fresh cursor at 0 — instead
-			// of the cached one whose cursor still points at the dead epoch's replay
-			// position. Without this the rebuilt mux dials `after=<stale>` and the new
-			// epoch (which replays from 0) never sends output, so the pane never opens.
-			const factoryKey = `${paneSession.id}:${kind}:${identity}:${terminalResetNonce(paneSession.id)}`;
-			const cached = cloudMuxFactoriesRef.current.get(factoryKey);
-			if (cached) return cached;
-			const sessionId = paneSession.id;
-			const orgId = cloud.orgId;
-			const reviewerTerminalID = terminalTarget?.kind === "reviewer" ? terminalTarget.handleId : undefined;
-			// One replay cursor per pane, shared across every mux the hook rebuilds
-			// on reconnect (the factory closure captures it and is itself cached
-			// per factoryKey). A rebuilt mux resumes from the last sequence it
-			// received instead of replaying the whole scrollback from 0, so the
-			// terminal settles instead of flickering. A different pane gets a
-			// different factory and therefore its own cursor starting at 0.
-			const cursor = { value: 0 };
-			const shellHandle = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-			const factory = () => {
-				// A shell a command cue opened types the cue's command once it is
-				// up. It is taken when the connection is made, not when this
-				// factory is, so a command queued after the tab rendered still goes.
-				const input = shellHandle ? takeCloudShellInput(shellHandle) : undefined;
-				return createCloudTerminalMux({
-					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
-					kind,
-					terminalId: reviewerTerminalID,
-					cursor,
-					initialInput: input,
-					// Both kinds open their socket directly; the CP's find-or-create
-					// OpenTerminal + starting/ready messages drive readiness. There is
-					// no agent-ready SSE wait (#4960 flashed the workspace shell only
-					// because it opened that shell first — we now open the agent
-					// terminal itself, so there is nothing to flash), and no client
-					// open timeout (readiness is server-driven).
-					mintTicket: async (ticketKind) => {
-						const response = await cloudCpRef.current.client.createTerminalTicket(orgId, sessionId, {
-							kind: ticketKind,
-							...(reviewerTerminalID ? { terminalId: reviewerTerminalID } : {}),
-						});
-						return response.ticket;
-					},
-				});
-			};
-			cloudMuxFactoriesRef.current.set(factoryKey, factory);
-			return factory;
-		},
+		(_paneSession?: WorkspaceSession, _terminalTarget?: TerminalTarget): (() => TerminalMux) => muxPool.acquire,
 		[muxPool],
 	);
 	const [, setRevision] = useState(0);
@@ -1124,27 +1044,6 @@ function AttachedTerminal({
 	onTerminalReady?: (terminal: AttachableTerminal) => void;
 }) {
 	const { t } = useTranslation();
-	const { baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudBaseUrlRef = useRef(cloudBaseUrl);
-	cloudBaseUrlRef.current = cloudBaseUrl;
-	// A file dropped on a cloud terminal is uploaded to the session and placed
-	// in its sandbox, so the path typed at the prompt is one the agent can open.
-	// Only while the control plane takes files (attachments in the session
-	// organization's offering): otherwise a cloud terminal takes no drops, since
-	// a path on this machine means nothing in the sandbox.
-	const cloudSessionId = session?.cloud ? session.id : undefined;
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudAttachmentMaxBytes = useCloudOffering(Boolean(cloudSessionId), cloudOrgId).maxAttachmentBytes;
-	const cloudDropsAccepted = cloudAttachmentMaxBytes !== undefined;
-	const saveCloudDrop = useMemo(() => {
-		if (!cloudSessionId || !cloudOrgId) return undefined;
-		if (!cloudDropsAccepted) return null;
-		return async (file: { name: string; bytes: Uint8Array }) => {
-			const baseUrl = cloudBaseUrlRef.current;
-			const attachment = await uploadCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, file);
-			return placeCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, attachment.id);
-		};
-	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId]);
 	const attachSession =
 		terminalTarget?.kind === "shell"
 			? undefined
@@ -1460,8 +1359,6 @@ function AttachedTerminal({
 				<Suspense fallback={null}>
 				<XtermTerminal
 					ariaLabel={terminalTarget?.kind === "shell" ? t("terminal.shellAria") : t("terminal.sessionAria")}
-					saveDroppedFile={saveCloudDrop}
-					droppedFileMaxBytes={saveCloudDrop && cloudAttachmentMaxBytes !== undefined ? Math.min(cloudAttachmentMaxBytes, MAX_CLOUD_CP_BINARY_BYTES) : undefined}
 					fontSize={fontSize}
 					focusRequested={focusRequested}
 					isFullscreen={isFullscreen}

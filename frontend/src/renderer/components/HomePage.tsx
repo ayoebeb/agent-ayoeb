@@ -1,9 +1,8 @@
 import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus } from "@/components/app-icons";
+import { AlertTriangle, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useCloudGate } from "../hooks/useCloudGate";
 import { useMigrationOffer } from "../hooks/useMigrationOffer";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -36,9 +35,8 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
  * Home landing layout contracts (do not regress without explicit design sign-off):
  * - One centered column (`max-w-[640px]`); no upward translate hack.
  * - Primary actions are always a 2×2 grid. The fourth cell is the
- *   standalone-agent action, or Clone to the cloud when Developer Mode and
- *   Cloud are both enabled (standalone stays reachable from the sidebar's
- *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
+ *   standalone-agent action (also reachable from the sidebar's Scratchpad
+ *   "+"). Never add a fifth row. Connect Mobile is settings-only.
  * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
  *   flat `hover:bg-interactive-hover` wash.
  * - "Waiting on you" ({@link HomeStand}) sits above the heading: the Stand's
@@ -161,10 +159,9 @@ function HomePageContent() {
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, workspaceStartupState } =
 		useShell();
 	const { blocked: requirementsBlocked } = useSystemRequirementsGate();
-	const { cloudEnabled } = useCloudGate();
 	const workspaceQuery = useWorkspaceQuery();
 	const migrationOffer = useMigrationOffer();
-	const [sourceSignal, setSourceSignal] = useState<{ source: ProjectSource | "cloud"; nonce: number } | null>(null);
+	const [sourceSignal, setSourceSignal] = useState<{ source: ProjectSource; nonce: number } | null>(null);
 	const [firstRunStatus, setFirstRunStatus] = useState<"loading" | "pending" | "seen">("loading");
 	const [firstRunPromptOpen, setFirstRunPromptOpen] = useState(false);
 	// True once we know whether this launch shows the prompt, so the agent-updates notice only waits for that decision.
@@ -253,7 +250,7 @@ function HomePageContent() {
 
 	if (showStartup) return <DaemonStartupLoader />;
 
-	const requestSource = (source: ProjectSource | "cloud") => {
+	const requestSource = (source: ProjectSource) => {
 		setSourceSignal({ source, nonce: Date.now() });
 	};
 
@@ -300,20 +297,11 @@ function HomePageContent() {
 								label={t("createProject.addWorkspace")}
 								onClick={() => requestSource("workspace")}
 							/>
-							{/* Cloud is on for everyone a control plane is configured for. */}
-							{cloudEnabled ? (
-								<HomeActionCard
-									icon={<Cloud />}
-									label={t("createProject.cloudTitle")}
-									onClick={() => requestSource("cloud")}
-								/>
-							) : (
-								<HomeActionCard
-									icon={<MessageSquarePlus />}
-									label={t("home.newStandaloneAgent")}
-									onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
-								/>
-							)}
+							<HomeActionCard
+								icon={<MessageSquarePlus />}
+								label={t("home.newStandaloneAgent")}
+								onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+							/>
 						</div>
 
 						{/* Same section as the grid so the gap matches the grid's gap-3. */}

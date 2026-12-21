@@ -3,13 +3,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { aoBridge } from "../lib/bridge";
 import { isMacPlatform } from "../lib/platform";
 
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
-import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { SessionArtifactsView } from "./SessionArtifactsView";
@@ -92,10 +90,6 @@ vi.mock("./CloudArtifactFrame", () => ({
 		</div>
 	),
 }));
-vi.mock("../hooks/useCloudArtifacts", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useCloudArtifacts")>()),
-	useCloudArtifactAccess: cloudAccessMock,
-}));
 
 const artifacts: SessionArtifact[] = [
 	{ kind: "markdown", name: "notes.md", path: "notes.md", size: 12, updatedAt: "2026-09-22T00:00:00Z" },
@@ -118,19 +112,6 @@ function renderView(ui: ReactNode) {
 	return { ...view, rerender: (next: ReactNode) => view.rerender(wrap(next)) };
 }
 
-const CLOUD_ROOT = "https://cp.test/api/cloud/v1/artifact-files/token/";
-
-function cloudSession(): WorkspaceSession {
-	return {
-		id: "cloud-1",
-		cloud: { orgId: "org-1" },
-		artifactFiles: [
-			{ kind: "html", name: "report.html", path: "report.html", size: 20, updatedAt: "2026-09-23T00:00:00Z" },
-			{ kind: "markdown", name: "notes.md", path: "docs/notes.md", size: 12, updatedAt: "2026-09-22T00:00:00Z" },
-		],
-	} as WorkspaceSession;
-}
-
 beforeEach(() => {
 	vi.stubGlobal("IntersectionObserver", class {
 		constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
@@ -139,229 +120,6 @@ beforeEach(() => {
 	});
 });
 afterEach(() => vi.unstubAllGlobals());
-
-describe("SessionArtifactsView for a cloud session", () => {
-	beforeEach(() => {
-		openPreviewMock.mockReset();
-		cloudAccessMock.mockReset().mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch: vi.fn() });
-		sendSessionMessageMock.mockReset().mockResolvedValue({});
-	});
-
-	it("lists the session's artifacts two to a row without repeating the session name", () => {
-		const current = cloudSession();
-		current.title = "Quarterly planning";
-		current.artifactFiles = [
-			{ kind: "markdown", name: "plan.md", path: "plan.md", size: 20, updatedAt: "2026-09-23T00:00:00Z" },
-			{ kind: "markdown", name: "notes.md", path: "notes.md", size: 20, updatedAt: "2026-09-22T00:00:00Z" },
-		];
-		renderView(<SessionArtifactsView session={current} />);
-
-		const gallery = screen.getAllByRole("listitem")[0]!.closest("ul")!;
-		expect(gallery).toHaveClass("grid-cols-2");
-		expect(within(gallery).getAllByRole("listitem")).toHaveLength(2);
-		expect(within(gallery).queryByText("Quarterly planning")).not.toBeInTheDocument();
-	});
-
-	it("previews metadata-only HTML in the session gallery with at most four live pages", async () => {
-		const current = cloudSession();
-		current.artifactFiles = Array.from({ length: 6 }, (_, index) => ({
-			kind: "html",
-			name: `page-${index}.html`,
-			path: `page-${index}.html`,
-			size: 20,
-			updatedAt: "2026-09-23T00:00:00Z",
-		}));
-		renderView(<SessionArtifactsView session={current} />);
-
-		expect(await screen.findAllByTestId("cloud-frame")).toHaveLength(4);
-		expect(screen.getAllByTitle("No preview available")).toHaveLength(2);
-	});
-
-	it("sends feedback on an html artifact to the worker through the control plane", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		// The file's actions are in its name menu.
-		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Add feedback" }));
-		await userEvent.type(screen.getByRole("textbox"), "make the chart wider");
-		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
-
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: expect.stringContaining("make the chart wider") });
-		expect(sendSessionMessageMock.mock.calls[0][2].text).toContain("report.html");
-	});
-
-	it("opens html feedback when it was requested", async () => {
-		renderView(<SessionArtifactsView request={{ feedback: true, key: 3, path: "report.html" }} session={cloudSession()} />);
-
-		expect(await screen.findByRole("textbox")).toBeInTheDocument();
-	});
-
-	it("sends feedback on a markdown artifact to the worker through the control plane", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
-
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
-	});
-
-	it("frames an html artifact from its access URL instead of the Browser panel", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-
-		expect(screen.getByTestId("cloud-frame")).toHaveTextContent(`${CLOUD_ROOT}report.html?v=2026-09-23T00%3A00%3A00Z`);
-		expect(openPreviewMock).not.toHaveBeenCalled();
-	});
-
-	it("reloads an open html artifact when the file changes", async () => {
-		const { rerender } = renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-
-		const changed = cloudSession();
-		changed.artifactFiles = changed.artifactFiles!.map((file) => (file.path === "report.html" ? { ...file, updatedAt: "2026-09-24T00:00:00Z" } : file));
-		rerender(<SessionArtifactsView session={changed} />);
-
-		expect(screen.getByTestId("cloud-frame")).toHaveTextContent(`${CLOUD_ROOT}report.html?v=2026-09-24T00%3A00%3A00Z`);
-	});
-
-	it("keeps an open file's URL while the access prefix is refreshed", async () => {
-		const { rerender } = renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		cloudAccessMock.mockReturnValue({ data: "https://cp.test/api/cloud/v1/artifact-files/fresh/", isError: false, refetch: vi.fn() });
-		rerender(<SessionArtifactsView session={cloudSession()} />);
-
-		expect(screen.getByTestId("cloud-frame")).toHaveTextContent(`${CLOUD_ROOT}report.html`);
-	});
-
-	it("takes a fresh access prefix after the open file's link was refused", async () => {
-		const refetch = vi.fn();
-		cloudAccessMock.mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch });
-		const { rerender } = renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		await userEvent.click(screen.getByRole("button", { name: "refuse" }));
-		expect(refetch).toHaveBeenCalled();
-		const fresh = "https://cp.test/api/cloud/v1/artifact-files/fresh/";
-		cloudAccessMock.mockReturnValue({ data: fresh, isError: false, refetch });
-		rerender(<SessionArtifactsView session={cloudSession()} />);
-
-		expect(screen.getByTestId("cloud-frame")).toHaveTextContent(`${fresh}report.html`);
-	});
-
-	it("offers a retry when the access prefix cannot be fetched", async () => {
-		const refetch = vi.fn();
-		cloudAccessMock.mockReturnValue({ data: undefined, isError: true, refetch });
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		await userEvent.click(screen.getByRole("button", { name: /retry/i }));
-
-		expect(refetch).toHaveBeenCalled();
-	});
-
-	it("opens a markdown artifact in the viewer through the cloud fetch", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-
-		const viewer = screen.getByTestId("artifact-view");
-		expect(viewer).toHaveAttribute("data-cloud", "true");
-		expect(viewer).toHaveAttribute("data-raw-url", `${CLOUD_ROOT}docs/notes.md?v=2026-09-22T00%3A00%3A00Z`);
-	});
-
-	it("says when the files cannot be reached", async () => {
-		cloudAccessMock.mockReturnValue({ data: undefined, isError: true, refetch: vi.fn() });
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-
-		expect(screen.getByText("Couldn’t load this session’s artifacts. Try again.")).toBeInTheDocument();
-	});
-
-	it("names the file a framed page opened in the header", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		await userEvent.click(screen.getByRole("button", { name: "open asset" }));
-		expect(screen.getByRole("button", { name: "report.html" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "open notes" }));
-		expect(screen.getByRole("button", { name: "notes.md" })).toBeInTheDocument();
-	});
-
-	it("downloads a cloud file from the session's current access link", async () => {
-		const fetchFile = vi.spyOn(aoBridge.cloudArtifact, "fetch").mockResolvedValue(new Uint8Array([1, 2]));
-		const save = vi.spyOn(aoBridge.chatImage, "save").mockResolvedValue(true);
-		const session = cloudSession();
-		session.artifactFiles = [{ kind: "file", name: "report.pdf", path: "report.pdf", size: 2, updatedAt: "2026-09-24T00:00:00Z" }];
-		renderView(<SessionArtifactsView session={session} />);
-		await userEvent.click(screen.getByRole("button", { name: /^report\.pdf/ }));
-		await userEvent.click(screen.getByRole("button", { name: "report.pdf" }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Download" }));
-
-		expect(fetchFile).toHaveBeenCalledWith(`${CLOUD_ROOT}report.pdf?v=2026-09-24T00%3A00%3A00Z`);
-		expect(save).toHaveBeenCalledWith({ name: "report.pdf", bytes: new Uint8Array([1, 2]) });
-		fetchFile.mockRestore();
-		save.mockRestore();
-	});
-
-	it("opens a cloud session's artifacts in a folder, with no terminal action", async () => {
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		expect(screen.getAllByRole("button", { name: /^Open in / })).toHaveLength(1);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		expect(screen.getAllByRole("menuitem", { name: /^Show in / })).toHaveLength(1);
-		expect(screen.queryByRole("menuitem", { name: "Show in Terminal" })).toBeNull();
-	});
-
-	it("copies only the artifact a Show in action is for", async () => {
-		createArtifactAccessMock.mockReset().mockResolvedValue({ filesPrefix: "/api/cloud/v1/artifact-files/token/", expiresAt: "2026-09-30T00:00:00Z" });
-		listArtifactsMock.mockReset().mockResolvedValue({ artifacts: cloudSession().artifactFiles });
-		const openFolder = vi.spyOn(aoBridge.cloudArtifact, "openFolder").mockResolvedValue(undefined);
-		try {
-			renderView(<SessionArtifactsView session={cloudSession()} />);
-			await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-			await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-			await userEvent.click(screen.getByRole("menuitem", { name: /^Show in / }));
-
-			await vi.waitFor(() => expect(openFolder).toHaveBeenCalledTimes(1));
-			expect(openFolder).toHaveBeenCalledWith({
-				sessionId: "cloud-1",
-				files: [{ path: "docs/notes.md", url: `${CLOUD_ROOT}docs/notes.md?v=2026-09-22T00%3A00%3A00Z` }],
-				reveal: "docs/notes.md",
-			});
-			expect(listArtifactsMock).not.toHaveBeenCalled();
-		} finally {
-			openFolder.mockRestore();
-		}
-	});
-
-	it("copies every artifact when the session's folder is opened", async () => {
-		createArtifactAccessMock.mockReset().mockResolvedValue({ filesPrefix: "/api/cloud/v1/artifact-files/token/", expiresAt: "2026-09-30T00:00:00Z" });
-		listArtifactsMock.mockReset().mockResolvedValue({ artifacts: cloudSession().artifactFiles });
-		const openFolder = vi.spyOn(aoBridge.cloudArtifact, "openFolder").mockResolvedValue(undefined);
-		try {
-			renderView(<SessionArtifactsView session={cloudSession()} />);
-			await userEvent.click(screen.getByRole("button", { name: /^Open in / }));
-
-			await vi.waitFor(() => expect(openFolder).toHaveBeenCalledTimes(1));
-			expect(openFolder.mock.calls[0][0].files.map((file) => file.path)).toEqual(["report.html", "docs/notes.md"]);
-			expect(openFolder.mock.calls[0][0].reveal).toBeUndefined();
-		} finally {
-			openFolder.mockRestore();
-		}
-	});
-
-	it("deletes a cloud file from cloud storage and the sandbox after confirming", async () => {
-		deleteCloudArtifactMock.mockReset().mockResolvedValue(undefined);
-		useArtifactsViewStore.setState({ pinnedArtifactIds: [JSON.stringify(["cloud-1", "docs/notes.md"])] });
-		renderView(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Delete artifact" }));
-		const dialog = await screen.findByRole("dialog");
-		expect(dialog).toHaveTextContent("from the session's cloud storage and from its sandbox");
-		expect(deleteCloudArtifactMock).not.toHaveBeenCalled();
-		await userEvent.click(within(dialog).getByRole("button", { name: "Delete artifact" }));
-
-		await vi.waitFor(() => expect(deleteCloudArtifactMock).toHaveBeenCalledWith("org-1", "cloud-1", "docs/notes.md"));
-		await vi.waitFor(() => expect(useArtifactsViewStore.getState().pinnedArtifactIds).toEqual([]));
-		expect(deleteArtifactMock).not.toHaveBeenCalled();
-	});
-});
 
 describe("SessionArtifactsView", () => {
 	beforeEach(() => {
@@ -381,16 +139,6 @@ describe("SessionArtifactsView", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
 		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
-	});
-
-	it("follows an open cloud file through its session, and a remote host's files not at all", async () => {
-		const { rerender } = renderView(<SessionArtifactsView hostId="host-1" session={session()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
-
-		rerender(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "cloud-1", cloud: { orgId: "org-1" } }), true);
 	});
 
 	it("lists every artifact newest first", () => {
@@ -549,18 +297,6 @@ describe("SessionArtifactsView", () => {
 		openExternal.mockRestore();
 	});
 
-	it("opens a cloud session's page in the default browser from its copy", async () => {
-		listArtifactsMock.mockResolvedValue({ artifacts: [{ path: "report.html", updatedAt: "2026-09-23T00:00:00Z" }, { path: "chart.png", updatedAt: "2026-09-23T00:00:00Z" }] });
-		createArtifactAccessMock.mockResolvedValue({ filesPrefix: "/api/cloud/v1/artifact-files/token/" });
-		const openFolder = vi.spyOn(aoBridge.cloudArtifact, "openFolder").mockResolvedValue(undefined);
-		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={{ ...cloudSession(), cloud: { orgId: "org-1", createdByUserId: "me-1" } } as WorkspaceSession} />);
-		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Open in browser" }));
-		// Every file is copied, so the page's own files load beside it.
-		await vi.waitFor(() => expect(openFolder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "cloud-1", reveal: "report.html", open: "browser", files: expect.arrayContaining([expect.objectContaining({ path: "chart.png" })]) })));
-		openFolder.mockRestore();
-	});
-
 	it("shows why the artifact could not open in the browser", async () => {
 		const openExternal = vi.spyOn(aoBridge.editorHandoff, "openArtifactInBrowser").mockRejectedValue(new Error("This file does not open in a browser."));
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
@@ -714,20 +450,6 @@ describe("SessionArtifactsView", () => {
 		await vi.waitFor(() => expect(deleteArtifactMock).toHaveBeenCalledWith({ path: "notes.md", sessionId: "sess-1", hostId: undefined }));
 	});
 
-	it("gives cloud cards the edit, delete and folder actions a local card has", async () => {
-		deleteCloudArtifactMock.mockReset().mockResolvedValue(undefined);
-		renderView(<SessionArtifactsView session={{ ...session(), cloud: { orgId: "org-1" } } as WorkspaceSession} />);
-		expect(screen.getAllByRole("button", { name: /^Edit file:/ }).length).toBeGreaterThan(0);
-		expect(screen.getAllByRole("button", { name: /^More actions:/ }).length).toBeGreaterThan(0);
-		await userEvent.click(screen.getByRole("button", { name: "Delete artifact: notes.md" }));
-		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveTextContent("from the session's cloud storage and from its sandbox");
-		expect(deleteCloudArtifactMock).not.toHaveBeenCalled();
-		await userEvent.click(within(dialog).getByRole("button", { name: "Delete artifact" }));
-		await vi.waitFor(() => expect(deleteCloudArtifactMock).toHaveBeenCalledWith("org-1", "sess-1", "notes.md"));
-		expect(deleteArtifactMock).not.toHaveBeenCalled();
-	});
-
 	it("offers a remote media file's history only when its host serves media versions", async () => {
 		const image: SessionArtifact = { kind: "file", name: "chart.png", path: "chart.png", size: 30, updatedAt: "2026-09-20T00:00:00Z" };
 		hostServesMediaVersionsMock.mockReturnValue(true);
@@ -827,10 +549,6 @@ describe("SessionArtifactsView", () => {
 	it.each([
 		{ location: "local", hostId: undefined, cloud: undefined, shown: true },
 		{ location: "remote", hostId: "remote-1", cloud: undefined, shown: false },
-		{ location: "cloud", hostId: undefined, cloud: { orgId: "org-1", createdByUserId: "me-1" }, shown: true },
-		{ location: "another member's cloud", hostId: undefined, cloud: { orgId: "org-1", createdByUserId: "someone-else" }, shown: false },
-		{ location: "creatorless cloud", hostId: undefined, cloud: { orgId: "org-1" }, shown: false },
-		{ location: "shared project's", hostId: undefined, cloud: { orgId: "org-1", shared: true }, shown: false },
 	])("puts Share beside Edit for a $location artifact: $shown", async ({ hostId, cloud, shown }) => {
 		const currentSession = { ...session(), ...(cloud ? { cloud } : {}) } as WorkspaceSession;
 		renderView(<SessionArtifactsView hostId={hostId} request={{ key: 1, path: "notes.md" }} session={currentSession} />);
@@ -880,10 +598,8 @@ describe("SessionArtifactsView", () => {
 	it.each([
 		{ location: "local", hostId: undefined, cloud: false, path: "chart.png", separators: 1, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Delete artifact"] },
 		{ location: "remote", hostId: "remote-1", cloud: false, path: "chart.png", separators: 0, actions: ["Delete artifact"] },
-		{ location: "cloud", hostId: undefined, cloud: true, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), "Open in browser", "Download", "Delete artifact"] },
 		{ location: "local", hostId: undefined, cloud: false, path: "notes.md", separators: 2, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"] },
 		{ location: "remote", hostId: "remote-1", cloud: false, path: "notes.md", separators: 1, actions: ["Copy as Markdown", "Delete artifact"] },
-		{ location: "cloud", hostId: undefined, cloud: true, path: "notes.md", separators: 2, actions: [expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"] },
 	])("separates only populated action groups for $location $path", async ({ hostId, cloud, path, separators, actions }) => {
 		const artifact: SessionArtifact = { kind: "file", name: path, path, size: 2, updatedAt: "2026-09-24T00:00:00Z" };
 		const currentSession = { ...session([artifact]), ...(cloud ? { cloud: { orgId: "org-1" } } : {}) } as WorkspaceSession;
@@ -942,72 +658,7 @@ describe("SessionArtifactsView", () => {
 		expect(await within(dialog).findByText("artifact file not found")).toBeInTheDocument();
 	});
 
-	it("offers only viewing on another member's cloud session", async () => {
-		cloudAccessMock.mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch: vi.fn() });
-		renderView(<SessionArtifactsView session={{ ...session(), cloud: { orgId: "org-1", createdByUserId: "someone-else" } } as WorkspaceSession} />);
-
-		// The list's cards: no edit, delete or copy to this machine.
-		expect(screen.getAllByRole("button", { name: /^More actions:/ }).length).toBeGreaterThan(0);
-		expect(screen.queryByRole("button", { name: /^Edit file:/ })).toBeNull();
-		expect(screen.queryByRole("button", { name: /^Delete artifact:/ })).toBeNull();
-		expect(screen.queryByRole("button", { name: /^Open in / })).toBeNull();
-
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		const viewer = await screen.findByTestId("artifact-view");
-		expect(viewer).toHaveAttribute("data-read-only", "true");
-		expect(viewer).toHaveAttribute("data-saves", "false");
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history"]);
-		expect(screen.getByText("View only. Only the person who started this session can change, download or copy its files.")).toBeInTheDocument();
-	});
-
-	it("offers every action on the person's own cloud session", async () => {
-		cloudAccessMock.mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch: vi.fn() });
-		renderView(<SessionArtifactsView session={{ ...session(), cloud: { orgId: "org-1", createdByUserId: "me-1" } } as WorkspaceSession} />);
-
-		expect(screen.getAllByRole("button", { name: /^Edit file:/ }).length).toBeGreaterThan(0);
-		expect(screen.getAllByRole("button", { name: /^Delete artifact:/ }).length).toBeGreaterThan(0);
-		expect(screen.getAllByRole("button", { name: /^Open in / })).toHaveLength(1);
-
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		const viewer = await screen.findByTestId("artifact-view");
-		expect(viewer).toHaveAttribute("data-read-only", "false");
-		expect(viewer).toHaveAttribute("data-saves", "true");
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"]);
-		expect(screen.queryByText(/^View only\./)).toBeNull();
-	});
-
 	// A session with no creator on record offers these, and the server refuses them.
-	it("reads a refused delete of a cloud file as view only", async () => {
-		deleteCloudArtifactMock.mockReset().mockRejectedValue(new CloudCpError("Only the person who started this session can change its files.", { status: 403, code: "artifact_not_owner" }));
-		renderView(<SessionArtifactsView session={{ ...session(), cloud: { orgId: "org-1" } } as WorkspaceSession} />);
-
-		await userEvent.click(screen.getByRole("button", { name: "Delete artifact: notes.md" }));
-		const dialog = screen.getByRole("dialog");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Delete artifact" }));
-
-		expect(await within(dialog).findByText("View only. Only the person who started this session can change, download or copy its files.")).toBeInTheDocument();
-	});
-
-	it("reads a refused save of a cloud file as view only", async () => {
-		cloudAccessMock.mockReturnValue({ data: CLOUD_ROOT, isError: false, refetch: vi.fn() });
-		saveCloudArtifactMock.mockReset().mockRejectedValue(new CloudCpError("Only the person who started this session can change its files.", { status: 403, code: "artifact_not_owner" }));
-		renderView(<SessionArtifactsView session={{ ...session(), cloud: { orgId: "org-1" } } as WorkspaceSession} />);
-
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		await screen.findByTestId("artifact-view");
-
-		await expect(capturedSave.current?.({ content: "x", expectedFileFingerprint: "f", path: "notes.md" })).rejects.toThrow(/^View only\./);
-	});
-
-	it("offers copy, download and delete for a cloud session", async () => {
-		renderView(<SessionArtifactsView request={{ key: 1, path: "notes.md" }} session={{ ...session(), cloud: { orgId: "org-1" } } as WorkspaceSession} />);
-
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"]);
-	});
-
 	it("opens a requested artifact and passes its feedback request through", () => {
 		renderView(<SessionArtifactsView request={{ feedback: true, key: 7, path: "notes.md" }} session={session()} />);
 

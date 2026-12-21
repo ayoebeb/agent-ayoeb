@@ -29,7 +29,6 @@ export interface HumanMessageEditorProps {
 	/** Drawn first in the row above the box, where the message draws it. */
 	leading?: ReactNode;
 	/** Drawn after the staged files, above the box, where the message draws them. */
-	cloudAttachments?: ReactNode;
 	pending: boolean;
 	/** Durable unresolved delivery: lock edits, but allow explicit safe recovery. */
 	locked?: boolean;
@@ -52,7 +51,6 @@ export function HumanMessageEditor({
 	className,
 	actionsClassName,
 	leading,
-	cloudAttachments,
 	pending,
 	locked = false,
 	recoveryLabel,
@@ -155,7 +153,7 @@ export function HumanMessageEditor({
 	return (
 		<>
 			{/* Above the box and outside its fold, where the bubble draws them. */}
-			{leading || attachments.length > 0 || cloudAttachments || otherContent.length > 0 ? (
+			{leading || attachments.length > 0 || otherContent.length > 0 ? (
 				<AttachmentStrip>
 					{leading}
 					<StagedAttachmentItems
@@ -166,7 +164,6 @@ export function HumanMessageEditor({
 						className="contents"
 						onRemove={pending || locked ? undefined : removeAttachment}
 					/>
-					{cloudAttachments}
 					<ConversationContentItems
 						content={otherContent}
 						ariaLabel={t("chat.edit.preservedContent")}

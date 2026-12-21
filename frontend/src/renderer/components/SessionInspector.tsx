@@ -50,8 +50,8 @@ import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
-import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
+import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
@@ -59,9 +59,6 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CopyButton } from "./chat/CopyButton";
-import { ScriptRunPanel } from "./ScriptRunPanel";
-import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
-import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
@@ -116,7 +113,7 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
-import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import type { CloudCpProjectRepo } from "../lib/cloud-cp";
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
 type OpenReviewerTerminal = (target: { handleId: string; harness: string }) => void;
@@ -413,7 +410,7 @@ const SummaryView = memo(function SummaryView({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const query = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const query = useSessionScmSummary(session.id, true, hostId);
 	const linkedPRs = query.data?.linkedPrs ?? [];
 	const projectQuery = useQuery({
 		queryKey: hostId ? ["project", hostId, session.workspaceId] : ["project", session.workspaceId],
@@ -509,38 +506,10 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} session={session} /> : undefined}
-			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
 			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : undefined}
 		/>
 	);
 });
-
-/**
- * The latest Setup and Cleanup runs, collapsed: a terminal session's agent
- * covers the startup loader once it starts, and Cleanup only runs after the
- * session is deleted, so this is where both stay reachable.
- */
-function CloudScriptRunSections({ cloud, sessionId }: { cloud: NonNullable<WorkspaceSession["cloud"]>; sessionId: string }) {
-	const { t } = useTranslation();
-	const runs = useCloudScriptRuns(cloud.orgId, sessionId, { lifecycle: cloud });
-	const setup = latestScriptRun(runs, "setup");
-	const cleanup = latestScriptRun(runs, "cleanup");
-	if (!setup && !cleanup) return null;
-	return (
-		<>
-			{setup ? (
-				<Section defaultOpen={false} surface={false} title={t("scriptRun.setup")}>
-					<ScriptRunPanel run={setup} showTitle={false} />
-				</Section>
-			) : null}
-			{cleanup ? (
-				<Section defaultOpen={false} surface={false} title={t("scriptRun.cleanup")}>
-					<ScriptRunPanel run={cleanup} showTitle={false} />
-				</Section>
-			) : null}
-		</>
-	);
-}
 
 const ReviewsView = memo(function ReviewsView({
 	session,
@@ -941,7 +910,6 @@ export function PRSummaryCard({
 	onOpenReviews,
 	pr,
 	projectId,
-	liveSessionId,
 	sessionId,
 	showRepository = false,
 }: {
@@ -954,8 +922,6 @@ export function PRSummaryCard({
 	pr: SessionPRSummary;
 	/** The cloud project, for a guest's merge requests. */
 	projectId?: string;
-	/** The session on screen, whose live stream says when merge requests change; the card's own by default. */
-	liveSessionId?: string;
 	sessionId: string;
 	/** Label the card with its repository: the session has PRs on several. */
 	showRepository?: boolean;
@@ -1004,7 +970,7 @@ export function PRSummaryCard({
 		},
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
-	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
+	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge);
 	const mergeRequestActions = useMergeRequestActions(cloudOrgId, projectId);
 	const pendingRequest = pendingMergeRequestFor(mergeRequests.data, pr.url);
 	const requestMerge = mergeRequestActions.request;
@@ -1163,7 +1129,7 @@ function ArtifactPreviewTile({
 	previewLive: boolean;
 	session: WorkspaceSession;
 }) {
-	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "", cloud: session.cloud };
+	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "" };
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
@@ -1479,16 +1445,6 @@ function ReviewsSection({
 	onOpenReviewerChat?: (reviewId: string) => void;
 	onWorkerMessageSent?: () => void;
 }) {
-	if (session.cloud) {
-		return (
-			<CloudReviewsSection
-				onOpenReviewFile={onOpenReviewFile}
-				onOpenReviewerTerminal={onOpenReviewerTerminal}
-				onWorkerMessageSent={onWorkerMessageSent}
-				session={session}
-			/>
-		);
-	}
 	return (
 		<LocalReviewsSection
 			hostId={hostId}
@@ -1687,7 +1643,7 @@ function LocalReviewsSection({
 	});
 	const reviewStates = reviewsQuery.data?.reviews ?? [];
 	const autoReviewEnabled = session.autoReviewEnabled === true;
-	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const scmSummary = useSessionScmSummary(session.id, true, hostId);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const githubReviews = prSummaries.filter(
 		(pr) =>
@@ -1776,251 +1732,6 @@ function LocalReviewsSection({
 			/>
 		</>
 	);
-}
-
-function CloudReviewsSection({
-	session,
-	onOpenReviewFile,
-	onOpenReviewerTerminal,
-	onWorkerMessageSent,
-}: {
-	session: WorkspaceSession;
-	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
-	onOpenReviewerTerminal?: OpenReviewerTerminal;
-	onWorkerMessageSent?: () => void;
-}) {
-	const { t } = useTranslation();
-	const { client, ready, baseUrl } = useCloudCp();
-	const queryClient = useQueryClient();
-	const orgId = session.cloud!.orgId;
-	const [reviewNotice, setReviewNotice] = useState<string | null>(null);
-	const pullRequestsQuery = useQuery({
-		queryKey: ["cloud-session-pull-requests", baseUrl, orgId, session.id],
-		enabled: ready,
-		queryFn: () => client.listSessionPullRequests(orgId, session.id),
-		retry: 1,
-	});
-	const reviewsQuery = useQuery({
-		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
-		enabled: ready,
-		queryFn: () => client.getSessionReviewState(orgId, session.id),
-		retry: 1,
-		refetchInterval: (query) =>
-			query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
-	});
-	const harnessesQuery = useQuery({
-		queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
-		enabled: ready && session.runtimeConnected !== false,
-		queryFn: () => client.inspectSessionReviewerHarnesses(orgId, session.id),
-		retry: 1,
-	});
-	// With no reviewer chosen, the worker's agent maps to its default reviewer
-	// the way a local project's does (WORKER_DEFAULT_REVIEWERS).
-	const defaultReviewer = defaultReviewerHarness(session.provider, true);
-	const effectiveReviewerHarness = reviewsQuery.data?.reviewerHarness || session.reviewerHarness || defaultReviewer;
-	const [selectedReviewerHarness, setSelectedReviewerHarness] = useState(effectiveReviewerHarness);
-	useEffect(() => setSelectedReviewerHarness(effectiveReviewerHarness), [effectiveReviewerHarness, session.id]);
-	const [autoReviewEnabled, setAutoReviewEnabled] = useState(session.autoReviewEnabled === true);
-	useEffect(
-		() => setAutoReviewEnabled(session.autoReviewEnabled === true),
-		[session.autoReviewEnabled, session.id],
-	);
-	const triggerReview = useMutation({
-		mutationFn: () => client.triggerSessionReviews(orgId, session.id),
-		onMutate: () => setReviewNotice(null),
-		onSuccess: (data) => {
-			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
-			const running = data.reviews.find((review) => review.status === "running");
-			if (running && data.reviewerHandleId) {
-				onOpenReviewerTerminal?.({
-					handleId: data.reviewerHandleId,
-					harness: data.reviewerHarness || defaultReviewer,
-				});
-			} else if (!running) {
-				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
-			}
-		},
-	});
-	const cancelReview = useMutation({
-		mutationFn: () => client.cancelSessionReviews(orgId, session.id),
-		onSuccess: (data) => {
-			setReviewNotice(null);
-			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
-		},
-	});
-	const updateReviewerHarness = useMutation({
-		mutationFn: (reviewerHarness: string) => client.updateSessionPreferences(orgId, session.id, { reviewerHarness }),
-		onSuccess: (data) => {
-			queryClient.setQueryData(
-				["cloud-session-reviews", baseUrl, orgId, session.id],
-				(current: CloudCpSessionReviewState | undefined) =>
-					current
-						? {
-								...current,
-								reviewerHarness: data.session.reviewerHarness || data.session.harness,
-							}
-						: current,
-			);
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		},
-	});
-	const installReviewerHarness = useMutation({
-		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
-		onSuccess: async (_status, harness) => {
-			await queryClient.invalidateQueries({
-				queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
-			});
-			updateReviewerHarness.mutate(harness);
-		},
-	});
-	const updateAutoReview = useMutation({
-		mutationFn: (autoReviewEnabled: boolean) =>
-			client.updateSessionPreferences(orgId, session.id, { autoReviewEnabled }),
-		onMutate: (enabled) => {
-			const previous = autoReviewEnabled;
-			setAutoReviewEnabled(enabled);
-			return { previous };
-		},
-		onError: (_error, _enabled, context) => {
-			setAutoReviewEnabled(context?.previous ?? session.autoReviewEnabled === true);
-		},
-		onSuccess: (data) => {
-			setAutoReviewEnabled(data.session.autoReviewEnabled === true);
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		},
-	});
-	const selectedHarnessStatus = harnessesQuery.data?.harnesses.find(
-		(entry) => entry.harness === selectedReviewerHarness,
-	);
-	// The currently running worker proves its own harness binary exists. Keep
-	// review available while the optional inspection request is still loading
-	// (and for older control planes that do not expose it yet).
-	const selectedHarnessReady =
-		selectedHarnessStatus?.status === "ready" ||
-		(selectedHarnessStatus === undefined && selectedReviewerHarness === session.provider);
-	const credentialHarnesses = reviewsQuery.data?.availableReviewerHarnesses ?? [];
-	const selectedCredentialReady =
-		credentialHarnesses.includes(selectedReviewerHarness) ||
-		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
-	const cloudSession = {
-		...session,
-		prs: (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts),
-	};
-	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
-	const guest = session.cloud?.shared === true;
-	return (
-		<>
-			<ReviewPanel
-				cloud
-				readOnly={guest}
-				autoReviewEnabled={autoReviewEnabled}
-				error={
-					pullRequestsQuery.error ??
-					reviewsQuery.error ??
-					harnessesQuery.error ??
-					triggerReview.error ??
-					cancelReview.error ??
-					updateReviewerHarness.error ??
-					installReviewerHarness.error ??
-					updateAutoReview.error
-				}
-				isAutoReviewSaving={updateAutoReview.isPending}
-				isCancelling={cancelReview.isPending}
-				isKilling={false}
-				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				isSwitchingReviewer={false}
-				activeReviewers={[]}
-				onOpenReviewer={() => undefined}
-				isTriggering={triggerReview.isPending}
-				notice={reviewNotice}
-				onAutoReviewChange={(enabled) => updateAutoReview.mutate(enabled)}
-				onCancel={() => cancelReview.mutate()}
-				onKill={() => undefined}
-				onReviewerHarnessPreviewChange={() => undefined}
-				onReviewerOverrideChange={() => undefined}
-				cloudReviewerHarnesses={reviewsQuery.data?.availableReviewerHarnesses ?? []}
-				cloudReviewerHarness={selectedReviewerHarness}
-				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
-				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
-				isInstallingCloudHarness={installReviewerHarness.isPending}
-				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
-				onCloudReviewerHarnessChange={(harness) => {
-					setSelectedReviewerHarness(harness);
-					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === harness);
-					if (status?.status === "ready") updateReviewerHarness.mutate(harness);
-				}}
-				onTrigger={() => triggerReview.mutate()}
-				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
-				reviewerMode=""
-				reviewerModel=""
-				reviewerOverride=""
-				reviewStates={reviewState.reviews}
-				session={cloudSession}
-			/>
-			<MergedReviewsSection
-				githubPRs={[]}
-				readOnly={guest}
-				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				onOpenReviewFile={onOpenReviewFile}
-				onWorkerMessageSent={onWorkerMessageSent}
-				reviewStates={reviewState.reviews}
-				runs={reviewState.runs}
-				session={cloudSession}
-			/>
-		</>
-	);
-}
-
-function cloudPullRequestFacts(pr: CloudCpPullRequestSummary): WorkspaceSession["prs"][number] {
-	return {
-		url: pr.url,
-		number: pr.number,
-		state: pr.state,
-		ci: "unknown",
-		review: "none",
-		mergeability: "unknown",
-		reviewComments: false,
-		updatedAt: pr.updatedAt,
-	};
-}
-
-function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFacts {
-	return {
-		autoInjectReview: false,
-		batchId: run.batchId || `cloud:${run.id}`,
-		body: run.body,
-		createdAt: run.createdAt,
-		githubReviewId: run.providerReviewId,
-		harness: run.harness || harness,
-		id: run.id,
-		prUrl: run.pullRequestUrl,
-		reviewId: run.reviewId,
-		sessionId: run.sessionId,
-		status: run.status,
-		targetSha: run.targetSha,
-		triggerSource: run.triggerSource,
-		verdict: run.verdict,
-	};
-}
-
-function cloudReviewsToLocal(
-	data: CloudCpSessionReviewState | undefined,
-	harness: string,
-): { reviews: PRReviewState[]; runs: ReviewRunFacts[] } {
-	if (!data) return { reviews: [], runs: [] };
-	const convert = (run: CloudCpAOReviewRun | undefined) => (run ? cloudReviewRun(run, harness) : undefined);
-	return {
-		reviews: data.reviews.map((review) => ({
-			prNumber: review.pullRequestNumber,
-			prUrl: review.pullRequestUrl,
-			targetSha: review.targetSha,
-			title: review.title,
-			status: review.status,
-			latestRun: convert(review.latestRun),
-			previousRun: convert(review.previousRun),
-		})),
-		runs: data.runs.map((run) => cloudReviewRun(run, harness)),
-	};
 }
 
 /**

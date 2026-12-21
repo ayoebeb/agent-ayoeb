@@ -331,64 +331,6 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "Cues" })).toHaveAttribute("data-active", "true");
 	});
 
-	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
-		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
-		useUiStore.getState().openProjectSettings("cloud-1");
-		renderSettingsDialog();
-
-		// Opened without a Cloud org, the project is still routed to its control-plane settings.
-		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
-		expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
-		// Scripts, environment and cues are project settings on Cloud projects too.
-		for (const section of ["Scripts", "Environment", "Cues"]) {
-			expect(screen.getByRole("button", { name: section })).toBeInTheDocument();
-		}
-		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
-	});
-
-	it("opens a cloud project's Scripts page from the control plane", async () => {
-		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
-		useUiStore.getState().openProjectSettings("cloud-1", { section: "scripts" });
-		renderSettingsDialog();
-
-		expect(await screen.findByTestId("cloud-project-scripts-settings")).toHaveTextContent("org-1/cloud-1");
-		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
-	});
-
-	it("waits for the cloud project list before falling back to local project settings", async () => {
-		cloudProjectsState.isLoading = true;
-		useUiStore.getState().openProjectSettings("cloud-1");
-		renderSettingsDialog();
-
-		expect(await screen.findByText("Loading project settings…")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Start pending save" })).not.toBeInTheDocument();
-	});
-
-	it("surfaces a failed cloud lookup instead of asking the local daemon for a cloud project", async () => {
-		cloudProjectsState.data = undefined;
-		cloudProjectsState.isError = true;
-		cloudProjectsState.error = new Error("Cloud control plane request failed with status 503.");
-		useUiStore.getState().openProjectSettings("cloud-1");
-		renderSettingsDialog();
-
-		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load this cloud project. Cloud control plane request failed with status 503.");
-		expect(screen.queryByRole("button", { name: "Start pending save" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(cloudProjectsState.refetch).toHaveBeenCalledTimes(1);
-	});
-
-	it("keeps local project settings when the cloud lookup fails for a project the daemon lists", async () => {
-		cloudProjectsState.data = undefined;
-		cloudProjectsState.isError = true;
-		cloudProjectsState.error = new Error("offline");
-		localWorkspacesState.ids = ["proj-1"];
-		useUiStore.getState().openProjectSettings("proj-1");
-		renderSettingsDialog();
-
-		expect(await screen.findByRole("button", { name: "Start pending save" })).toBeInTheDocument();
-	});
-
 	it("does not offer local environment or workspace scripts for a remote project", async () => {
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
@@ -488,8 +430,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("diagnostics");
 		expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
 		// The live monitor is a page of its own: the aggregate view never mounts it.
-		expect(globalSettingsItemsFor("all", { cloudEnabled: true, diagnostics: true, customCoder: false }).map((item) => item.id)).not.toContain("diagnostics");
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: true, customCoder: false }).map((item) => item.id)).toContain("diagnostics");
+		expect(globalSettingsItemsFor("all", { cloudEnabled: true, diagnostics: true }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: true }).map((item) => item.id)).toContain("diagnostics");
 	});
 
 	it("hides Diagnostics until its toggle is on in Developer mode, falling back to General if asked for", async () => {
@@ -499,7 +441,7 @@ describe("SettingsDialog", () => {
 
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
-		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false }).map((item) => item.id)).not.toContain("diagnostics");
+		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {
@@ -512,28 +454,15 @@ describe("SettingsDialog", () => {
 	});
 
 	describe("offering gates", () => {
-		const pages = (context: { customCoder: boolean; cloudEnabled?: boolean }) =>
-			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, ...context }).map((item) => item.id);
-
-		it("an org without its own Coder sees no Coder page and no Upgrade page", () => {
-			expect(pages({ customCoder: false })).not.toContain("coder");
-			expect(pages({ customCoder: false })).not.toContain("billing");
-		});
-
-		it("an org with its own Coder sees the Coder page and no Upgrade page", () => {
-			expect(pages({ customCoder: true })).toContain("coder");
-			expect(pages({ customCoder: true })).not.toContain("billing");
-		});
-
-		it("shows no cloud page with cloud off", () => {
-			const ids = pages({ customCoder: true, cloudEnabled: false });
+		it("shows no Coder or Upgrade page", () => {
+			const ids = visibleGlobalSettings({ cloudEnabled: true, diagnostics: false }).map((item) => item.id);
 			expect(ids).not.toContain("coder");
 			expect(ids).not.toContain("billing");
 		});
 
 		it("shows Teams only where sharing is on, or for teams the person is in elsewhere", () => {
 			const withTeams = (teams: TeamsPage, cloudEnabled = true) =>
-				visibleGlobalSettings({ cloudEnabled, diagnostics: false, customCoder: false, teams }).map((item) => item.id);
+				visibleGlobalSettings({ cloudEnabled, diagnostics: false, teams }).map((item) => item.id);
 			expect(withTeams("manage")).toContain("teams");
 			expect(withTeams("member")).toContain("teams");
 			expect(withTeams("none")).not.toContain("teams");
