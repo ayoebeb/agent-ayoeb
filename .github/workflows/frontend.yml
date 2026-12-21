@@ -350,33 +350,6 @@ jobs:
       - name: Run guarded-navigation browser integration
         run: npm run test:browser-postcondition-integration
 
-  cloud:
-    if: contains(fromJSON(inputs.lanes), 'cloud')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: packages/cloud-client
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: packages/cloud-client/package-lock.json
-
-      - name: Install Cloud client dependencies
-        run: npm ci
-
-      - name: Verify Cloud contract and client
-        run: |
-          npm run generate
-          git diff --exit-code -- src/schema.ts
-          npm run typecheck
-          npm test
-          npm pack --dry-run
-
   product-ui:
     if: contains(fromJSON(inputs.lanes), 'product-ui')
     runs-on: ubuntu-latest

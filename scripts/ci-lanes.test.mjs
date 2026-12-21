@@ -79,8 +79,6 @@ test('a push that changes a path nobody listed as independent runs every lane in
     'desktop-version-floor.json',
     'flake.nix',
     'flake.lock',
-    '.gitmodules',
-    'private/ao-cloud',
     'experiments/a.ts',
     'assets/icon.png',
     'LICENSE',
@@ -103,7 +101,6 @@ test('a push that only changes files no heavy lane reads runs only the lanes it 
   assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'])), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['.github/ISSUE_TEMPLATE/config.yml'])), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['frontend/src/docs/content/a.mdx'])), { ...none, lanes: ['docs'] });
-  assert.deepEqual(pickLanes(push(['contracts/cloud/openapi.yaml'])), { ...none, lanes: ['cloud'] });
   assert.deepEqual(pickLanes(push(['packages/mobile/a.ts', 'README.md'])), { ...none, lanes: ['mobile'] });
   assert.deepEqual(pickLanes(push(['scripts/a.mjs', 'frontend/src/docs/a.mdx'])), { ...none, lanes: ['docs', 'config'] });
 });
@@ -146,11 +143,6 @@ test('packages/shared reaches the frontend and mobile, with all vitest files', (
   const pick = pickLanes(pr(['packages/shared/theme/palette.ts']));
   assert.deepEqual(pick.lanes, ['frontend', 'boundary', 'mobile']);
   assert.equal(pick.vitest, 'all');
-});
-
-test('the renderer typechecks against cloud-client types', () => {
-  assert.deepEqual(pickLanes(pr(['packages/cloud-client/src/types.ts'])).lanes, ['frontend', 'boundary', 'cloud']);
-  assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, ['cloud']);
 });
 
 test('a workflow edit runs every lane except native macOS', () => {
