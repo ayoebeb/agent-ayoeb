@@ -32,9 +32,8 @@ import {
 } from "electron";
 import {
 	setRendererSink,
-	startAutoUpdates,
+	reportVendorUpdatesDisabled,
 	ensureUpdatePrefs,
-	checkForUpdatesNow,
 	downloadUpdateNow,
 	quitAndInstallUpdate,
 	isUpdateRestartRequested,
@@ -4015,7 +4014,7 @@ ipcMain.handle("dailyUpdate:apply", () => dailyUpdate.apply());
 ipcMain.handle("updates:check", async (_event, options?: UpdateCheckOptions) => {
 	const runFile = runFilePath();
 	if (!runFile) return;
-	await checkForUpdatesNow(path.dirname(runFile), options);
+	reportVendorUpdatesDisabled(options?.requestId);
 });
 ipcMain.handle("updates:returnHome", async (_event, requestId?: string) => {
 	const runFile = runFilePath();
@@ -4406,7 +4405,8 @@ function initAutoUpdates(): void {
 	// the renderer on its own. Resolved lazily so a recreated window still gets
 	// pushes.
 	setRendererSink(() => getShellWebContents());
-	void ensureUpdatePrefs(stateDir).then(() => startAutoUpdates(stateDir));
+	// Vendor auto-updater intentionally not started (vendor removal step 4).
+	void ensureUpdatePrefs(stateDir);
 }
 
 // Resolve the bundle path `ao start` will later `open` and stat as a usable app.

@@ -1,5 +1,7 @@
 <div align="center">
 
+<p><b>Ayo is a modified fork of Agent Orchestrator, licensed under Apache 2.0.</b></p>
+
 <img src="docs/assets/readme/logo.png" alt="Orchestrator.inc logo" width="96" height="96" />
 
 ### Orchestrator.inc
