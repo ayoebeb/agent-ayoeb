@@ -99,12 +99,6 @@ vi.mock("../lib/bridge", () => ({
 			onNextTabShortcut: () => () => {},
 			setCloseShellTerminalShortcutEnabled: () => {},
 		},
-		cloud: {
-			getSession: vi.fn().mockResolvedValue(null),
-			onSessionChanged: vi.fn(() => () => {}),
-			signIn: vi.fn().mockResolvedValue(undefined),
-			signOut: vi.fn().mockResolvedValue(undefined),
-		},
 		clipboard: {
 			writeText: vi.fn(),
 		},

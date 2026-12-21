@@ -200,7 +200,6 @@ describe("observeLinkForPreload", () => {
 			["an image", [artifactFile("shot.png")], {}, "shot.png"],
 			["an inline page", [artifactFile("page.html", { kind: "html", inlineUrl: "http://ao-inline-artifact.session.localhost/page.html" })], {}, "page.html"],
 			["a remote session", [artifactFile("remote.md")], { hostId: "other-host" }, "remote.md"],
-			["a cloud session", [artifactFile("cloud.md")], { cloud: { id: "c" } }, "cloud.md"],
 			["an artifact with no raw URL", [artifactFile("bare.md", { rawUrl: undefined })], {}, "bare.md"],
 		])("does not read %s", async (_label, files, session, path) => {
 			vi.useFakeTimers();

@@ -2041,14 +2041,6 @@ textarea,
 	animation: status-pulse 1.8s ease-in-out infinite;
 }
 
-.cloud-session-loader--complete {
-	animation: cloud-session-loader-complete 360ms ease-out both;
-}
-
-@keyframes cloud-session-loader-complete {
-	to { opacity: 0; }
-}
-
 .multi-step-loader__shimmer {
 	background-image: linear-gradient(90deg, var(--color-text-muted) 0%, var(--color-text-muted) 34%, #93c5fd 50%, var(--color-text-muted) 66%, var(--color-text-muted) 100%);
 	background-size: 400px 100%;
@@ -2237,10 +2229,6 @@ textarea,
 @media (prefers-reduced-motion: reduce) {
 	.multi-step-loader__dot {
 		animation: none;
-	}
-	.cloud-session-loader--complete {
-		animation: none;
-		opacity: 0;
 	}
 	.multi-step-loader__step {
 		animation: none;

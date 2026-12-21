@@ -53,9 +53,6 @@ vi.mock("../lib/bridge", () => ({
 			scanImportFolder: bridgeMocks.scanImportFolder,
 			openExternal: bridgeMocks.openExternal,
 		},
-		cloud: {
-			connectProviderAuth: bridgeMocks.connectProviderAuth,
-		},
 	},
 }));
 

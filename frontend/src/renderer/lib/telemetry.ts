@@ -64,7 +64,7 @@ export const LEGACY_EVENT_NAMES: Record<string, string[]> = {
 	"ao.mobile.bridge_toggled": ["ao.renderer.mobile_bridge_toggled"],
 };
 // Removed from PostHog by the rename; written to the renderer log instead.
-const LOG_ONLY_EVENTS = new Set(["ao.renderer.agents_available", "ao.renderer.cloud_offering_resolved"]);
+const LOG_ONLY_EVENTS = new Set(["ao.renderer.agents_available"]);
 
 let initPromise: Promise<boolean> | null = null;
 let errorHandlersBound = false;
@@ -349,22 +349,13 @@ async function readUpdateSettingsForTelemetry(): Promise<{ channel?: unknown; fe
 }
 
 export function withTelemetryContext(properties: TelemetryProperties): TelemetryProperties {
-	// Anonymous until an AO Cloud sign-in identifies this install. Once signed in
-	// the flag is left to the SDK, which processes the identified person.
+	// Always anonymous: there is no account sign-in, so PostHog never processes a person.
 	const currentAge = installTimestampMs === undefined ? undefined : Math.floor((Date.now() - installTimestampMs) / 86_400_000);
-	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), install_id: installId };
+	return { ...telemetryContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: false, $process_person_profile: false, install_id: installId };
 }
 
-// Who this install is. The GitHub login and AO Cloud user ID ride every event as
-// super properties; email is only ever a person property set at identify time.
-let cloudUser: { id: string; email: string } | null = null;
-let signInKnown = false;
+// Who this install is. The GitHub login rides every event as a super property.
 let githubLogin: string | null = null;
-// The ID the SDK is identified as, and the account identify() last ran for.
-// A launch that boots identified (bootstrap.cloudUserId) has the first but not
-// the second, so the person properties are still set once that launch.
-let identifiedId: string | null = null;
-let identifyCalledFor: string | null = null;
 let posthogReady = false;
 let analyticsOptedOut = false;
 
@@ -373,48 +364,7 @@ function registerBaseProperties(): void {
 		...telemetryContext,
 		surface: "renderer",
 		...(githubLogin ? { github_actor: githubLogin } : {}),
-		...(cloudUser ? { ao_cloud_user_id: cloudUser.id } : {}),
 	});
-}
-
-/**
- * Identifies the signed-in AO Cloud user with the AO Cloud user ID. Email is a
- * person property only. An unlinked install starts with its ins_ ID and can be
- * merged into the Cloud person; a linked install starts with a fresh anon_ ID.
- * The signed-in daemon sends events under the Cloud user ID directly.
- */
-export async function identifyCloudUser(user: { id: string; email: string }): Promise<void> {
-	cloudUser = user;
-	signInKnown = true;
-	if (analyticsOptedOut || identifyCalledFor === user.id || !(await initTelemetry())) return;
-	// A sign-out, a different account or an opt-out may have landed while init
-	// was pending; this continuation must not identify who is no longer current.
-	if (analyticsOptedOut || cloudUser?.id !== user.id) return;
-	// Switching accounts without a sign-out: never layer B onto A's person.
-	if (identifiedId !== null && identifiedId !== user.id) posthog.reset();
-	registerBaseProperties();
-	posthog.identify(user.id, {
-		email: user.email,
-		ao_cloud_user_id: user.id,
-		...(githubLogin ? { github_login: githubLogin } : {}),
-	});
-	identifiedId = user.id;
-	identifyCalledFor = user.id;
-}
-
-/**
- * Sign-out: stop attributing renderer events to the user.
- * ponytail: reset() mints a random anonymous ID that lasts until the next
- * launch, when the bootstrap restores the ins_ install ID.
- */
-export function clearCloudUser(): void {
-	cloudUser = null;
-	signInKnown = true;
-	identifyCalledFor = null;
-	if (!posthogReady || identifiedId === null) return;
-	identifiedId = null;
-	posthog.reset();
-	registerBaseProperties();
 }
 
 /**
@@ -457,8 +407,6 @@ export async function applyAnalyticsOptOut(optedOut: boolean): Promise<void> {
 			// Storage is best-effort; capture is already gated on the flag.
 		}
 		if (posthogReady) stopPostHogForOptOut(posthog);
-		identifiedId = null;
-		identifyCalledFor = null;
 		return;
 	}
 	if (posthogReady) {
@@ -468,7 +416,6 @@ export async function applyAnalyticsOptOut(optedOut: boolean): Promise<void> {
 		initPromise = null;
 		await initTelemetry();
 	}
-	if (cloudUser) await identifyCloudUser(cloudUser);
 }
 
 // A fresh install often has no GitHub token yet, so the daemon-resolved login is
@@ -488,7 +435,6 @@ async function syncGithubLogin(): Promise<void> {
 		// outside the app or after the onboarding step was closed.
 		void import("./onboarding-telemetry").then((onboarding) => onboarding.completeOnboardingStepIfViewed("github_auth"));
 		registerBaseProperties();
-		if (identifiedId) posthog.setPersonProperties({ github_login: login });
 		return;
 	}
 }
@@ -534,38 +480,6 @@ async function sendFirstOpen(): Promise<void> {
 		}
 		if (claim !== "unknown") return;
 	}
-}
-
-// The signed-in cloud org, tagged on every event and exception once /me has
-// resolved: the org id only as a hash, plus the offering's kind and billing
-// mode from a fixed vocabulary.
-let cloudContext: TelemetryProperties = {};
-const CLOUD_ORG_KINDS = new Set(["b2b", "b2c", "both", "none", "unknown"]);
-const CLOUD_BILLING_MODES = new Set(["self_serve", "contract", "off", "unknown"]);
-
-function enumValue(value: unknown, allowed: ReadonlySet<string>, fallback = "unknown"): string {
-	return typeof value === "string" && allowed.has(value) ? value : fallback;
-}
-
-export function setCloudTelemetryContext(context: { orgId?: string; orgKind?: string; billingMode?: string }): void {
-	const next: TelemetryProperties = {
-		cloud_org_kind: enumValue(context.orgKind, CLOUD_ORG_KINDS),
-		cloud_billing_mode: enumValue(context.billingMode, CLOUD_BILLING_MODES),
-	};
-	cloudContext = { ...cloudContext, ...next };
-	void hashedTelemetryID(context.orgId).then((hash) => {
-		cloudContext = hash ? { ...cloudContext, cloud_org_id_hash: hash } : omitKey(cloudContext, "cloud_org_id_hash");
-	});
-}
-
-function omitKey(properties: TelemetryProperties, key: string): TelemetryProperties {
-	const { [key]: _omitted, ...rest } = properties;
-	return rest;
-}
-
-/** Test seam. */
-export function resetCloudTelemetryContextForTest(): void {
-	cloudContext = {};
 }
 
 export function postHogEventName(event: string): string {
@@ -871,97 +785,9 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 	return safe;
 }
 
-// Values the cloud funnel events may carry. Anything outside a vocabulary is
-// reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
-const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
-const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
-const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
-const CLOUD_UPGRADE_SOURCES = new Set(["settings", "plan_refusal", "banner", "other"]);
-const CLOUD_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const CLOUD_PLAN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
-
-function cloudCode(value: unknown): string {
-	return typeof value === "string" && CLOUD_CODE_PATTERN.test(value) ? value : "other";
-}
-
-function cloudPlan(value: unknown): string {
-	return typeof value === "string" && CLOUD_PLAN_PATTERN.test(value) ? value : "other";
-}
-
 function nonNegativeNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
 }
-
-async function sanitizeCloudFunnelProperties(event: string, properties?: TelemetryProperties): Promise<TelemetryProperties> {
-	const safe: TelemetryProperties = {};
-	switch (event) {
-		case "ao.renderer.cloud_signed_in":
-			safe.method = enumValue(properties?.method, CLOUD_SIGN_IN_METHODS, "other");
-			break;
-		case "ao.renderer.cloud_offering_resolved": {
-			safe.org_kind = enumValue(properties?.org_kind, CLOUD_ORG_KINDS);
-			safe.billing_mode = enumValue(properties?.billing_mode, CLOUD_BILLING_MODES);
-			safe.default_provider = enumValue(properties?.default_provider, CLOUD_PROVIDERS, "other");
-			for (const key of ["provider_count", "org_count"]) {
-				const value = nonNegativeNumber(properties?.[key]);
-				if (value !== undefined) safe[key] = value;
-			}
-			break;
-		}
-		case "ao.renderer.cloud_project_created":
-		case "ao.renderer.cloud_session_create_requested":
-		case "ao.renderer.cloud_session_ready":
-		case "ao.renderer.cloud_session_failed": {
-			safe.provider = enumValue(properties?.provider, CLOUD_PROVIDERS, "other");
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
-			if (event !== "ao.renderer.cloud_project_created") {
-				safe.session_kind = enumValue(properties?.session_kind, CLOUD_SESSION_KINDS, "other");
-			}
-			const ttr = nonNegativeNumber(properties?.ttr_ms);
-			if (ttr !== undefined && event !== "ao.renderer.cloud_session_create_requested") safe.ttr_ms = ttr;
-			if (event === "ao.renderer.cloud_session_failed") {
-				safe.stage = enumValue(properties?.stage, CLOUD_FAILURE_STAGES, "other");
-				safe.code = cloudCode(properties?.code);
-				const status = nonNegativeNumber(properties?.status);
-				if (status !== undefined) safe.status = status;
-			}
-			break;
-		}
-		case "ao.renderer.cloud_upgrade_viewed":
-			safe.source = enumValue(properties?.source, CLOUD_UPGRADE_SOURCES, "other");
-			break;
-		case "ao.renderer.cloud_checkout_started":
-		case "ao.renderer.cloud_checkout_completed": {
-			safe.plan = cloudPlan(properties?.plan);
-			const duration = nonNegativeNumber(properties?.duration_ms);
-			if (duration !== undefined && event === "ao.renderer.cloud_checkout_completed") safe.duration_ms = duration;
-			break;
-		}
-		case "ao.renderer.cloud_plan_refusal_shown":
-		case "ao.renderer.cloud_limit_reached":
-			safe.code = cloudCode(properties?.code);
-			if (typeof properties?.shown === "boolean") safe.shown = properties.shown;
-			break;
-	}
-	return safe;
-}
-
-const CLOUD_FUNNEL_EVENTS = new Set([
-	"ao.renderer.cloud_signed_in",
-	"ao.renderer.cloud_web_visitor_link_requested",
-	"ao.renderer.cloud_offering_resolved",
-	"ao.renderer.cloud_project_created",
-	"ao.renderer.cloud_session_create_requested",
-	"ao.renderer.cloud_session_ready",
-	"ao.renderer.cloud_session_failed",
-	"ao.renderer.cloud_upgrade_viewed",
-	"ao.renderer.cloud_checkout_started",
-	"ao.renderer.cloud_checkout_completed",
-	"ao.renderer.cloud_plan_refusal_shown",
-	"ao.renderer.cloud_limit_reached",
-]);
 
 const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES);
 
@@ -983,7 +809,6 @@ export async function sanitizeRendererProperties(
 	event: string,
 	properties?: TelemetryProperties,
 ): Promise<TelemetryProperties> {
-	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
 	const safe: TelemetryProperties = {};
 	switch (event) {
 		case "ao.app.active":
@@ -1041,24 +866,6 @@ export async function sanitizeRendererProperties(
 			}
 			break;
 		}
-		case "ao.renderer.cloud_orchestrator_spawn_succeeded":
-		case "ao.renderer.cloud_orchestrator_spawn_failed": {
-			// Cloud orchestrator spawns are the adoption signal for the hosted
-			// offering's core loop; only a hashed project id rides along.
-			const cloudProjectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (cloudProjectIDHash) safe.project_id_hash = cloudProjectIDHash;
-			break;
-		}
-		case "ao.renderer.cloud_workers_viewed":
-			// How many workers an orchestrator is coordinating when the human
-			// looks: the count alone answers "do people use one worker or many".
-			if (typeof properties?.worker_count === "number") safe.worker_count = properties.worker_count;
-			break;
-		case "ao.renderer.cloud_worker_opened":
-			// Whether the click-through happens before or after a PR exists
-			// separates "checking on a worker" from "reviewing its output".
-			if (typeof properties?.has_pr === "boolean") safe.has_pr = properties.has_pr;
-			break;
 		case "ao.orchestrators.spawned":
 		case "ao.orchestrators.spawn_failed": {
 			const projectIDHash = await hashedTelemetryID(properties?.project_id);
@@ -1350,8 +1157,7 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// an upgrade; the AO-owned heartbeat and route reservations continue to
 		// use window.localStorage independently.
 		persistence: "memory",
-		// Anonymous (no profile) until identifyCloudUser() runs on an AO Cloud
-		// sign-in; only then does PostHog process a person.
+		// Anonymous (no profile): there is no account sign-in to identify.
 		person_profiles: "identified_only",
 		// The SDK flags a localhost page as an internal user, which turns person
 		// processing on for every event; a dev build driving the real export path
@@ -1395,16 +1201,7 @@ export async function initTelemetry(): Promise<boolean> {
 		// Loading the SDK is asynchronous; an opt-out in that gap must prevent
 		// both SDK initialization and the unconditional opt-in below.
 		if (analyticsOptedOut) return false;
-		// Boot as the signed-in Cloud user main verified against the daemon's
-		// binding, unless this launch already learned of a sign-out or a
-		// different account (the runtime can resolve while init is pending).
-		const bootCloudId = bootstrap.cloudUserId && !(signInKnown && cloudUser?.id !== bootstrap.cloudUserId) ? bootstrap.cloudUserId : null;
-		if (bootCloudId) {
-			cloudUser ??= { id: bootCloudId, email: "" };
-			signInKnown = true;
-			identifiedId = bootCloudId;
-		}
-		posthog.init(POSTHOG_KEY, buildPostHogConfig(bootCloudId ?? bootstrap.distinctId, bootCloudId !== null));
+		posthog.init(POSTHOG_KEY, buildPostHogConfig(bootstrap.distinctId, false));
 		// A previous launch's opt-out is remembered by the SDK; the AO marker is the
 		// source of truth and the bootstrap is only handed out when it is absent.
 		posthog.opt_in_capturing({ captureEventName: false });

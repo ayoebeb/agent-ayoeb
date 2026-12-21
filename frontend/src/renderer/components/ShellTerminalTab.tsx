@@ -52,7 +52,7 @@ export function ShellTerminalTab({
 	const canEdit = Boolean(onRename) && !shell.optimistic;
 	// The agent tab is a Developer Mode preview, like the simplified topbar.
 	const developerMode = useUiStore((state) => state.developerMode);
-	const tracksAgent = developerMode && !shell.optimistic && !shell.cloud && !shell.hostId;
+	const tracksAgent = developerMode && !shell.optimistic && !shell.hostId;
 	useShellAgentStream(tracksAgent);
 	const agent = useShellAgentStore((state) => (tracksAgent ? state.agents[shell.handleId] : undefined));
 	const unseenDone = useShellAgentStore((state) => Boolean(state.unseenDone[shell.handleId]));

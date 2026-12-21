@@ -89,10 +89,10 @@ export function agentBlock(agent: { installation: { state: string }; authenticat
 }
 
 export function useImportedAgentBlock(
-	session: { needsResume?: boolean; provider: string; cloud?: unknown } | undefined,
+	session: { needsResume?: boolean; provider: string } | undefined,
 	hostId?: string,
 ): { block?: AgentBlock; checking: boolean } {
-	const watch = Boolean(session?.needsResume && !session.cloud && !hostId);
+	const watch = Boolean(session?.needsResume && !hostId);
 	const readiness = useAgentReadinessQuery(watch);
 	if (!watch) return { checking: false };
 	return {
