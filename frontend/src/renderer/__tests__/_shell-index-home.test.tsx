@@ -29,7 +29,6 @@ const routeMocks = vi.hoisted(() => ({
 	markAutoLoginOffered: vi.fn(),
 	closeTerminal: vi.fn(),
 	createProject: vi.fn(),
-	cloudEnabled: false,
 	migrationOfferShown: false,
 	captureRendererEvent: vi.fn().mockResolvedValue(true),
 }));
@@ -114,7 +113,6 @@ beforeEach(() => {
 	routeMocks.markAutoLoginOffered.mockReset();
 	routeMocks.closeTerminal.mockReset();
 	routeMocks.createProject.mockReset().mockResolvedValue(undefined);
-	routeMocks.cloudEnabled = false;
 	routeMocks.migrationOfferShown = false;
 	routeMocks.captureRendererEvent.mockClear();
 	vi.spyOn(aoBridge.appState, "getExperimentCohort").mockResolvedValue(0);

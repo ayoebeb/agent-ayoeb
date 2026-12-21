@@ -10,17 +10,10 @@ import { globalSettingsItemsFor, visibleGlobalSettings } from "./settings/settin
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
-const { getMock, putMock, postMock, cloudProjectsState, localWorkspacesState } = vi.hoisted(() => ({
+const { getMock, putMock, postMock, localWorkspacesState } = vi.hoisted(() => ({
 	getMock: vi.fn(),
 	putMock: vi.fn(),
 	postMock: vi.fn(),
-	cloudProjectsState: {
-		data: [] as Array<{ id: string; orgId?: string; displayName: string }> | undefined,
-		isLoading: false,
-		isError: false,
-		error: null as Error | null,
-		refetch: vi.fn(),
-	},
 	localWorkspacesState: { ids: [] as string[] },
 }));
 
@@ -87,7 +80,6 @@ vi.mock("./GlobalSettingsForm", () => ({
 // Cloud projects come from the control plane; none by default, so the
 // local-daemon form stays in play unless a test seeds one.
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useCloudProjectsQuery: () => cloudProjectsState,
 	workspaceQueryOptions: {
 		queryKey: ["workspaces"],
 		queryFn: () => Promise.resolve(localWorkspacesState.ids.map((id: string) => ({ id }))),
@@ -111,11 +103,6 @@ describe("SettingsDialog", () => {
 		putMock.mockReset().mockResolvedValue({ data: { status: "ok" } });
 		postMock.mockReset().mockResolvedValue({ data: { operationId: "login-1", status: "cancelled" } });
 		useUiStore.setState({ developerMode: false, settingsModal: null, navigationGestures: true });
-		cloudProjectsState.data = [];
-		cloudProjectsState.isLoading = false;
-		cloudProjectsState.isError = false;
-		cloudProjectsState.error = null;
-		cloudProjectsState.refetch.mockReset();
 		localWorkspacesState.ids = [];
 	});
 

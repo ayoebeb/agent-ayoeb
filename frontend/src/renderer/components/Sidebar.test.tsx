@@ -51,8 +51,6 @@ type DragOverTestEvent = {
 
 const {
 	checkUpdateMock,
-	cloudGateState,
-	cloudSessionState,
 	dragEnds,
 	dragOvers,
 	dragStarts,
@@ -70,14 +68,6 @@ const {
 	trustedApi,
 } = vi.hoisted(
 	() => ({
-		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
-		cloudSessionState: {
-			configured: false,
-			session: null as null | { user: { email: string } },
-			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
-			signIn: vi.fn(),
-			signOut: vi.fn().mockResolvedValue(undefined),
-		},
 		dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
@@ -516,14 +506,6 @@ beforeEach(() => {
 	document.documentElement.style.removeProperty("--ao-sidebar-w");
 	commandPaletteEnabled.current = true;
 	trustedApi.current = false;
-	cloudGateState.cloudEnabled = true;
-	cloudGateState.localEnabled = true;
-	cloudGateState.client = "";
-	cloudSessionState.configured = false;
-	cloudSessionState.session = null;
-	cloudSessionState.status = "unauthenticated";
-	cloudSessionState.signIn.mockReset();
-	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
 		isCommandPaletteOpen: false,

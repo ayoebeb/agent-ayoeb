@@ -92,37 +92,6 @@ vi.mock("../lib/github-daemon", () => ({
 		typeof error === "object" && error !== null && "code" in error && error.code === "GITHUB_AUTH_INVALID",
 }));
 
-// Cloud stand-ins: the flow only consumes the gate flag, the session status,
-// and the typed client's createProject; everything else stays out of scope.
-const cloudMocks = vi.hoisted(() => ({
-	cloudEnabled: false,
-	// The settings query behind the cloud gate has not settled yet.
-	gateLoading: false,
-	coderAvailable: false,
-	// Whether the control plane's default sandbox provider is coder.
-	coderDefault: false,
-	// Overrides the org's providers outright (null = derive from coderAvailable).
-	providers: null as string[] | null,
-	// Coder templates the picker lists (empty = deployment offers none / unreachable).
-	coderTemplates: [] as { id: string; name: string; displayName?: string; description?: string; parameters?: string[] }[],
-	orgCoderConfig: null as { baseUrl: string } | null,
-	sessionStatus: "unauthenticated",
-	createProject: vi.fn(),
-	listUserProviderConnections: vi.fn(),
-	putGitHubPAT: vi.fn(),
-	validateSavedRepositoryAccess: vi.fn(),
-	startGitHubInstallation: vi.fn(),
-	getGitHubUser: vi.fn(),
-	listGitHubInstallations: vi.fn(),
-	syncGitHubInstallation: vi.fn(),
-	listGitHubRepositories: vi.fn(),
-	createGitHubProject: vi.fn(),
-	createStandaloneProject: vi.fn(),
-	getCoderTemplateParameters: vi.fn(),
-	listProjects: vi.fn(),
-	signIn: vi.fn(),
-}));
-
 
 
 
@@ -318,47 +287,9 @@ beforeEach(() => {
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
 	hostMocks.bGet.mockReset(); hostMocks.bPost.mockReset();
 	apiMocks.apiErrorMessage.mockClear();
-	cloudMocks.cloudEnabled = false;
-	cloudMocks.gateLoading = false;
-	cloudMocks.coderAvailable = false;
-	cloudMocks.coderDefault = false;
-	cloudMocks.providers = null;
-	cloudMocks.coderTemplates = [];
-	cloudMocks.orgCoderConfig = null;
-	cloudMocks.sessionStatus = "unauthenticated";
-	cloudMocks.createProject.mockReset();
-	// The user's personal connections: a logged-in Claude Code harness, and no
-	// GitHub credential (so the GitHub connect panel shows by default).
-	cloudMocks.listUserProviderConnections.mockReset().mockResolvedValue({
-		providerConnections: [
-			{
-				id: "conn-1",
-				provider: "claude-code",
-				label: "default",
-				config: {},
-				validationState: "valid",
-				createdAt: "2026-01-01T00:00:00Z",
-				updatedAt: "2026-01-01T00:00:00Z",
-			},
-		],
-	});
-	cloudMocks.putGitHubPAT.mockReset().mockResolvedValue({
-		providerConnection: { id: "gh-1", provider: "github", label: "default", config: {}, validationState: "valid", createdAt: "", updatedAt: "" },
-	});
-	cloudMocks.validateSavedRepositoryAccess.mockReset().mockResolvedValue({ writeAccess: true });
-	// Default: no GitHub App installation, so the connect button shows.
-	cloudMocks.startGitHubInstallation.mockReset().mockResolvedValue({ installationUrl: "https://github.com/apps/ao/installations/new", expiresAt: "" });
-	cloudMocks.getGitHubUser.mockReset().mockResolvedValue({ connected: false, installations: [] });
-	cloudMocks.listGitHubInstallations.mockReset().mockResolvedValue({ installations: [] });
-	cloudMocks.syncGitHubInstallation.mockReset().mockResolvedValue({ installation: {} });
-	cloudMocks.listGitHubRepositories.mockReset().mockResolvedValue({ items: [], page: { hasMore: false } });
-	cloudMocks.createGitHubProject.mockReset().mockResolvedValue({ project: { id: "cp-app" } });
-	cloudMocks.createStandaloneProject.mockReset().mockResolvedValue({ project: { id: "cp-standalone" } });
-	cloudMocks.getCoderTemplateParameters.mockReset().mockResolvedValue({ parameters: [] });
 	githubDaemonMocks.getGitHubStatus.mockReset().mockResolvedValue({ connected: false });
 	githubDaemonMocks.listGitHubRepos.mockReset().mockResolvedValue({ repos: [] });
 	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
-	cloudMocks.signIn.mockReset();
 	window.localStorage.clear();
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false });
 });

@@ -6,18 +6,10 @@ import { useUiStore } from "../stores/ui-store";
 import { sessionUiKey } from "./hosts";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn() }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn() }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
-	useCloudProjectsQuery: () => mocks.cloudProjects(),
-	useCloudSessionsQuery: () => mocks.cloudSessions(),
-	toCloudWorkspace: (project: { id: string; displayName?: string }, sessions: Array<{ id: string; projectId: string }>) => ({
-		id: project.id,
-		name: project.displayName ?? project.id,
-		path: "",
-		sessions: sessions.filter((session) => session.projectId === project.id),
-	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
 
@@ -25,10 +17,6 @@ describe("useSessionLinkNavigation", () => {
 	beforeEach(() => {
 		mocks.navigate.mockReset();
 		mocks.workspace.mockClear();
-		mocks.cloudProjects.mockClear();
-		mocks.cloudSessions.mockClear();
-		mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [] });
-		mocks.cloudSessions.mockReturnValue({ isSuccess: true, data: [] });
 		useUiStore.setState({ globalToast: null, globalToasts: [], globalToastSequence: 0 });
 		mocks.workspace.mockReturnValue({
 			isSuccess: true,
