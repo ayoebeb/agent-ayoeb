@@ -64,8 +64,6 @@ type UseBrowserViewOptions = {
 	sessionId: string;
 	/** Source daemon for preview URLs; omitted for the local daemon. */
 	origin?: { hostId: string; sessionId: string; proxyBase: string; label?: string };
-	/** A cloud session, whose agent browser the control plane serves. */
-	cloudAgentBrowser?: { baseUrl: string; orgId: string; sessionId: string };
 	active: boolean;
 	poppedOut: boolean;
 	/**
@@ -315,7 +313,6 @@ export type ObservedBrowserAgentActivity = BrowserAgentActivityState & { startOb
 export function useBrowserView({
 	sessionId,
 	origin,
-	cloudAgentBrowser,
 	active,
 	poppedOut,
 	terminated,
@@ -1174,9 +1171,7 @@ export function useBrowserView({
 	useEffect(() => {
 		const agentBrowserUrl = origin
 			? () => aoBridge.remotes.agentBrowserUrl(origin.hostId, origin.sessionId)
-			: cloudAgentBrowser
-				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
-				: undefined;
+			: undefined;
 		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId || terminated) return;
 		let cancelled = false;
 		let retry = 0;
@@ -1201,7 +1196,7 @@ export function useBrowserView({
 			cancelled = true;
 			window.clearTimeout(retry);
 		};
-	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, terminated, viewId]);
+	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, terminated, viewId]);
 
 	const clear = useCallback(() => {
 		if (!hasNativeBrowser) {

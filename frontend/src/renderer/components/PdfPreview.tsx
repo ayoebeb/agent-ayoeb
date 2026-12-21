@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
-import { aoBridge } from "../lib/bridge";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
 
@@ -77,13 +76,11 @@ function loadPdfjs(): Promise<Pdfjs> {
  * A cloud file is cross-origin to the renderer, so its bytes are read through
  * the main process.
  */
-export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false, load, onError, path, src }: {
+export function PdfPreview({ cover = false, firstPageOnly = false, onError, path, src }: {
 	cloud?: boolean;
 	/** A tiny tile: the first page fills the box edge to edge and is cropped, with no padding, backdrop or loading text. */
 	cover?: boolean;
 	firstPageOnly?: boolean;
-	/** Reads the document's bytes itself (a cloud attachment); src then only keys it. */
-	load?: () => Promise<Uint8Array>;
 	onError: () => void;
 	path: string;
 	src: string;
@@ -96,8 +93,6 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
-	const loadRef = useRef(load);
-	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
 
@@ -128,7 +123,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		setTooLarge(null);
 		void (async () => {
 			const pdfjs = await loadPdfjs();
-			const data = loadRef.current ? await loadRef.current() : cloud ? await aoBridge.cloudArtifact.fetch(src) : await readPdf(src);
+			const data = await readPdf(src);
 			if (data.byteLength > MAX_PDF_BYTES) throw new PdfTooLargeError(data.byteLength);
 			if (cancelled) return;
 			loadingTask = pdfjs.getDocument({ data });
@@ -147,7 +142,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			cancelled = true;
 			void loadingTask?.destroy();
 		};
-	}, [cloud, cover, firstPageOnly, src]);
+	}, [cover, firstPageOnly, src]);
 
 	useEffect(() => {
 		const element = scrollRef.current;

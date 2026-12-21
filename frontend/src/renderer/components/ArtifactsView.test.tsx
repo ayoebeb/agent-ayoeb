@@ -22,16 +22,6 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 		},
 	};
 });
-vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../hooks/useCloudOffering")>();
-	return {
-		...actual,
-		useCloudOffering: () => {
-			const offering = actual.useCloudOffering();
-			return mocks.cloudArtifacts === undefined ? offering : { ...offering, artifacts: mocks.cloudArtifacts };
-		},
-	};
-});
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
 const mocks = vi.hoisted(() => ({
@@ -46,8 +36,6 @@ const mocks = vi.hoisted(() => ({
 	refreshCloudAccess: vi.fn(),
 	artifactFileChanges: vi.fn(),
 	hideShellTopbar: true,
-	/** Overrides whether the control plane keeps artifacts; undefined keeps the real hook's answer. */
-	cloudArtifacts: undefined as boolean | undefined,
 }));
 
 vi.mock("./PdfPreview", () => ({
@@ -187,7 +175,6 @@ describe("ArtifactsView", () => {
 		mocks.workspaces = withArtifacts;
 		mocks.agents = [codexReady];
 		mocks.hideShellTopbar = true;
-		mocks.cloudArtifacts = undefined;
 		mocks.navigate.mockReset();
 		mocks.post.mockReset();
 		mocks.del.mockReset().mockResolvedValue({ data: undefined, error: undefined });

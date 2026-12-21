@@ -492,22 +492,6 @@ const api = {
 			};
 		},
 	},
-	cloudArtifact: {
-		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
-		/**
-		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
-		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.
-		 */
-		openFolder: (input: { sessionId: string; files: Array<{ path: string; url: string }>; reveal?: string; open?: "browser" }) =>
-			ipcRenderer.invoke("cloudArtifact:openFolder", input) as Promise<void>,
-		onFrameNavigated: (listener: (navigation: { url: string; status: number }) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number }) => listener(navigation);
-			ipcRenderer.on("cloudArtifact:frameNavigated", wrapped);
-			return () => {
-				ipcRenderer.off("cloudArtifact:frameNavigated", wrapped);
-			};
-		},
-	},
 	commandRuns: {
 		/** The key Chat's Run presents to the local daemon; "" outside the app window. */
 		key: () => ipcRenderer.invoke("commandRuns:key") as Promise<string>,
@@ -1023,9 +1007,6 @@ const api = {
 		closeStream: (streamId: string) => {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
-		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
 		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
 			const channel = `cloudCp:stream:${streamId}`;
 			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);

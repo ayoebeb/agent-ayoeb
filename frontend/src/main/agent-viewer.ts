@@ -1,9 +1,7 @@
 import type { AddressInfo, Server } from "node:net";
 
-// What the two loopback proxies that show an agent browser (remote-proxy.ts
-// for a remote host's, cloud-agent-proxy.ts for an AO Cloud sandbox's) do
-// alike. Their sockets differ: one tunnels to the host's daemon, the other
-// opens a WebSocket to the control plane with the person's bearer.
+// What the loopback proxy that shows an agent browser (remote-proxy.ts
+// for a remote host's) does.
 
 /** Connection-specific headers: meaningless past one hop, and an HTTP/2 response refuses them. */
 export const HOP_BY_HOP_HEADERS = ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "http2-settings"];

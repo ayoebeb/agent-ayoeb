@@ -234,11 +234,6 @@ if (typeof window !== "undefined") {
 			unpublish: async () => undefined,
 			onProgress: () => () => undefined,
 		},
-		cloudArtifact: {
-			fetch: async () => new Uint8Array(),
-			openFolder: async () => undefined,
-			onFrameNavigated: () => () => undefined,
-		},
 		commandRuns: { key: async () => "test-command-run-key" },
 		daemon: {
 			getStatus: async () => ({ state: "stopped" }),
@@ -545,7 +540,6 @@ if (typeof window !== "undefined") {
 			openStream: async () => ({ streamId: "stream_test" }),
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
-			agentBrowserUrl: async () => "",
 		},
 	};
 } // end if (typeof window !== "undefined")
