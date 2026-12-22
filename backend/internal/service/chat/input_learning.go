@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/autopilotlearn"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -43,10 +44,17 @@ func inputDecision(asked ports.ChatInputRequest, response ports.ChatInputRespons
 			continue
 		}
 		label := key
-		if field, found := properties[key].(map[string]any); found {
+		field, found := properties[key].(map[string]any)
+		if found {
 			if title, _ := field["title"].(string); strings.TrimSpace(title) != "" {
 				label = strings.TrimSpace(title)
 			}
+		}
+		// A password or secret field, or one named for a key, token or PIN that holds a
+		// free value, is never learned: the whole answer is left out.
+		choices := fieldChoices(field)
+		if found && secretField(field) || autopilotlearn.AskedForSecret(label, value, choices) || autopilotlearn.AskedForSecret(key, value, choices) {
+			return "", "", false
 		}
 		if len(keys) == 1 {
 			lines = append(lines, value)
@@ -77,4 +85,35 @@ func formatInputValue(v any) string {
 	default:
 		return fmt.Sprint(x)
 	}
+}
+
+// secretField reports whether a form field is marked to hold a secret: format password,
+// or write-only (a value the form takes but never shows back).
+func secretField(field map[string]any) bool {
+	if format, _ := field["format"].(string); strings.EqualFold(strings.TrimSpace(format), "password") {
+		return true
+	}
+	writeOnly, _ := field["writeOnly"].(bool)
+	return writeOnly
+}
+
+// fieldChoices are the values a field offers (enum, or oneOf with const), which are
+// plain choices even when the field is named for a token or a PIN.
+func fieldChoices(field map[string]any) []string {
+	var out []string
+	if list, ok := field["enum"].([]any); ok {
+		for _, item := range list {
+			out = append(out, fmt.Sprint(item))
+		}
+	}
+	if list, ok := field["oneOf"].([]any); ok {
+		for _, item := range list {
+			if entry, ok := item.(map[string]any); ok {
+				if c, has := entry["const"]; has {
+					out = append(out, fmt.Sprint(c))
+				}
+			}
+		}
+	}
+	return out
 }

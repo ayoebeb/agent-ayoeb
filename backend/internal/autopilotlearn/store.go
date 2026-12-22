@@ -80,8 +80,9 @@ func (s *Store) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
-// AddPairs stores the new pairs (duplicates by id are skipped) and returns how
-// many were added. The oldest pairs are dropped beyond MaxPairs.
+// AddPairs stores the new pairs (duplicates by id are skipped; a pair that holds a
+// password, key or token is skipped, see secrets.go) and returns how many were
+// added. The oldest pairs are dropped beyond MaxPairs.
 func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,7 +92,12 @@ func (s *Store) AddPairs(pairs []Pair) (int, error) {
 	}
 	added := 0
 	for _, p := range pairs {
-		c, ok := p.Clean()
+		// The one screen every route into the store passes: a pair holding a secret is
+		// skipped whole, and a message holding one is not kept as context.
+		if p.HoldsSecret() {
+			continue
+		}
+		c, ok := p.withoutSecretContext().Clean()
 		if !ok || seen[c.ID] {
 			continue
 		}
