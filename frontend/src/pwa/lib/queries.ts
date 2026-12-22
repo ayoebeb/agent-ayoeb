@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { withAttachmentReferences } from "../../renderer/components/chat/messageAttachments";
 import { sortStandItems, type StandAnswer, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
-import { probePc, type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
+import { type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
 import { useAppSession } from "./session-context";
 
 /** This phone only talks to the PC it was loaded from, which the Stand calls "local". */
@@ -20,9 +20,10 @@ export function useNow(intervalMs = 30_000): number {
 
 /** Whether the PC answers; asked every few seconds while the app is open. Undefined until the first answer. */
 export function usePcOnline(): boolean | undefined {
+	const { api } = useAppSession();
 	const { data } = useQuery({
 		queryKey: ["pc-online"],
-		queryFn: () => probePc(),
+		queryFn: () => api.probe(),
 		refetchInterval: 8_000,
 		retry: false,
 		networkMode: "always",

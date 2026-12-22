@@ -775,14 +775,6 @@ textarea {
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	cursor: pointer;
-	/* A finger needs more than the text's own height. */
-	position: relative;
-}
-
-.pwa-link::after {
-	content: "";
-	position: absolute;
-	inset: -12px -4px;
 }
 
 .pwa-bubble-assistant .pwa-link {

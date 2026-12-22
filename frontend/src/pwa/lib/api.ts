@@ -55,6 +55,8 @@ export type Api = {
 	 * larger than `maxBytes` is refused before it is read (a 413 error).
 	 */
 	getBlob(path: string, query?: Query, maxBytes?: number): Promise<{ blob: Blob; type: string }>;
+	/** Whether the PC answers (sends the password in the header, like every call). */
+	probe(): Promise<boolean>;
 };
 
 export type ApiOptions = {
@@ -140,13 +142,21 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 		get: (path, query) => request("GET", path, query),
 		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
 		getBlob: blob,
+		probe: () => probePc(base, send, password),
 	};
 }
 
-/** Whether the PC answers at all. This route needs no password (it only names the machine). */
-export async function probePc(baseUrl: string = apiBaseUrl(), send: typeof fetch = (input, init) => fetch(input, init)): Promise<boolean> {
+/**
+ * Whether the PC answers at all. The route needs no password, but a browser adds
+ * its origin headers and the daemon refuses those without the password, so the
+ * phone sends it like on every other call.
+ */
+export async function probePc(baseUrl: string = apiBaseUrl(), send: typeof fetch = (input, init) => fetch(input, init), password?: string): Promise<boolean> {
 	try {
-		const response = await send(`${baseUrl.replace(/\/+$/, "")}/api/v1/identity`, { cache: "no-store" });
+		const response = await send(`${baseUrl.replace(/\/+$/, "")}/api/v1/identity`, {
+			cache: "no-store",
+			...(password ? { headers: { Authorization: `Bearer ${password}` } } : {}),
+		});
 		return response.ok;
 	} catch {
 		return false;

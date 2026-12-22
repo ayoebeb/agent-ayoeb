@@ -67,6 +67,17 @@ describe("createApi", () => {
 });
 
 describe("probePc", () => {
+	it("carries the password in the Authorization header, never in the address", async () => {
+		const send = vi.fn(async () => reply(200, { hostId: "h_1" }));
+		expect(await probePc("http://pc:3011", send as unknown as typeof fetch, "secret12")).toBe(true);
+		const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret12");
+		expect(url).not.toContain("secret12");
+		const api = createApi("secret12", { baseUrl: "http://pc:3011", fetch: send as unknown as typeof fetch });
+		await api.probe();
+		expect(((send.mock.calls[1] as unknown as [string, RequestInit])[1].headers as Record<string, string>).Authorization).toBe("Bearer secret12");
+	});
+
 	it("asks the one route that needs no password", async () => {
 		const send = vi.fn(async () => reply(200, { hostId: "h_1" }));
 		expect(await probePc("http://pc:3011/", send as unknown as typeof fetch)).toBe(true);
