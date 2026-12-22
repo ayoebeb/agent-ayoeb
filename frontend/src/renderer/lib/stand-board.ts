@@ -9,7 +9,7 @@ import {
 	type StandAutoItem,
 	type StandEntry,
 	type StandItem,
-} from "./stand";
+} from "./stand-model";
 
 /** The columns of the Stand board, left to right. Info items are not a column: they are one bar above it. */
 export const STAND_COLUMNS = ["decide", "test", "do", "others", "later"] as const;
