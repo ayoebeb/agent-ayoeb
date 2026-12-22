@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-const serveStatusJSON = `{
-  "TCP": {"443": {"HTTPS": true}},
-  "Web": {"prasads-macbook-pro.tail057d04.ts.net:443": {
-    "Handlers": {"/": {"Proxy": "http://127.0.0.1:54014"}}}}
-}`
-
 type recordingRunner struct {
 	calls [][]string
 	out   string
@@ -143,5 +137,28 @@ func TestServeClearLeavesEverythingWhenNothingIsOurs(t *testing.T) {
 	}
 	if got := r.writes(); len(got) != 0 {
 		t.Errorf("writes = %q, want none", got)
+	}
+}
+
+// When the live serve status cannot be read (error or timeout), Apply and
+// Clear must change nothing: they cannot know what is on the node.
+func TestServeChangesNothingWhenTheStatusReadFails(t *testing.T) {
+	var writes []string
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[1] == "status" {
+			return nil, context.DeadlineExceeded
+		}
+		writes = append(writes, strings.Join(args, " "))
+		return nil, nil
+	}
+	s := &Serve{Run: run}
+	if _, err := s.Apply(context.Background(), 3011); err == nil {
+		t.Error("Apply returned nil, want an error")
+	}
+	if err := s.Clear(context.Background(), 3011); err == nil {
+		t.Error("Clear returned nil, want an error")
+	}
+	if len(writes) != 0 {
+		t.Errorf("changed the node: %q", writes)
 	}
 }
