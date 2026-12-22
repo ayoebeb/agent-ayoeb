@@ -1568,10 +1568,6 @@ func lastOutputLine(output string) string {
 // the update command's last line: self-updaters can exit 0 without replacing
 // the binary ("already up to date", "update manually", "restart to finish"),
 // and a failed update quotes it so the user sees which.
-// errVerifierMissing reports a wiring bug: an agent install ran without the
-// adapter-backed verifier.
-var errVerifierMissing = errors.New("systeminstall: adapter-backed install verifier is not configured")
-
 func (s *Service) runAgentVerification(ctx context.Context, job *Job, baseline *installedBaseline, updaterReport string) {
 	if s.verifier == nil {
 		s.finishAgentJob(job, StatusFailed, "", "adapter-backed install verifier is not configured", "")

@@ -8,7 +8,6 @@ package reaper
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -150,10 +149,6 @@ func (r *Reaper) loop(ctx context.Context, done chan<- struct{}) {
 	}
 }
 
-// errMassDeath stands in for the tripped mass-death breaker, which has no
-// error of its own.
-var errMassDeath = errors.New("reaper: mass-death circuit breaker tripped")
-
 // Tick runs one observation cycle: it enumerates non-terminated sessions,
 // probes each one's runtime, and reports each result back as a fact.
 //
@@ -202,8 +197,6 @@ func (r *Reaper) Tick(ctx context.Context) error {
 		// board untouched and let the next probe decide.
 		r.logger.Error("reaper: mass-death circuit breaker tripped, reporting the pass as inconclusive",
 			"dead", dead, "probed", len(observations))
-		// The outage signal: many agents "died" in one pass. The counts are
-		// logged locally; Sentry only needs to know the breaker tripped.
 		for i := range observations {
 			if observations[i].facts.Runtime == ports.ProbeDead {
 				observations[i].facts.Runtime = ports.ProbeFailed
