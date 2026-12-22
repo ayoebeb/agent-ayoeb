@@ -1,25 +1,6 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import { encodeQr, modulesForVersion } from "../../lib/qr-matrix";
 import { paintQr, quietZonePx } from "./qr-paint";
-import { preloadQrLogo, qrLogo, whenQrLogoReady } from "./qr-logo";
-
-// Load the logo as soon as a QR can be shown, not when the first one is drawn.
-preloadQrLogo();
-
-/**
- * The QR version every pairing code (and its decoy) is drawn at.
- *
- * Left to itself the encoder picks the smallest version that fits, and a
- * pairing offer's length varies with its endpoints and names: LAN only is
- * version 12, LAN plus a tunnel 15, LAN, Tailscale and a tunnel 17. Each step
- * changed the module count, and with it the drawn size, so the code visibly
- * grew or shrank between generations. Pinning the version keeps the density
- * the same; 17 holds LAN, Tailscale and a tunnel with a typical tunnel name.
- * A longer offer still gets the version it needs (a code that cannot hold its
- * payload is worse than a denser one), and keeps the same outer size because
- * the quiet zone is fixed in px and the modules are not snapped to pixels.
- */
-export const PAIRING_QR_VERSION = 17;
 
 /**
  * A QR code drawn on one canvas, synchronously.
@@ -36,7 +17,6 @@ export const PAIRING_QR_VERSION = 17;
 export const QrCanvas = memo(function QrCanvas({
 	value,
 	size,
-	showLogo = true,
 	version,
 	cache = false,
 	className,
@@ -46,10 +26,8 @@ export const QrCanvas = memo(function QrCanvas({
 	value: string | null;
 	/** Side of the square, in CSS px. */
 	size: number;
-	showLogo?: boolean;
-	/** Pin the QR version (see PAIRING_QR_VERSION) so codes of different
-	 *  payload lengths draw at the same density and outer size. Omitted, the
-	 *  encoder picks the smallest version and the quiet zone follows it. */
+	/** Pin the QR version. Omitted, the encoder picks the smallest version
+	 *  and the quiet zone follows it. */
 	version?: number;
 	/** The code is public (a store link, the decoy): keep its encoding for next
 	 *  time. Off by default, because a pairing code carries the password. */
@@ -89,28 +67,17 @@ export const QrCanvas = memo(function QrCanvas({
 			// The quiet zone follows the pinned version, so a longer payload that
 			// needs a bigger one keeps the same outer box.
 			const margin = quietZonePx(size, modulesForVersion(version ?? matrix.version));
-			paintQr(ctx, matrix, { size, margin, showLogo, logo: showLogo ? qrLogo() : null });
+			paintQr(ctx, matrix, { size, margin, showLogo: false, logo: null });
 		};
-		let cancelLogoWait: (() => void) | undefined;
 		try {
 			draw();
-			// Drawn before the logo finished loading: draw once more when it has.
-			if (value !== null && showLogo && !qrLogo()) {
-				cancelLogoWait = whenQrLogoReady(() => {
-					try {
-						draw();
-					} catch {
-						// Keep the code as drawn.
-					}
-				});
-			}
 		} catch {
 			// The code is purely visual: where it cannot be drawn, fail silent
 			// rather than crash the settings page.
 		}
 		if (value !== null) onReadyRef.current?.();
-		return () => cancelLogoWait?.();
-	}, [value, size, showLogo, version, cache]);
+		return undefined;
+	}, [value, size, version, cache]);
 
 	return (
 		<canvas

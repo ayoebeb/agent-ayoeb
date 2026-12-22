@@ -154,6 +154,7 @@ func TestTunnelOnlyPersistsLoopbackAndAdvertisesOnlyTunnel(t *testing.T) {
 	bridge := lanOnlyBridge(t, tunnel)
 	bridge.PickLANHosts = func() []string { return []string{"192.168.1.42"} }
 	bridge.PickTailscaleHosts = func() []string { return []string{"100.72.46.7"} }
+	bridge.ServeEntries = func() []mobilebridge.ServeEntry { return nil }
 	status, err := bridge.EnableTunnelOnly()
 	if err != nil {
 		t.Fatal(err)

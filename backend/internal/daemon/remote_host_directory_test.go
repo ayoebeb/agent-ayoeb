@@ -129,6 +129,7 @@ func TestAddressPublisherSendsNothingWithoutAnAccountLink(t *testing.T) {
 	bridge := &controllers.BridgeService{
 		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
 		Tunnel: fakeQuickTunnel{}, PickLANHosts: lan, PickTailscaleHosts: ts,
+		ServeEntries: func() []mobilebridge.ServeEntry { return nil },
 	}
 	if address, hash := accountTunnelAddress(bridge); address != "" || hash != "" {
 		t.Fatalf("an unlinked machine has an account address: %q %q", address, hash)

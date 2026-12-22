@@ -250,6 +250,7 @@ func TestMobileStatusSurfacesBothHosts(t *testing.T) {
 		DefaultPort:        3011,
 		PickLANHosts:       func() []string { return []string{"192.168.1.42"} },
 		PickTailscaleHosts: func() []string { return []string{"100.72.46.7"} },
+		ServeEntries:       func() []mobilebridge.ServeEntry { return nil },
 	}
 	if _, err := b.Enable(); err != nil {
 		t.Fatalf("enable: %v", err)
@@ -581,6 +582,7 @@ func TestMobileStatusAdvertisesEveryEndpoint(t *testing.T) {
 		DefaultPort:        3011,
 		PickLANHosts:       func() []string { return []string{"192.168.1.42", "10.0.0.5"} },
 		PickTailscaleHosts: func() []string { return []string{"100.72.46.7"} },
+		ServeEntries:       func() []mobilebridge.ServeEntry { return nil },
 	}
 	if _, err := b.Enable(); err != nil {
 		t.Fatalf("enable: %v", err)
@@ -885,6 +887,7 @@ func TestMobileAdvertisesNothingWhileTheBridgeIsOff(t *testing.T) {
 		DefaultPort:        3011,
 		PickLANHosts:       func() []string { return []string{"192.168.1.42"} },
 		PickTailscaleHosts: func() []string { return []string{"100.72.46.7"} },
+		ServeEntries:       func() []mobilebridge.ServeEntry { return nil },
 	}
 
 	if got := b.AdvertisedEndpoints(); len(got) != 0 {

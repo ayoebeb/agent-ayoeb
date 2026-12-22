@@ -74,10 +74,8 @@ import {
 	ConnectMobileContent,
 	mobileStatusQueryKey,
 	mobileStatusRefetchInterval,
-	pairingPayload,
 	localOnlyReason,
 	qrIsReady,
-	qrValueFor,
 } from "./settings/ConnectMobileContent";
 
 function renderMobileSettings(
@@ -96,13 +94,6 @@ function renderMobileSettings(
 function qrPayload(): string | null {
 	const qr = document.querySelector("[data-qr-value]");
 	return qr?.getAttribute("data-qr-value") ?? null;
-}
-
-// Mirrors what the phone does with a scanned code.
-function decodeQr(value: string): Record<string, unknown> {
-	const code = value.slice(value.indexOf("#") + 1);
-	const b64 = code.replace(/-/g, "+").replace(/_/g, "/");
-	return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
 }
 
 async function selectConnectionMethod(mode: "LAN" | "Tailscale") {
@@ -137,33 +128,38 @@ beforeEach(() => {
 	useUiStore.setState({ settingsModal: null });
 });
 
-test("QR payload carries host, port, and password for one-scan connect", () => {
-	const s = pairingPayload("192.168.1.42", 3011, "fake-password-for-testing");
-	expect(JSON.parse(s)).toEqual({ v: 1, host: "192.168.1.42", port: 3011, password: "fake-password-for-testing" });
-});
-
-test("encodes the LAN address by default", async () => {
+test("the code opens the phone web app at the first address", async () => {
 	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	const offer = decodeQr(qrPayload()!);
-	expect(offer.endpoints).toContainEqual(
-		expect.objectContaining({ kind: "lan", host: "192.168.1.42" }),
-	);
-	expect(offer.token).toBe("fake-password-for-testing");
-	expect(offer.hostId).toBe("h_fixture");
-	expect(screen.getByTestId("mobile-pairing-address")).toHaveTextContent("192.168.1.42:3011");
+	await waitFor(() => expect(qrPayload()).toBe("http://192.168.1.42:3011/m/"));
+	expect(screen.getByTestId("mobile-web-app-address")).toHaveTextContent("http://192.168.1.42:3011/m/");
+	expect(screen.getByText("Ayo on your phone", { selector: "h3" })).toBeInTheDocument();
 });
 
 test("uses advertised LAN addresses instead of the legacy host and port", async () => {
 	mobileStatus.endpoints = [{ kind: "lan", host: "192.168.1.43", port: 4011, secure: false }];
 	renderMobileSettings();
 
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	expect(decodeQr(qrPayload()!).endpoints).toEqual(mobileStatus.endpoints);
-	expect(screen.getByTestId("mobile-pairing-address")).toHaveTextContent("192.168.1.43:4011");
+	await waitFor(() => expect(qrPayload()).toBe("http://192.168.1.43:4011/m/"));
+	expect(screen.getByTestId("mobile-web-app-address")).toHaveTextContent("http://192.168.1.43:4011/m/");
 });
 
-test("shows the tunnel-only QR without a LAN address and preserves pairing credentials", async () => {
+test("puts the secure Tailscale address first, before the tunnel and the LAN", async () => {
+	mobileStatus.endpoints = [
+		{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
+		{ kind: "tailscale", host: "pc.tail1.ts.net", port: 8443, secure: true },
+		{ kind: "tunnel", host: "host.example.net", port: 443, secure: true },
+	];
+	renderMobileSettings();
+
+	await waitFor(() => expect(qrPayload()).toBe("https://pc.tail1.ts.net:8443/m/"));
+	expect(screen.getAllByTestId("mobile-web-app-address").map((node) => node.textContent)).toEqual([
+		"https://pc.tail1.ts.net:8443/m/",
+		"https://host.example.net/m/",
+		"http://192.168.1.42:3011/m/",
+	]);
+});
+
+test("shows the tunnel-only address without a LAN address and preserves pairing credentials", async () => {
 	mobileStatus.host = "";
 	mobileStatus.tailscaleHost = "";
 	mobileStatus.endpoints = [{ kind: "tunnel", host: "host.example.net", port: 443, secure: true }];
@@ -173,16 +169,9 @@ test("shows the tunnel-only QR without a LAN address and preserves pairing crede
 	vi.mocked(apiClient.POST).mockClear();
 	renderMobileSettings();
 
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	expect(decodeQr(qrPayload()!)).toEqual({
-		v: 2,
-		hostId: "h_fixture",
-		name: "host.example.net",
-		platform: "",
-		endpoints: mobileStatus.endpoints,
-		token: "fake-password-for-testing",
-	});
-	expect(await screen.findByTestId("mobile-pairing-address")).toHaveTextContent("host.example.net:443");
+	await waitFor(() => expect(qrPayload()).toBe("https://host.example.net/m/"));
+	expect(await screen.findByTestId("mobile-web-app-address")).toHaveTextContent("https://host.example.net/m/");
+	expect(screen.getByText("fake-password-for-testing")).toBeInTheDocument();
 	expect(screen.queryByText(/No network address found/i)).not.toBeInTheDocument();
 	expect(apiClient.POST).not.toHaveBeenCalled();
 });
@@ -199,7 +188,7 @@ test("waits for a tunnel-only endpoint instead of reporting a missing LAN addres
 	expect(await screen.findByTestId("mobile-pairing-preparing")).toBeVisible();
 	expect(qrPayload()).toBeNull();
 	expect(screen.queryByText(/No network address found/i)).not.toBeInTheDocument();
-	expect(screen.queryByTestId("mobile-pairing-address")).not.toBeInTheDocument();
+	expect(screen.queryByTestId("mobile-web-app-address")).not.toBeInTheDocument();
 });
 
 test("withholds the QR when tunnel startup fails without advertising an endpoint", async () => {
@@ -214,7 +203,7 @@ test("withholds the QR when tunnel startup fails without advertising an endpoint
 	expect(await screen.findByText(/No network address found/i)).toBeVisible();
 	expect(qrPayload()).toBeNull();
 	expect(screen.queryByTestId("mobile-pairing-preparing")).not.toBeInTheDocument();
-	expect(screen.queryByTestId("mobile-pairing-address")).not.toBeInTheDocument();
+	expect(screen.queryByTestId("mobile-web-app-address")).not.toBeInTheDocument();
 });
 
 test("vertically aligns the regenerate control with the password row", async () => {
@@ -299,21 +288,6 @@ test.each([
 	}
 });
 
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("keeps the connection-method dropdown at its fixed width", async () => {
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-
-	const control = screen.getByRole("button", { name: "Connection method" });
-	expect(control).toHaveClass("w-44", "justify-between");
-
-	await userEvent.click(control);
-	expect(screen.getByRole("menu")).toHaveClass("!w-44", "!min-w-0");
-});
-
 // A code without a tunnel says so itself (localOnlyReason) and the
 // no-connector case is stated by remoteAccessUnavailable, so the generic
 // intro must not tell everyone to join the same Wi-Fi.
@@ -322,73 +296,10 @@ test("does not tell LAN users to join the same Wi-Fi", async () => {
 	await waitFor(() => expect(qrPayload()).not.toBeNull());
 
 	expect(screen.queryByText(/same Wi-Fi/i)).not.toBeInTheDocument();
-	expect(screen.getByText("Scan with the Orchestrator mobile app")).toBeInTheDocument();
-});
-
-// Both stores are listed in step one now. The platform dropdown that used to
-// gate them is gone, so neither link may be behind an interaction.
-test("offers both store links without a platform choice", async () => {
-	renderMobileSettings();
-
-	expect(await screen.findByRole("button", { name: "Open Orchestrator on the App Store" })).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "Open Orchestrator on Google Play" })).toBeInTheDocument();
-	expect(screen.queryByRole("button", { name: "Get the app" })).not.toBeInTheDocument();
-});
-
-// The store links used to be muted text links, easy to read past. They are a
-// filled segmented control now, next to "Get the app".
-test("shows the store links as one segmented control beside Get the app", async () => {
-	renderMobileSettings();
-
-	const ios = await screen.findByRole("button", { name: "Open Orchestrator on the App Store" });
-	const android = screen.getByRole("button", { name: "Open Orchestrator on Google Play" });
-	expect(ios.parentElement).toBe(android.parentElement);
-	expect(ios.parentElement).toHaveClass("bg-(--color-bg-settings-input)");
-	expect(ios.parentElement?.parentElement).toHaveTextContent("Get the app");
-});
-
-test("shows a square Google Play QR tooltip for Android", async () => {
-	renderMobileSettings();
-	await userEvent.hover(await screen.findByRole("button", { name: "Open Orchestrator on Google Play" }));
-
-	expect(await screen.findByTestId("android-play-qr")).toHaveClass("p-2");
-});
-
-test("shows a QR-only App Store tooltip", async () => {
-	renderMobileSettings();
-	await userEvent.hover(await screen.findByRole("button", { name: "Open Orchestrator on the App Store" }));
-
-	const tooltip = await screen.findByTestId("ios-store-qr");
-	expect(tooltip).not.toHaveTextContent("App Store");
-	expect(tooltip.querySelector("canvas")).toBeInTheDocument();
-});
-
-// v1 encoded one chosen address, so switching mode had to re-encode the code.
-// A v2 code carries every endpoint the daemon advertises and the phone races
-// them, so the mode selector now only changes which address is *displayed* —
-// the code itself is the same either way. Re-encoding per mode would defeat the
-// race by handing the phone a single path again.
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("keeps one code across modes, carrying every advertised endpoint", async () => {
-	mobileStatus.endpoints = [
-		{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
-		{ kind: "tailscale", host: "100.72.46.7", port: 3011, secure: false },
-	];
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	const before = qrPayload()!;
-
-	await selectConnectionMethod("Tailscale");
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-
-	expect(decodeQr(qrPayload()!).endpoints).toEqual([
-		{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
-		{ kind: "tailscale", host: "100.72.46.7", port: 3011, secure: false },
-	]);
-	expect(decodeQr(before).endpoints).toEqual(decodeQr(qrPayload()!).endpoints);
+	expect(screen.queryByText(/Orchestrator mobile app/i)).not.toBeInTheDocument();
+	expect(screen.queryByText("Get the app")).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: /App Store|Google Play/ })).not.toBeInTheDocument();
+	expect(screen.queryByRole("switch", { name: "Allow live browser on mobile" })).not.toBeInTheDocument();
 });
 
 // SKIPPED: drives the connection picker, which is commented out in
@@ -434,7 +345,7 @@ test.each([
 
 	expect(await screen.findByText(/No network address found/i)).toBeVisible();
 	expect(screen.queryByTestId("mobile-pairing-preparing")).not.toBeInTheDocument();
-	expect(screen.queryByTestId("mobile-pairing-address")).not.toBeInTheDocument();
+	expect(screen.queryByTestId("mobile-web-app-address")).not.toBeInTheDocument();
 	expect(qrPayload()).toBeNull();
 });
 
@@ -449,46 +360,6 @@ test.skip("the address line follows the selected mode", async () => {
 
 	await selectConnectionMethod("Tailscale");
 	await waitFor(() => expect(within(address).getByText("100.72.46.7:3011")).toBeInTheDocument());
-});
-
-test("omits the secure key entirely for plaintext pairing", () => {
-	expect(JSON.parse(pairingPayload("192.168.1.42", 3011, "pw"))).toEqual({
-		v: 1, host: "192.168.1.42", port: 3011, password: "pw",
-	});
-});
-
-test("encodes secure:true when secure pairing is active", () => {
-	expect(JSON.parse(pairingPayload("host.tail1.ts.net", 443, "pw", true))).toEqual({
-		v: 1, host: "host.tail1.ts.net", port: 443, password: "pw", secure: true,
-	});
-});
-
-// KNOWN GAP, recorded rather than asserted away: a v2 code is built purely from
-// the daemon's endpoint list, and Endpoints() only ever marks the tunnel
-// secure — tailscale entries are the plain tailnet IP. So the MagicDNS host
-// secure pairing sets up is not carried in the code at all.
-//
-// This predates the v1 removal; it was hidden because the old fixture
-// advertised no endpoints, which forced the v1 branch that did encode it. The
-// tunnel's publicly trusted certificate is what satisfies iOS ATS now, so this
-// may be intentional obsolescence — but the setting is still offered, and a
-// user who enables it gets a code that does not use it.
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("does not carry the secure-pairing MagicDNS host in the code", async () => {
-	mobileStatus.securePairing = {
-		enabled: true, available: true, active: true,
-		host: "prasads-macbook-pro.tail057d04.ts.net", port: 443, reason: "",
-	};
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	await selectConnectionMethod("Tailscale");
-
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	const hosts = (decodeQr(qrPayload()!).endpoints as { host: string }[]).map((e) => e.host);
-	expect(hosts).not.toContain("prasads-macbook-pro.tail057d04.ts.net");
 });
 
 // SKIPPED: drives the connection picker, which is commented out in
@@ -562,54 +433,6 @@ test("does not retry enabling secure pairing when it is unavailable", async () =
 	expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/mobile/secure-pairing", { body: { enabled: true } });
 });
 
-
-// The QR value is the wire contract with the phone.
-test("emits a v2 deep link carrying every endpoint once the daemon advertises them", () => {
-	const value = qrValueFor({
-		hostId: "h_b3e07f31",
-		host: "192.168.1.42",
-		platform: "darwin",
-		password: "pw",
-		endpoints: [
-			{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
-			{ kind: "tunnel", host: "abc.trycloudflare.com", port: 443, secure: true },
-		],
-	});
-
-	expect(value.startsWith("aomobile://pair#")).toBe(true);
-	const code = value.slice(value.indexOf("#") + 1);
-	const b64 = code.replace(/-/g, "+").replace(/_/g, "/");
-	const decoded = JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
-	expect(decoded.v).toBe(2);
-	expect(decoded.hostId).toBe("h_b3e07f31");
-	expect(decoded.endpoints).toHaveLength(2);
-});
-
-// The token must never sit in the part of a URL that reaches a server.
-test("keeps the connection token out of everything before the fragment", () => {
-	const value = qrValueFor({
-		hostId: "h_x", host: "192.168.1.42", platform: "darwin", password: "super-secret",
-		endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
-	});
-
-	expect(value.split("#")[0]).not.toContain("super-secret");
-});
-
-// v1 emission was removed alongside the phone's v1 support: those codes predate
-// the identity probe the race uses, so a daemon old enough to need one could
-// never complete a race. An empty endpoint list is the "preparing" state, not a
-// reason to emit a code the phone will refuse — see qrIsReady.
-test("emits only v2, never a raw JSON v1 payload", () => {
-	const value = qrValueFor({
-		hostId: "h_x", host: "192.168.1.42", platform: "darwin", password: "pw",
-		endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
-	});
-
-	expect(value.startsWith("aomobile://pair#")).toBe(true);
-	// v1 travelled as bare JSON; a v2 link must never parse as one.
-	expect(() => JSON.parse(value)).toThrow();
-	expect(decodeQr(value).v).toBe(2);
-});
 
 // Local pairing should not wait on optional remote access. The status query
 // keeps polling while the tunnel starts, so the rendered offer gains the
@@ -1168,7 +991,7 @@ test("the combined switch stays checked and disabled while enabling both wake mo
 
 // Settings prefetches the status, so opening the page reads it from the cache:
 // Keep awake and the code are in their final state in the very first render.
-test("renders cached state on first paint, with no transition on the code", async () => {
+test("renders cached state on first paint", async () => {
 	mobileStatus.keepAwake = { supported: true, enabled: true, active: true, hasBattery: false, lidSupported: true, lidClosed: true };
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(mobileStatusQueryKey, structuredClone(mobileStatus));
@@ -1177,22 +1000,18 @@ test("renders cached state on first paint, with no transition on the code", asyn
 	const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 	expect(toggle).toBeChecked();
 	expect(toggle).toBeEnabled();
-	expect(screen.getByTestId("mobile-pairing-address")).toHaveTextContent("192.168.1.42:3011");
-	expect(document.querySelector("[data-qr-value]")?.parentElement).toHaveClass("opacity-100", "transition-none");
+	expect(screen.getByTestId("mobile-web-app-address")).toHaveTextContent("http://192.168.1.42:3011/m/");
+	expect(qrPayload()).toBe("http://192.168.1.42:3011/m/");
 
-	// Regenerating is the user's doing, so that change crossfades in: the new
-	// code ends up fully shown on its own, and the old one is cleared.
-	const before = qrPayload();
+	// Regenerating the password shows the new one at once; the address and its
+	// code stay as they are.
 	vi.mocked(apiClient.POST).mockImplementationOnce(async () => {
 		mobileStatus.password = "regenerated-password";
 		return { data: structuredClone(mobileStatus), error: undefined } as never;
 	});
 	await userEvent.click(screen.getByRole("button", { name: "Regenerate password" }));
-	await waitFor(() => expect(qrPayload()).not.toBe(before));
-	await waitFor(() => {
-		expect(document.querySelector("[data-qr-value]")?.parentElement).toHaveClass("opacity-100");
-		expect(document.querySelectorAll("[data-qr-value]")).toHaveLength(1);
-	});
+	expect(await screen.findByText("regenerated-password")).toBeInTheDocument();
+	expect(qrPayload()).toBe("http://192.168.1.42:3011/m/");
 });
 
 // A cold open (nothing cached yet) keeps the row in its last-known state,

@@ -31,7 +31,7 @@ describe("QrCanvas", () => {
 	// cut off, which no phone can scan.
 	it.each([1, 1.25, 1.5, 2])("sizes the backing store square at devicePixelRatio %s", (dpr) => {
 		vi.stubGlobal("devicePixelRatio", dpr);
-		const { container } = render(<QrCanvas value="aomobile://pair#code" size={240} showLogo={false} />);
+		const { container } = render(<QrCanvas value="aomobile://pair#code" size={240} />);
 		const canvas = container.querySelector("canvas") as HTMLCanvasElement;
 		const pixels = Math.round(240 * dpr);
 		expect({ width: canvas.width, height: canvas.height }).toEqual({ width: pixels, height: pixels });

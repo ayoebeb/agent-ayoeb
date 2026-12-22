@@ -2,18 +2,16 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Coffee, Copy, Globe, Info, Loader2, MonitorSmartphone, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
+import { Check, Coffee, Copy, Globe, Info, Loader2, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
 import { useStayAwake } from "../../hooks/useStayAwake";
+import type { PairingEndpoint } from "../../lib/pairing-payload";
+import { phoneAppAddresses } from "../../lib/phone-app-address";
 import { useUiStore } from "../../stores/ui-store";
-import { aoBridge } from "../../lib/bridge";
-import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
 import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
 import { ConnectMobileWebApp } from "./ConnectMobileWebApp";
-import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
-import { PairingQr } from "./PairingQr";
-import { scramblePairingCodes } from "./qrScramble";
+import { QrCanvas } from "./QrCanvas";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -24,78 +22,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 // The pairing panel is a fixed 240px square (size-60) so the card stays short
 // and a code change can never move the layout. Codes are drawn at that size.
 const QR_CODE_SIZE = 240;
-const STORE_QR_SIZE = 140;
-
-const STORE_LINKS = [
-	{
-		key: "ios",
-		Icon: AppleIcon,
-		url: IOS_APP_STORE_URL,
-		labelKey: "mobile.ios",
-		ariaKey: "mobile.iosStoreAria",
-		testId: "ios-store-qr",
-	},
-	{
-		key: "android",
-		Icon: AndroidIcon,
-		url: ANDROID_PLAY_STORE_URL,
-		labelKey: "mobile.android",
-		ariaKey: "mobile.androidSignupAria",
-		testId: "android-play-qr",
-	},
-] as const;
-
-
-import {
-	buildPairingOffer,
-	pairingCodeUrl,
-	type PairingEndpoint,
-} from "../../lib/pairing-payload";
+// What the blurred preview shows until the real address exists. Not a real address.
+const PLACEHOLDER_QR_VALUE = "https://ayo.invalid/m/";
 
 export { mobileStatusQueryKey };
-
-// One scan gives the mobile app every value required to connect. Keep the
-// secure key absent for plaintext payloads so older mobile builds can decode
-// the same bytes they already understand.
-export function pairingPayload(host: string, port: number, password: string, secure?: boolean): string {
-	return JSON.stringify(secure ? { v: 1, host, port, password, secure: true } : { v: 1, host, port, password });
-}
-
-/**
- * The value encoded into the pairing QR.
- *
- * Prefers the v2 deep link, which carries every endpoint the daemon advertises
- * so the phone can race them, and opens the app straight from the system
- * camera. The payload rides in the fragment, so the connection token never
- * reaches a server even when the link is opened in a browser.
- *
- * Falls back to the v1 payload when the daemon advertises no endpoints — an
- * older daemon, or one whose network is not up yet. Showing a dead v2 QR there
- * would be worse than the pairing that already works.
- */
-export function qrValueFor(input: {
-	hostId: string;
-	host: string;
-	platform: string;
-	password: string;
-	endpoints: readonly PairingEndpoint[];
-}): string {
-	// v2 only. The phone no longer accepts v1: those codes predate the identity
-	// probe the race uses to verify a machine before sending it a credential, so
-	// a daemon old enough to need one could never complete a race anyway. An
-	// empty endpoint list means there is nothing to advertise yet, and the panel
-	// shows the preparing state rather than a code — see qrIsReady.
-	return pairingCodeUrl(
-		buildPairingOffer({
-			endpoints: input.endpoints,
-			password: input.password,
-			hostId: input.hostId,
-			name: input.host,
-			platform: input.platform,
-		}),
-		PAIRING_LINK_BASE,
-	);
-}
 
 /**
  * How often to re-read mobile status, or false to stop.
@@ -181,49 +111,12 @@ export function localOnlyReason(status: PairingReadinessStatus): "failed" | null
  * Mobile page unmounting when the user visits another page and comes back. */
 let pairingHandledFor: unknown = null;
 
-/** The app's registered scheme (app.json `expo.scheme`), not a universal link:
- * it works today, with no association files to host and no store listing
- * required. Universal links can be added later without changing the payload. */
-const PAIRING_LINK_BASE = "aomobile://pair";
-
-/** A decoy with the same payload shape as a real pairing offer, drawn at the
- * same pinned QR version, so the blurred preview looks like the code it
- * becomes. */
-function placeholderQrValue(status?: { hostId?: string; host?: string; password?: string }): string {
-	return scramblePairingCodes(1, {
-		...(status?.hostId ? { hostIdLength: status.hostId.length } : {}),
-		...(status?.host ? { nameLength: status.host.length } : {}),
-		...(status?.password ? { tokenLength: status.password.length } : {}),
-	})[0];
-}
-
-function AppleIcon({ className }: { className?: string }) {
-	return (
-		<svg aria-hidden="true" className={className} fill="currentColor" viewBox="0 0 384 512">
-			<path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3Z" />
-		</svg>
-	);
-}
-
-function AndroidIcon({ className }: { className?: string }) {
-	return (
-		<svg aria-hidden="true" className={className} fill="currentColor" viewBox="0 0 576 512">
-			<path d="M420.55 301.93a24 24 0 1 1 24-24 24 24 0 0 1-24 24m-265.1 0a24 24 0 1 1 24-24 24 24 0 0 1-24 24m273.7-144.48 47.94-83a10 10 0 1 0-17.27-10l-48.54 84.07a301.25 301.25 0 0 0-246.56 0L116.18 64.45a10 10 0 1 0-17.27 10l47.94 83C64.53 202.22 8.24 285.55 0 384h576c-8.24-98.45-64.54-181.78-146.85-226.55" />
-		</svg>
-	);
-}
-
-/** One store in the segmented control: platform icon and name. */
-const STORE_SEGMENT_CLASS =
-	"inline-flex items-center gap-1.5 px-2.5 text-settings-label transition-colors duration-(--duration-fast) hover:bg-[color-mix(in_oklch,var(--color-bg-settings-input),var(--foreground)_6%)]";
-
 interface MobileStatus {
 	enabled: boolean;
 	/** An AO account holds this machine's account token, listed or not. */
 	accountLinked?: boolean;
 	/** User intent, independent of whether cloudflared is installed or running. */
 	noPublicTunnel?: boolean;
-	browserRemoteAccess?: boolean;
 	/** This machine's stable identity, echoed into the pairing code so the phone
 	 * can verify the endpoints it races. Optional: a daemon predating the
 	 * endpoint race does not send it, and the QR falls back to the v1 payload. */
@@ -362,9 +255,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const queryClient = useQueryClient();
 	const [copied, setCopied] = useState(false);
 	const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
-	// The code crossfades only after the user has generated or regenerated one
-	// on this visit; opening the page shows whatever exists without a transition.
-	const [animateQr, setAnimateQr] = useState(false);
 	const copiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// Pinned to "lan" while the connection picker below is commented out.
 	// setMode is still called by the close-reset effect.
@@ -478,24 +368,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const stayAwake = useStayAwake(active);
 
 
-	const setBrowserRemoteAccess = useMutation({
-		mutationFn: async (browserRemoteAccess: boolean) => {
-			const { data, error } = await apiClient.POST("/api/v1/mobile/browser-control", { body: { enabled: browserRemoteAccess } });
-			if (error) throw apiErrorException(error);
-			return data;
-		},
-		onMutate: async (browserRemoteAccess) => {
-			await queryClient.cancelQueries({ queryKey: mobileStatusQueryKey });
-			const previous = queryClient.getQueryData<MobileStatus>(mobileStatusQueryKey);
-			if (previous) queryClient.setQueryData<MobileStatus>(mobileStatusQueryKey, { ...previous, browserRemoteAccess });
-			return { previous };
-		},
-		onError: (_error, _enabled, context) => {
-			if (context?.previous) queryClient.setQueryData(mobileStatusQueryKey, context.previous);
-		},
-		onSettled: invalidate,
-	});
-
 	// TLS turns itself on wherever Tailscale exists — it is not a switch, and it
 	// is deliberately not tied to the connection picker. iOS refuses cleartext
 	// to a 100.x address, so a Tailscale pairing without it works on Android and
@@ -528,8 +400,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	// Tunnel-only hosts deliberately have no LAN address. Use the same daemon
 	// endpoint list for both the offer and the address shown beside it.
 	const activeEndpoint = status?.endpoints?.[0];
-	const activeHost = activeEndpoint?.host ?? "";
-	const activePort = activeEndpoint?.port ?? 0;
 	const noEndpointAvailable =
 		!activeEndpoint &&
 		(status?.noPublicTunnel === true || status?.tunnel?.supported === false || Boolean(status?.tunnel?.lastError));
@@ -547,7 +417,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		regenerate.isPending ||
 		disable.isPending ||
 		setSecure.isPending ||
-		setBrowserRemoteAccess.isPending ||
 		stayAwake.busy;
 
 	const clearActionErrors = () => {
@@ -556,7 +425,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		regenerate.reset();
 		disable.reset();
 		setSecure.reset();
-		setBrowserRemoteAccess.reset();
 	};
 
 	const copyPassword = async () => {
@@ -574,7 +442,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const turnOn = () => {
 		if (busy || enabled) return;
 		clearActionErrors();
-		setAnimateQr(true);
 		setOptimisticEnabled(true);
 		enable.mutate();
 	};
@@ -598,7 +465,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		(regenerate.error instanceof Error && regenerate.error.message) ||
 		(disable.error instanceof Error && disable.error.message) ||
 		(setSecure.error instanceof Error && setSecure.error.message) ||
-		(setBrowserRemoteAccess.error instanceof Error && setBrowserRemoteAccess.error.message) ||
 		stayAwake.error ||
 		null;
 
@@ -617,8 +483,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		const lastKeepAwake = readLastKeepAwake();
 		return (
 			<>
-				<PairingLayout panel={<PairingPanel code={<QrPlaceholder value={placeholderQrValue()} />} />}>
-					<ScanIntro />
+				<PairingLayout panel={<PairingPanel code={<QrPlaceholder value={null} />} />}>
+					<WebAppHeading />
 					<p className="sr-only" role="status">
 						{t("mobile.checkingStatus")}
 					</p>
@@ -636,30 +502,20 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	}
 	if (!status) return null;
 
-	const showRealQR =
-		enabled &&
-		!secureBlocked &&
-		qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
-	// Computed once so the rendered v2 QR and its data attribute cannot drift.
-	const qrValue = showRealQR
-		? qrValueFor({
-				hostId: status?.hostId ?? "",
-				host: activeHost,
-				platform: "",
-				password: status?.password ?? "",
-				endpoints: status?.endpoints ?? [],
-			})
-		: null;
+	const phoneAddresses = phoneAppAddresses(status.endpoints);
+	const qrUrl =
+		enabled && !secureBlocked && qrIsReady({ enabled, endpoints: status.endpoints, tunnel: status.tunnel })
+			? (phoneAddresses[0]?.url ?? null)
+			: null;
 	const secureReasonText = reasonMessage(status.securePairing?.reason ?? "", t);
-	const unreachable = enabled && !qrValue && noEndpointAvailable;
-	const remoteAccessOn = qrValue !== null && (status.endpoints?.some((e) => e.kind === "tunnel") ?? false);
+	const unreachable = enabled && !qrUrl && noEndpointAvailable;
+	const remoteAccessOn = qrUrl !== null && (status.endpoints?.some((e) => e.kind === "tunnel") ?? false);
 
-	// One object throughout: the blurred placeholder sits at the back, the real
-	// code crossfades in over it (and over the previous code on a change), and
-	// the overlay says what is happening while there is no code.
+	// One square: the blurred placeholder until there is an address, then the
+	// phone web app's address as a code. The overlay says what is happening
+	// while there is no code.
 	const code = (
-		<QrPlaceholder value={placeholderQrValue({ ...status, host: activeHost || status.host })}>
-			<PairingQr value={qrValue} size={QR_CODE_SIZE} animate={animateQr} />
+		<QrPlaceholder value={qrUrl}>
 			{!enabled ? (
 				<div className="absolute inset-0 flex items-center justify-center">
 					<Button
@@ -671,7 +527,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						{t("mobile.generate")}
 					</Button>
 				</div>
-			) : !qrValue && !unreachable ? (
+			) : !qrUrl && !unreachable ? (
 				<div
 					className="absolute inset-0 flex items-center justify-center"
 					data-testid="mobile-pairing-preparing"
@@ -685,10 +541,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 			) : null}
 		</QrPlaceholder>
 	);
-	// "Remote access on" under the code once it carries the internet address.
-	// While that address is still starting nothing is said: the code already
-	// works on this network and gains the address by itself. A tunnel that
-	// failed is a warning, stated in the details column.
+	// "Remote access on" under the code once the address list carries the
+	// internet address. While that address is still starting nothing is said.
 	const panel = (
 		<PairingPanel
 			code={code}
@@ -712,63 +566,53 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	return (
 		<>
 			<PairingLayout panel={panel}>
-				{/* No connection picker (see modeOptions above): one v2 code carries
-				    every advertised endpoint — LAN, Tailscale and tunnel — and the
-				    phone races them, so the mode never changed what a scan produces.
-				    TLS keys off the tailnet address, not this control. */}
-				<ScanIntro />
+				<WebAppHeading />
 
-				{qrValue && (
-					<>
-					<dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-1 text-control leading-6">
-						<dt className="text-settings-muted">{t("mobile.address")}</dt>
-						<dd className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
-							{`${activeHost}:${activePort}`}
-						</dd>
-						<dt className="text-settings-muted">{t("mobile.password")}</dt>
-						<dd className="flex min-w-0 items-center">
-							<span className="min-w-0 truncate font-mono text-settings-label">{status.password}</span>
-							<span className="ml-2 flex shrink-0 items-center">
-								<Button
-									type="button"
-									variant="quiet"
-									size="icon-xs"
-									aria-label={copied ? t("mobile.passwordCopied") : t("mobile.copyPassword")}
-									onClick={() => void copyPassword()}
-								>
-									{copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-								</Button>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										{/* Span so the tooltip still opens while the button is disabled. */}
-										<span className="inline-flex">
-											<Button
-												type="button"
-												variant="quiet"
-												size="icon-xs"
-												aria-label={t("mobile.regenerate")}
-												disabled={busy}
-												onClick={() => {
-													clearActionErrors();
-													setAnimateQr(true);
-													regenerate.mutate();
-												}}
-											>
-												{regenerate.isPending ? (
-													<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-												) : (
-													<RotateCcw className="size-3.5" aria-hidden="true" />
-												)}
-											</Button>
-										</span>
-									</TooltipTrigger>
-									<TooltipContent side="bottom">{t("mobile.regenerate")}</TooltipContent>
-								</Tooltip>
-							</span>
-						</dd>
-					</dl>
-					<ConnectMobileWebApp endpoints={status.endpoints} />
-					</>
+				{qrUrl && (
+					<ConnectMobileWebApp addresses={phoneAddresses}>
+						<dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-1 text-control leading-6">
+							<dt className="text-settings-muted">{t("mobile.password")}</dt>
+							<dd className="flex min-w-0 items-center">
+								<span className="min-w-0 truncate font-mono text-settings-label">{status.password}</span>
+								<span className="ml-2 flex shrink-0 items-center">
+									<Button
+										type="button"
+										variant="quiet"
+										size="icon-xs"
+										aria-label={copied ? t("mobile.passwordCopied") : t("mobile.copyPassword")}
+										onClick={() => void copyPassword()}
+									>
+										{copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+									</Button>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											{/* Span so the tooltip still opens while the button is disabled. */}
+											<span className="inline-flex">
+												<Button
+													type="button"
+													variant="quiet"
+													size="icon-xs"
+													aria-label={t("mobile.regenerate")}
+													disabled={busy}
+													onClick={() => {
+														clearActionErrors();
+														regenerate.mutate();
+													}}
+												>
+													{regenerate.isPending ? (
+														<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+													) : (
+														<RotateCcw className="size-3.5" aria-hidden="true" />
+													)}
+												</Button>
+											</span>
+										</TooltipTrigger>
+										<TooltipContent side="bottom">{t("mobile.regenerate")}</TooltipContent>
+									</Tooltip>
+								</span>
+							</dd>
+						</dl>
+					</ConnectMobileWebApp>
 				)}
 
 				{unreachable && (
@@ -785,7 +629,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					</p>
 				)}
 
-				{qrValue && localOnly === "failed" && (
+				{qrUrl && localOnly === "failed" && (
 					// A LAN-only code looks exactly like a full one, so say what it
 					// cannot reach.
 					<p
@@ -856,22 +700,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					}}
 				/>
 			)}
-			<SettingsRow
-				icon={MonitorSmartphone}
-				label={t("mobile.browserRemote.label", "Allow live browser on mobile")}
-				description={t("mobile.browserRemote.help", "Streams browser content and allows touch control from paired phones. This is separate from the mobile connection and is off by default.")}
-				data-testid="mobile-browser-remote-access"
-			>
-				<Switch
-					aria-label={t("mobile.browserRemote.label", "Allow live browser on mobile")}
-					disabled={busy}
-					checked={status.browserRemoteAccess ?? false}
-					onCheckedChange={(next) => {
-						clearActionErrors();
-						setBrowserRemoteAccess.mutate(next);
-					}}
-				/>
-			</SettingsRow>
 		</>
 	);
 }
@@ -966,45 +794,13 @@ function PairingLayout({ panel, children }: { panel: ReactNode; children: ReactN
 	);
 }
 
-/**
- * One instruction and where to get the app. The two stores are one compact
- * segmented control, a filled surface that stands out from the muted copy
- * around it; each segment shows its store's QR on hover or focus. Nothing here
- * changes once paired.
- */
-function ScanIntro() {
+/** The page's title and one line on what it is. */
+function WebAppHeading() {
 	const { t } = useTranslation();
 	return (
 		<>
-			<p className="text-sm leading-5 text-settings-label">{t("mobile.scanHint")}</p>
-			<div className="mt-2 flex flex-wrap items-center gap-3 text-control leading-5">
-				<span className="text-settings-muted">{t("mobile.getApp")}</span>
-				<div className="inline-flex h-7 items-stretch divide-x divide-(--color-border-settings-input) overflow-hidden rounded-md bg-(--color-bg-settings-input)">
-					{/* One QR glyph for the whole control: each store reveals its QR on hover. */}
-					<span className="flex items-center px-2 text-settings-muted" aria-hidden="true">
-						<QrCode className="size-3.5" />
-					</span>
-					{STORE_LINKS.map(({ key, Icon, url, labelKey, ariaKey, testId }) => (
-						<Tooltip key={key}>
-							<TooltipTrigger asChild>
-								<Pressable
-									className={STORE_SEGMENT_CLASS}
-									aria-label={t(ariaKey)}
-									onClick={() => void aoBridge.app.openExternal(url)}
-								>
-									<Icon className="size-3.5 shrink-0" />
-									{t(labelKey)}
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="bottom" className="p-2" data-testid={testId}>
-								<div className="rounded-md bg-(--color-bg-settings-input) p-2">
-									<QrCanvas value={url} size={STORE_QR_SIZE} showLogo={false} cache className="block" />
-								</div>
-							</TooltipContent>
-						</Tooltip>
-					))}
-				</div>
-			</div>
+			<h3 className="text-sm leading-5 text-settings-label">{t("mobile.webApp.title")}</h3>
+			<p className="mt-1 text-control leading-5 text-settings-muted">{t("mobile.webApp.hint")}</p>
 		</>
 	);
 }
@@ -1025,16 +821,20 @@ function PairingPanel({ code, note }: { code: ReactNode; note?: ReactNode }) {
 }
 
 /**
- * The fixed 240px square every pairing state shares: a blurred decoy code
- * (dark on white, so Android can scan the real one that replaces it) with the
- * state's content layered over it.
+ * The fixed 240px square every state shares: a blurred decoy code until there
+ * is an address (dark on white, so a camera can scan the real one that
+ * replaces it), with the state's content layered over it.
  */
-function QrPlaceholder({ value, children }: { value: string; children?: ReactNode }) {
+function QrPlaceholder({ value, children }: { value: string | null; children?: ReactNode }) {
 	return (
-		<div className="relative size-60 shrink-0 self-start overflow-hidden rounded-md bg-white">
-			<div className="absolute inset-0 opacity-60 blur-[6px]" aria-hidden="true">
-				<QrCanvas value={value} size={QR_CODE_SIZE} version={PAIRING_QR_VERSION} cache className="block" />
-			</div>
+		<div className="relative size-60 shrink-0 self-start overflow-hidden rounded-md bg-white" data-qr-value={value ?? undefined}>
+			{value ? (
+				<QrCanvas value={value} size={QR_CODE_SIZE} className="block" />
+			) : (
+				<div className="absolute inset-0 opacity-60 blur-[6px]" aria-hidden="true">
+					<QrCanvas value={PLACEHOLDER_QR_VALUE} size={QR_CODE_SIZE} cache className="block" />
+				</div>
+			)}
 			{children}
 		</div>
 	);

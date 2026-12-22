@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -286,6 +287,9 @@ type BridgeService struct {
 	ClearServe  func() error
 	QueryTS     func() mobilebridge.TailscaleInfo
 	ServeTarget func() int
+	// ServeEntries lists what the node serves over HTTPS. Used when ServeTarget
+	// is nil; production reads the real tailscale CLI.
+	ServeEntries func() []mobilebridge.ServeEntry
 
 	// HostID is this machine's stable identity, echoed into the pairing code so
 	// the phone can verify every endpoint it races against the machine it
@@ -428,10 +432,11 @@ func (b *BridgeService) Status() MobileStatusResponse {
 		Warning:             mobileUnencryptedWarning,
 		BrowserRemoteAccess: st.BrowserRemoteAccess,
 		Endpoints: mobilebridge.Endpoints(mobilebridge.EndpointInputs{
-			LANHosts:       lan,
-			TailscaleHosts: ts,
-			Port:           b.LAN.BoundPort(),
-			Tunnel:         b.tunnelEndpoint(),
+			LANHosts:        lan,
+			TailscaleHosts:  ts,
+			Port:            b.LAN.BoundPort(),
+			Tunnel:          b.tunnelEndpoint(),
+			TailscaleSecure: b.secureTailscale(enabled, ts),
 		}),
 		Tunnel: b.tunnelStatus(),
 		HostID: b.HostID,
@@ -478,10 +483,11 @@ func (b *BridgeService) AdvertisedEndpoints() []mobilebridge.Endpoint {
 		lan, ts = b.lanHosts(), b.tailscaleHosts()
 	}
 	return mobilebridge.Endpoints(mobilebridge.EndpointInputs{
-		LANHosts:       lan,
-		TailscaleHosts: ts,
-		Port:           b.LAN.BoundPort(),
-		Tunnel:         b.tunnelEndpoint(),
+		LANHosts:        lan,
+		TailscaleHosts:  ts,
+		Port:            b.LAN.BoundPort(),
+		Tunnel:          b.tunnelEndpoint(),
+		TailscaleSecure: b.secureTailscale(b.LAN.Running(), ts),
 	})
 }
 
@@ -583,21 +589,67 @@ func (b *BridgeService) applyServe(port int) error {
 	if b.ApplyServe != nil {
 		return b.ApplyServe(port)
 	}
-	return mobilebridge.NewServe().Apply(context.Background(), port)
+	_, err := mobilebridge.NewServe().Apply(context.Background(), port)
+	return err
 }
 
-func (b *BridgeService) clearServe() error {
+// clearServe turns off the serve entries that proxy to bridgePort, never
+// anything else on the node.
+func (b *BridgeService) clearServe(bridgePort int) error {
 	if b.ClearServe != nil {
 		return b.ClearServe()
 	}
-	return mobilebridge.NewServe().Clear(context.Background())
+	return mobilebridge.NewServe().Clear(context.Background(), bridgePort)
 }
 
-func (b *BridgeService) serveTarget() int {
+// ownServePort is the HTTPS port a serve entry already gives the bridge, or 0.
+// An entry counts as ours only when it proxies to the bridge's own port.
+func (b *BridgeService) ownServePort() int {
+	bound := b.LAN.BoundPort()
 	if b.ServeTarget != nil {
-		return b.ServeTarget()
+		if b.ServeTarget() == bound {
+			return 443
+		}
+		return 0
 	}
-	return mobilebridge.NewServe().Target(context.Background())
+	if b.ServeEntries != nil {
+		return mobilebridge.OwnServePort(b.ServeEntries(), bound)
+	}
+	// A test that did not inject ServeEntries must never reach the real CLI.
+	if testing.Testing() {
+		return 0
+	}
+	entries, err := mobilebridge.NewServe().Entries(context.Background())
+	if err != nil {
+		return 0
+	}
+	return mobilebridge.OwnServePort(entries, bound)
+}
+
+// bridgePortFor is the port to look for in serve entries: the live one, or the
+// last one used when the listener is already stopped.
+func (b *BridgeService) bridgePortFor(st mobilebridge.State) int {
+	if p := b.LAN.BoundPort(); p > 0 {
+		return p
+	}
+	return st.LastPort
+}
+
+// secureTailscale is the HTTPS address the tailnet already has for the bridge,
+// whether Ayo set it or the owner did by hand, or nil.
+func (b *BridgeService) secureTailscale(enabled bool, tsHosts []string) *mobilebridge.SecureTailscale {
+	if !enabled || len(tsHosts) == 0 {
+		return nil
+	}
+	port := b.ownServePort()
+	if port == 0 {
+		return nil
+	}
+	name := b.queryTS().Name
+	if name == "" {
+		return nil
+	}
+	return &mobilebridge.SecureTailscale{Host: name, Port: port}
 }
 
 func (b *BridgeService) serveError() error {
@@ -644,11 +696,12 @@ func (b *BridgeService) securePairingStatus(on, bridgeUp bool) SecurePairingStat
 		sp.Reason = "serve_failed"
 		return sp
 	}
-	if b.serveTarget() != b.LAN.BoundPort() {
+	port := b.ownServePort()
+	if port == 0 {
 		sp.Reason = "port_mismatch"
 		return sp
 	}
-	sp.Active, sp.Port = true, 443
+	sp.Active, sp.Port = true, port
 	return sp
 }
 
@@ -776,7 +829,7 @@ func (b *BridgeService) SetSecurePairing(on bool) (MobileStatusResponse, error) 
 	} else if ownedServe {
 		// Persist pending cleanup before touching the node-global Serve route:
 		// a crash or failed clear must not make tunnel-only setup trust this port.
-		err := b.clearServe()
+		err := b.clearServe(b.bridgePortFor(st))
 		b.setServeError(err)
 		if err == nil && st.ServeCleanupPending {
 			st.ServeCleanupPending = false
@@ -1227,6 +1280,7 @@ func (b *BridgeService) Disable() error {
 		t.Stop()
 	}
 	// The independent wake choice remains active until explicitly turned off.
+	serveBridgePort := b.bridgePortFor(mobilebridge.State{})
 	stopErr := b.LAN.Stop(ctx)
 	if stopErr != nil && b.LAN.Running() {
 		return stopErr
@@ -1240,7 +1294,10 @@ func (b *BridgeService) Disable() error {
 	// themselves, or one owned by another AO instance, for someone who never
 	// enabled secure pairing at all.
 	if st.SecurePairing || st.ServeCleanupPending {
-		st.ServeCleanupPending = b.clearServe() != nil
+		if serveBridgePort == 0 {
+			serveBridgePort = st.LastPort
+		}
+		st.ServeCleanupPending = b.clearServe(serveBridgePort) != nil
 	}
 	st.Enabled = false
 	return errors.Join(stopErr, mobilebridge.Save(b.ConfigPath, st))
@@ -1296,5 +1353,5 @@ func (b *BridgeService) ShutdownServe() {
 	if !st.Enabled || (!st.SecurePairing && !st.ServeCleanupPending) {
 		return
 	}
-	_ = b.clearServe()
+	_ = b.clearServe(b.bridgePortFor(st))
 }

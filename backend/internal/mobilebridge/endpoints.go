@@ -35,11 +35,20 @@ type Endpoint struct {
 	Secure bool         `json:"secure"`
 }
 
+// SecureTailscale is a MagicDNS name and the HTTPS port serving the bridge.
+type SecureTailscale struct {
+	Host string
+	Port int
+}
+
 // EndpointInputs is everything Endpoints needs to build the candidate list.
 type EndpointInputs struct {
 	LANHosts       []string
 	TailscaleHosts []string
-	Port           int
+	// TailscaleSecure is the HTTPS address `tailscale serve` already gives the
+	// bridge, or nil.
+	TailscaleSecure *SecureTailscale
+	Port            int
 	// Tunnel is nil when remote access is off.
 	Tunnel *TunnelEndpoint
 }
@@ -61,6 +70,9 @@ func Endpoints(in EndpointInputs) []Endpoint {
 	}
 	for _, h := range in.TailscaleHosts {
 		out = append(out, Endpoint{Kind: KindTailscale, Host: h, Port: in.Port})
+	}
+	if in.TailscaleSecure != nil && in.TailscaleSecure.Host != "" && in.TailscaleSecure.Port > 0 {
+		out = append(out, Endpoint{Kind: KindTailscale, Host: in.TailscaleSecure.Host, Port: in.TailscaleSecure.Port, Secure: true})
 	}
 	if in.Tunnel != nil && in.Tunnel.Ready && in.Tunnel.Hostname != "" {
 		out = append(out, Endpoint{Kind: KindTunnel, Host: in.Tunnel.Hostname, Port: tunnelPort, Secure: true})
