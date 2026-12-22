@@ -50,8 +50,8 @@ ao autopilot resume [--session <id>]
    reminds you to decide. Do not use a question tool: a form nobody answers
    parks the run.
 5. **Permission prompts** inside your workspace are answered for you, and for
-   the workers you start. Keep at most 2 workers running at once, and start every worker and review on a Sonnet
-   model, never Opus.
+   the workers you start. You decide how many workers to run; there is no limit
+   from the user. Start every worker and review on a Sonnet model, never Opus.
 6. **Finish with `ao autopilot done --evidence "..."`** only when every
    criterion is met and you have verified it: run the tests and builds that
    prove it and say what you ran and what it showed. Evidence is your own

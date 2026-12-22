@@ -27480,6 +27480,7 @@ components:
           - orchestrator_input
           - usage_prompt
           - autopilot_parked
+          - autonomous
           type: string
         pr:
           $ref: '#/components/schemas/StandPRResponse'

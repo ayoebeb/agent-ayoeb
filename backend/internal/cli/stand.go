@@ -385,6 +385,8 @@ func standAutoLine(item standAutoItem) string {
 		parts = append(parts, "usage limit "+item.Title+": switch account or wait")
 	case "autopilot_parked":
 		parts = append(parts, "parked by Autopilot: "+item.Title)
+	case "autonomous":
+		parts = append(parts, "Autonomous ("+item.Detail+"): "+item.Title)
 	case "orchestrator_input":
 		parts = append(parts, item.Title+": waits for your input")
 	default:

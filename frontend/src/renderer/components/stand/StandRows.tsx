@@ -113,6 +113,20 @@ export function StandAutoRow({ item, now, showProject, hostLabel }: RowProps & {
 		case "autopilot_parked":
 			parts = [t("stand.auto.parked"), item.detail || undefined];
 			break;
+		case "autonomous": {
+			// Detail is "round/limit" for a working run, or "paused" / "parked"; the wording
+			// is the same the top bar and the sidebar use for the run.
+			const [current, max] = item.detail.split("/");
+			parts = [
+				item.detail === "parked"
+					? t("autopilot.badge.parked")
+					: item.detail === "paused"
+						? t("autopilot.badge.paused")
+						: t("autopilot.badge.running", { current, max }),
+			];
+			dot = item.group === "you" ? "bg-status-needs-you" : item.detail === "paused" ? "bg-status-in-review" : "bg-status-working";
+			break;
+		}
 		default: {
 			if (status) {
 				dot = getSessionStatusDotView({ status }, t).className;

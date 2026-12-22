@@ -278,9 +278,20 @@ describe("StandKanban", () => {
 
 	it("shows the derived decisions (an approval, a question) in the Decide column", () => {
 		board([], [derived("park-1", { title: "Buy the licence" }), derived("w", { group: "others", kind: "worker", status: "working", title: "Busy worker" })]);
-		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autopilot");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autonomous");
 		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Busy worker");
 		expect(screen.getByRole("heading", { name: /Decide/ })).toHaveTextContent("Decide1");
+	});
+
+	it("marks a working Autonomous run in Others and a parked one in Decide, worded like the top bar", () => {
+		board([], [
+			derived("ap-1", { kind: "autonomous", group: "others", title: "Make the importer faster", detail: "3/30" }),
+			derived("ap-2", { kind: "autonomous", group: "you", title: "Ship the shop", detail: "parked" }),
+		]);
+		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Make the importer faster");
+		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Autonomous on · 3 of 30");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Ship the shop");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("needs you");
 	});
 
 	it("counts an item finished earlier this week in the footer", () => {

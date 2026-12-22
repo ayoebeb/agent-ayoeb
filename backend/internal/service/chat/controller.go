@@ -254,6 +254,9 @@ type Controller struct {
 	configMu sync.Mutex
 
 	mu sync.Mutex
+	// pendingInputs holds the structured questions the provider has asked and the user has
+	// not answered yet, by request id, so an answer can be recorded with its question.
+	pendingInputs map[string]ports.ChatInputRequest
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
 	// The replacement generation owns lifecycle state; publishing an exited fact
 	// from the source would make that replacement unable to report active work.
@@ -2611,6 +2614,21 @@ func (c *Controller) Resolve(ctx context.Context, requestID string, decision por
 	return nil
 }
 
+// PendingInput returns the structured question still waiting for the user under this
+// request id. A question asked before a daemon restart is not remembered.
+func (c *Controller) PendingInput(requestID string) (ports.ChatInputRequest, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	req, ok := c.pendingInputs[requestID]
+	return req, ok
+}
+
+func (c *Controller) forgetPendingInput(requestID string) {
+	c.mu.Lock()
+	delete(c.pendingInputs, requestID)
+	c.mu.Unlock()
+}
+
 // ResolveInput answers a structured form/URL request through the optional driver
 // capability. The provider is told first for the same consent reason as an
 // approval: AO must not record an answer that the live provider rejected.
@@ -2626,6 +2644,7 @@ func (c *Controller) ResolveInput(
 	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
 		return fmt.Errorf("resolve input %s: %w", requestID, err)
 	}
+	c.forgetPendingInput(requestID)
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
@@ -3711,6 +3730,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Input == nil {
 			return nil
 		}
+		c.mu.Lock()
+		if c.pendingInputs == nil {
+			c.pendingInputs = map[string]ports.ChatInputRequest{}
+		}
+		c.pendingInputs[event.RequestID] = *event.Input
+		c.mu.Unlock()
 		detail, _ := json.Marshal(map[string]any{
 			"inputMode":     event.Input.Mode,
 			"message":       event.Input.Message,
@@ -3730,6 +3755,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now)
 
 	case ports.ChatEventInputResolved:
+		c.forgetPendingInput(event.RequestID)
 		detail := event.Detail
 		if len(detail) == 0 {
 			detail, _ = json.Marshal(map[string]string{"resolvedBy": "provider"})

@@ -18,7 +18,7 @@
  */
 
 import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, SlidersHorizontal, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
+import { Brain, Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, SlidersHorizontal, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	OptionMenu,
@@ -40,6 +40,9 @@ import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { providerQualifiedChoice } from "../../lib/model-variants";
+import type { AutonomousMode } from "../../hooks/useAutonomousMode";
+import { AutopilotLearnedDialog } from "../AutopilotLearnedDialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -133,6 +136,7 @@ export function TurnSettingsBar({
 	disabled,
 	autoSelectEffortOnOpen = false,
 	agentSwitch,
+	autonomous,
 	beforePicker,
 	afterPicker,
 	modelsLoading,
@@ -186,6 +190,12 @@ export function TurnSettingsBar({
 	disabled?: boolean;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
 	agentSwitch?: AgentSwitchProps;
+	/**
+	 * "Autonomous" beside the permission modes, for an orchestrator chat. Picking it
+	 * arms it (the next message starts a run); while a run is open the picker shows it,
+	 * and choosing another mode stops the run after a confirmation.
+	 */
+	autonomous?: AutonomousMode;
 	/** Drawn just before that picker, such as the context meter. */
 	beforePicker?: ReactNode;
 	/** Drawn right after the model controls, such as the account's usage limits. It should only take the room left in the row. */
@@ -349,6 +359,72 @@ export function TurnSettingsBar({
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
+	// Autonomous sits beside the permission modes. It is not offered while another agent is
+	// picked: that agent's modes are what the next message starts with.
+	const autonomousOffered = Boolean(autonomous && !pending);
+	const autonomousOn = autonomousOffered && Boolean(autonomous?.armed || autonomous?.active);
+	const [leaving, setLeaving] = useState<{ apply: () => void } | null>(null);
+	const [leaveError, setLeaveError] = useState<string>();
+	const [learnedOpen, setLearnedOpen] = useState(false);
+	// Choosing a permission mode leaves Autonomous. With only the pick armed there is nothing
+	// to stop; with a run open it stops first, after the owner confirms.
+	const leaveAutonomousFor = (apply: () => void) => {
+		if (autonomousOffered && autonomous?.active) {
+			setLeaveError(undefined);
+			setLeaving({ apply });
+			return;
+		}
+		if (autonomousOffered && autonomous?.armed) autonomous.disarm();
+		apply();
+	};
+	const confirmLeave = async () => {
+		if (!leaving || !autonomous) return;
+		try {
+			await autonomous.stop();
+		} catch (error) {
+			setLeaveError(t("autonomous.leave.failed", { message: error instanceof Error ? error.message : String(error) }));
+			return;
+		}
+		const { apply } = leaving;
+		setLeaving(null);
+		apply();
+	};
+	const autonomousRows = autonomousOffered && autonomous ? (
+		<>
+			<PermissionRow
+				icon={Zap}
+				title={t("autonomous.mode.label")}
+				description={t("autonomous.mode.description")}
+				active={autonomousOn}
+				onSelect={() => { if (!autonomous.active) autonomous.arm(); }}
+			/>
+			<ComposerMenuRow
+				icon={Brain}
+				title={t("autonomous.mode.learned")}
+				onSelect={() => setLearnedOpen(true)}
+			/>
+		</>
+	) : null;
+	const autonomousTitle = autonomousOn
+		? autonomous?.active ? t("autonomous.mode.titleActive") : t("autonomous.mode.titleArmed")
+		: undefined;
+	const autonomousDialogs = autonomousOffered ? (
+		<>
+			<ConfirmDialog
+				open={leaving !== null}
+				title={t("autonomous.leave.title")}
+				description={t("autonomous.leave.description")}
+				confirmLabel={t("autonomous.leave.confirm")}
+				cancelLabel={t("autonomous.leave.cancel")}
+				destructive
+				busy={autonomous?.stopPending}
+				error={leaveError}
+				onConfirm={() => void confirmLeave()}
+				onOpenChange={(open) => { if (!open) setLeaving(null); }}
+			/>
+			{learnedOpen ? <AutopilotLearnedDialog open={learnedOpen} onOpenChange={setLearnedOpen} /> : null}
+		</>
+	) : null;
 	const primaryModelOption = grouped.model.at(0);
 	const fastOption = grouped.toggles.find(isFastOption);
 	const thinkingOption = grouped.toggles.find(isThinkingToggle);
@@ -584,19 +660,21 @@ export function TurnSettingsBar({
 						) : showPermissions && shownModeOption && onChangeConfigOption ? (
 							<ConfigOptionPicker
 								option={shownModeOption}
-								title={harness === "agy" ? "Approval policy for the next turn" : undefined}
+								label={autonomousOn ? t("autonomous.mode.label") : undefined}
+								title={autonomousTitle ?? (harness === "agy" ? "Approval policy for the next turn" : undefined)}
 								disabled={optionDisabled}
-								onChange={(value) => applyOption(shownModeOption.id, value)}
-								footer={rememberAction}
-								leadIcon={unified ? permissionIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode) : undefined}
+								onChange={(value) => leaveAutonomousFor(() => applyOption(shownModeOption.id, value))}
+								noCurrent={autonomousOn}
+								footer={<>{autonomousRows}{autonomousOn ? null : rememberAction}</>}
+								leadIcon={autonomousOn ? Zap : unified ? permissionIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode) : undefined}
 								showCaret
 							/>
 						) : showApprovalMode && onChange ? (
 							<Picker
-								label={approvalLabel}
-													title="Approval policy for the next turn"
+								label={autonomousOn ? t("autonomous.mode.label") : approvalLabel}
+													title={autonomousTitle ?? "Approval policy for the next turn"}
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, settings.approvalMode ?? "default")) : undefined}
+								leadIcon={autonomousOn ? Zap : unified ? permissionIcon(permissionLook(harness, settings.approvalMode ?? "default")) : undefined}
 								showCaret
 							>
 								{approvalNote ? (
@@ -609,23 +687,23 @@ export function TurnSettingsBar({
 											mode={permissionLook(harness, mode)}
 											title={approvalCopy[mode].label}
 											description={approvalUnavailable(mode) ?? approvalCopy[mode].description}
-											active={mode === (settings.approvalMode ?? "default")}
+											active={!autonomousOn && mode === (settings.approvalMode ?? "default")}
 											disabled={Boolean(approvalUnavailable(mode))}
-											onSelect={() => onChange({ ...settings, approvalMode: mode })}
+											onSelect={() => leaveAutonomousFor(() => onChange({ ...settings, approvalMode: mode }))}
 										/>
 									) : (
 									<OptionMenuItem
 										key={mode}
-										active={mode === (settings.approvalMode ?? "default")}
+										active={!autonomousOn && mode === (settings.approvalMode ?? "default")}
 										radio
 										disabled={Boolean(approvalUnavailable(mode))}
-										onSelect={() => onChange({ ...settings, approvalMode: mode }, "approvalMode")}
+										onSelect={() => leaveAutonomousFor(() => onChange({ ...settings, approvalMode: mode }, "approvalMode"))}
 										className={cn("text-xs")}
 									>
 										<span
 											className={cn(
 														"text-xs",
-												mode === (settings.approvalMode ?? "default")
+												!autonomousOn && mode === (settings.approvalMode ?? "default")
 													? "text-foreground"
 													: "text-muted-foreground",
 											)}
@@ -638,7 +716,8 @@ export function TurnSettingsBar({
 									</OptionMenuItem>
 									)
 								))}
-								{rememberAction}
+								{autonomousRows}
+								{autonomousOn ? null : rememberAction}
 							</Picker>
 						) : null}
 						{unified && planOn ? (
@@ -663,6 +742,7 @@ export function TurnSettingsBar({
 			{rememberPermissionsError ? (
 				<p role="alert" className="px-1 text-xs text-destructive">{rememberPermissionsError}</p>
 			) : null}
+			{autonomousDialogs}
 			{error ? (
 				<p role="alert" className="px-1 text-xs leading-snug text-destructive">
 					{error}
@@ -1205,6 +1285,7 @@ function ConfigOptionPicker({
 	showCaret,
 	groupClaude,
 	align,
+	noCurrent,
 }: {
 	option: ChatConfigOption;
 	label?: string;
@@ -1213,11 +1294,14 @@ function ConfigOptionPicker({
 	disabled?: boolean;
 	footer?: ReactNode;
 	leadIcon?: AppIcon;
+	/** None of the choices is the current one: the footer holds the active row (Autonomous). */
+	noCurrent?: boolean;
 	/** Set on the permission control only. */
 	showCaret?: boolean;
 	groupClaude?: boolean;
 	align?: "start" | "end";
 }) {
+	const shown = noCurrent ? { ...option, currentValue: "" } : option;
 	return (
 		<Picker
 			align={align}
@@ -1237,12 +1321,12 @@ function ConfigOptionPicker({
 						mode={choice.permissionMode}
 						title={choice.name}
 						description={choice.description}
-						active={choice.value === option.currentValue}
+						active={choice.value === shown.currentValue}
 						onSelect={() => onChange({ value: choice.value })}
 					/>
 				))
 			) : (
-				<ConfigOptionChoices option={option} onChange={onChange} />
+				<ConfigOptionChoices option={shown} onChange={onChange} />
 			)}
 			{footer}
 		</Picker>
@@ -1435,6 +1519,7 @@ function permissionIcon(mode: ApprovalMode | undefined): AppIcon {
 /** One permission mode: what it is called, what it lets the agent do, and whether it is on. */
 function PermissionRow({
 	mode,
+	icon,
 	title,
 	description,
 	active,
@@ -1442,6 +1527,8 @@ function PermissionRow({
 	onSelect,
 }: {
 	mode?: ApprovalMode;
+	/** Replaces the mode's own icon, for a row that is not a permission mode. */
+	icon?: AppIcon;
 	title: string;
 	description?: string;
 	active: boolean;
@@ -1449,7 +1536,7 @@ function PermissionRow({
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
-	const Icon = permissionIcon(mode);
+	const Icon = icon ?? permissionIcon(mode);
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
