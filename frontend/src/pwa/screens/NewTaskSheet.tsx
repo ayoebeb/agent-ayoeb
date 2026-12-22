@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
+import { Icon } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { useBackToClose } from "../lib/back";
 import { useProjects, useStartTask } from "../lib/queries";
 
-/** Pick a project, write the task, start it. */
+/** Pick a project from a short list, write the task, start it. */
 export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 	useBackToClose(true, onClose);
 	const projects = useProjects();
@@ -27,28 +28,40 @@ export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 
 	return (
 		<div aria-label="New task" aria-modal="true" className="pwa-overlay" role="dialog">
-			<header className="pwa-overlay-header">
+			<header className="pwa-nav">
 				<button className="pwa-back" onClick={onClose} type="button">
-					‹ Back
+					Cancel
 				</button>
-				<span className="pwa-overlay-title">New task</span>
+				<span className="pwa-nav-title">New task</span>
+				<span />
 			</header>
-			<form className="pwa-overlay-body" onSubmit={(event) => void submit(event)}>
-				<label htmlFor="pwa-task-project">Project</label>
-				<select disabled={choices.length === 0} id="pwa-task-project" onChange={(event) => setProjectId(event.target.value)} value={selected}>
-					{choices.map((project) => (
-						<option key={project.id} value={project.id}>
-							{project.name}
-						</option>
-					))}
-				</select>
-				{projects.isSuccess && choices.length === 0 ? <p className="pwa-muted">There is no project on this PC yet.</p> : null}
-				<label htmlFor="pwa-task-brief">Task</label>
-				<textarea id="pwa-task-brief" onChange={(event) => setBrief(event.target.value)} placeholder="What should the worker do?" rows={7} value={brief} />
-				{start.isError ? <p className="pwa-error" role="alert">{describeError(start.error)}</p> : null}
-				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!selected || !brief.trim() || start.isPending} type="submit">
-					{start.isPending ? "Starting…" : "Start"}
-				</button>
+			<form className="pwa-form" onSubmit={(event) => void submit(event)}>
+				<div className="pwa-form-scroll">
+					<fieldset className="pwa-field">
+						<legend>Project</legend>
+						{projects.isSuccess && choices.length === 0 ? <p className="pwa-muted">There is no project on this PC yet.</p> : null}
+						<div aria-label="Project" className="pwa-choice-list" role="radiogroup">
+							{choices.map((project) => (
+								<label className="pwa-choice" key={project.id}>
+									<input checked={selected === project.id} name="pwa-task-project" onChange={() => setProjectId(project.id)} type="radio" value={project.id} />
+									<span>{project.name}</span>
+									<Icon name="check" size={22} />
+								</label>
+							))}
+						</div>
+					</fieldset>
+					<div className="pwa-field">
+						<label htmlFor="pwa-task-brief">Task</label>
+						<textarea id="pwa-task-brief" onChange={(event) => setBrief(event.target.value)} placeholder="What should the worker do?" rows={7} value={brief} />
+					</div>
+					{start.isError ? <p className="pwa-error" role="alert">{describeError(start.error)}</p> : null}
+				</div>
+				<div className="pwa-dock">
+					<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!selected || !brief.trim() || start.isPending} type="submit">
+						{start.isPending ? "Starting…" : "Start"}
+					</button>
+					<p className="pwa-hint">The worker starts on your PC.</p>
+				</div>
 			</form>
 		</div>
 	);

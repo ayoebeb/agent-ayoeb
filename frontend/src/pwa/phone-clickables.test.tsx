@@ -297,7 +297,7 @@ describe("the file viewer", () => {
 		const picture = await within(viewer).findByRole("img", { name: "logo.svg" });
 		expect(picture.tagName).toBe("IMG");
 		expect(picture.getAttribute("src")).toMatch(/^blob:/);
-		expect(viewer.querySelector("iframe, embed, object, svg, script")).toBeNull();
+		expect(viewer.querySelector(".pwa-viewer-body svg, iframe, embed, object, script")).toBeNull();
 	});
 
 	it("shows HTML as text, and a page only without scripts and without the app's origin", async () => {

@@ -90,6 +90,13 @@ function Code({ className, children }: { className?: string; children?: ReactNod
 
 const COMPONENTS: Components = {
 	a: ({ href, children }) => <Link href={href}>{children}</Link>,
+	// A paragraph that is only a link becomes a row of its own, easy to hit with a thumb. The row is the link
+	// itself, so a tap beside it still does nothing.
+	p: ({ node, children }) => {
+		const parts = (node?.children ?? []).filter((child) => !(child.type === "text" && child.value.trim() === ""));
+		const bare = parts.length === 1 && parts[0]?.type === "element" && parts[0].tagName === "a";
+		return <p className={bare ? "pwa-link-row" : undefined}>{children}</p>;
+	},
 	img: ({ src, alt }) => <Img alt={alt} src={src} />,
 	code: ({ className, children }) => <Code className={className}>{children}</Code>,
 	pre: ({ children }) => {
