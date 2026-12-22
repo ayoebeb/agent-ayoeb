@@ -149,12 +149,29 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	}
 	t.Cleanup(d.kill)
 	d.waitReady()
+	d.disableFreeDiskCheck()
 	// Kill this daemon's sessions before it goes away. A TUI session's tmux lives
 	// outside the data dir and outlives the daemon, so without this the machine
 	// accumulates panes that later collide by name. Best-effort: the crash
 	// scenarios kill the daemon on purpose and these calls simply fail.
 	t.Cleanup(d.killAllSessions)
 	return d
+}
+
+// disableFreeDiskCheck sets this test daemon's minimum free disk space to 0
+// through the storage limits setting. The product default (15 GB) refuses new
+// worktrees on a small CI runner, which says nothing about what these tests
+// check. It is stored in the data dir, so a restart keeps it.
+func (d *daemon) disableFreeDiskCheck() {
+	d.t.Helper()
+	var settings struct {
+		GoCacheLimitGB int `json:"goCacheLimitGb"`
+	}
+	d.mustCall("GET", "/settings", http.StatusOK, nil, &settings)
+	d.mustCall("PATCH", "/settings/storage-limits", http.StatusOK, map[string]int{
+		"goCacheLimitGb": settings.GoCacheLimitGB,
+		"minFreeDiskGb":  0,
+	}, nil)
 }
 
 // killAllSessions tears down every session this daemon still considers live.
