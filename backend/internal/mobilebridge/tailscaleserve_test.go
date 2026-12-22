@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-const serveStatusJSON = `{
-  "TCP": {"443": {"HTTPS": true}},
-  "Web": {"prasads-macbook-pro.tail057d04.ts.net:443": {
-    "Handlers": {"/": {"Proxy": "http://127.0.0.1:54014"}}}}
-}`
-
 type recordingRunner struct {
 	calls [][]string
 	out   string
@@ -24,87 +18,147 @@ func (r *recordingRunner) run(ctx context.Context, args ...string) ([]byte, erro
 	return []byte(r.out), r.err
 }
 
-func TestServeApplyIssuesExpectedArgv(t *testing.T) {
-	r := &recordingRunner{}
-	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 54014); err != nil {
-		t.Fatalf("Apply: %v", err)
+// writes are the calls that change the node, not the status reads.
+func (r *recordingRunner) writes() []string {
+	var out []string
+	for _, c := range r.calls {
+		if len(c) > 1 && c[1] == "status" {
+			continue
+		}
+		out = append(out, strings.Join(c, " "))
 	}
-	if len(r.calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(r.calls))
-	}
-	got := strings.Join(r.calls[0], " ")
-	want := "serve --bg --https=443 http://127.0.0.1:54014"
-	if got != want {
-		t.Errorf("argv = %q, want %q", got, want)
-	}
+	return out
 }
 
-func TestServeClearIssuesOff(t *testing.T) {
-	r := &recordingRunner{}
-	s := &Serve{Run: r.run}
-	if err := s.Clear(context.Background()); err != nil {
-		t.Fatalf("Clear: %v", err)
-	}
-	want := "serve --https=443 off"
-	if got := strings.Join(r.calls[0], " "); got != want {
-		t.Errorf("argv = %q, want %q", got, want)
-	}
-}
-
-// serveStatusMultiSiteJSON simulates a tailnet where the user also runs an
-// unrelated `tailscale serve --https=8443 ...` alongside AO's :443 proxy.
-// Target must key off the ":443" suffix, not just "some Web entry", or Go's
-// randomized map iteration could return the unrelated handler's port instead.
-const serveStatusMultiSiteJSON = `{
+// The owner's PC: 443 belongs to someone else, 8443 is Ayo's bridge by hand.
+const serveStatusForeign443JSON = `{
   "TCP": {"443": {"HTTPS": true}, "8443": {"HTTPS": true}},
   "Web": {
-    "prasads-macbook-pro.tail057d04.ts.net:443": {
-      "Handlers": {"/": {"Proxy": "http://127.0.0.1:54014"}}},
-    "prasads-macbook-pro.tail057d04.ts.net:8443": {
-      "Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}}
+    "pc.tail057d04.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4322"}}},
+    "pc.tail057d04.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3011"}}}
   }
 }`
 
-func TestServeTargetIgnoresNon443Handlers(t *testing.T) {
-	r := &recordingRunner{out: serveStatusMultiSiteJSON}
-	s := &Serve{Run: r.run}
-	if got := s.Target(context.Background()); got != 54014 {
-		t.Errorf("Target = %d, want 54014 (must ignore the :8443 handler)", got)
+func TestServeEntriesParsesHTTPSPortsAndProxyTargets(t *testing.T) {
+	s := &Serve{Run: (&recordingRunner{out: serveStatusForeign443JSON}).run}
+	entries, err := s.Entries(context.Background())
+	if err != nil {
+		t.Fatalf("Entries: %v", err)
+	}
+	if len(entries) != 2 || entries[0] != (ServeEntry{HTTPSPort: 443, Proxy: 4322}) || entries[1] != (ServeEntry{HTTPSPort: 8443, Proxy: 3011}) {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if got := OwnServePort(entries, 3011); got != 8443 {
+		t.Errorf("OwnServePort(3011) = %d, want 8443", got)
+	}
+	if got := OwnServePort(entries, 54014); got != 0 {
+		t.Errorf("OwnServePort(unrelated) = %d, want 0", got)
 	}
 }
 
-func TestServeTargetParsesProxyPort(t *testing.T) {
-	r := &recordingRunner{out: serveStatusJSON}
-	s := &Serve{Run: r.run}
-	if got := s.Target(context.Background()); got != 54014 {
-		t.Errorf("Target = %d, want 54014", got)
-	}
-}
-
-// An unset proxy, a failed call, and unparseable output are all "no target",
-// which the caller renders as "proxy not active" rather than as an error.
-func TestServeTargetZeroWhenUnset(t *testing.T) {
+func TestServeEntriesErrorsInsteadOfReportingNothingServed(t *testing.T) {
 	for name, r := range map[string]*recordingRunner{
-		"empty config": {out: `{"TCP":{},"Web":{}}`},
-		"cli error":    {out: "", err: errors.New("exit status 1")},
-		"malformed":    {out: "not json"},
+		"cli error": {err: errors.New("exit status 1")},
+		"malformed": {out: "not json"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := &Serve{Run: r.run}
-			if got := s.Target(context.Background()); got != 0 {
-				t.Errorf("Target = %d, want 0", got)
+			if _, err := (&Serve{Run: r.run}).Entries(context.Background()); err == nil {
+				t.Error("Entries returned nil error")
 			}
 		})
 	}
 }
 
-// Apply must surface CLI failure so the caller can report serve_failed rather
-// than advertising a proxy that was never created.
+func TestServeApplyUses443WhenFree(t *testing.T) {
+	r := &recordingRunner{out: `{"TCP":{},"Web":{}}`}
+	port, err := (&Serve{Run: r.run}).Apply(context.Background(), 54014)
+	if err != nil || port != 443 {
+		t.Fatalf("Apply = %d, %v; want 443", port, err)
+	}
+	if got := r.writes(); len(got) != 1 || got[0] != "serve --bg --https=443 http://127.0.0.1:54014" {
+		t.Errorf("writes = %q", got)
+	}
+}
+
+func TestServeApplyFallsBackTo8443WhenForeignHolds443(t *testing.T) {
+	r := &recordingRunner{out: `{"TCP":{"443":{"HTTPS":true}},"Web":{"pc.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4322"}}}}}`}
+	port, err := (&Serve{Run: r.run}).Apply(context.Background(), 3011)
+	if err != nil || port != 8443 {
+		t.Fatalf("Apply = %d, %v; want 8443", port, err)
+	}
+	if got := r.writes(); len(got) != 1 || got[0] != "serve --bg --https=8443 http://127.0.0.1:3011" {
+		t.Errorf("writes = %q (443 must stay untouched)", got)
+	}
+}
+
+func TestServeApplyReusesAnEntryThatIsAlreadyOurs(t *testing.T) {
+	r := &recordingRunner{out: serveStatusForeign443JSON}
+	port, err := (&Serve{Run: r.run}).Apply(context.Background(), 3011)
+	if err != nil || port != 8443 {
+		t.Fatalf("Apply = %d, %v; want 8443", port, err)
+	}
+	if got := r.writes(); len(got) != 0 {
+		t.Errorf("writes = %q, want none", got)
+	}
+}
+
+func TestServeApplyFailsWhenBothPortsAreForeign(t *testing.T) {
+	r := &recordingRunner{out: serveStatusForeign443JSON}
+	_, err := (&Serve{Run: r.run}).Apply(context.Background(), 54014)
+	if !errors.Is(err, ErrServePortsBusy) {
+		t.Fatalf("Apply error = %v, want ErrServePortsBusy", err)
+	}
+	if got := r.writes(); len(got) != 0 {
+		t.Errorf("writes = %q, want none", got)
+	}
+}
+
 func TestServeApplyPropagatesError(t *testing.T) {
 	r := &recordingRunner{err: errors.New("exit status 1")}
-	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 3011); err == nil {
+	if _, err := (&Serve{Run: r.run}).Apply(context.Background(), 3011); err == nil {
 		t.Error("Apply returned nil, want the CLI error")
+	}
+}
+
+func TestServeClearTurnsOffOnlyOurEntries(t *testing.T) {
+	r := &recordingRunner{out: serveStatusForeign443JSON}
+	if err := (&Serve{Run: r.run}).Clear(context.Background(), 3011); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if got := r.writes(); len(got) != 1 || got[0] != "serve --https=8443 off" {
+		t.Errorf("writes = %q, want only 8443 off", got)
+	}
+}
+
+func TestServeClearLeavesEverythingWhenNothingIsOurs(t *testing.T) {
+	r := &recordingRunner{out: serveStatusForeign443JSON}
+	if err := (&Serve{Run: r.run}).Clear(context.Background(), 54014); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if got := r.writes(); len(got) != 0 {
+		t.Errorf("writes = %q, want none", got)
+	}
+}
+
+// When the live serve status cannot be read (error or timeout), Apply and
+// Clear must change nothing: they cannot know what is on the node.
+func TestServeChangesNothingWhenTheStatusReadFails(t *testing.T) {
+	var writes []string
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[1] == "status" {
+			return nil, context.DeadlineExceeded
+		}
+		writes = append(writes, strings.Join(args, " "))
+		return nil, nil
+	}
+	s := &Serve{Run: run}
+	if _, err := s.Apply(context.Background(), 3011); err == nil {
+		t.Error("Apply returned nil, want an error")
+	}
+	if err := s.Clear(context.Background(), 3011); err == nil {
+		t.Error("Clear returned nil, want an error")
+	}
+	if len(writes) != 0 {
+		t.Errorf("changed the node: %q", writes)
 	}
 }

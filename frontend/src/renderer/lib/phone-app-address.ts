@@ -3,7 +3,7 @@ import type { PairingEndpoint } from "./pairing-payload";
 /** Where the phone web app (served by the daemon at /m/) can be opened. */
 export type PhoneAppAddress = { kind: string; url: string; secure: boolean };
 
-const KIND_ORDER = ["tunnel", "tailscale", "lan", "relay"];
+const KIND_ORDER = ["tailscale", "tunnel", "lan", "relay"];
 
 /**
  * One address per endpoint the daemon advertises, HTTPS ones first: an iPhone
@@ -13,6 +13,8 @@ const KIND_ORDER = ["tunnel", "tailscale", "lan", "relay"];
 export function phoneAppAddresses(endpoints: readonly PairingEndpoint[] | undefined): PhoneAppAddress[] {
 	return [...(endpoints ?? [])]
 		.filter((endpoint) => endpoint.host !== "" && endpoint.port > 0)
+		// The plain tailnet address is the same machine as its HTTPS one; list one.
+		.filter((endpoint, _i, all) => endpoint.secure || endpoint.kind !== "tailscale" || !all.some((other) => other.kind === "tailscale" && other.secure))
 		.map((endpoint) => {
 			const host = endpoint.host.includes(":") && !endpoint.host.startsWith("[") ? `[${endpoint.host}]` : endpoint.host;
 			const defaultPort = endpoint.secure ? 443 : 80;
