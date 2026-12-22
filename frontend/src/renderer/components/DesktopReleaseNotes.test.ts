@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { prepareDesktopReleaseNotes } from "../lib/desktop-release-notes";
-import { normalizeReleaseNotes } from "../../shared/update-telemetry";
+import { normalizeReleaseNotes } from "../../shared/release-notes";
 
 it("removes contributor handles and the comparison footer while retaining linked PR numbers", () => {
 	const notes = [

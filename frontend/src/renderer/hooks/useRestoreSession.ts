@@ -4,8 +4,6 @@ import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import type { WorkspaceSummary } from "../types/workspace";
-import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 
 export type RestoreSessionResult =
 	{ status: "success" } | { status: "not_resumable"; message: string } | { status: "error"; message: string };
@@ -15,10 +13,6 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 
 	return useCallback(
 		async (sessionId: string, hostId?: string) => {
-			const role = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
-				?.flatMap((workspace) => workspace.sessions)
-				.find((session) => session.id === sessionId)?.kind;
-			recordDirectWorkerInteraction(sessionId, "lifecycle", role, hostId);
 			try {
 				const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/restore", {
 					params: { path: { sessionId } },

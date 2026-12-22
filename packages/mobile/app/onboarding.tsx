@@ -13,8 +13,6 @@ import { Button, MASCOT_ASPECT } from "../lib/ui";
 import MASCOT from "../assets/mascot.png";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import type { Theme } from "../lib/theme";
-import { MOBILE_EVENTS } from "../lib/telemetry/events";
-import { mobileTelemetry } from "../lib/telemetry/runtime";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { radius, space, type } from "../lib/tokens";
 
@@ -38,7 +36,6 @@ export default function OnboardingScreen() {
 	const [signingIn, setSigningIn] = useState(false);
 
 	useEffect(() => {
-		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
 	}, []);
 
 	// The same sign-in as Settings, which an unpaired phone can't reach: the
@@ -51,7 +48,6 @@ export default function OnboardingScreen() {
 			await syncAccountHosts(account);
 			await reloadConfig();
 			if ((await loadHosts()).length > 0) {
-				mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
 				completeOnboarding(navigation);
 				return;
 			}

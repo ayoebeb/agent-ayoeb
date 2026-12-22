@@ -1,8 +1,7 @@
 import createClient from "openapi-fetch";
 import type { paths } from "../../api/schema";
 import { aoBridge } from "./bridge";
-import { apiClient, reportingFetch } from "./api-client";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { apiClient } from "./api-client";
 import { LOCAL_HOST, type HostId } from "./hosts";
 
 type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
@@ -47,12 +46,11 @@ export function clientForHost(hostId: HostId) {
 	const host = hosts.get(hostId);
 	if (!host) {
 		const error = new Error(`Host ${hostId} is not connected`);
-		markApiError(error);
 		throw error;
 	}
 	let client = clients.get(hostId);
 	if (!client) {
-		client = withApiErrorOwnership(createClient<paths>({ baseUrl: host.base, fetch: reportingFetch }));
+		client = createClient<paths>({ baseUrl: host.base });
 		clients.set(hostId, client);
 	}
 	return client;

@@ -10,7 +10,7 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate } = vi.hoisted(() => ({
+const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, ensureAgentReadinessMock, trackerIntakeGate } = vi.hoisted(() => ({
 	getMock: vi.fn(),
 	putMock: vi.fn(),
 	postMock: vi.fn(),
@@ -18,7 +18,6 @@ const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalS
 	closeSettingsMock: vi.fn(),
 	openGlobalSettingsMock: vi.fn(),
 	setOrchestratorReplacementErrorMock: vi.fn(),
-	captureOrchestratorReplacementFailureMock: vi.fn(),
 	ensureAgentReadinessMock: vi.fn(),
 	trackerIntakeGate: { enabled: true },
 }));
@@ -43,10 +42,6 @@ vi.mock("../stores/ui-store", () => ({
 			openGlobalSettings: openGlobalSettingsMock,
 			setOrchestratorReplacementError: setOrchestratorReplacementErrorMock,
 		}),
-}));
-
-vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
-	captureOrchestratorReplacementFailure: captureOrchestratorReplacementFailureMock,
 }));
 
 vi.mock("../hooks/useSettings", () => ({
@@ -201,7 +196,6 @@ beforeEach(() => {
 	closeSettingsMock.mockReset();
 	openGlobalSettingsMock.mockReset();
 	setOrchestratorReplacementErrorMock.mockReset();
-	captureOrchestratorReplacementFailureMock.mockReset();
 	ensureAgentReadinessMock.mockReset();
 	trackerIntakeGate.enabled = true;
 	putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
@@ -2257,12 +2251,5 @@ describe("ProjectSettingsForm", () => {
 			code: "ORCHESTRATOR_SPAWN_FAILED",
 			requestId: "request-42",
 		});
-		expect(captureOrchestratorReplacementFailureMock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				code: "ORCHESTRATOR_SPAWN_FAILED",
-				requestId: "request-42",
-			}),
-			"proj-1",
-		);
 	});
 });

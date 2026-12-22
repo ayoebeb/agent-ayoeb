@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { computerName, registerRemotesIpc, remotesFilePath, type RemotesIpcDeps } from "./remotes-main";
 import { RemoteRegistry } from "./remote-registry";
 import { createLocalHostIdentity } from "./remote-request";
-import { installIpcErrorCapture, resetMainErrorCaptureForTests, setMainErrorSink } from "./main-error-capture";
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
 
@@ -69,12 +68,8 @@ describe("computerName", () => {
 
 describe("registerRemotesIpc", () => {
 	it.each(["offline", "unauthorized", "unexpected"])("classifies %s IPC rejection without changing it", async (state) => {
-		resetMainErrorCaptureForTests();
-		try {
+		{
 			const ipc = fakeIpc();
-			installIpcErrorCapture(ipc.ipcMain as never);
-			const capture = vi.fn();
-			setMainErrorSink(capture);
 			const unexpected = new TypeError("unexpected probe failure");
 			registerRemotes(ipc.ipcMain, {
 				file: await tempFile(),
@@ -88,12 +83,10 @@ describe("registerRemotesIpc", () => {
 			const result = ipc.invoke("remotes:connect", "http://192.0.2.1:1", "h_workbox");
 			if (state === "unexpected") {
 				await expect(result).rejects.toBe(unexpected);
-				expect(capture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ category: "ipc", reason: "handler", error: unexpected }));
 			} else {
 				await expect(result).rejects.toThrow(state === "signed-out" || state === "account-gate" ? "Sign in to Orchestrator Cloud" : `is ${state}`);
-				expect(capture).not.toHaveBeenCalled();
 			}
-		} finally { resetMainErrorCaptureForTests(); }
+		}
 	});
 
 	it.each(["remotes:add", "remotes:update", "remotes:connect", "remotes:previewUrl", "remotes:resolvePreviewUrl", "remotes:externalUrl"])("rejects direct self access through %s before credentials or proxies", async (channel) => {

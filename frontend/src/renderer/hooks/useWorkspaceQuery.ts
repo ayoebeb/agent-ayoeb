@@ -1,4 +1,3 @@
-import { markApiError } from "../lib/reported-errors";
 import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useUiStore } from "../stores/ui-store";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -9,7 +8,6 @@ import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client
 import { mockWorkspaces } from "../lib/mock-data";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
-import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -189,10 +187,6 @@ function reportUnknownSessionField(field: "status" | "activity", value?: string)
 	const key = `${field}:${reason}`;
 	if (reportedUnknownSessionFields.has(key)) return;
 	reportedUnknownSessionFields.add(key);
-	void captureRendererEvent("ao.renderer.session_state_unknown", {
-		field,
-		reason,
-	});
 }
 
 function toLocalWorkspaceSession(
@@ -288,7 +282,6 @@ type FakeAgentSeam = { snapshot: () => WorkspaceSummary[] };
 class DaemonNotReadyError extends Error {
 	constructor() {
 		super("Ayo daemon API is not ready");
-		markApiError(this);
 	}
 }
 

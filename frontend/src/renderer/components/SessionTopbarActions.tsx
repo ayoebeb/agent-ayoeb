@@ -34,7 +34,6 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { AutopilotTopbarControl } from "./AutopilotTopbarControl";
 
 // The action cluster a session's tab strip hosts: open-in-editor, cues, and
@@ -105,9 +104,7 @@ export function SessionTopbarActions({
 		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
 
-	const view = isOrchestrator ? "orchestrator" : "worker";
 	const openBoard = () => {
-		captureTopbarAction("open_board", view);
 		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
 	};
 	const archiveTarget = !isOrchestrator && session && sessionIsActive(session) ? session : undefined;
@@ -133,7 +130,6 @@ export function SessionTopbarActions({
 								data-priority="secondary"
 								disabled={isSpawning || isProjectRestarting || isProvisioning}
 								onClick={() => {
-									captureTopbarAction("open_orchestrator", view);
 									void openOrchestrator();
 								}}
 								variant="quiet"
@@ -165,7 +161,6 @@ export function SessionTopbarActions({
 					sessionCreatedAt={session.createdAt}
 					sessionTerminated={session.isTerminated}
 					style={noDragStyle}
-					telemetryView={view}
 				/>
 			) : null}
 			{/* Autopilot: give the session one task to finish on its own. The state
@@ -185,7 +180,6 @@ export function SessionTopbarActions({
 						projectId={session.workspaceId}
 						sessionId={session.id}
 						disabled={!sessionCueTargetAvailable(session)}
-						onRun={() => captureTopbarAction("run_cue", view)}
 					/>
 				</span>
 			) : null}
@@ -236,7 +230,6 @@ export function SessionTopbarActions({
 									data-priority="primary"
 									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
 									onClick={() => {
-										captureTopbarAction("new_task", view);
 										openNewTask();
 									}}
 									variant="primary"

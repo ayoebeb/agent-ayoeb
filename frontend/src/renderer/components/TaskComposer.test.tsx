@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
 	connectedHostIds: ["box-a"],
-	capture: vi.fn(),
 	ensureReadiness: vi.fn(),
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
@@ -100,7 +99,6 @@ vi.mock("../lib/host-clients", () => ({
 	subscribeConnectedHosts: () => () => undefined,
 }));
 
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudProjectsQueryKey: ["cloud-projects"] as const,
@@ -170,7 +168,6 @@ afterEach(() => {
 	h.remotePost.mockReset();
 	h.remotePost.mockResolvedValue({ data: {} });
 	h.remoteDelete.mockReset();
-	h.capture.mockReset();
 	h.ensureReadiness.mockReset();
 	h.ensureTargetedReadiness.mockReset();
 	h.agentCatalog = undefined;
@@ -1624,7 +1621,7 @@ describe("TaskComposer", () => {
 		});
 	});
 
-	it("reports a standalone create failure", async () => {
+	it("shows a standalone create failure", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.post.mockResolvedValue({ error: { code: "SESSION_CREATE_FAILED", message: "no session" } });
 		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
@@ -1632,7 +1629,6 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Say hello" } });
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { scope: "standalone" });
 	});
 
 	it("reports dirty then clears it on unmount", () => {

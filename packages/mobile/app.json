@@ -73,7 +73,6 @@
 		},
 		"plugins": [
 			"expo-router",
-			"@sentry/react-native/expo",
 			"./plugins/withCircleDashedCheck",
 			"./plugins/withHarnessMenuIcons",
 			"./plugins/withAndroidDialogTheme",

@@ -10,7 +10,6 @@ import {
 	type OpenTargetId,
 } from "../../shared/editor-handoff";
 import { aoBridge } from "../lib/bridge";
-import { captureRendererEvent } from "../lib/telemetry";
 
 export const editorHandoffQueryKey = (sessionId: string) => ["editor-handoff", sessionId] as const;
 export const editorHandoffQueryRoot = ["editor-handoff"] as const;
@@ -164,20 +163,14 @@ export function useOpenSessionTarget() {
 				throw new Error(editorHandoffErrorMessage(error) ?? String(error));
 			}
 		},
-		onSuccess: (result, input) => {
+		onSuccess: (result) => {
 			if (result.kind === "editor" && isEditorId(result.id)) cachePreferredEditor(queryClient, result.id);
-			void captureRendererEvent("ao.editor.opened", {
-				project_id: input.projectId,
-				target_kind: result.kind,
-				...(result.kind === "editor" ? { editor_id: result.id } : {}),
-			});
 		},
 		onError: (_error, input) => {
 			// The usual cause is the worktree going away after the cached state was
 			// read (session killed, merged, cleaned up). Refetch so the control
 			// disables itself instead of inviting the same failing click again.
 			void queryClient.invalidateQueries({ queryKey: editorHandoffQueryKey(input.sessionId) });
-			void captureRendererEvent("ao.renderer.open_in_editor_failed", { project_id: input.projectId });
 		},
 	});
 }

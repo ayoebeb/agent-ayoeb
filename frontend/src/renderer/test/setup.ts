@@ -254,20 +254,6 @@ if (typeof window !== "undefined") {
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
 		},
-		telemetry: {
-			getBootstrap: async () => null,
-			getAnalyticsOptOut: async () => false,
-			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
-			onAnalyticsOptOut: () => () => undefined,
-			getGithubLogin: async () => null,
-			getLifetimeSessions: async () => null,
-			claimFirstOpen: async () => "ineligible" as const,
-			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
-			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
-			onPolicy: () => () => false,
-			onClearQueues: () => () => false,
-			capture: async () => false,
-		},
 		browser: {
 			nativeCompositionEnabled: true,
 			reconnectRuntime: async () => undefined,
@@ -431,8 +417,6 @@ if (typeof window !== "undefined") {
 		appState: {
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
-			getExperimentCohort: async () => null,
-			claimFirstRunExperimentExposure: async () => false,
 			getFirstRunProjectPrompt: async () => "seen",
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
@@ -470,7 +454,6 @@ if (typeof window !== "undefined") {
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
 			onStatus: () => () => undefined,
-		onTelemetry: () => () => undefined,
 		},
 		dailyUpdate: {
 			get: async () => ({ state: "hidden" as const }),

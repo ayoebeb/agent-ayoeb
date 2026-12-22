@@ -35,7 +35,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autopilot"
@@ -52,7 +51,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/orchestratorwait"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -111,22 +109,6 @@ const usageLimitSweepEvery = 5 * time.Second
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
 const workspaceCleanupSweepTick = 10 * time.Minute
-
-// sentryEnvironment maps the daemon's app version to a Sentry environment so a
-// nightly/edge build's issues do not mix with stable release health.
-func sentryEnvironment(version string) string {
-	v := strings.ToLower(strings.TrimSpace(version))
-	switch {
-	case v == "":
-		return "unknown"
-	case strings.Contains(v, "nightly"):
-		return "nightly"
-	case strings.Contains(v, "edge") || strings.Contains(v, "pr"):
-		return "development"
-	default:
-		return "stable"
-	}
-}
 
 // Session Manager asserts the terminal input gate's optional capabilities at
 // runtime: a signature drift compiles but silently turns the send guard's
@@ -258,34 +240,9 @@ func Run(buildVersion string) error {
 		log.Warn("link a stable ao for sessions of this AppImage", "err", err)
 	}
 
-	// The app owns the user's "Share error events" choice and writes it to the
-	// policy file. It gates Sentry capture only: product telemetry answers to
-	// AO_TELEMETRY_EVENTS alone, as documented.
-	telemetryPolicy := policyauthority.New(filepath.Join(cfg.DataDir, policyauthority.FileName))
-	sentryobs.SetPolicyCheck(func(ctx context.Context) bool {
-		return telemetryPolicy.EventsAllowed(ctx, cfg.Telemetry.Events, cfg.Telemetry.EventsExplicit)
-	})
-	defer sentryobs.SetPolicyCheck(nil)
-	telemetrySink, telemetryIdentity, remoteTelemetryActive := newTelemetrySink(cfg, store, log)
-	configureUsageRecording(cfg, store, telemetryIdentity)
+	telemetrySink := newTelemetrySink(cfg, store, log)
 	recordSlowWriteLocks(store, telemetrySink)
 	defer func() { _ = telemetrySink.Close(context.Background()) }()
-	installID := ""
-	if telemetryIdentity != nil {
-		installID = telemetryIdentity.Snapshot().InstallID
-	}
-	// Initialize daemon Sentry once so a later policy opt-in works without a
-	// restart. The policy gate is checked before every capture. An unavailable
-	// install ID omits the tag without disabling error reporting.
-	if err := sentryobs.Init(sentryobs.Config{
-		DSN:         cfg.Telemetry.SentryDSN,
-		InstallID:   installID,
-		Release:     cfg.Telemetry.AppVersion,
-		Environment: sentryEnvironment(cfg.Telemetry.AppVersion),
-	}); err != nil {
-		log.Warn("daemon sentry disabled", "err", err)
-	}
-	defer sentryobs.Flush(2 * time.Second)
 	telemetrySink.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.daemon.started",
 		Source:     "daemon",
@@ -296,23 +253,12 @@ func Run(buildVersion string) error {
 			"agent": cfg.Agent,
 		},
 	})
-	emitInstallLifecycleEvents(cfg, telemetryIdentity, telemetrySink, storeHasPriorState(store), log)
 
 	// signal.NotifyContext cancels ctx on SIGINT/SIGTERM, which drives the
 	// graceful shutdown inside Server.Run and stops the background goroutines.
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
-	var usage *usageTelemetryFlusher
-	if remoteTelemetryActive && telemetryIdentity != nil {
-		usage = startUsageTelemetry(ctx, store, telemetrySink, telemetryIdentity, installMilestones(cfg), log)
-		defer func() {
-			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			usage.flush(flushCtx, false)
-		}()
-	}
-	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -402,14 +348,6 @@ func Run(buildVersion string) error {
 	messenger := newSessionMessenger(store, runtimeAdapter, log, agents)
 
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, telemetrySink, agents, log)
-	// ao.sessions.ended joins the usage summaries through the same grouping IDs,
-	// which are scoped to the install and only minted while export is on.
-	lcStack.LCM.DeliveryTelemetry().SetInstallID(func() string {
-		if telemetryIdentity == nil || telemetryIdentity.OptedOut() || telemetryIdentity.ExportSuppressed() {
-			return ""
-		}
-		return telemetryIdentity.Snapshot().InstallID
-	})
 
 	// Wire the controller-facing session service over the same store + LCM, the
 	// selected runtime, routed git/scratch workspaces, the per-session agent
@@ -442,7 +380,6 @@ func Run(buildVersion string) error {
 		Store: store, Notifier: notificationWriter, Settings: settingsSvc, Cards: standSvc,
 	})
 	go func() {
-		defer sentryobs.RecoverBackground()
 		orchestratorWaiting.RunReminders(ctx)
 	}()
 
@@ -455,7 +392,6 @@ func Run(buildVersion string) error {
 	recheckSessionAccount := func(sessionID domain.SessionID, harness domain.AgentHarness) {
 		if accounts := agentAccountSvc; accounts != nil {
 			go func() {
-				defer sentryobs.RecoverBackground()
 				accounts.RecheckSessionAccount(ctx, sessionID, harness)
 			}()
 		}
@@ -684,9 +620,6 @@ func Run(buildVersion string) error {
 	if binder, ok := wiredSessMgr.(projectPermissionBinder); ok {
 		binder.SetProjectPermissionApplier(permissionMemory)
 	}
-	if usage != nil {
-		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
-	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	standSvc.Bind(sessionSvc)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
@@ -734,7 +667,6 @@ func Run(buildVersion string) error {
 	// of its own account finds the login working again, however it came back.
 	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {
 		go func() {
-			defer sentryobs.RecoverBackground()
 			waiting, err := store.ConversationsAwaitingLogin(ctx)
 			if err != nil {
 				log.Warn("list chats awaiting sign-in", "error", err)
@@ -944,7 +876,6 @@ func Run(buildVersion string) error {
 	chatSvc.SetApprovalObserver(autopilotApprovals{svc: autopilotSvc})
 	lcStack.LCM.AddTurnEndObserver(autopilotSvc)
 	go func() {
-		defer sentryobs.RecoverBackground()
 		autopilotSvc.RunMaintenance(ctx)
 	}()
 	reportDeliveryDone := reportCoordinator.Start(ctx)
@@ -1154,7 +1085,6 @@ func Run(buildVersion string) error {
 		// continuation transcripts) and rebuilds the watch set. Survives
 		// coordinator restarts because the pipeline forwards to the live instance.
 		go func() {
-			defer sentryobs.RecoverBackground()
 			ticker := time.NewTicker(usageReconcileTick)
 			defer ticker.Stop()
 			for {
@@ -1319,7 +1249,6 @@ func Run(buildVersion string) error {
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			dispatcher.Run(ctx)
 		}()
 	}
@@ -1405,15 +1334,8 @@ func Run(buildVersion string) error {
 		SessionMemory:          memoryReader,
 		SessionSteps:           lcStack.LCM,
 		Telemetry:              telemetrySink,
-		TelemetryIdentity:      telemetryIdentity,
-		LifetimeSessions:       store.LifetimeSessions,
-		UsageFlush: func(ctx context.Context) {
-			if usage != nil {
-				usage.flush(ctx, false)
-			}
-		},
-		Mobile:      mc,
-		BrowserLive: browserLive,
+		Mobile:                 mc,
+		BrowserLive:            browserLive,
 		DevImport: devimportsvc.New(devimportsvc.Deps{
 			Store:         store,
 			TargetDataDir: cfg.DataDir,
@@ -1455,7 +1377,6 @@ func Run(buildVersion string) error {
 		}
 		log.Info("browser runtime: listening", "addr", addr)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			if err := browserBroker.Serve(ctx, ln); err != nil {
 				log.Warn("browser runtime: serve stopped with error", "err", err)
 			}
@@ -1476,7 +1397,6 @@ func Run(buildVersion string) error {
 		}
 		log.Info("browser stream: listening", "addr", addr)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			if err := browserStreamBroker.Serve(ctx, ln); err != nil {
 				log.Warn("browser stream: serve stopped with error", "err", err)
 			}
@@ -1501,7 +1421,6 @@ func Run(buildVersion string) error {
 		log.Warn("restore mobile and awake settings on boot failed", "err", err)
 	}
 	go func() {
-		defer sentryobs.RecoverBackground()
 		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
 	}()
 
@@ -1519,7 +1438,6 @@ func Run(buildVersion string) error {
 		log.Info("supervisor: listening", "addr", addr)
 		sup := supervisor.New(supervisorGrace, srv.RequestShutdownAfterDesktopExit, log)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			if err := sup.Serve(ctx, ln); err != nil {
 				log.Warn("supervisor: serve stopped with error", "err", err)
 			}
@@ -1536,7 +1454,6 @@ func Run(buildVersion string) error {
 		readinessDone := agentSvc.WarmReadiness()
 		if cfg.HarnessUpdateChecks {
 			go func() {
-				defer sentryobs.RecoverBackground()
 				watchInstalledHarnessUpdates(ctx, readinessDone, cfg.HarnessUpdateInterval, agentSvc.EnsureInstallationReadiness, func(ctx context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error) {
 					return systemInstall.UpdateAdvisory(ctx, target, refresh)
 				}, log)
@@ -1545,12 +1462,10 @@ func Run(buildVersion string) error {
 		done := make(chan struct{})
 		startupReconcileDone = done
 		go func() {
-			defer sentryobs.RecoverBackground()
 			defer close(done)
 			defer lcStack.StartReaperLoop()
 			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
 				log.Error("persistent chat host reconciliation on boot failed", "err", reconcileErr)
-				sentryobs.CaptureBackground(ctx, reconcileErr, "chat", "reconcile", map[string]string{"reason": "chat_host"})
 			}
 			close(persistentHostsReconciled)
 			// Reviewer-owned Chat controllers wait for persistent host reconciliation.
@@ -1565,11 +1480,9 @@ func Run(buildVersion string) error {
 			}
 			if reconcileErr := lcStack.ReconcileRuntime(ctx); reconcileErr != nil {
 				log.Error("background agent-process reconciliation on boot failed", "err", reconcileErr)
-				sentryobs.CaptureBackground(ctx, reconcileErr, "lifecycle", "reconcile", map[string]string{"reason": "runtime"})
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// The session operation gate skips reconciliation in progress, so
 			// a slow provider reconnect must not stall hibernation of others.
 			ticker := time.NewTicker(chatHibernateSweepTick)
@@ -1589,7 +1502,6 @@ func Run(buildVersion string) error {
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// Boot restore and reconciliation settle which terminated sessions
 			// are coming back before this pass looks at any of them.
 			select {
@@ -1618,7 +1530,6 @@ func Run(buildVersion string) error {
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {
-			defer sentryobs.RecoverBackground()
 			defer close(resumeDone)
 			var sweeps sync.WaitGroup
 			defer sweeps.Wait()
@@ -1638,7 +1549,6 @@ func Run(buildVersion string) error {
 				// The service bounds overlapping scans and provider attempts. A wake
 				// must not stop the next tick discovering another session's deadline.
 				sweeps.Go(func() {
-					defer sentryobs.RecoverBackground()
 					if err := chatSvc.ResumeUsageLimitedTurns(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("usage-limit auto-resume failed", "err", err)
 					}
@@ -1651,21 +1561,18 @@ func Run(buildVersion string) error {
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// Restart recovery waits for boot reconciliation, which settles which
 			// agents are really gone, like the usage-limit resume.
 			workerKeeper.Run(ctx, done, workerkeeper.DefaultSweepEvery)
 		}()
 		if reviews, ok := reviewSvc.(reviewKeeper); ok {
 			go func() {
-				defer sentryobs.RecoverBackground()
 				// Reviewers have their own restart recovery and watchdog, behind
 				// the same boot reconciliation.
 				runReviewKeeper(ctx, done, workerkeeper.DefaultSweepEvery, reviews, reportSvc, log)
 			}()
 		}
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// Recovery first, like the scheduled retries above: a stop is only
 			// continued once the session's provider work has been reattached.
 			select {
@@ -1676,7 +1583,6 @@ func Run(buildVersion string) error {
 			usageLimitSvc.Run(ctx, usageLimitSweepEvery)
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
 		}()
 	})

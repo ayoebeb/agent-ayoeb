@@ -16,7 +16,6 @@ import {
 	type AgentBlock,
 	type ImportCandidate,
 	type ImportResult,
-	type ImportSource,
 } from "../lib/session-import";
 import { cn } from "../lib/utils";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -74,7 +73,7 @@ export function SessionImportDialog() {
 	);
 }
 
-export function useImportRun(source: ImportSource, onDone: (results: ImportResult[]) => void, onImporting?: (importing: boolean) => void) {
+export function useImportRun(onDone: (results: ImportResult[]) => void, onImporting?: (importing: boolean) => void) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [importing, setImporting] = useState(false);
@@ -89,7 +88,7 @@ export function useImportRun(source: ImportSource, onDone: (results: ImportResul
 		setError(undefined);
 		setFailures([]);
 		try {
-			const results = await importChats(queryClient, source, ids, folders);
+			const results = await importChats(queryClient, ids, folders);
 			const failed = results.filter((result) => result.status === "failed");
 			const titles = new Map((queryClient.getQueryData(sessionImportPreviewQuery.queryKey)?.candidates ?? []).map((chat) => [chat.id, chat.title]));
 			setFailures(failed.map((result) => ({ id: result.id, title: titles.get(result.id) ?? result.id, error: result.error })));
@@ -133,7 +132,7 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 	const [unchecked, setUnchecked] = useState(new Set<string>());
 	const chats = projectChats(preview.data?.candidates, projectId);
 	const selected = chats.filter((chat) => !unchecked.has(chat.id));
-	const { importing, error, failures, run } = useImportRun("project_dialog", (results) => {
+	const { importing, error, failures, run } = useImportRun((results) => {
 		const created = results.filter((result) => result.status === "created").length;
 		if (created) recordImport(projectId, created);
 		showImported(results);
@@ -228,7 +227,7 @@ function Folders({ onClose, onImporting }: { onClose: () => void; onImporting: (
 			}
 			return next;
 		});
-	const { importing, error, failures, run } = useImportRun("home_folders", (results) => {
+	const { importing, error, failures, run } = useImportRun((results) => {
 		const imported = showImported(results);
 		if (results.some((result) => result.status === "created")) closeSessionImportOffer();
 		for (const [projectId, count] of countBy(imported.flatMap((chat) => (chat.projectId ? [chat.projectId] : [])))) recordImport(projectId, count);

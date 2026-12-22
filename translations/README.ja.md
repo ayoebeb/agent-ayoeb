@@ -19,7 +19,7 @@
 
 <br />
 
-[**Orchestrator.inc を入手**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [ドキュメント](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [コントリビューション](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc を入手**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [コントリビューション](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -61,7 +61,7 @@
 
 #### 対応エージェント
 
-ワーカー、Chat、レビュアーとしての対応状況はエージェントによって異なります。最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
+ワーカー、Chat、レビュアーとしての対応状況はエージェントによって異なります。最新の対応表はエージェントのセットアップガイドをご覧ください。
 
 <table>
   <tr valign="middle">
@@ -139,16 +139,6 @@
 
 <img src="../docs/assets/readme/site/mobile.jpg" alt="どのメールプロバイダーを使うか尋ねるエージェントと、スマートフォンから送った返信を表示するモバイルアプリ" width="100%" />
 
-### Cloud Agents
-
-ワーカーを自分のマシンではなく、ホストされたワークスペースで実行します。**Clone to the cloud** を選び、GitHub リポジトリを選択すれば始められます。
-
-- **動き続ける**：ノート PC を閉じてもタスクは続きます。
-- **進捗を追う**：デスクトップアプリからチャット、ファイル、ターミナルを開けます。
-- **マシンには何も置かない**：コード、ワークツリー、エージェントはすべてクラウド上にあります。
-
-セットアップは [Cloud ガイド](https://docs.orchestrator.inc/guides/cloud)を参照してください。
-
 ## インストール
 
 [orchestrator.inc/download](https://orchestrator.inc/download/) または [GitHub Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest) からダウンロードしてください。アプリは自動で更新されます。
@@ -162,13 +152,12 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリがデーモンを実行するため、CLI は不要です。エージェント CLI のセットアップとトラブルシューティングは[インストールガイド](https://docs.orchestrator.inc/installation)を参照してください。
+Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリがデーモンを実行するため、CLI は不要です。エージェント CLI のセットアップとトラブルシューティングはインストールガイドを参照してください。
 
 ## ドキュメント
 
 | ドキュメント | 次の情報が必要な場合 |
 | :-- | :-- |
-| [プロダクトドキュメント](https://docs.orchestrator.inc) | インストール、エージェントのセットアップ、日常的な製品の使い方。 |
 | [docs/documentation-map.md](../docs/documentation-map.md) | どのドキュメントが人向けで、どれが機械可読な契約か、内容が食い違ったときにどちらが優先されるか。 |
 | [docs/architecture.md](../docs/architecture.md) | バックエンドのメンタルモデル、ライフサイクル、永続化、CDC、ステータス導出、デーモン境界。 |
 | [docs/backend-code-structure.md](../docs/backend-code-structure.md) | パッケージの所有範囲と、バックエンドの各関心事を配置する場所。 |
@@ -200,10 +189,6 @@ Orchestrator.inc を開き、管理させたいリポジトリを指定します
     <img src="https://api.star-history.com/svg?repos=OrchestratorInc/agent-orchestrator&type=Date" alt="OrchestratorInc/agent-orchestrator の Star 履歴チャート" width="100%" />
   </picture>
 </a>
-
-## 製品テレメトリ
-
-Orchestrator.inc は限定的な利用状況と信頼性のテレメトリを収集しますが、コード、プロンプト、エージェントとの会話、認証情報を収集することはありません。収集対象にはインストール ID と GitHub ユーザー名が含まれます。AO Cloud にサインインしている場合は、AO Cloud のユーザー ID とそのアカウントのメールアドレスも含まれ、PostHog の person プロパティとして一度だけ設定されます（git config から読み取ることはありません）。Settings > General > Privacy > Share usage analytics ですべてオフにでき、この設定はデスクトップ、デーモン、ペアリングしたスマートフォンに適用されます。[収集内容とオプトアウト方法の詳細](../docs/telemetry.md)。
 
 ## ライセンス
 

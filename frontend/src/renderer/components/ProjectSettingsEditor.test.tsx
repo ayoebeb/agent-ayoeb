@@ -15,12 +15,12 @@ const initialValues: ProjectSettingsDraft = {
 	autoReview: true, intakeEnabled: false, intakeRepo: "", intakeAssignee: "",
 };
 
-function setup(cloud: boolean, save = vi.fn().mockResolvedValue({})) {
+function setup(save = vi.fn().mockResolvedValue({})) {
 	const onSaveState = vi.fn();
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const editor = (values: ProjectSettingsDraft) => <QueryClientProvider client={client}><TooltipProvider>
 		<ProjectSettingsEditor initialValues={values} section="general"
-			capabilities={{ workflow: true, sessionPrefix: !cloud, intake: !cloud, reviewer: true, requiredAgents: !cloud, requiredBranch: cloud, nameLimit: cloud ? 120 : 100, runtimeDefaults: cloud }}
+			capabilities={{ workflow: true, sessionPrefix: true, intake: true, reviewer: true, requiredAgents: true }}
 			details={[]} modelScope={() => ""} renderAgent={() => null} save={save} onSaveState={onSaveState} />
 	</TooltipProvider></QueryClientProvider>;
 	const view = render(editor(initialValues));
@@ -33,12 +33,12 @@ async function edit(label: string, value: string) {
 	await userEvent.keyboard("{Enter}");
 }
 
-describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
+describe("shared settings page", () => {
 	it("uses the same inline fields and autosave, with supported workflow fields", async () => {
-		const { save } = setup(cloud);
+		const { save } = setup();
 		expect(screen.getByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Edit Default branch" })).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "Edit Session prefix" }))).toBe(!cloud);
+		expect(screen.getByRole("button", { name: "Edit Session prefix" })).toBeInTheDocument();
 		await edit("Project name", "Renamed project");
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }), expect.anything());
@@ -48,7 +48,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 	});
 
 	it("shows settings saved elsewhere without writing them back", async () => {
-		const { save, reload } = setup(cloud);
+		const { save, reload } = setup();
 		reload({ ...initialValues, defaultBranch: "release" });
 		expect(await screen.findByText("release")).toBeInTheDocument();
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
@@ -56,7 +56,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 	});
 
 	it("validates a blank name and recovers after editing without a write", async () => {
-		const { save, onSaveState } = setup(cloud);
+		const { save, onSaveState } = setup();
 		await edit("Project name", "   ");
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "Project name is required." })));
@@ -69,7 +69,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 	it("waits for writes, retains failed drafts and retries without duplicate autosaves", async () => {
 		let reject!: (error: Error) => void;
 		const save = vi.fn().mockReturnValue(new Promise((_resolve, fail) => { reject = fail; }));
-		const { onSaveState } = setup(cloud, save);
+		const { onSaveState } = setup(save);
 		await edit("Project name", "Pending name");
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));

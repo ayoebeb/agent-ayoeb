@@ -7,11 +7,8 @@ import { useMigrationOffer } from "../hooks/useMigrationOffer";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { firstRunPromptVariant, type FirstRunPromptAction, type FirstRunPromptVariant } from "../lib/experiments";
-import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { getProjectLastOpenedAt } from "../lib/project-history";
-import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShell } from "../lib/shell-context";
 import { cn } from "../lib/utils";
@@ -167,8 +164,6 @@ function HomePageContent() {
 	// True once we know whether this launch shows the prompt, so the agent-updates notice only waits for that decision.
 	const [firstRunDecided, setFirstRunDecided] = useState(false);
 	const firstRunOfferedThisMount = useRef(false);
-	const firstRunVariant = useRef<FirstRunPromptVariant | null>(null);
-	const firstRunActionRecorded = useRef(false);
 	const projects = workspaceQuery.data ?? [];
 	useEffect(() => {
 		let mounted = true;
@@ -203,25 +198,10 @@ function HomePageContent() {
 			return;
 		}
 		if (firstRunOfferedThisMount.current) return;
-		let cancelled = false;
-		void aoBridge.appState.getExperimentCohort().catch(() => null).then((cohort) => {
-			if (cancelled) return;
-			const variant = firstRunPromptVariant(cohort);
-			firstRunOfferedThisMount.current = true;
-			firstRunVariant.current = variant;
-			setFirstRunDecided(true);
-			void aoBridge.appState.claimFirstRunExperimentExposure().then((claimed) => {
-				if (claimed) void captureRendererEvent("ao.onboarding.first_run_experiment_exposed", { variant });
-			}).catch(() => undefined);
-			if (variant === "prompt") {
-				setFirstRunPromptOpen(true);
-				setSourceSignal({ source: "clone", nonce: Date.now() });
-			} else {
-				setFirstRunStatus("seen");
-				void aoBridge.appState.markFirstRunProjectPromptSeen().catch(() => undefined);
-			}
-		});
-		return () => { cancelled = true; };
+		firstRunOfferedThisMount.current = true;
+		setFirstRunDecided(true);
+		setFirstRunPromptOpen(true);
+		setSourceSignal({ source: "clone", nonce: Date.now() });
 	}, [firstRunStatus, migrationOffer.data?.show, migrationOffer.isPending, projects.length, showStartup, workspaceQuery.isSuccess]);
 
 	const setFirstRunPromptActive = useUiStore((state) => state.setFirstRunPromptActive);
@@ -234,13 +214,7 @@ function HomePageContent() {
 		return () => setFirstRunPromptActive(false);
 	}, [firstRunBlocksNotices, setFirstRunPromptActive]);
 
-	const recordFirstRunPromptAction = (action: FirstRunPromptAction) => {
-		if (firstRunVariant.current !== "prompt" || firstRunActionRecorded.current) return;
-		firstRunActionRecorded.current = true;
-		void captureRendererEvent("ao.onboarding.first_run_prompt_action", { action });
-	};
-	const finishFirstRunPrompt = (action: FirstRunPromptAction = "dismissed") => {
-		recordFirstRunPromptAction(action);
+	const finishFirstRunPrompt = () => {
 		setFirstRunPromptOpen(false);
 		setFirstRunStatus("seen");
 		void aoBridge.appState.markFirstRunProjectPromptSeen().catch(() => {
@@ -314,7 +288,6 @@ function HomePageContent() {
 										onClick={() => {
 										if (project.kind === STANDALONE_PROJECT_KIND) {
 											const session = project.sessions.find((candidate) => candidate.kind === "worker");
-											if (session) recordManualWorkerOpen(session.id);
 											session
 												? void navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } })
 												: requestNewTask(STANDALONE_WORKSPACE_ID);
@@ -336,7 +309,6 @@ function HomePageContent() {
 					firstRunClone={firstRunPromptOpen}
 					onFirstRunDismiss={finishFirstRunPrompt}
 					onFirstRunProgress={() => {
-						recordFirstRunPromptAction("clone");
 						setFirstRunPromptOpen(false);
 					}}
 					existingProjectNames={projects.map((project) => project.name)}
@@ -345,7 +317,7 @@ function HomePageContent() {
 					onCloneProject={cloneProject}
 					onCreateProject={async (input) => {
 						await createProject(input);
-						if (firstRunStatus === "pending") finishFirstRunPrompt("clone");
+						if (firstRunStatus === "pending") finishFirstRunPrompt();
 					}}
 					onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
 					onInitializeProject={initializeProjectRepository}

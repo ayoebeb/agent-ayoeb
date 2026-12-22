@@ -1,5 +1,4 @@
 import { aoBridge } from "./bridge";
-import { routeSurface } from "./telemetry";
 
 export type ReportProblemInput = {
 	summary: string;
@@ -13,7 +12,6 @@ export type ReportProblemDiagnostics = {
 	daemonState: string;
 	generatedAt: string;
 	platform: string;
-	routeSurface: string;
 };
 
 const REDACTED_LOCAL_PATH = "[redacted-local-path]";
@@ -62,7 +60,6 @@ export async function collectReportProblemDiagnostics(now = new Date()): Promise
 		daemonState: daemonStatus?.state ?? "unknown",
 		generatedAt: now.toISOString(),
 		platform: typeof navigator === "undefined" ? "unknown" : navigator.platform || "unknown",
-		routeSurface: typeof window === "undefined" ? "unknown" : routeSurface(currentRoutePath()),
 	};
 }
 
@@ -124,7 +121,6 @@ function formatDiagnostics(diagnostics: ReportProblemDiagnostics): string {
 		`Ayo version: ${sanitizeReportText(diagnostics.appVersion) || "unknown"}`,
 		`Build mode: ${sanitizeReportText(diagnostics.buildMode) || "unknown"}`,
 		`Platform: ${sanitizeReportText(diagnostics.platform) || "unknown"}`,
-		`Route surface: ${sanitizeReportText(diagnostics.routeSurface) || "unknown"}`,
 		`Daemon: ${sanitizeReportText(diagnostics.daemonState) || "unknown"}`,
 		`Generated: ${sanitizeReportText(formatReportTimestamp(diagnostics.generatedAt)) || "unknown"}`,
 	];
@@ -132,10 +128,4 @@ function formatDiagnostics(diagnostics: ReportProblemDiagnostics): string {
 		lines.push(`Daemon message: ${sanitizeReportText(diagnostics.daemonMessage.trim())}`);
 	}
 	return lines.map((line) => `- ${line}`).join("\n");
-}
-
-function currentRoutePath(): string {
-	const hashPath = window.location.hash.replace(/^#/, "").split("?")[0];
-	if (hashPath?.startsWith("/")) return hashPath;
-	return window.location.pathname;
 }

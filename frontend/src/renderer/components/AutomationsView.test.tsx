@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	update: vi.fn(),
 	runsError: null as Error | null,
-	capture: vi.fn(),
 	defaultWorker: "codex",
 	defaultsLoaded: true,
 	fallbackAmp: false,
@@ -22,10 +21,6 @@ const mocks = vi.hoisted(() => ({
 	baseTuning: {} as { model?: string; mode?: string; effort?: string },
 }));
 
-vi.mock("../lib/telemetry", async (importOriginal) => ({
-	...await importOriginal<typeof import("../lib/telemetry")>(),
-	captureRendererEvent: mocks.capture,
-}));
 
 vi.mock("../lib/platform", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/platform")>(),
@@ -68,7 +63,7 @@ function renderView(ui: ReactNode = <AutomationsView />) {
 }
 
 describe("AutomationsView", () => {
-	beforeEach(() => { mocks.defaultWorker = "codex"; mocks.defaultsLoaded = true; mocks.fallbackAmp = false; mocks.workerTuning = {}; mocks.baseTuning = {}; mocks.automations = []; mocks.runsError = null; mocks.create.mockReset(); mocks.update.mockReset(); mocks.capture.mockReset(); });
+	beforeEach(() => { mocks.defaultWorker = "codex"; mocks.defaultsLoaded = true; mocks.fallbackAmp = false; mocks.workerTuning = {}; mocks.baseTuning = {}; mocks.automations = []; mocks.runsError = null; mocks.create.mockReset(); mocks.update.mockReset(); });
 
 	it("shows a discoverable empty state and create action", () => {
 		renderView();
@@ -358,7 +353,6 @@ describe("AutomationsView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getAllByRole("button", { name: /new automation/i })[0]);
-		expect(mocks.capture).toHaveBeenCalledWith("ao.automations.create_opened");
 
 		const dialog = screen.getByRole("dialog", { name: "Create automation" });
 		await user.click(within(dialog).getByRole("combobox", { name: "Project" }));
@@ -367,10 +361,6 @@ describe("AutomationsView", () => {
 		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Review the board");
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 
-		const funnel = { project_id: "demo", schedule_preset: "daily", prompt_length_bucket: "xs" };
-		expect(mocks.capture).not.toHaveBeenCalledWith("ao.renderer.automation_create_requested", expect.anything());
-		expect(mocks.capture).toHaveBeenCalledWith("ao.renderer.automation_create_succeeded", funnel);
-		expect(mocks.capture).not.toHaveBeenCalledWith("ao.renderer.automation_create_failed", expect.anything());
 	});
 
 	it("reports a failed create and keeps the dialog open with its error", async () => {
@@ -386,8 +376,6 @@ describe("AutomationsView", () => {
 		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Review the board");
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 
-		expect(mocks.capture).toHaveBeenCalledWith("ao.renderer.automation_create_failed", expect.objectContaining({ project_id: "demo" }));
-		expect(mocks.capture).not.toHaveBeenCalledWith("ao.renderer.automation_create_succeeded", expect.anything());
 		expect(screen.getByRole("dialog", { name: "Create automation" })).toBeInTheDocument();
 	});
 
@@ -398,7 +386,6 @@ describe("AutomationsView", () => {
 		await user.click(screen.getByRole("button", { name: "Edit Nightly" }));
 
 		expect(screen.getByRole("dialog", { name: "Edit automation" })).toBeInTheDocument();
-		expect(mocks.capture).not.toHaveBeenCalled();
 	});
 
 	it("creates a custom weekly automation on the chosen weekday", async () => {
@@ -703,7 +690,7 @@ describe("AutomationsView", () => {
 });
 
 describe("automation starters", () => {
-	beforeEach(() => { mocks.automations = []; mocks.create.mockReset(); mocks.update.mockReset(); mocks.capture.mockReset(); });
+	beforeEach(() => { mocks.automations = []; mocks.create.mockReset(); mocks.update.mockReset(); });
 	it.each([
 		["PR review inbox", 0], ["Daily issue triage", 1], ["Weekly release notes", 2],
 	] as const)("prefills %s and saves only the edited form", async (label, index) => {

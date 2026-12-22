@@ -6,7 +6,6 @@ import {
 	type ReportProblemDiagnostics,
 } from "../../lib/report-problem";
 import { aoBridge } from "../../lib/bridge";
-import { captureRendererEvent } from "../../lib/telemetry";
 import { Copy } from "@/components/app-icons";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -17,7 +16,6 @@ const DEFAULT_DIAGNOSTICS: ReportProblemDiagnostics = {
 	daemonState: "unknown",
 	generatedAt: "unknown",
 	platform: "unknown",
-	routeSurface: "unknown",
 };
 
 // "Report a problem" stays on this machine: the only action copies the report
@@ -41,7 +39,6 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 			setCopyError(null);
 			return;
 		}
-		void captureRendererEvent("ao.support.opened");
 		let cancelled = false;
 		void collectReportProblemDiagnostics().then((nextDiagnostics) => {
 			if (!cancelled) setDiagnostics(nextDiagnostics);

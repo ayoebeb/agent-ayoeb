@@ -11,7 +11,6 @@ import {
 	type OrchestratorSpawnSource,
 } from "../lib/spawn-orchestrator";
 import { formatOrchestratorStartupError } from "../lib/orchestrator-startup-error";
-import { addRendererExceptionStep, captureRendererException } from "../lib/telemetry";
 import { useUiStore } from "../stores/ui-store";
 import { useCanResumeAgent } from "./useCanResumeAgent";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
@@ -104,22 +103,12 @@ export function useProjectOrchestratorAction({
 				void navigate(sessionNavigateTarget(projectId, openedSessionId, hostId));
 			}
 		},
-		onError: (cause) => {
-			void captureRendererException(cause, {
-				source: "orchestrator-open", operation: "open_orchestrator",
-				surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
-			});
-		},
 	});
 	const openOrchestrator = (mode?: "tui") => {
 		if (!projectId || !hostConnected || isProjectRestarting || isProvisioning) return;
 		// Read the cache synchronously as well as disabling both rendered copies.
 		// Two clicks in the same render must still produce just one request.
 		if (queryClient.isMutating({ mutationKey, exact: true })) return;
-		void addRendererExceptionStep("Orchestrator open requested", {
-			source: "orchestrator-open", operation: "open_orchestrator",
-			surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
-		});
 		if (hostId && projectId && !orchestrator && project && !hasConfiguredOrchestratorAgent(project)) {
 			useUiStore.getState().openProjectSettings(projectId, hostId);
 		} else if (resumableOrchestrator) {

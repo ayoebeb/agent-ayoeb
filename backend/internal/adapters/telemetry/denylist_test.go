@@ -7,8 +7,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// emitAll pushes bare named events through sink; recordingSink is shared with
-// ratelimit_test.go.
+type recordingSink struct {
+	events []ports.TelemetryEvent
+}
+
+func (s *recordingSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.events = append(s.events, ev)
+}
+
+func (s *recordingSink) Close(context.Context) error { return nil }
+
+// emitAll pushes bare named events through sink.
 func emitAll(sink ports.EventSink, names ...string) {
 	for _, name := range names {
 		sink.Emit(context.Background(), ports.TelemetryEvent{Name: name})

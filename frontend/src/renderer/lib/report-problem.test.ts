@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-	collectReportProblemDiagnostics,
 	formatReportProblemDraft,
 	formatReportTimestamp,
 	type ReportProblemDiagnostics,
@@ -13,7 +12,6 @@ const diagnostics: ReportProblemDiagnostics = {
 	daemonState: "ready",
 	generatedAt: "2026-07-02T00:00:00.000Z",
 	platform: "darwin-arm64",
-	routeSurface: "session_detail",
 };
 
 const completeInput: ReportProblemInput = {
@@ -35,7 +33,6 @@ describe("report problem drafts", () => {
 		expect(draft).toContain("The app should reconnect without losing the current route.");
 		expect(draft).toContain("Ayo version: 1.2.3-test");
 		expect(draft).toContain("Daemon: ready");
-		expect(draft).toContain("Route surface: session_detail");
 	});
 
 	it("shows the generated time as readable local time with a UTC reference", () => {
@@ -125,15 +122,5 @@ describe("report problem drafts", () => {
 	it("has no vendor destination: no Discord, staff e-mail or vendor issue tracker", () => {
 		const draft = formatReportProblemDraft(completeInput, diagnostics);
 		expect(draft).not.toMatch(/discord|untrivial|mailto:/i);
-	});
-
-	it("derives route surface from the hash-history route", async () => {
-		window.ao!.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
-		window.ao!.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
-		window.location.hash = "#/projects/demo/sessions/demo-1";
-
-		const nextDiagnostics = await collectReportProblemDiagnostics(new Date("2026-07-02T00:00:00.000Z"));
-
-		expect(nextDiagnostics.routeSurface).toBe("session_detail");
 	});
 });

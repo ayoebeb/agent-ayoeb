@@ -19,7 +19,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -217,7 +216,6 @@ type Service struct {
 	clock               func() time.Time
 	dataDir             string
 	telemetry           ports.EventSink
-	usageArchiveFlush   func(context.Context)
 	milestones          ports.InstallMilestones
 	firstSession        firstSessionClaims
 	asyncSpawns         asyncSpawnAttempts
@@ -364,11 +362,6 @@ func NewWithDeps(d Deps) *Service {
 	s.workspaceManifests.now = s.clock
 	s.commitSelections = newCommitSelectionCache(commitSelectionCacheSize)
 	return s
-}
-
-// SetUsageArchiveFlush sends pending session summaries after a user archive.
-func (s *Service) SetUsageArchiveFlush(flush func(context.Context)) {
-	s.usageArchiveFlush = flush
 }
 
 // Spawn creates a session and returns the API-facing read model plus
@@ -739,12 +732,6 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	})
 }
 
-// captureRelaunchError sends a relaunch failure through the daemon's gated,
-// privacy-safe Sentry boundary.
-var captureRelaunchError = func(ctx context.Context, err error, tags map[string]string, fingerprint string) {
-	sentryobs.CaptureError(ctx, err, tags, fingerprint, telemetrymeta.RoutePattern(nil), telemetrymeta.FailureSite{})
-}
-
 // emitRelaunchFailed records a failed agent relaunch. These answer 409
 // AGENT_RESUME_FAILED rather than 500, so neither ao.http.5xx nor the request
 // logger's Sentry capture sees them any more. PostHog gets the operation, step
@@ -781,7 +768,6 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 	for key, value := range payload {
 		tags[key] = fmt.Sprint(value)
 	}
-	captureRelaunchError(ctx, err, tags, fingerprint)
 	if s.telemetry == nil {
 		return
 	}
@@ -1271,9 +1257,6 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 		return freed, apiErr
 	}
 	s.recordTerminated(ctx, id, domain.ActivityStatusCompleted, nil)
-	if s.usageArchiveFlush != nil {
-		s.usageArchiveFlush(ctx)
-	}
 	return freed, nil
 }
 
@@ -1294,9 +1277,6 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 	// A later cleanup failure must not leave a completed action in chat.
 	if !result.CleanupPending {
 		s.recordTerminated(ctx, id, domain.ActivityStatusCompleted, nil)
-	}
-	if s.usageArchiveFlush != nil {
-		s.usageArchiveFlush(ctx)
 	}
 	return result, nil
 }

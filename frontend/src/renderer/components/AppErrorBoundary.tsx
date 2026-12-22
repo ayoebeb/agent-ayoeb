@@ -1,6 +1,5 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
-import { bindRendererErrorHandlers, captureRendererException } from "../lib/telemetry";
 import { Button } from "./ui/button";
 
 // The owner's wording for the fallback. There is no Dutch locale, and the screen
@@ -20,7 +19,7 @@ type State = {
 	error: string | null;
 };
 
-class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
+class AppErrorBoundaryImpl extends React.Component<BoundaryProps, State> {
 	state: State = { error: null };
 
 	static getDerivedStateFromError(error: unknown): State {
@@ -30,10 +29,6 @@ class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
 	componentDidCatch(error: Error, info: React.ErrorInfo) {
 		// Main writes renderer console errors to the window diagnostics log.
 		console.error(`AO: app error screen shown: ${error?.stack ?? String(error)}${info.componentStack ?? ""}`);
-		void captureRendererException(error, {
-			source: "react-error-boundary",
-			operation: "react_render",
-		});
 	}
 
 	render() {
@@ -55,8 +50,7 @@ class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
 	}
 }
 
-export function TelemetryBoundary({ children }: Props) {
+export function AppErrorBoundary({ children }: Props) {
 	const { t } = useTranslation();
-	useEffect(() => { bindRendererErrorHandlers(); }, []);
-	return <TelemetryErrorBoundary fallbackBody={t("appError.body")}>{children}</TelemetryErrorBoundary>;
+	return <AppErrorBoundaryImpl fallbackBody={t("appError.body")}>{children}</AppErrorBoundaryImpl>;
 }
