@@ -18,7 +18,7 @@ export function boundPlainReleaseNotes(notes: string | null | undefined): string
 	const text = (notes ?? "").trim();
 	if (text === "") return undefined;
 	return text.length > RELEASE_NOTES_MAX_CHARS
-		? `${text.slice(0, RELEASE_NOTES_MAX_CHARS).trimEnd()}…`
+		? `${text.slice(0, RELEASE_NOTES_MAX_CHARS).trimEnd()}â€¦`
 		: text;
 }
 

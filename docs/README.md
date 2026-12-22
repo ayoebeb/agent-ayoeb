@@ -32,7 +32,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [stack.md](stack.md)                                   | Accepted library/runtime choices, pending stack decisions, and dependencies explicitly avoided for V1.                |
 | [telemetry.md](telemetry.md)                           | What data stays local: usage numbers, local event log, logs. No data is sent to outside services.                       |
 
-See [startup-cues.md](startup-cues.md) for command cues that gate a new worktree’s opening turn.
+See [startup-cues.md](startup-cues.md) for command cues that gate a new worktreeâ€™s opening turn.
 
 ## Mental model
 
