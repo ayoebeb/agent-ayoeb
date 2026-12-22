@@ -163,7 +163,7 @@ func holdsKeyOrToken(text string) bool {
 		return true
 	}
 	for _, field := range strings.FieldsFunc(text, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '+' || r == '/' || r == '=' || r == '.' || r == ':')
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_-+/=.:", r)
 	}) {
 		if looksLikeGenericToken(field) {
 			return true
@@ -195,7 +195,7 @@ func looksLikeGenericToken(field string) bool {
 		default:
 			other++
 		}
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			hex = false
 		}
 	}
