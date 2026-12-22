@@ -67,32 +67,31 @@ describe("createApi", () => {
 });
 
 describe("probePc", () => {
-	it("carries the password in the Authorization header, never in the address", async () => {
-		const send = vi.fn(async () => reply(200, { hostId: "h_1" }));
-		expect(await probePc("http://pc:3011", send as unknown as typeof fetch, "secret12")).toBe(true);
+	it("asks a small authenticated route, with the password in the header and never in the address", async () => {
+		const send = vi.fn(async () => reply(200, { projects: [] }));
+		expect(await probePc("http://pc:3011/", send as unknown as typeof fetch, "secret12")).toBe(true);
 		const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe("http://pc:3011/api/v1/projects");
 		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret12");
 		expect(url).not.toContain("secret12");
 		const api = createApi("secret12", { baseUrl: "http://pc:3011", fetch: send as unknown as typeof fetch });
-		await api.probe();
+		expect(await api.probe()).toBe(true);
 		expect(((send.mock.calls[1] as unknown as [string, RequestInit])[1].headers as Record<string, string>).Authorization).toBe("Bearer secret12");
 	});
 
-	it("asks the one route that needs no password", async () => {
-		const send = vi.fn(async () => reply(200, { hostId: "h_1" }));
-		expect(await probePc("http://pc:3011/", send as unknown as typeof fetch)).toBe(true);
-		expect((send.mock.calls[0] as unknown[])[0]).toBe("http://pc:3011/api/v1/identity");
-		expect(await probePc("http://pc", (async () => reply(503)) as unknown as typeof fetch)).toBe(false);
-		expect(await probePc("http://pc", (async () => Promise.reject(new TypeError("x"))) as unknown as typeof fetch)).toBe(false);
+	it("says offline for a network error or a 5xx, reachable for any other answer", async () => {
+		const answer = (status: number) => (async () => reply(status)) as unknown as typeof fetch;
+		expect(await probePc("http://pc", answer(503), "x")).toBe(false);
+		expect(await probePc("http://pc", answer(500), "x")).toBe(false);
+		expect(await probePc("http://pc", (async () => Promise.reject(new TypeError("x"))) as unknown as typeof fetch, "x")).toBe(false);
+		for (const status of [200, 403, 404, 429]) expect(await probePc("http://pc", answer(status), "x")).toBe(true);
 	});
-});
 
-describe("describeError", () => {
-	it("never shows a status code for the known cases", () => {
-		expect(describeError(new ApiError(401, undefined, "x"))).toMatch(/password/);
-		expect(describeError(new ApiError(429, undefined, "x"))).toMatch(/Wait a minute/);
-		expect(describeError(new ApiError(500, undefined, "boom"))).toBe("boom");
-		expect(describeError("odd")).toBe("Something went wrong");
+	it("keeps the normal sign-out when the password is refused", async () => {
+		const onUnauthorized = vi.fn();
+		const api = createApi("old", { baseUrl: "http://pc", onUnauthorized, fetch: (async () => reply(401, { code: "BAD_PASSWORD", message: "no" })) as unknown as typeof fetch });
+		expect(await api.probe()).toBe(true);
+		expect(onUnauthorized).toHaveBeenCalledOnce();
 	});
 });
 

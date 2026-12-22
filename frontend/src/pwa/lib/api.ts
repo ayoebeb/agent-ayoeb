@@ -142,22 +142,30 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 		get: (path, query) => request("GET", path, query),
 		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
 		getBlob: blob,
-		probe: () => probePc(base, send, password),
+		probe: () => probePc(base, send, password, options.onUnauthorized),
 	};
 }
 
 /**
- * Whether the PC answers at all. The route needs no password, but a browser adds
- * its origin headers and the daemon refuses those without the password, so the
- * phone sends it like on every other call.
+ * Whether the PC can be reached. It asks a small authenticated route
+ * (`/api/v1/projects`): a browser adds origin headers that the daemon refuses on
+ * the unauthenticated identity route, but accepts with the password. A failed
+ * connection or a 5xx answer means offline; any other answer, a refused password
+ * included (which also signs the phone out), means the PC answered.
  */
-export async function probePc(baseUrl: string = apiBaseUrl(), send: typeof fetch = (input, init) => fetch(input, init), password?: string): Promise<boolean> {
+export async function probePc(
+	baseUrl: string = apiBaseUrl(),
+	send: typeof fetch = (input, init) => fetch(input, init),
+	password = "",
+	onUnauthorized?: () => void,
+): Promise<boolean> {
 	try {
-		const response = await send(`${baseUrl.replace(/\/+$/, "")}/api/v1/identity`, {
+		const response = await send(`${baseUrl.replace(/\/+$/, "")}/api/v1/projects`, {
 			cache: "no-store",
-			...(password ? { headers: { Authorization: `Bearer ${password}` } } : {}),
+			headers: { Authorization: `Bearer ${password}`, Accept: "application/json" },
 		});
-		return response.ok;
+		if (response.status === 401) onUnauthorized?.();
+		return response.status < 500;
 	} catch {
 		return false;
 	}
