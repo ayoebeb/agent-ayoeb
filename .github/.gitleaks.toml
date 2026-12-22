@@ -244,4 +244,8 @@ title = "gitleaks config"
         "949e3e8d8138ec35d0595597cdc41c82e87618b2",
         "a4180fb84c7c16835eadfddbb1c12f17a8cc3a8e",
         "cd08f63c2b567557abe59a4d2b53a1452d5aa49c",
+        # Fake private-key header in the secret-filter test
+        # (backend/internal/autopilotlearn/secrets_test.go), split in the next commit;
+        # this PR commit still carries the literal.
+        "63e88dd7bca28d983d2f03d6ba01af23977c1f22",
     ]

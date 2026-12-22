@@ -175,7 +175,7 @@ vi.mock("../hooks/useOrchestratorWaiting", () => ({
 	useOrchestratorWaiting: () => ({ waiting: [] }),
 }));
 
-// Autopilot runs come from the daemon too; these tests decide them per project.
+// Autonomous runs come from the daemon too; these tests decide them per project.
 const { autopilotMock } = vi.hoisted(() => ({ autopilotMock: vi.fn() }));
 vi.mock("../hooks/useAutopilot", () => ({ useProjectAutopilot: autopilotMock }));
 
@@ -803,7 +803,7 @@ describe("Sidebar", () => {
 		});
 	});
 
-	describe("Autopilot on a session of the project", () => {
+	describe("Autonomous on a session of the project", () => {
 		const run = (state: string) => ({
 			id: "ap_1",
 			sessionId: "proj-1-orch",
@@ -816,9 +816,9 @@ describe("Sidebar", () => {
 		});
 
 		it.each([
-			["running", "Autopilot on"],
-			["paused_usage_limit", "Autopilot paused"],
-			["parked", "Autopilot parked: needs you"],
+			["running", "Autonomous on"],
+			["paused_usage_limit", "Autonomous paused"],
+			["parked", "Autonomous parked: needs you"],
 		])("marks the project row for a %s run, and names it in words", (state, label) => {
 			autopilotMock.mockImplementation((_host: string, projectId: string) =>
 				projectId === "proj-1" ? run(state) : undefined,

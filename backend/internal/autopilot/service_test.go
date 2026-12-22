@@ -320,12 +320,18 @@ func TestStartSendsTheTaskTheRulesAndTheHardLimits(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Autopilot is ON", "Make the importer twice as fast", "ao autopilot criteria", "ao autopilot done --evidence",
-		"ao autopilot decide", "ao autopilot park", "--ci-cannot-run", "at most 30", "orchestrator", "at most 2 workers", "never Opus",
+		"ao autopilot decide", "ao autopilot park", "--ci-cannot-run", "at most 30", "orchestrator", "You decide how many workers to run", "never Opus",
 		"never spend money", "never disable, skip or weaken CI", "never use administrator or elevated rights",
 		"never message people outside AO", "never change logins, tokens, passwords or credentials",
 	} {
 		if !strings.Contains(msgs[0], want) {
 			t.Errorf("start message lacks %q:\n%s", want, msgs[0])
+		}
+	}
+	// The owner decided Ayo never advises a number of agents: the orchestrator picks it.
+	for _, banned := range []string{"at most 2", "Keep at most", "workers running at once"} {
+		if strings.Contains(msgs[0], banned) {
+			t.Errorf("start message advises a worker count (%q):\n%s", banned, msgs[0])
 		}
 	}
 	if len(v.Events) != 1 || v.Events[0].Kind != domain.AutopilotEventStarted {

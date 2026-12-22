@@ -20,8 +20,9 @@ const TONE_TEXT = {
 } as const;
 
 /**
- * The session's Autopilot control in the top bar. With no run it is a quiet
- * "Autopilot" button that opens the start form. While a run is open it is the
+ * The session's Autonomous control in the top bar. With no run it is a quiet
+ * "Autonomous" button that opens the start form (a worker; an orchestrator chat
+ * starts from its mode picker and shows no button until it has had a run). While a run is open it is the
  * state badge (on, paused, or parked and needing the user) beside a Stop button
  * that is always visible: stopping must never take a menu or a dialog.
  * A run that ended while the user was elsewhere leaves a small dot until they
@@ -31,10 +32,20 @@ export function AutopilotTopbarControl({
 	hostId,
 	sessionId,
 	sessionTerminated = false,
+	canStart = true,
+	hideWhileOpen = false,
 }: {
 	hostId?: HostId;
 	sessionId: string;
 	sessionTerminated?: boolean;
+	/**
+	 * False where a run is started from the chat's mode picker (an orchestrator chat):
+	 * the control then only shows status, the log, parked items and Stop, and is hidden
+	 * while the session has never had a run.
+	 */
+	canStart?: boolean;
+	/** The chat shows an "Autonomous is running" strip with the same status and Stop, so the bar shows nothing while a run is open. */
+	hideWhileOpen?: boolean;
 }) {
 	const { t } = useTranslation();
 	const host = hostId ?? LOCAL_HOST;
@@ -57,6 +68,9 @@ export function AutopilotTopbarControl({
 	const tooltip = isOpen ? t("autopilot.badge.openLog") : t("autopilot.button.tooltip");
 	// A session that ended has nothing to start a run on, but its last report stays readable.
 	if (sessionTerminated && !run) return null;
+	// Nothing to show yet, and starting is done from the mode picker, not from here.
+	if (!canStart && !run) return null;
+	if (hideWhileOpen && isOpen) return null;
 
 	return (
 		<span className="inline-flex items-center" style={noDragStyle} data-testid="autopilot-control">
@@ -116,6 +130,7 @@ export function AutopilotTopbarControl({
 					hostId={host}
 					sessionId={sessionId}
 					sessionTerminated={sessionTerminated}
+					canStart={canStart}
 				/>
 			) : null}
 		</span>

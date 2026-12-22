@@ -87,6 +87,7 @@ type Store interface {
 	ListOpenUsageLimitPrompts(ctx context.Context) ([]domain.UsageLimitPrompt, error)
 	ListUsageLimitPromptStops(ctx context.Context, windowKey string) ([]domain.UsageLimitStop, error)
 	ListAllOpenParkedAutopilotEvents(ctx context.Context) ([]domain.AutopilotEvent, []domain.ProjectID, error)
+	ListOpenAutopilotRuns(ctx context.Context) ([]domain.AutopilotRun, error)
 }
 
 // Sessions reads the derived session views and delivers the owner's answer.

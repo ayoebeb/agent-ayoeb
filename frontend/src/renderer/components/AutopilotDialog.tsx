@@ -49,12 +49,15 @@ export function AutopilotDialog({
 	hostId,
 	sessionId,
 	sessionTerminated = false,
+	canStart = true,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	hostId: HostId;
 	sessionId: string;
 	sessionTerminated?: boolean;
+	/** False for an orchestrator chat, which starts a run from its mode picker: no start form here. */
+	canStart?: boolean;
 }) {
 	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
@@ -78,7 +81,7 @@ export function AutopilotDialog({
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title text-base">{t("autopilot.dialog.title")}</DialogTitle>
 					<DialogDescription className="text-control leading-5 text-settings-muted">
-						{isOpenRun ? t("autopilot.dialog.descriptionOpen") : t("autopilot.start.description")}
+						{isOpenRun ? t("autopilot.dialog.descriptionOpen") : canStart ? t("autopilot.start.description") : t("autopilot.dialog.descriptionPicker")}
 					</DialogDescription>
 				</div>
 
@@ -96,7 +99,7 @@ export function AutopilotDialog({
 							undoing={actions.undoDecision.isPending}
 						/>
 					) : null}
-					{!isOpenRun ? (
+					{!isOpenRun && canStart ? (
 						<StartForm
 							disabled={sessionTerminated}
 							starting={actions.start.isPending}
@@ -221,7 +224,7 @@ function reasonText(reason: AutopilotRun["endReason"], t: TFn): string {
 	}
 }
 
-function eventKindText(kind: AutopilotEvent["kind"], t: TFn): string {
+export function eventKindText(kind: AutopilotEvent["kind"], t: TFn): string {
 	switch (kind) {
 		case "started": return t("autopilot.event.started");
 		case "iteration": return t("autopilot.event.iteration");

@@ -71,12 +71,12 @@ describe("AutopilotLearnedDialog", () => {
 		expect(screen.getByText("All projects")).toBeTruthy();
 		expect(screen.getByText("mer")).toBeTruthy();
 		expect(screen.getByText("Yours")).toBeTruthy();
-		expect(screen.getByText(/lets Autopilot move work to another account/)).toBeTruthy();
+		expect(screen.getByText(/lets Autonomous move work to another account/)).toBeTruthy();
 		expect(screen.getByTestId("autopilot-learned-stats").textContent).toContain("2 decisions stored, 1 not yet in the profile");
 		const pairs = screen.getAllByTestId("autopilot-learned-pair");
 		expect(pairs).toHaveLength(2);
 		expect(screen.getByText("You answered: ja merge")).toBeTruthy();
-		expect(screen.getByText(/You undid Autopilot's choice/)).toBeTruthy();
+		expect(screen.getByText(/You undid Autonomous's choice/)).toBeTruthy();
 		expect(screen.getByText(/hard limits/i)).toBeTruthy();
 	});
 

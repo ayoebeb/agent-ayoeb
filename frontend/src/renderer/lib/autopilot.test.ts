@@ -204,7 +204,7 @@ describe("the parked-item notification copy", () => {
 
 	it("keeps the session name and never touches what the agent wrote", () => {
 		expect(localizedNotificationCopy(parked())).toEqual({
-			title: "Orchestrator: Autopilot parked an item for you",
+			title: "Orchestrator: Autonomous parked an item for you",
 			body: "Upgrade the CI plan: money: the free minutes ran out",
 		});
 	});
@@ -217,7 +217,7 @@ describe("the parked-item notification copy", () => {
 		appI18n.addResourceBundle("de", "translation", deMessages, true, true);
 		await appI18n.changeLanguage("de");
 		try {
-			expect(localizedNotificationCopy(parked()).title).toBe("Orchestrator: Autopilot hat etwas für dich zurückgestellt");
+			expect(localizedNotificationCopy(parked()).title).toBe("Orchestrator: Autonomous hat etwas für dich zurückgestellt");
 		} finally {
 			await appI18n.changeLanguage("en");
 		}
