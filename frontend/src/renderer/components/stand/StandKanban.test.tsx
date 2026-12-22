@@ -278,7 +278,7 @@ describe("StandKanban", () => {
 
 	it("shows the derived decisions (an approval, a question) in the Decide column", () => {
 		board([], [derived("park-1", { title: "Buy the licence" }), derived("w", { group: "others", kind: "worker", status: "working", title: "Busy worker" })]);
-		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autopilot");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Parked by Autonomous");
 		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Busy worker");
 		expect(screen.getByRole("heading", { name: /Decide/ })).toHaveTextContent("Decide1");
 	});

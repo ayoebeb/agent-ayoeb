@@ -855,6 +855,7 @@ func Run(buildVersion string) error {
 		autopilotLearningAPI = autopilotLearning
 		orchestratorWaiting.SetAnswerRecorder(autopilotLearning)
 		standSvc.SetLearner(autopilotLearning)
+		chatSvc.SetInputAnswerRecorder(autopilotLearning)
 	}
 	autopilotSvc := autopilot.New(autopilot.Deps{
 		Advisor:         autopilotAdvice,

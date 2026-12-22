@@ -77,6 +77,7 @@ type Service struct {
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	replyObserver    HumanReplyObserver
+	inputRecorder    InputAnswerRecorder
 	approvalObserver ApprovalObserver
 	renders          RenderFiles
 	dataDir          string
@@ -1748,14 +1749,26 @@ func (s *Service) ResolveInput(
 	requestID string,
 	response ports.ChatInputResponse,
 ) error {
-	if _, err := s.requireChatSession(ctx, id); err != nil {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
 		return err
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
 		return err
 	}
-	return controller.ResolveInput(ctx, requestID, response)
+	// Read the question before the answer clears it: the owner's choice is only worth
+	// keeping together with what it answered.
+	asked, wasAsked := controller.PendingInput(requestID)
+	if err := controller.ResolveInput(ctx, requestID, response); err != nil {
+		return err
+	}
+	if wasAsked && s.inputRecorder != nil {
+		if question, answer, ok := inputDecision(asked, response); ok {
+			s.inputRecorder.RecordAnswer(ctx, string(record.ProjectID), string(id), question, answer)
+		}
+	}
+	return nil
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.

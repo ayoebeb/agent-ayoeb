@@ -171,6 +171,8 @@ export function SessionTopbarActions({
 					key={`autopilot-${session.id}`}
 					sessionId={session.id}
 					sessionTerminated={session.isTerminated}
+					// An orchestrator chat starts a run from its mode picker ("Autonomous"); the bar only reports.
+					canStart={!(session.mode === "chat" && isOrchestratorSession(session))}
 				/>
 			) : null}
 			{/* Cues run from the topbar into the selected session. */}

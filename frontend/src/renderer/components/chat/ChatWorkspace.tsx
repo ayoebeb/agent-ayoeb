@@ -178,6 +178,7 @@ import { ChatAnchorStore, chatAnchorDomId, normalizeAnchor } from "../../lib/cha
 import { ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import type { AutonomousMode } from "../../hooks/useAutonomousMode";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type StoredComposerAttachment } from "./ChatComposer";
@@ -493,6 +494,8 @@ export interface ChatWorkspaceProps {
 	models?: ChatModel[];
 	/** Makes the model control one picker for agent, model and effort. */
 	agentSwitch?: AgentSwitchProps;
+	/** The Autonomous mode of an orchestrator chat, shown beside the permission modes. */
+	autonomous?: AutonomousMode;
 	/** A line above the chat box, such as a switch waiting for the next message. */
 	composerNotice?: ReactNode;
 	/**
@@ -807,6 +810,7 @@ function ChatWorkspaceContent({
 	busy,
 	models,
 	agentSwitch,
+	autonomous,
 	composerNotice,
 	composerLockedPlaceholder,
 	savedCopy = false,
@@ -1664,6 +1668,7 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
+					autonomous={autonomous}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} /> : undefined}
 					afterPicker={usageLimitsSessionId ? <ComposerUsageLimits harness={snapshot.harness} sessionId={usageLimitsSessionId} hostId={activeRemoteHostId} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
@@ -1711,6 +1716,7 @@ function ChatWorkspaceContent({
 			controllerTransitioning,
 			models,
 			agentSwitch,
+			autonomous,
 			stableUsage,
 			newWorkDisabled,
 			session?.provisionState,

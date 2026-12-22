@@ -22,6 +22,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
+import { AUTONOMOUS_TASK_MAX_CHARS, sendAsAutonomousTask, useAutonomousMode } from "../../hooks/useAutonomousMode";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
 import { rememberChatSettingsTemplate, rememberChatSkills } from "../../lib/chat-settings-template";
@@ -43,7 +44,7 @@ import { useConversationPromptSuggestion } from "../../hooks/useConversationProm
 import { useRememberProjectPermissions } from "../../hooks/useRememberProjectPermissions";
 import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
-import { sessionUiKey } from "../../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -52,7 +53,7 @@ import type { ChatTurnFocus, Theme } from "../../stores/ui-store";
 import { can } from "../../types/conversation";
 import type { ConversationSnapshot, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
-import { STANDALONE_WORKSPACE_ID, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
+import { STANDALONE_WORKSPACE_ID, isOrchestratorSession, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "./ChatComposer";
 import { useUiStore } from "../../stores/ui-store";
@@ -330,6 +331,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			: undefined,
 		[autoCompact, chatPermissionMode, choosePendingSwitch, currentHarness, hostId, newWorkDisabled, pendingPermissionModes, pendingSwitch, session.workspaceId, switchBlocked, ultracode],
 	);
+	// Autonomous is for the orchestrator's chat on this computer: the same runs the top bar shows.
+	const autonomous = useAutonomousMode(
+		hostId ?? LOCAL_HOST,
+		session.id,
+		!hostId && isOrchestratorSession(session) && sessionIsActive(session) && !newWorkDisabled,
+	);
+	// A pick that an agent switch is waiting on does not start a run: that agent's own modes rule.
+	const autonomousArmed = autonomous.armed && !pendingSwitch;
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {
 			acknowledgeAcceptedTurn(pendingAcceptedTurnId);
@@ -705,6 +714,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
+					// Autonomous was picked: this message is the task of a run, not a chat message.
+					if (autonomousArmed) {
+						return sendAsAutonomousTask(autonomous, {
+							text,
+							hasExtras: Boolean(attachments?.length || excerpts?.length || fileReferences?.length),
+							sendMessage: () => commands.send(message),
+							refused: { needsText: t("autonomous.start.needsText"), tooLong: t("autonomous.start.tooLong", { max: AUTONOMOUS_TASK_MAX_CHARS }) },
+						});
+					}
 					if (!pendingSwitch) return commands.send(message);
 					// The bar shows the mode the agent will start in only once its modes are known
 					// (Pi runs only with permissions bypassed); nothing goes before then.
@@ -751,6 +769,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
+				autonomous={autonomous.available ? autonomous : undefined}
 				composerNotice={interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
