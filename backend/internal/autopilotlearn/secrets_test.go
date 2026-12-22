@@ -96,7 +96,7 @@ func TestEveryRouteIntoTheStoreSkipsSecrets(t *testing.T) {
 		Store: st, Learner: NewLearner(st, nil, nil), Background: func(f func()) { f() }, Clock: func() time.Time { return t0 },
 	})
 	secret := fakeKey("ghp_", 3)
-	svc.RecordAnswer(context.Background(), "p", "orch", "Which token?", secret)                  // a typed answer, or a question form
+	svc.RecordAnswer(context.Background(), "p", "orch", "Which token?", secret)                    // a typed answer, or a question form
 	svc.RecordAnswer(context.Background(), "p", "orch", "Enter the database password", "pw12345x") // a free value for a password question
 	svc.RecordCard(CardAnswer{Project: "p", Item: "i", Revision: "r", Title: "Deploy key", Answer: secret, At: t0})
 	svc.RecordCorrection(context.Background(), "p", "orch", "Which token?", secret)
