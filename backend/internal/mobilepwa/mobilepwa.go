@@ -79,7 +79,7 @@ func NewHandler(root fs.FS) http.Handler {
 		if r.Method == http.MethodHead {
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = w.Write(data) //nolint:gosec // G705: the bytes are files compiled into the daemon (go:embed), not request data; the page is served under a strict CSP
 	})
 }
 
