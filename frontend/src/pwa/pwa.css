@@ -19,6 +19,8 @@
 	--pwa-work-bg: oklch(0.31 0.05 255);
 	--pwa-need-bg: oklch(0.31 0.06 35);
 	--pwa-scrim: oklch(0 0 0 / 55%);
+	/* The edge of a field: it must be visible on its own, in dark and in light */
+	--pwa-edge: oklch(1 0 0 / 28%);
 	--pwa-font: -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -30,6 +32,7 @@
 	--pwa-work-bg: oklch(0.94 0.03 255);
 	--pwa-need-bg: oklch(0.95 0.03 40);
 	--pwa-scrim: oklch(0 0 0 / 40%);
+	--pwa-edge: oklch(0.58 0 0);
 }
 
 * {
@@ -425,6 +428,20 @@ p {
 	opacity: 0.8;
 }
 
+.pwa-group-toggle {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	min-height: 48px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+}
+
 .pwa-group {
 	display: flex;
 	gap: 8px;
@@ -527,7 +544,7 @@ p {
 	margin-top: 4px;
 }
 
-/* A run of Autopilot, as a bar and as a chip */
+/* A run of Autonomous, as a bar and as a chip */
 .pwa-strip {
 	display: flex;
 	align-items: center;
@@ -853,8 +870,8 @@ textarea,
 input[type="password"],
 input[type="text"] {
 	width: 100%;
-	padding: 14px 16px;
-	border: 0;
+	padding: 13px 15px;
+	border: 1px solid var(--pwa-edge);
 	border-radius: 16px;
 	background: var(--pwa-raise);
 	font-size: 17px;
@@ -862,8 +879,16 @@ input[type="text"] {
 	resize: none;
 }
 
+textarea:focus-visible,
+input[type="password"]:focus-visible,
+input[type="text"]:focus-visible {
+	border-color: var(--pwa-link);
+	outline-offset: 0;
+}
+
 .pwa-choice-list {
 	display: flex;
+	border: 1px solid var(--pwa-edge);
 	flex-direction: column;
 	border-radius: 18px;
 	background: var(--pwa-raise);
@@ -1079,34 +1104,10 @@ input[type="text"] {
 	text-wrap: balance;
 }
 
-.pwa-why {
-	color: var(--muted-foreground);
-}
-
-.pwa-why summary {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	min-height: 48px;
-	font-size: 16px;
-	font-weight: 550;
-	list-style: none;
-	cursor: pointer;
-}
-
-.pwa-why summary::-webkit-details-marker {
-	display: none;
-}
-
-.pwa-why[open] summary .pwa-icon {
-	transform: rotate(180deg);
-}
-
-.pwa-why .pwa-md {
-	padding-bottom: 8px;
-	color: var(--foreground);
-	font-size: 16px;
-	line-height: 1.5;
+.pwa-detail-text {
+	font-size: 17px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
 }
 
 .pwa-sheet-actions {
@@ -1223,7 +1224,7 @@ input[type="text"] {
 	opacity: 0.35;
 }
 
-/* Autopilot card of a chat */
+/* Autonomous card of a chat */
 .pwa-run {
 	flex: none;
 	margin: 0 12px 8px;

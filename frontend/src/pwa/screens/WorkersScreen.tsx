@@ -28,24 +28,37 @@ export function statusTone(status: SessionView["status"]): "working" | "needs" |
 	}
 }
 
-type Group = "needs" | "working" | "ready" | "other";
+type Group = "needs" | "working" | "ready" | "other" | "done";
 const GROUPS: { id: Group; label: string }[] = [
 	{ id: "needs", label: "Needs you" },
 	{ id: "working", label: "Working" },
 	{ id: "ready", label: "Ready" },
 	{ id: "other", label: "Other" },
+	{ id: "done", label: "Done" },
 ];
 
-/** Workers that need you come first, then the ones working, then the ones ready to merge. */
+/**
+ * Workers that need you come first, then the ones working, then the ones ready to merge.
+ * What is merged or finished is "Done", which is closed by default: it is not for you to act on.
+ */
 export function workerGroup(status: SessionView["status"]): Group {
+	switch (status) {
+		case "merged":
+		case "terminated":
+		case "idle":
+			return "done";
+		case "mergeable":
+		case "approved":
+			return "ready";
+		default:
+			break;
+	}
 	switch (statusTone(status)) {
 		case "needs":
 		case "bad":
 			return "needs";
 		case "working":
 			return "working";
-		case "good":
-			return "ready";
 		default:
 			return "other";
 	}
@@ -57,6 +70,7 @@ export function WorkersScreen({ onOpenChat }: { onOpenChat: (sessionId: string, 
 	const projects = useProjects();
 	const now = useNow();
 	const [creating, setCreating] = useState(false);
+	const [doneOpen, setDoneOpen] = useState(false);
 	const names = new Map((projects.data ?? []).map((project) => [project.id, project.name]));
 	const rows = [...(workers.data ?? [])].sort((a, b) => Date.parse(b.lastEventAt) - Date.parse(a.lastEventAt));
 
@@ -76,12 +90,25 @@ export function WorkersScreen({ onOpenChat }: { onOpenChat: (sessionId: string, 
 				{GROUPS.map((group) => {
 					const inGroup = rows.filter((worker) => workerGroup(worker.status) === group.id);
 					if (inGroup.length === 0) return null;
+					const folded = group.id === "done";
+					const shown = !folded || doneOpen;
 					return (
 						<section aria-label={group.label} key={group.id}>
 							<h2 className="pwa-group">
-								{group.label} <span className="pwa-chip-count">{inGroup.length}</span>
+								{folded ? (
+									<button aria-expanded={doneOpen} className="pwa-group-toggle" onClick={() => setDoneOpen(!doneOpen)} type="button">
+										<span>
+											{group.label} <span className="pwa-chip-count">{inGroup.length}</span>
+										</span>
+										<span className="pwa-row-go" data-open={doneOpen}><Icon name="down" size={20} /></span>
+									</button>
+								) : (
+									<>
+										{group.label} <span className="pwa-chip-count">{inGroup.length}</span>
+									</>
+								)}
 							</h2>
-							<ul className="pwa-list">
+							{shown ? <ul className="pwa-list">
 								{inGroup.map((worker) => {
 									const project = (worker.projectId && names.get(worker.projectId)) || worker.projectId || "No project";
 									const title = worker.displayName || worker.id;
@@ -103,7 +130,7 @@ export function WorkersScreen({ onOpenChat }: { onOpenChat: (sessionId: string, 
 										</li>
 									);
 								})}
-							</ul>
+							</ul> : null}
 						</section>
 					);
 				})}

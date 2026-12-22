@@ -16,7 +16,7 @@ import { useWorkspaceLookup } from "../lib/use-file";
 /** A finished run stays on a chat for a day, so its report can still be read. */
 const REPORT_KEPT_MS = 24 * 60 * 60 * 1000;
 
-/** One chat, full screen: messages that refresh by themselves, Autopilot in the top bar, and a box to write in. */
+/** One chat, full screen: messages that refresh by themselves, Autonomous in the top bar, and a box to write in. */
 export function ChatView({ sessionId, title, onClose }: { sessionId: string; title?: string; onClose: () => void }) {
 	useBackToClose(true, onClose);
 	const conversation = useConversation(sessionId);
@@ -31,6 +31,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 	const autopilot = useAutopilotView(sessionId);
 	const [cardOpen, setCardOpen] = useState<boolean>();
 	const [starting, setStarting] = useState(false);
+	// The task being typed lives here, so closing the sheet after a failed start does not lose it.
+	const [startTask, setStartTask] = useState("");
 	const end = useRef<HTMLDivElement>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const messages = conversation.data?.messages ?? [];
@@ -146,7 +148,7 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 					<Icon name="up" size={24} />
 				</button>
 			</form>
-			{starting ? <AutopilotStartSheet onClose={() => setStarting(false)} sessionId={sessionId} /> : null}
+			{starting ? <AutopilotStartSheet onClose={() => setStarting(false)} onStarted={() => { setStartTask(""); setStarting(false); }} onTask={setStartTask} sessionId={sessionId} task={startTask} /> : null}
 		</div>
 	);
 }

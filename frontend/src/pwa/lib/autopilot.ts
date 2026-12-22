@@ -3,7 +3,7 @@ import type { components } from "../../api/schema";
 import { ApiError } from "./api";
 import { useAppSession } from "./session-context";
 
-// Autopilot on the phone: the same routes and the same words as the desktop.
+// Autonomous on the phone: the same routes and the same words as the desktop.
 // Nothing is derived here. What the daemon reports is what the phone shows.
 
 export type AutopilotRun = components["schemas"]["AutopilotRunResponse"];
@@ -15,7 +15,7 @@ const OPEN_STATES: ReadonlySet<string> = new Set(["running", "paused_usage_limit
 /** A run that still owns its session: working, paused on the usage limit, or parked for the person. */
 export const isOpenRun = (run: Pick<AutopilotRun, "state"> | undefined): boolean => run !== undefined && OPEN_STATES.has(run.state);
 
-/** An older PC has no Autopilot routes; that reads as "no run", never as a failure. */
+/** An older PC has no Autonomous routes; that reads as "no run", never as a failure. */
 const routeMissing = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 501);
 
 const EMPTY_VIEW: AutopilotView = { events: [], parked: [], warnings: [] };
@@ -36,7 +36,7 @@ export function useAutopilotRuns() {
 				throw error;
 			}
 		},
-		// Autopilot parks, pauses and finishes by itself, so the markers are asked again.
+		// Autonomous parks, pauses and finishes by itself, so the markers are asked again.
 		refetchInterval: 10_000,
 		networkMode: "always",
 	});
@@ -61,7 +61,7 @@ export function useAutopilotView(sessionId: string) {
 	});
 }
 
-/** Start, stop, continue, and the two things a person does with the report. Each re-reads every Autopilot answer. */
+/** Start, stop, continue, and the two things a person does with the report. Each re-reads every Autonomous answer. */
 export function useAutopilotActions(sessionId: string) {
 	const { api } = useAppSession();
 	const queryClient = useQueryClient();
@@ -83,20 +83,20 @@ export const runForSession = (runs: readonly AutopilotRun[] | undefined, session
 export function runBadge(run: AutopilotRun): string {
 	switch (run.state) {
 		case "running":
-			return `Autopilot on · ${run.iteration + 1} of ${run.maxIterations}`;
+			return `Autonomous on · ${run.iteration + 1} of ${run.maxIterations}`;
 		case "parked":
-			return "Autopilot parked · needs you";
+			return "Autonomous parked · needs you";
 		case "paused_usage_limit":
-			return "Autopilot paused";
+			return "Autonomous paused";
 		default:
-			return "Autopilot";
+			return "Autonomous";
 	}
 }
 
 const REASONS: Record<string, string> = {
 	max_iterations: "It used all its iterations.",
 	stuck: "Nothing changed for three iterations in a row.",
-	needs_input: "A session is waiting on a prompt Autopilot cannot answer.",
+	needs_input: "A session is waiting on a prompt Autonomous cannot answer.",
 	emergency_stop: "You stopped it.",
 	user: "You ended it.",
 	session_ended: "The session ended.",

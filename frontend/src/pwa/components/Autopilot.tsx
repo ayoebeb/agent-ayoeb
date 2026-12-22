@@ -17,56 +17,55 @@ import { Icon, Spinner } from "./Icon";
 /** The short word on the chip in a chat's top bar. The full state is its accessible name. */
 function chipWord(view: AutopilotView | undefined): string {
 	const run = view?.run;
-	if (!run || !isOpenRun(run)) return "Autopilot";
+	if (!run || !isOpenRun(run)) return "Autonomous";
 	if (run.state === "parked") return "Parked";
 	if (run.state === "paused_usage_limit") return "Paused";
-	return "Autopilot";
+	return "Autonomous";
 }
 
-/** The Autopilot chip of a chat: it starts a run, or (while one is open) shows its card. */
+/** The Autonomous chip of a chat: it starts a run, or (while one is open) shows its card. */
 export function AutopilotChip({ view, onPress }: { view: AutopilotView | undefined; onPress: () => void }) {
 	const run = view?.run;
 	const open = isOpenRun(run);
 	return (
-		<button aria-label={run && open ? runBadge(run) : "Autopilot"} className="pwa-mode" data-state={open ? run?.state : undefined} onClick={onPress} type="button">
+		<button aria-label={run && open ? runBadge(run) : "Autonomous"} className="pwa-mode" data-state={open ? run?.state : undefined} onClick={onPress} type="button">
 			<Icon name="bolt" size={18} />
 			{chipWord(view)}
 		</button>
 	);
 }
 
-/** Starts an Autopilot run: one task, and what it never does. */
-export function AutopilotStartSheet({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+/** Starts an Autonomous run: one task, and what it never does. The text is sent as typed, and stays when the start fails. */
+export function AutopilotStartSheet({ sessionId, task, onTask, onClose, onStarted }: { sessionId: string; task: string; onTask: (task: string) => void; onClose: () => void; onStarted: () => void }) {
 	useBackToClose(true, onClose);
 	const { start } = useAutopilotActions(sessionId);
-	const [task, setTask] = useState("");
 	const ready = task.trim().length > 0 && !start.isPending;
 	return (
 		<div className="pwa-sheet-backdrop" onClick={onClose} role="presentation">
 			<form
-				aria-label="Autopilot"
+				aria-label="Autonomous"
 				aria-modal="true"
 				className="pwa-sheet"
 				onClick={(event) => event.stopPropagation()}
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (!ready) return;
-					start.mutate(task.trim(), { onSuccess: onClose });
+					start.mutate(task, { onSuccess: onStarted });
 				}}
 				role="dialog"
 			>
 				<div aria-hidden="true" className="pwa-grab" />
-				<h2>Autopilot</h2>
+				<h2>Autonomous</h2>
 				<p className="pwa-muted">Give this chat one task. It keeps working on it, without asking you anything, until it is done and checked.</p>
 				<div className="pwa-field">
 					<label htmlFor="pwa-autopilot-task">Task</label>
-					<textarea id="pwa-autopilot-task" onChange={(event) => setTask(event.target.value)} placeholder="Make the importer twice as fast and keep the tests green" rows={4} value={task} />
+					<textarea id="pwa-autopilot-task" onChange={(event) => onTask(event.target.value)} placeholder="Make the importer twice as fast and keep the tests green" rows={4} value={task} />
 				</div>
 				<p className="pwa-muted pwa-limits">It never spends money, weakens CI, pushes to main without review, deletes outside its workspace, uses admin rights, messages other people or changes credentials. Anything that needs one is parked for you.</p>
 				{start.isError ? <p className="pwa-error" role="alert">{describeError(start.error)}</p> : null}
 				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!ready} type="submit">
 					<Icon name="bolt" size={22} />
-					{start.isPending ? "Starting…" : "Start Autopilot"}
+					{start.isPending ? "Starting…" : "Start Autonomous"}
 				</button>
 				<p className="pwa-hint">You can stop it at any time from this chat.</p>
 			</form>
@@ -100,14 +99,15 @@ function EventLine({ event, now }: { event: AutopilotEvent; now: number }) {
 }
 
 /**
- * What Autopilot reports for a chat, with the desktop's words: the state, the
+ * What Autonomous reports for a chat, with the desktop's words: the state, the
  * task, "Done when" and "Still open", the items parked for the person, the log
- * and the return report. Stop is one tap with no menu. While a run is open the
+ * and the return report. Stop asks once. While a run is open the
  * card is one line, so the chat keeps the screen; a parked run opens by itself.
  */
 export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: { view: AutopilotView; sessionId: string; expanded: boolean; onToggle: () => void; onStart: () => void }) {
 	const actions = useAutopilotActions(sessionId);
 	const now = useNow();
+	const [confirmStop, setConfirmStop] = useState(false);
 	const run = view.run;
 	if (!run) return null;
 	const open = isOpenRun(run);
@@ -118,10 +118,10 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 	const gaps = report?.gaps ?? [];
 	const error = [actions.stop, actions.resume, actions.resolveItem, actions.undoDecision].map((mutation) => mutation.error).find(Boolean);
 	const busy = actions.stop.isPending || actions.resume.isPending || actions.resolveItem.isPending || actions.undoDecision.isPending;
-	const title = open ? runBadge(run) : run.state === "done" ? "Autopilot finished" : "Autopilot stopped";
+	const title = open ? runBadge(run) : run.state === "done" ? "Autonomous finished" : "Autonomous stopped";
 
 	return (
-		<section aria-label="Autopilot" className="pwa-run" data-state={run.state}>
+		<section aria-label="Autonomous" className="pwa-run" data-state={run.state}>
 			<div className="pwa-run-head">
 				<button aria-expanded={expanded} className="pwa-run-title" onClick={onToggle} type="button">
 					{run.state === "running" ? <Spinner /> : <i aria-hidden="true" className="pwa-dot" data-tone={run.state === "parked" ? "needs" : undefined} />}
@@ -129,17 +129,31 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 					<span className="pwa-run-chev" data-open={expanded}><Icon name="down" size={20} /></span>
 				</button>
 				{open ? (
-					<button aria-label="Stop Autopilot" className="pwa-button pwa-button-stop" disabled={actions.stop.isPending} onClick={() => actions.stop.mutate()} type="button">
+					<button aria-label="Stop Autonomous" className="pwa-button pwa-button-stop" disabled={actions.stop.isPending || confirmStop} onClick={() => setConfirmStop(true)} type="button">
 						<Icon filled name="stop" size={16} />
 						Stop
 					</button>
 				) : (
 					<button className="pwa-button pwa-button-secondary" onClick={onStart} type="button">
-						Start Autopilot
+						Start Autonomous
 					</button>
 				)}
 			</div>
-			{error ? <p className="pwa-error" role="alert">Autopilot: {describeError(error)}</p> : null}
+			{confirmStop ? (
+				<div aria-label="Confirm" className="pwa-confirm" role="alertdialog">
+					<p className="pwa-confirm-title">Stop Autonomous?</p>
+					<p className="pwa-muted">It stops after the step it is on. You can start it again from this chat.</p>
+					<div className="pwa-row">
+						<button className="pwa-button pwa-button-secondary" onClick={() => setConfirmStop(false)} type="button">
+							Cancel
+						</button>
+						<button className="pwa-button pwa-button-primary" onClick={() => { setConfirmStop(false); actions.stop.mutate(); }} type="button">
+							Stop
+						</button>
+					</div>
+				</div>
+			) : null}
+			{error ? <p className="pwa-error" role="alert">Autonomous: {describeError(error)}</p> : null}
 			{expanded ? (
 				<div className="pwa-run-body">
 					<p className="pwa-muted" data-testid="autopilot-state">{stateText(run)}</p>
@@ -181,8 +195,8 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 					))}
 
 					{decisions.length + merged.length + gaps.length > 0 ? (
-						<section aria-label="What Autopilot did">
-							<h3 className="pwa-group">What Autopilot did</h3>
+						<section aria-label="What Autonomous did">
+							<h3 className="pwa-group">What Autonomous did</h3>
 							{merged.length > 0 ? (
 								<ul className="pwa-log">
 									{merged.map((pr) => (

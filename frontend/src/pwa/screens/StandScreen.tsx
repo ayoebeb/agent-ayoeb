@@ -242,7 +242,7 @@ function ItemRow({ item, label, now, onOpen }: { item: StandItem; label: string;
 	);
 }
 
-/** A wait AO derived itself (a worker's question, an approval, a parked Autopilot): it is answered in that session's chat. */
+/** A wait AO derived itself (a worker's question, an approval, a parked Autonomous): it is answered in that session's chat. */
 function AutoRow({ auto, now, onOpen }: { auto: StandAutoItem; now: number; onOpen: (sessionId: string, title: string) => void }) {
 	return (
 		<button className="pwa-row-button" onClick={() => onOpen(auto.sessionId, auto.projectName || auto.title)} type="button">

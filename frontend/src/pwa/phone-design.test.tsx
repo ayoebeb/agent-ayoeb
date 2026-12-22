@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Markdown from "./components/Markdown";
 import { applyTheme, followSystemTheme } from "./lib/theme";
-import { fakePc, message, project, renderApp, session, snapshot, standItem } from "./test-pc";
+import { errorReply, fakePc, message, project, renderApp, session, snapshot, standItem } from "./test-pc";
 
 const PASSWORD = "secret12";
 
@@ -105,29 +105,49 @@ describe("Stand: the big button", () => {
 		expect(calls.some((call) => call.method === "POST")).toBe(false);
 	});
 
-	it("shows a run of Autopilot as one strip above the card and opens its chat", async () => {
+	it("shows a run of Autonomous as one strip above the card and opens its chat", async () => {
 		fakePc({ ...baseRoutes, "GET /api/v1/autopilot": { runs: [run()] } });
 		renderApp();
 
-		const strip = await screen.findByRole("button", { name: /Autopilot on · 4 of 30/ });
+		const strip = await screen.findByRole("button", { name: /Autonomous on · 4 of 30/ });
 		await userEvent.click(strip);
 		expect(await screen.findByText("Two PRs wait for review.")).toBeInTheDocument();
 	});
 });
 
-describe("Autopilot in a chat", () => {
+describe("Stand card explanation", () => {
+	it("shows the whole explanation, formatted, above the choices, with no fold", async () => {
+		fakePc({
+			...baseRoutes,
+			"GET /api/v1/stand": { items: [standItem({ detail: "Zo herstart je Ayo:\n\n1. Sluit **alle** vensters\n2. Start Ayo opnieuw\n\nDaarna openen chats op je iPhone." })], auto: [] },
+		});
+		renderApp();
+
+		await userEvent.click(await screen.findByRole("button", { name: /Merge the login fix\?/ }));
+		const sheet = await screen.findByRole("dialog", { name: "Merge the login fix?" });
+		expect(within(sheet).queryByText("Why am I asked?")).not.toBeInTheDocument();
+		expect(sheet.querySelector("details")).toBeNull();
+		const text = within(sheet).getByText(/Zo herstart je Ayo/);
+		expect(within(sheet).getByText("alle").tagName).toBe("STRONG");
+		expect(sheet.querySelectorAll("ol li")).toHaveLength(2);
+		const choice = within(sheet).getByRole("button", { name: /Ship it/ });
+		expect(text.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+});
+
+describe("Autonomous in a chat", () => {
 	it("starts from the chip, with the limits written out, and posts the task", async () => {
 		const calls = fakePc({ ...baseRoutes, "POST /api/v1/sessions/mer-orch/autopilot": { run: run() } });
 		renderApp();
 		await openChat();
 
-		await userEvent.click(await screen.findByRole("button", { name: "Autopilot" }));
-		const sheet = await screen.findByRole("dialog", { name: "Autopilot" });
+		await userEvent.click(await screen.findByRole("button", { name: "Autonomous" }));
+		const sheet = await screen.findByRole("dialog", { name: "Autonomous" });
 		expect(sheet).toHaveTextContent(/never spends money/i);
 		expect(sheet).toHaveTextContent(/parked for you/i);
 
 		await userEvent.type(within(sheet).getByLabelText("Task"), "Make the importer faster");
-		await userEvent.click(within(sheet).getByRole("button", { name: "Start Autopilot" }));
+		await userEvent.click(within(sheet).getByRole("button", { name: "Start Autonomous" }));
 
 		await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
 		const started = calls.find((call) => call.method === "POST");
@@ -135,7 +155,33 @@ describe("Autopilot in a chat", () => {
 		expect(started?.body).toEqual({ task: "Make the importer faster" });
 	});
 
-	it("stops with one tap and no question, and keeps the message box while it runs", async () => {
+	it("sends the task exactly as typed, and keeps the text when the start fails", async () => {
+		let attempts = 0;
+		const calls = fakePc({
+			...baseRoutes,
+			"POST /api/v1/sessions/mer-orch/autopilot": () => (++attempts === 1 ? errorReply(500, "BOOM", "The PC could not start it") : { run: run() }),
+		});
+		renderApp();
+		await openChat();
+
+		await userEvent.click(await screen.findByRole("button", { name: "Autonomous" }));
+		const typed = "  Maak de importer sneller,\n  en laat de tests groen.  ";
+		await userEvent.type(within(await screen.findByRole("dialog", { name: "Autonomous" })).getByLabelText("Task"), typed);
+		await userEvent.click(screen.getByRole("button", { name: "Start Autonomous" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(/could not start/i);
+		expect(screen.getByLabelText("Task")).toHaveValue(typed);
+		// Closing the sheet and opening it again after the failure still shows the text.
+		await userEvent.click(screen.getByRole("button", { name: "Autonomous" }).closest(".pwa-sheet-backdrop") as HTMLElement);
+		await userEvent.click(await screen.findByRole("button", { name: "Autonomous" }));
+		expect(await screen.findByLabelText("Task")).toHaveValue(typed);
+
+		await userEvent.click(screen.getByRole("button", { name: "Start Autonomous" }));
+		await waitFor(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(2));
+		expect(calls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([{ task: typed }, { task: typed }]);
+	});
+
+	it("asks once before it stops, and keeps the message box while it runs", async () => {
 		const calls = fakePc({
 			...baseRoutes,
 			"GET /api/v1/autopilot": { runs: [run()] },
@@ -145,17 +191,25 @@ describe("Autopilot in a chat", () => {
 		renderApp();
 		await openChat();
 
-		const card = await screen.findByRole("region", { name: "Autopilot" });
+		const card = await screen.findByRole("region", { name: "Autonomous" });
 		expect(screen.getByLabelText("Message")).toBeInTheDocument();
-		await userEvent.click(within(card).getByRole("button", { name: "Stop Autopilot" }));
+		await userEvent.click(within(card).getByRole("button", { name: "Stop Autonomous" }));
 
-		await waitFor(() => expect(calls.some((call) => call.path.endsWith("/autopilot/stop"))).toBe(true));
-		expect(screen.queryByRole("dialog", { name: "Autopilot" })).not.toBeInTheDocument();
+		const sure = await screen.findByRole("alertdialog", { name: "Confirm" });
+		expect(sure).toHaveTextContent("Stop Autonomous?");
+		expect(calls.some((call) => call.path.endsWith("/autopilot/stop"))).toBe(false);
+
+		await userEvent.click(within(sure).getByRole("button", { name: "Cancel" }));
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		expect(calls.some((call) => call.path.endsWith("/autopilot/stop"))).toBe(false);
+
+		await userEvent.click(within(card).getByRole("button", { name: "Stop Autonomous" }));
+		await userEvent.click(within(await screen.findByRole("alertdialog", { name: "Confirm" })).getByRole("button", { name: "Stop" }));
+		await waitFor(() => expect(calls.filter((call) => call.path.endsWith("/autopilot/stop"))).toHaveLength(1));
 	});
 
 	it("shows what it parked for the owner, lets them mark it handled, and continue", async () => {
-		const parkedItem = { id: "ev-9", kind: "parked", summary: "Pay the invoice for the test server", detail: "It needs a card, so Autopilot did not do it.", createdAt: NOW };
+		const parkedItem = { id: "ev-9", kind: "parked", summary: "Pay the invoice for the test server", detail: "It needs a card, so Autonomous did not do it.", createdAt: NOW };
 		const calls = fakePc({
 			...baseRoutes,
 			"GET /api/v1/autopilot": { runs: [run({ state: "parked", openParkedItemCount: 1 })] },
@@ -166,9 +220,9 @@ describe("Autopilot in a chat", () => {
 		renderApp();
 		await openChat();
 
-		const card = await screen.findByRole("region", { name: "Autopilot" });
+		const card = await screen.findByRole("region", { name: "Autonomous" });
 		expect(await within(card).findByText("Pay the invoice for the test server")).toBeInTheDocument();
-		expect(within(card).getByRole("button", { name: "Stop Autopilot" })).toBeInTheDocument();
+		expect(within(card).getByRole("button", { name: "Stop Autonomous" })).toBeInTheDocument();
 
 		await userEvent.click(within(card).getByRole("button", { name: "Mark handled" }));
 		await waitFor(() => expect(calls.some((call) => call.path === "/api/v1/autopilot/items/ev-9/resolve")).toBe(true));
@@ -189,8 +243,8 @@ describe("Autopilot in a chat", () => {
 		renderApp();
 		await openChat();
 
-		const card = await screen.findByRole("region", { name: "Autopilot" });
-		await userEvent.click(within(card).getByRole("button", { name: /Autopilot finished/ }));
+		const card = await screen.findByRole("region", { name: "Autonomous" });
+		await userEvent.click(within(card).getByRole("button", { name: /Autonomous finished/ }));
 		await userEvent.click(await within(card).findByRole("button", { name: "Undo" }));
 		await waitFor(() => expect(calls.some((call) => call.path === "/api/v1/autopilot/items/ev-4/undo")).toBe(true));
 	});
@@ -200,19 +254,22 @@ describe("Autopilot in a chat", () => {
 		renderApp({ strict: true });
 		await openChat();
 
-		await userEvent.click(await screen.findByRole("button", { name: "Autopilot" }));
-		expect(await screen.findAllByRole("dialog", { name: "Autopilot" })).toHaveLength(1);
+		await userEvent.click(await screen.findByRole("button", { name: "Autonomous" }));
+		expect(await screen.findAllByRole("dialog", { name: "Autonomous" })).toHaveLength(1);
 	});
 });
 
 describe("Workers and chats", () => {
-	it("groups workers by what they need from the owner", async () => {
+	it("lists what needs the owner first, and keeps merged and finished work in a closed Done group", async () => {
 		fakePc({
 			...baseRoutes,
 			"GET /api/v1/sessions": {
 				sessions: [
 					session({ id: "mer-1", displayName: "Fix login", status: "working", displayStatus: "Working" }),
 					session({ id: "mer-2", displayName: "Write docs", status: "needs_input", displayStatus: "Needs input" }),
+					session({ id: "mer-3", displayName: "Importer", status: "mergeable", displayStatus: "Mergeable" }),
+					session({ id: "mer-4", displayName: "Old price list", status: "merged", displayStatus: "Merged" }),
+					session({ id: "mer-5", displayName: "Spelling", status: "idle", displayStatus: "Idle" }),
 				],
 			},
 		});
@@ -221,7 +278,14 @@ describe("Workers and chats", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /^Workers/ }));
 		expect(await screen.findByRole("button", { name: /Fix login/ })).toBeInTheDocument();
 		const groups = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent ?? "");
-		expect(groups.findIndex((text) => text.startsWith("Needs you"))).toBeLessThan(groups.findIndex((text) => text.startsWith("Working")));
+		expect(groups.map((text) => text.replace(/\s*\d+$/, ""))).toEqual(["Needs you", "Working", "Ready", "Done"]);
+		expect(groups[2]).toMatch(/Ready\s*1/);
+		expect(groups[3]).toMatch(/Done\s*2/);
+
+		expect(screen.queryByRole("button", { name: /Old price list/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /^Done/ }));
+		expect(screen.getByRole("button", { name: /Old price list/ })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /Spelling/ })).toBeInTheDocument();
 	});
 
 	it("puts the chat that needs the owner first and marks a run in the list", async () => {
@@ -241,7 +305,7 @@ describe("Workers and chats", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
 		const rows = await screen.findAllByRole("button", { name: /^(Mer|Yoobi)/ });
 		expect(rows[0]).toHaveTextContent("Yoobi");
-		expect(rows[0]).toHaveTextContent(/Autopilot parked/);
+		expect(rows[0]).toHaveTextContent(/Autonomous parked/);
 	});
 });
 

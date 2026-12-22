@@ -95,15 +95,11 @@ export function StandDetail({ item, onClose, confirmOption }: { item: StandItem;
 					<h2 className="pwa-detail-title">{item.title}</h2>
 
 					{item.detail ? (
-						<details className="pwa-why">
-							<summary>
-								<span>Why am I asked?</span>
-								<Icon name="down" size={20} />
-							</summary>
+						<div className="pwa-detail-text">
 							<LinkScopeContext.Provider value={scope}>
 								<MessageText text={item.detail} />
 							</LinkScopeContext.Provider>
-						</details>
+						</div>
 					) : null}
 
 					{item.command ? (
