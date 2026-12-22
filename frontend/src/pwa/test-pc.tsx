@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
+import { StrictMode } from "react";
 import { vi } from "vitest";
 import { App } from "./App";
 import type { ConversationMessage, ConversationSnapshot, ProjectSummary, SessionView, StandResponse } from "./lib/api";
@@ -42,13 +43,15 @@ export const fileReply = (content: string, type: string) => new Response(content
 export const errorReply = (status: number, code: string, message: string) =>
 	new Response(JSON.stringify({ code, message }), { status, headers: { "Content-Type": "application/json" } });
 
-export function renderApp() {
+export function renderApp({ strict = false }: { strict?: boolean } = {}) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
-	return render(
+	const app = (
 		<QueryClientProvider client={queryClient}>
 			<App />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	// The phone gets the same double mounting in a development build: views must survive it.
+	return render(strict ? <StrictMode>{app}</StrictMode> : app);
 }
 
 const NOW = "2026-12-22T10:00:00Z";

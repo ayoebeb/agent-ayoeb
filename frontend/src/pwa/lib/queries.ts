@@ -103,9 +103,10 @@ export function useLastMessage(sessionId: string) {
 	const { api } = useAppSession();
 	return useQuery({
 		queryKey: ["last-message", sessionId],
-		queryFn: async (): Promise<ConversationMessage | undefined> => {
+		// null, not undefined: a chat with no messages is an answer, and React Query treats undefined as an error.
+		queryFn: async (): Promise<ConversationMessage | null> => {
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
-			return [...snapshot.messages].sort((a, b) => b.sequence - a.sequence)[0];
+			return [...snapshot.messages].sort((a, b) => b.sequence - a.sequence)[0] ?? null;
 		},
 		refetchInterval: 15_000,
 		networkMode: "always",
@@ -115,11 +116,21 @@ export function useLastMessage(sessionId: string) {
 /** An open chat. It is read again every few seconds, which is what makes it live on a phone. */
 export function useConversation(sessionId: string) {
 	const { api } = useAppSession();
+	const queryClient = useQueryClient();
 	return useQuery({
 		queryKey: ["conversation", sessionId],
 		queryFn: async () => {
+			// Every few seconds only the newest message is asked for (a few hundred bytes). The 80
+			// messages (up to over a megabyte) come again only when that message, or what the chat
+			// is doing, differs from what the phone has. A message still being written changes its
+			// text and revision, so streaming shows as before.
+			const probe = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
+			const last = [...probe.messages].sort((a, b) => b.sequence - a.sequence)[0];
+			const mark = last ? `${last.id}:${last.revision}:${last.text.length}:${last.streaming}:${probe.controller}` : `none:${probe.controller}`;
+			const have = queryClient.getQueryData<ConversationSnapshot & { mark?: string }>(["conversation", sessionId]);
+			if (have && have.mark === mark) return have;
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 80 });
-			return { ...snapshot, messages: [...snapshot.messages].sort((a, b) => a.sequence - b.sequence) };
+			return { ...snapshot, messages: [...snapshot.messages].sort((a, b) => a.sequence - b.sequence), mark };
 		},
 		refetchInterval: 2_500,
 		networkMode: "always",

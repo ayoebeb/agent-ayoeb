@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorReply, fakePc, fileReply, message, project, renderApp, session, snapshot, standItem } from "./test-pc";
@@ -13,6 +13,7 @@ const created: string[] = [];
 const revoked: string[] = [];
 
 beforeEach(() => {
+	window.history.replaceState(null, "");
 	window.localStorage.clear();
 	window.localStorage.setItem("ao.pwa.password", PASSWORD);
 	created.length = 0;
@@ -28,10 +29,12 @@ beforeEach(() => {
 	});
 });
 
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	// Closing a view takes its history entry back a moment later; let that finish before the next test.
+	await new Promise((resolve) => setTimeout(resolve, 60));
 });
 
 const routes = (messages: ReturnType<typeof message>[], extra: Record<string, unknown> = {}) => ({
@@ -449,4 +452,106 @@ describe("sending photos and files", () => {
 		await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
 		await waitFor(() => expect(within(chat).getByLabelText("Message")).toHaveValue("Try again later"));
 	});
+});
+
+describe("views stay open under StrictMode (the development build mounts twice)", () => {
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+	const depth = () => (window.history.state as { ayoDepth?: number } | null)?.ayoDepth ?? 0;
+	const strictChat = async () => {
+		renderApp({ strict: true });
+		await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /Mer/ }));
+		return screen.findByRole("dialog", { name: "Mer" });
+	};
+
+	it("keeps a chat open after the tap, with one history entry", async () => {
+		fakePc(routes(assistant("hello there")));
+		const chat = await strictChat();
+		await act(settle);
+		expect(screen.getByRole("dialog", { name: "Mer" })).toBe(chat);
+		expect(within(chat).getByText("hello there")).toBeInTheDocument();
+		expect(depth()).toBe(1);
+	});
+
+	it("keeps a Stand card open after the tap", async () => {
+		fakePc(routes([], { "GET /api/v1/stand": { items: [standItem()], auto: [] } }));
+		renderApp({ strict: true });
+		await userEvent.click(await screen.findByRole("button", { name: /Merge the login fix\?/ }));
+		await act(settle);
+		expect(screen.getByRole("dialog", { name: "Merge the login fix?" })).toBeInTheDocument();
+		expect(depth()).toBe(1);
+	});
+
+	it("keeps a file viewer open on top of a chat, and the back gesture closes only the top one", async () => {
+		fakePc(routes(assistant("[open it](ao://sessions/mer/mer-orch/artifacts/n.txt)"), { "GET /api/v1/sessions/mer-orch/artifact-files/n.txt": () => fileReply("note", "text/plain") }));
+		const chat = await strictChat();
+		await userEvent.click(await within(chat).findByRole("button", { name: "open it" }));
+		await screen.findByRole("dialog", { name: "n.txt" });
+		await act(settle);
+		expect(screen.getByRole("dialog", { name: "n.txt" })).toBeInTheDocument();
+		expect(depth()).toBe(2);
+
+		await act(async () => {
+			window.history.back();
+			await settle();
+		});
+		expect(screen.queryByRole("dialog", { name: "n.txt" })).toBeNull();
+		expect(screen.getByRole("dialog", { name: "Mer" })).toBeInTheDocument();
+		expect(depth()).toBe(1);
+
+		await act(async () => {
+			window.history.back();
+			await settle();
+		});
+		expect(screen.queryByRole("dialog", { name: "Mer" })).toBeNull();
+		expect(depth()).toBe(0);
+	});
+
+	it("leaves the history clean when the Back button closes views", async () => {
+		fakePc(routes(assistant("[open it](ao://sessions/mer/mer-orch/artifacts/n.txt)"), { "GET /api/v1/sessions/mer-orch/artifact-files/n.txt": () => fileReply("note", "text/plain") }));
+		const chat = await strictChat();
+		await userEvent.click(await within(chat).findByRole("button", { name: "open it" }));
+		const viewer = await screen.findByRole("dialog", { name: "n.txt" });
+		await userEvent.click(within(viewer).getByRole("button", { name: /Back/ }));
+		await act(settle);
+		expect(screen.queryByRole("dialog", { name: "n.txt" })).toBeNull();
+		expect(screen.getByRole("dialog", { name: "Mer" })).toBeInTheDocument();
+		expect(depth()).toBe(1);
+
+		await userEvent.click(within(screen.getByRole("dialog", { name: "Mer" })).getByRole("button", { name: /Back/ }));
+		await act(settle);
+		expect(screen.queryByRole("dialog", { name: "Mer" })).toBeNull();
+		expect(depth()).toBe(0);
+	});
+});
+
+describe("an open chat is light on mobile data", () => {
+	it("asks for one message each time, and loads the whole chat again only when something changed", async () => {
+		const limits: string[] = [];
+		let last = message(2, "assistant", "Two PRs wait.");
+		fakePc(
+			routes([], {
+				"GET /api/v1/sessions/mer-orch/conversation": (call: { query: URLSearchParams }) => {
+					limits.push(call.query.get("limit") ?? "");
+					return snapshot(call.query.get("limit") === "1" ? [last] : [message(1, "user", "Status?"), last]);
+				},
+			}),
+		);
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /Mer/ }));
+		const chat = await screen.findByRole("dialog", { name: "Mer" });
+		expect(await within(chat).findByText("Status?")).toBeInTheDocument();
+		const full = () => limits.filter((limit) => limit === "80").length;
+		expect(full()).toBe(1);
+
+		// Nothing changes: the next checks are single-message asks only.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 5_600)));
+		expect(limits.filter((limit) => limit === "1").length).toBeGreaterThan(2);
+		expect(full()).toBe(1);
+
+		last = message(3, "assistant", "Merged it.");
+		await within(chat).findByText("Merged it.", {}, { timeout: 6_000 });
+		expect(full()).toBe(2);
+	}, 20_000);
 });

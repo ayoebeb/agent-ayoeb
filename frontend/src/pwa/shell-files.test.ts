@@ -50,3 +50,12 @@ describe("the installable shell", () => {
 		expect(worker).not.toMatch(/\/api\/v1/);
 	});
 });
+
+describe("the phone app build", () => {
+	it("is always a production build, whatever NODE_ENV the caller has", () => {
+		const script = readFileSync(join(here, "../../scripts/build-phone-app.mjs"), "utf8");
+		expect(script).toContain('NODE_ENV: "production"');
+		expect(script).toContain("env: phoneBuildEnv()");
+		expect(script).toContain('"--mode", "production"');
+	});
+});
