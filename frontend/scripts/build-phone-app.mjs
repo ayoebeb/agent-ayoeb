@@ -29,11 +29,19 @@ export function installPhoneApp(from = phoneAppBuildDir, to = phoneAppEmbedDir) 
 	cpSync(from, to, { recursive: true });
 }
 
+/** The environment of the phone app build: the caller's, with NODE_ENV forced to production. */
+export function phoneBuildEnv(env = process.env) {
+	return { ...env, NODE_ENV: "production" };
+}
+
 /** Builds the phone web app and puts it where the daemon build embeds it. */
 export function buildPhoneApp() {
 	const viteBin = join(frontendRoot, "node_modules", "vite", "bin", "vite.js");
-	const result = spawnSync(process.execPath, [viteBin, "build", "--config", join(frontendRoot, "vite.pwa.config.ts")], {
+	const result = spawnSync(process.execPath, [viteBin, "build", "--mode", "production", "--config", join(frontendRoot, "vite.pwa.config.ts")], {
 		cwd: frontendRoot,
+		// Always the production build: an inherited NODE_ENV=development (the daily app runs with it)
+		// would ship React's development build to the phone, with its double-mounting StrictMode.
+		env: phoneBuildEnv(),
 		stdio: "inherit",
 		windowsHide: true,
 	});

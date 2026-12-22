@@ -72,7 +72,7 @@ describe("header and log out", () => {
 
 	it("shows PC offline when it does not answer", async () => {
 		signedIn();
-		fakePc({ ...baseRoutes, "GET /api/v1/identity": { __status: 503 } });
+		fakePc({ ...baseRoutes, "GET /api/v1/projects": { __status: 503 } });
 		renderApp();
 		await waitFor(() => expect(screen.getByRole("button", { name: "Connection" })).toHaveTextContent("PC offline"));
 	});

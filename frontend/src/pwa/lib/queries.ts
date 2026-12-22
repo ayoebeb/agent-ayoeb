@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { withAttachmentReferences } from "../../renderer/components/chat/messageAttachments";
 import { sortStandItems, type StandAnswer, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
-import { probePc, type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
+import { type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
 import { useAppSession } from "./session-context";
 
 /** This phone only talks to the PC it was loaded from, which the Stand calls "local". */
@@ -19,9 +20,10 @@ export function useNow(intervalMs = 30_000): number {
 
 /** Whether the PC answers; asked every few seconds while the app is open. Undefined until the first answer. */
 export function usePcOnline(): boolean | undefined {
+	const { api } = useAppSession();
 	const { data } = useQuery({
 		queryKey: ["pc-online"],
-		queryFn: () => probePc(),
+		queryFn: () => api.probe(),
 		refetchInterval: 8_000,
 		retry: false,
 		networkMode: "always",
@@ -102,9 +104,10 @@ export function useLastMessage(sessionId: string) {
 	const { api } = useAppSession();
 	return useQuery({
 		queryKey: ["last-message", sessionId],
-		queryFn: async (): Promise<ConversationMessage | undefined> => {
+		// null, not undefined: a chat with no messages is an answer, and React Query treats undefined as an error.
+		queryFn: async (): Promise<ConversationMessage | null> => {
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
-			return [...snapshot.messages].sort((a, b) => b.sequence - a.sequence)[0];
+			return [...snapshot.messages].sort((a, b) => b.sequence - a.sequence)[0] ?? null;
 		},
 		refetchInterval: 15_000,
 		networkMode: "always",
@@ -114,22 +117,65 @@ export function useLastMessage(sessionId: string) {
 /** An open chat. It is read again every few seconds, which is what makes it live on a phone. */
 export function useConversation(sessionId: string) {
 	const { api } = useAppSession();
+	const queryClient = useQueryClient();
 	return useQuery({
 		queryKey: ["conversation", sessionId],
 		queryFn: async () => {
+			// Every few seconds only the newest message is asked for (a few hundred bytes). The 80
+			// messages (up to over a megabyte) come again only when that message, or what the chat
+			// is doing, differs from what the phone has. A message still being written changes its
+			// text and revision, so streaming shows as before.
+			const probe = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
+			const last = [...probe.messages].sort((a, b) => b.sequence - a.sequence)[0];
+			const mark = last ? `${last.id}:${last.revision}:${last.text.length}:${last.streaming}:${probe.controller}` : `none:${probe.controller}`;
+			const have = queryClient.getQueryData<ConversationSnapshot & { mark?: string }>(["conversation", sessionId]);
+			if (have && have.mark === mark) return have;
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 80 });
-			return { ...snapshot, messages: [...snapshot.messages].sort((a, b) => a.sequence - b.sequence) };
+			return { ...snapshot, messages: [...snapshot.messages].sort((a, b) => a.sequence - b.sequence), mark };
 		},
 		refetchInterval: 2_500,
 		networkMode: "always",
 	});
 }
 
+/** The name of a chat opened from a link, which no list gave a title for. */
+export function useSessionTitle(sessionId: string, enabled: boolean) {
+	const { api } = useAppSession();
+	return useQuery({
+		queryKey: ["session", sessionId],
+		queryFn: async () => {
+			const { session } = await api.get<{ session: SessionView }>(sessionPath(sessionId));
+			return session.displayName || session.projectId || session.id;
+		},
+		enabled,
+		staleTime: 60_000,
+		retry: false,
+		networkMode: "always",
+	});
+}
+
+/** A photo or a file to send with a message. Photos travel inside the message, other files are put in the workspace first. */
+export type Outgoing = { kind: "image"; image: AttachmentInput } | { kind: "file"; name: string; file: AttachmentInput };
+
 export function useSendMessage(sessionId: string) {
 	const { api } = useAppSession();
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (text: string) => api.post(`${sessionPath(sessionId)}/conversation/messages`, { text, clientMessageId: crypto.randomUUID() }),
+		mutationFn: async ({ text, attachments = [] }: { text: string; attachments?: Outgoing[] }) => {
+			const images = attachments.flatMap((entry) => (entry.kind === "image" ? [entry.image] : []));
+			const files = attachments.flatMap((entry) => (entry.kind === "file" ? [entry.file] : []));
+			// Files first: the message names the places they were put in, so the agent can open them.
+			let body = text || (images.length > 0 && files.length === 0 ? "(photo)" : text);
+			if (files.length > 0) {
+				const staged = await api.post<{ paths: string[] }>(`${sessionPath(sessionId)}/attachments`, { attachments: files });
+				body = withAttachmentReferences(text, staged.paths);
+			}
+			return api.post(
+				`${sessionPath(sessionId)}/conversation/messages`,
+				{ text: body, clientMessageId: crypto.randomUUID(), ...(images.length ? { attachments: images } : {}) },
+				images.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
+			);
+		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["conversation", sessionId] }),
 	});
 }
