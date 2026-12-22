@@ -160,11 +160,36 @@ func browserRequestAllowed(r *http.Request, allowed map[string]struct{}) bool {
 	if origin == "http://localhost" && authenticatedLANBearer(r) {
 		return true
 	}
+	// The phone web app is served from this listener, so its own requests carry
+	// an Origin that names the address it was loaded from. Only a request that
+	// already presented the connection password as a Bearer token may use that,
+	// and only for the exact host the request arrived on (or the host a reverse
+	// proxy forwarded): the origin check exists to stop a hostile page from
+	// riding ambient credentials, and a Bearer token is not ambient.
+	if authenticatedLANBearer(r) && originMatchesRequestHost(origin, r) {
+		return true
+	}
 	// A preview may use its own files, never the API or another preview.
 	u, err := url.Parse(origin)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil &&
 		u.Path == "" && u.RawQuery == "" && u.Fragment == "" &&
 		isPreviewHost(r.Host) && strings.EqualFold(u.Host, r.Host)
+}
+
+// originMatchesRequestHost reports whether origin is a plain http(s) origin
+// whose host is the Host of r, or the single X-Forwarded-Host a reverse proxy
+// (Tailscale serve, a tunnel) set.
+func originMatchesRequestHost(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	forwarded := r.Header.Values("X-Forwarded-Host")
+	return len(forwarded) == 1 && strings.EqualFold(u.Host, strings.TrimSpace(forwarded[0]))
 }
 
 func writeOriginForbidden(w http.ResponseWriter, r *http.Request) {

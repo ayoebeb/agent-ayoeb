@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { buildPhoneApp } from "./build-phone-app.mjs";
 import { meetsMinimumVersion, parseGoVersion, parseMinimumGoVersion } from "./go-version.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +50,18 @@ if (isWindowsDev) {
 } else {
 	rmSync(outDir, { recursive: true, force: true });
 	mkdirSync(outDir, { recursive: true });
+}
+
+// The phone web app (/m/ on the Connect Mobile listener) is embedded in the
+// daemon, so it is built first. AO_SKIP_PHONE_APP=1 builds a daemon without it
+// (it then answers /m/ with a note that the app is missing).
+if (process.env.AO_SKIP_PHONE_APP !== "1") {
+	try {
+		buildPhoneApp();
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : error);
+		process.exit(1);
+	}
 }
 
 // Stamp `ao version` so a packaged CLI names its build instead of "dev".

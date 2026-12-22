@@ -24,6 +24,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [cloud-refactor.md](cloud-refactor.md)                 | Historical split design for shared Cloud contracts and UI; not the current setup guide. |
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
 | [development.md](development.md)                       | Prerequisites, build steps, running tests, and troubleshooting for local development.                                 |
+| [phone-web-app.md](phone-web-app.md)                   | The phone web app (Safari, Add to Home Screen) served by the Connect Mobile listener at `/m/`.                        |
 | [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |
 | [harnesses/mimo-code.md](harnesses/mimo-code.md)       | MiMo Code TUI setup, permissions, activity hooks, exact restore, and current limits.                                 |
 | [harnesses/deepseek-harness.md](harnesses/deepseek-harness.md) | DeepSeek Harness Chat over ACP, headless task mode, credentials, and current limits.                        |

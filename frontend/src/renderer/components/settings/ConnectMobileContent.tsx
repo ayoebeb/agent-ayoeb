@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
 import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
+import { ConnectMobileWebApp } from "./ConnectMobileWebApp";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 import { PairingQr } from "./PairingQr";
 import { scramblePairingCodes } from "./qrScramble";
@@ -718,6 +719,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				<ScanIntro />
 
 				{qrValue && (
+					<>
 					<dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-1 text-control leading-6">
 						<dt className="text-settings-muted">{t("mobile.address")}</dt>
 						<dd className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
@@ -765,6 +767,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 							</span>
 						</dd>
 					</dl>
+					<ConnectMobileWebApp endpoints={status.endpoints} />
+					</>
 				)}
 
 				{unreachable && (

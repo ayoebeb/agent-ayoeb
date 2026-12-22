@@ -1,0 +1,125 @@
+import type { components } from "../../api/schema";
+
+// The phone app talks to the daemon it was loaded from: the Connect Mobile
+// listener. Every URL is relative to where the page lives, so the same build
+// works on a LAN address, behind Tailscale serve, or behind a tunnel.
+
+export type SessionView = components["schemas"]["ControllersSessionView"];
+export type ProjectSummary = components["schemas"]["ProjectSummary"];
+export type ConversationSnapshot = components["schemas"]["ConversationSnapshotResponse"];
+export type ConversationMessage = components["schemas"]["ConversationMessageResponse"];
+export type StandResponse = components["schemas"]["StandResponse"];
+export type AttachmentInput = components["schemas"]["AttachmentInput"];
+
+/** An error answer of the daemon (its `{ code, message }` envelope) or a failed connection (status 0). */
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		readonly code: string | undefined,
+		message: string,
+	) {
+		super(message);
+		this.name = "ApiError";
+	}
+	/** The password was refused: wrong, or changed on the PC since. */
+	get isUnauthorized(): boolean {
+		return this.status === 401;
+	}
+	/** Too many wrong passwords from this phone; the PC makes it wait. */
+	get isLockedOut(): boolean {
+		return this.status === 429;
+	}
+	/** The PC could not be reached at all. */
+	get isOffline(): boolean {
+		return this.status === 0;
+	}
+}
+
+/**
+ * The address the daemon's API starts at. The app lives at `<prefix>/m/`; a
+ * reverse proxy may add a prefix, and the API sits under the same one.
+ */
+export function apiBaseUrl(location: Pick<Location, "origin" | "pathname"> = window.location): string {
+	const at = location.pathname.indexOf("/m/");
+	return location.origin + (at > 0 ? location.pathname.slice(0, at) : "");
+}
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+export type Api = {
+	get<T>(path: string, query?: Query): Promise<T>;
+	post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T>;
+};
+
+export type ApiOptions = {
+	/** Called when the PC refuses the password, so the app can ask for it again. */
+	onUnauthorized?: () => void;
+	baseUrl?: string;
+	fetch?: typeof fetch;
+};
+
+function errorFrom(status: number, body: unknown): ApiError {
+	const envelope = body && typeof body === "object" ? (body as { code?: unknown; message?: unknown; error?: unknown }) : {};
+	const nested = envelope.error && typeof envelope.error === "object" ? (envelope.error as { code?: unknown; message?: unknown }) : {};
+	const code = [envelope.code, nested.code].find((value): value is string => typeof value === "string" && value !== "");
+	const message = [envelope.message, nested.message, envelope.error].find((value): value is string => typeof value === "string" && value !== "");
+	return new ApiError(status, code, message ?? `The PC answered ${status}`);
+}
+
+/** A client that sends the connection password as a Bearer token on every call. */
+export function createApi(password: string, options: ApiOptions = {}): Api {
+	const send = options.fetch ?? ((input, init) => fetch(input, init));
+	const base = (options.baseUrl ?? apiBaseUrl()).replace(/\/+$/, "");
+
+	async function request<T>(method: "GET" | "POST", path: string, query?: Query, body?: unknown, extra?: Record<string, string>): Promise<T> {
+		const url = new URL(base + path);
+		for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
+		const headers: Record<string, string> = { Authorization: `Bearer ${password}`, Accept: "application/json", ...extra };
+		if (body !== undefined) headers["Content-Type"] = "application/json";
+		let response: Response;
+		try {
+			response = await send(url.toString(), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
+		} catch {
+			throw new ApiError(0, undefined, "Cannot reach your PC");
+		}
+		const text = await response.text();
+		let parsed: unknown;
+		try {
+			parsed = text ? JSON.parse(text) : undefined;
+		} catch {
+			parsed = undefined;
+		}
+		if (!response.ok) {
+			const failure = errorFrom(response.status, parsed);
+			if (failure.isUnauthorized) options.onUnauthorized?.();
+			throw failure;
+		}
+		return parsed as T;
+	}
+
+	return {
+		get: (path, query) => request("GET", path, query),
+		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
+	};
+}
+
+/** Whether the PC answers at all. This route needs no password (it only names the machine). */
+export async function probePc(baseUrl: string = apiBaseUrl(), send: typeof fetch = (input, init) => fetch(input, init)): Promise<boolean> {
+	try {
+		const response = await send(`${baseUrl.replace(/\/+$/, "")}/api/v1/identity`, { cache: "no-store" });
+		return response.ok;
+	} catch {
+		return false;
+	}
+}
+
+/** A message for the person, never a status code. */
+export function describeError(error: unknown): string {
+	if (error instanceof ApiError) {
+		if (error.isOffline) return "Cannot reach your PC. Is Ayo running and Connect Mobile on?";
+		if (error.isUnauthorized) return "The password is wrong, or it was changed on your PC.";
+		if (error.isLockedOut) return "Too many wrong passwords. Wait a minute and try again.";
+		return error.message;
+	}
+	return error instanceof Error ? error.message : "Something went wrong";
+}

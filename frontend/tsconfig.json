@@ -31,6 +31,7 @@
 		"makers/**/*.ts",
 		"vite.main.config.ts",
 		"vite.preload.config.ts",
+		"vite.pwa.config.ts",
 		"vite.renderer.config.ts",
 		"playwright.config.ts"
 	],

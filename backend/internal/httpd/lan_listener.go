@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilepwa"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
@@ -27,6 +28,9 @@ type LANManager struct {
 	// lanLoopbackTunnelPath, behind the same auth; loopbackSlots caps it.
 	loopbackTunnel http.Handler
 	loopbackSlots  chan struct{}
+	// pwa serves the phone web app's static shell under /m/ without a password:
+	// the page has to load before the owner can type one. See ADR 0007.
+	pwa http.Handler
 	defaultPort    int
 	log            *slog.Logger
 	state          *authState // shared with authMiddleware; SetPasswordHash writes through here
@@ -54,6 +58,7 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		state:       state,
 		lock:        lock,
 	}
+	m.pwa = mobilepwa.Handler()
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.loopbackSlots = make(chan struct{}, maxLoopbackTunnels)
 	m.loopbackTunnel = auth(http.HandlerFunc(m.serveLoopbackTunnel))
@@ -393,6 +398,13 @@ func (m *LANManager) Stop(ctx context.Context) error {
 
 func (m *LANManager) dispatch() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Static files only: the handler refuses anything but GET and HEAD and
+		// reads nothing but the embedded app. Its API calls come back through
+		// the authenticated handler below.
+		if mobilepwa.IsPath(r.URL.Path) {
+			m.pwa.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == lanTunnelPath {
 			m.tunnel.ServeHTTP(w, r)
 			return

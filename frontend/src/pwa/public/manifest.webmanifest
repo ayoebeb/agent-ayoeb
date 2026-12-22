@@ -1,0 +1,16 @@
+{
+	"name": "Ayo",
+	"short_name": "Ayo",
+	"description": "Your Ayo on your phone: the Stand, chats and workers of your PC.",
+	"start_url": "./",
+	"scope": "./",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#1b1c1d",
+	"theme_color": "#1b1c1d",
+	"icons": [
+		{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{ "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	]
+}
