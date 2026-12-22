@@ -306,7 +306,7 @@ type StandPRResponse struct {
 
 // StandAutoItemResponse is one fact derived from what AO already knows.
 type StandAutoItemResponse struct {
-	Kind        string           `json:"kind" enum:"worker,orchestrator_input,usage_prompt,autopilot_parked"`
+	Kind        string           `json:"kind" enum:"worker,orchestrator_input,usage_prompt,autopilot_parked,autonomous"`
 	Group       string           `json:"group" enum:"you,others"`
 	ProjectID   string           `json:"projectId"`
 	ProjectName string           `json:"projectName"`

@@ -1977,6 +1977,15 @@ const ProjectItem = memo(function ProjectItem({
 	// colour is never the only signal; a parked run needs the user and also lights
 	// the collapsed rail's attention dot.
 	const autopilotRun = useProjectAutopilot(workspace.hostId ?? LOCAL_HOST, workspace.id);
+	const autopilotLabel = autopilotRun
+		? t(
+				autopilotRun.state === "parked"
+					? "autopilot.sidebar.parked"
+					: autopilotRun.state === "paused_usage_limit"
+						? "autopilot.sidebar.paused"
+						: "autopilot.sidebar.on",
+			)
+		: undefined;
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
 		hostId: workspace.hostId,
@@ -2350,13 +2359,8 @@ const ProjectItem = memo(function ProjectItem({
 									) : null}
 									{autopilotRun ? (
 										<span
-											aria-label={t(
-												autopilotRun.state === "parked"
-													? "autopilot.sidebar.parked"
-													: autopilotRun.state === "paused_usage_limit"
-														? "autopilot.sidebar.paused"
-														: "autopilot.sidebar.on",
-											)}
+											aria-label={autopilotLabel}
+											title={autopilotLabel}
 											className="sidebar-expanded-chrome relative z-[1] inline-flex shrink-0 group-data-[collapsible=icon]:hidden"
 											data-autopilot-state={autopilotRun.state}
 											data-project-marker="autopilot"

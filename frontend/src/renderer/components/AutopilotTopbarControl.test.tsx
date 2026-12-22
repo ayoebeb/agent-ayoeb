@@ -68,7 +68,7 @@ const event = (overrides: Partial<AutopilotEvent> = {}): AutopilotEvent => ({
 
 const view = (overrides: Partial<AutopilotView> = {}): AutopilotView => ({ events: [], parked: [], warnings: [], ...overrides });
 
-function renderControl(props: { sessionTerminated?: boolean; canStart?: boolean } = {}) {
+function renderControl(props: { sessionTerminated?: boolean; canStart?: boolean; hideWhileOpen?: boolean } = {}) {
 	return render(
 		<TooltipProvider>
 			<AutopilotTopbarControl sessionId="mer-orchestrator-1" {...props} />
@@ -390,5 +390,22 @@ describe("without a way to start (the chat's mode picker starts the run)", () =>
 		expect(dialog).toHaveTextContent("mode picker");
 		expect(screen.queryByRole("textbox", { name: "Task" })).not.toBeInTheDocument();
 		expect(startMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("hideWhileOpen (the orchestrator chat shows its own running strip)", () => {
+	it("shows nothing while a run is open, so Stop is not offered twice", () => {
+		viewMock.mockReturnValue(view({ run: run() }));
+		renderControl({ canStart: false, hideWhileOpen: true });
+
+		expect(screen.queryByTestId("autopilot-control")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Stop Autonomous" })).not.toBeInTheDocument();
+	});
+
+	it("still shows the report dot once the run has ended", () => {
+		viewMock.mockReturnValue(view({ run: run({ state: "done", endedAt: "2026-11-17T10:00:00Z" }), report: { merged: [], decisions: [], parked: [], gaps: [] } as never }));
+		renderControl({ canStart: false, hideWhileOpen: true });
+
+		expect(screen.getByTestId("autopilot-control")).toBeInTheDocument();
 	});
 });

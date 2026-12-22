@@ -1519,6 +1519,8 @@
 	"autonomous.leave.failed": "No se pudo detener la ejecución: {{message}}",
 	"autonomous.start.needsText": "Escribe primero la tarea en el mensaje: Autonomous inicia una ejecución a partir de él.",
 	"autonomous.start.tooLong": "La tarea es demasiado larga para Autonomous (máximo {{max}} caracteres). Acórtala y envíala de nuevo.",
+	"autonomous.strip.aria": "Ejecución autónoma",
+	"autonomous.strip.log": "Registro",
 	"autopilot.button.tooltip": "Dar a esta sesión una tarea para que la termine sola",
 	"autopilot.button.reportReady": "Informe del piloto automático listo",
 	"autopilot.badge.running": "Autonomous activo · {{current}} de {{max}}",

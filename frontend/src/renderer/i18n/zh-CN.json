@@ -1476,6 +1476,8 @@
 	"autonomous.leave.failed": "无法停止运行：{{message}}",
 	"autonomous.start.needsText": "请先在消息中写下任务：Autonomous 会据此启动运行。",
 	"autonomous.start.tooLong": "任务对 Autonomous 来说太长（最多 {{max}} 个字符）。请缩短后重新发送。",
+	"autonomous.strip.aria": "自主运行",
+	"autonomous.strip.log": "日志",
 	"autopilot.button.tooltip": "交给这个会话一个任务，让它自己完成",
 	"autopilot.button.reportReady": "Autonomous报告已就绪",
 	"autopilot.badge.running": "Autonomous已开启 · {{current}} / {{max}}",

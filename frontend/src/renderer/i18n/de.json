@@ -1494,6 +1494,8 @@
 	"autonomous.leave.failed": "Der Lauf konnte nicht gestoppt werden: {{message}}",
 	"autonomous.start.needsText": "Schreibe zuerst die Aufgabe in die Nachricht: Autonomous startet daraus einen Lauf.",
 	"autonomous.start.tooLong": "Die Aufgabe ist für Autonomous zu lang (höchstens {{max}} Zeichen). Kürze sie und sende erneut.",
+	"autonomous.strip.aria": "Autonomer Lauf",
+	"autonomous.strip.log": "Protokoll",
 	"autopilot.button.tooltip": "Dieser Sitzung eine Aufgabe geben, die sie selbstständig erledigt",
 	"autopilot.button.reportReady": "Autonomous-Bericht bereit",
 	"autopilot.badge.running": "Autonomous an · {{current}} von {{max}}",

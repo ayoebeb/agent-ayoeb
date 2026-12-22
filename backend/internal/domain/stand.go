@@ -127,6 +127,9 @@ const (
 	StandAutoUsagePrompt StandAutoKind = "usage_prompt"
 	// StandAutoParked is an item Autopilot parked for the owner.
 	StandAutoParked StandAutoKind = "autopilot_parked"
+	// StandAutoAutonomous is an open Autonomous (Autopilot) run on a session: Key is
+	// the run id, Title its task, Detail "round/limit", "paused" or "parked".
+	StandAutoAutonomous StandAutoKind = "autonomous"
 )
 
 // StandReviewState is the state of AO's own reviewer on a worker.

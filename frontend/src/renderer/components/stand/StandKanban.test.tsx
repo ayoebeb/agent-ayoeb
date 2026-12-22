@@ -283,6 +283,17 @@ describe("StandKanban", () => {
 		expect(screen.getByRole("heading", { name: /Decide/ })).toHaveTextContent("Decide1");
 	});
 
+	it("marks a working Autonomous run in Others and a parked one in Decide, worded like the top bar", () => {
+		board([], [
+			derived("ap-1", { kind: "autonomous", group: "others", title: "Make the importer faster", detail: "3/30" }),
+			derived("ap-2", { kind: "autonomous", group: "you", title: "Ship the shop", detail: "parked" }),
+		]);
+		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Make the importer faster");
+		expect(column("others").getByTestId("stand-auto-row")).toHaveTextContent("Autonomous on · 3 of 30");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("Ship the shop");
+		expect(column("decide").getByTestId("stand-auto-row")).toHaveTextContent("needs you");
+	});
+
 	it("counts an item finished earlier this week in the footer", () => {
 		window.localStorage.setItem("ao.stand.done-log", JSON.stringify({ "local:p:gone:r1": NOW - 2 * DAY, "local:p:older:r1": NOW - 9 * DAY }));
 		board([item("sent", { answeredAt: new Date(NOW - 60_000).toISOString(), answer: "Yes" })]);

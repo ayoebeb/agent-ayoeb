@@ -1009,8 +1009,8 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 	for _, item := range view.Auto {
 		byKey[string(item.Kind)+":"+item.Key] = item
 	}
-	if len(view.Auto) != 5 {
-		t.Fatalf("auto = %+v, want orchestrator, two workers, one prompt, one parked", view.Auto)
+	if len(view.Auto) != 6 {
+		t.Fatalf("auto = %+v, want orchestrator, two workers, one prompt, one parked, one Autonomous run", view.Auto)
 	}
 	if got := byKey["orchestrator_input:"+string(f.orch.ID)]; got.Group != domain.StandGroupYou {
 		t.Fatalf("orchestrator = %+v", got)
@@ -1028,6 +1028,10 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 	}
 	if got := byKey["autopilot_parked:ev-1"]; got.Group != domain.StandGroupYou || got.Title != "Buy the licence" {
 		t.Fatalf("parked = %+v", got)
+	}
+	// The open run is marked on the Stand: working, so in "others", with its round.
+	if got := byKey["autonomous:ap-1"]; got.Group != domain.StandGroupOthers || got.Title != "ship" || got.Detail != "1/5" || got.SessionID != f.orch.ID {
+		t.Fatalf("autonomous run = %+v", got)
 	}
 	if len(view.Items) != 0 {
 		t.Fatalf("items = %+v, want nothing copied into the table", view.Items)

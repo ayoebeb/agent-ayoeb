@@ -35,8 +35,37 @@ func (s *Service) listAuto(ctx context.Context, project domain.ProjectID, names 
 	if err := s.autoParked(ctx, add); err != nil {
 		return nil, err
 	}
+	if err := s.autoAutonomous(ctx, add); err != nil {
+		return nil, err
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Since.Before(out[j].Since) })
 	return out, nil
+}
+
+// autoAutonomous adds one item per open Autonomous run, so the owner sees it
+// without opening the chat. A run that needs the owner sits in "you"; a run that
+// works or waits for a usage limit to end sits in "others". The parked items of a
+// run keep their own rows.
+func (s *Service) autoAutonomous(ctx context.Context, add func(domain.StandAutoItem)) error {
+	runs, err := s.store.ListOpenAutopilotRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("stand: autonomous runs: %w", err)
+	}
+	for _, run := range runs {
+		group := domain.StandGroupOthers
+		detail := fmt.Sprintf("%d/%d", run.Iteration+1, run.MaxIterations)
+		switch run.State {
+		case domain.AutopilotParked:
+			group, detail = domain.StandGroupYou, "parked"
+		case domain.AutopilotPausedUsageLimit:
+			detail = "paused"
+		}
+		add(domain.StandAutoItem{
+			Kind: domain.StandAutoAutonomous, Group: group, ProjectID: run.ProjectID, SessionID: run.SessionID,
+			Key: run.ID, Title: singleLine(run.Task), Detail: detail, Since: run.StartedAt,
+		})
+	}
+	return nil
 }
 
 // autoSessions adds one item per live worker, carrying its pull request and

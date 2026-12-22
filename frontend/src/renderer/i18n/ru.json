@@ -2041,6 +2041,8 @@
 	"autonomous.leave.failed": "Не удалось остановить выполнение: {{message}}",
 	"autonomous.start.needsText": "Сначала напишите задачу в сообщении: Autonomous запустит выполнение из него.",
 	"autonomous.start.tooLong": "Задача слишком длинная для Autonomous (не более {{max}} символов). Сократите её и отправьте снова.",
+	"autonomous.strip.aria": "Автономный запуск",
+	"autonomous.strip.log": "Журнал",
 	"autopilot.button.tooltip": "Дать этой сессии одну задачу, которую она доведёт до конца сама",
 	"autopilot.button.reportReady": "Отчёт автопилота готов",
 	"autopilot.badge.running": "Autonomous включён · {{current}} из {{max}}",

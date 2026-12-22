@@ -173,6 +173,8 @@ export function SessionTopbarActions({
 					sessionTerminated={session.isTerminated}
 					// An orchestrator chat starts a run from its mode picker ("Autonomous"); the bar only reports.
 					canStart={!(session.mode === "chat" && isOrchestratorSession(session))}
+					// The orchestrator chat shows its own running strip with Stop; the bar keeps only the report dot.
+					hideWhileOpen={session.mode === "chat" && isOrchestratorSession(session)}
 				/>
 			) : null}
 			{/* Cues run from the topbar into the selected session. */}

@@ -9673,7 +9673,7 @@ export interface components {
             /** @description Tells two items of one kind apart. */
             key: string;
             /** @enum {string} */
-            kind: "worker" | "orchestrator_input" | "usage_prompt" | "autopilot_parked";
+            kind: "worker" | "orchestrator_input" | "usage_prompt" | "autopilot_parked" | "autonomous";
             pr?: components["schemas"]["StandPRResponse"];
             projectId: string;
             projectName: string;

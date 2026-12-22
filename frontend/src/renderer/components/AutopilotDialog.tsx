@@ -224,7 +224,7 @@ function reasonText(reason: AutopilotRun["endReason"], t: TFn): string {
 	}
 }
 
-function eventKindText(kind: AutopilotEvent["kind"], t: TFn): string {
+export function eventKindText(kind: AutopilotEvent["kind"], t: TFn): string {
 	switch (kind) {
 		case "started": return t("autopilot.event.started");
 		case "iteration": return t("autopilot.event.iteration");

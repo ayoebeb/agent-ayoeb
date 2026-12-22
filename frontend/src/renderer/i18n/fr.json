@@ -1519,6 +1519,8 @@
 	"autonomous.leave.failed": "Impossible d'arrêter l'exécution : {{message}}",
 	"autonomous.start.needsText": "Écrivez d'abord la tâche dans le message : Autonomous lance une exécution à partir de celui-ci.",
 	"autonomous.start.tooLong": "La tâche est trop longue pour Autonomous ({{max}} caractères au maximum). Raccourcissez-la et renvoyez-la.",
+	"autonomous.strip.aria": "Exécution autonome",
+	"autonomous.strip.log": "Journal",
 	"autopilot.button.tooltip": "Donner à cette session une tâche à terminer toute seule",
 	"autopilot.button.reportReady": "Rapport du pilote automatique prêt",
 	"autopilot.badge.running": "Autonomous actif · {{current}} sur {{max}}",

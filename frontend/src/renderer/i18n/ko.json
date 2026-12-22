@@ -1494,6 +1494,8 @@
 	"autonomous.leave.failed": "실행을 중지하지 못했습니다: {{message}}",
 	"autonomous.start.needsText": "먼저 메시지에 작업을 입력하세요. Autonomous가 그 내용으로 실행을 시작합니다.",
 	"autonomous.start.tooLong": "작업이 Autonomous에 비해 너무 깁니다(최대 {{max}}자). 줄여서 다시 보내세요.",
+	"autonomous.strip.aria": "자율 실행",
+	"autonomous.strip.log": "로그",
 	"autopilot.button.tooltip": "이 세션에 스스로 끝낼 작업 하나를 맡깁니다",
 	"autopilot.button.reportReady": "Autonomous 보고서가 준비되었습니다",
 	"autopilot.badge.running": "Autonomous 실행 중 · {{current}} / {{max}}",

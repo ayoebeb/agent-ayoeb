@@ -770,6 +770,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
 				autonomous={autonomous.available ? autonomous : undefined}
+				autonomousStrip={!hostId && isOrchestratorSession(session)}
 				composerNotice={interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}

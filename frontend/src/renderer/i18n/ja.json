@@ -1494,6 +1494,8 @@
 	"autonomous.leave.failed": "実行を停止できませんでした: {{message}}",
 	"autonomous.start.needsText": "先にメッセージにタスクを入力してください。Autonomous はそれをもとに実行を開始します。",
 	"autonomous.start.tooLong": "タスクが長すぎます（Autonomous は最大 {{max}} 文字）。短くして再送信してください。",
+	"autonomous.strip.aria": "自律実行",
+	"autonomous.strip.log": "ログ",
 	"autopilot.button.tooltip": "このセッションに、自力で終わらせるタスクを1つ任せる",
 	"autopilot.button.reportReady": "Autonomousのレポートがあります",
 	"autopilot.badge.running": "Autonomous実行中 · {{current}} / {{max}}",

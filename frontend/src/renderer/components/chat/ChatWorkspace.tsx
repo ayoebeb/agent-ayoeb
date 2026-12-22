@@ -179,6 +179,7 @@ import { ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { AutonomousMode } from "../../hooks/useAutonomousMode";
+import { AutonomousRunStrip } from "./AutonomousRunStrip";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type StoredComposerAttachment } from "./ChatComposer";
@@ -496,6 +497,8 @@ export interface ChatWorkspaceProps {
 	agentSwitch?: AgentSwitchProps;
 	/** The Autonomous mode of an orchestrator chat, shown beside the permission modes. */
 	autonomous?: AutonomousMode;
+	/** Show the "Autonomous is running" strip while this orchestrator chat has an open run. */
+	autonomousStrip?: boolean;
 	/** A line above the chat box, such as a switch waiting for the next message. */
 	composerNotice?: ReactNode;
 	/**
@@ -811,6 +814,7 @@ function ChatWorkspaceContent({
 	models,
 	agentSwitch,
 	autonomous,
+	autonomousStrip,
 	composerNotice,
 	composerLockedPlaceholder,
 	savedCopy = false,
@@ -2077,6 +2081,7 @@ function ChatWorkspaceContent({
 						/>
 					)}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
+					{autonomousStrip ? <AutonomousRunStrip sessionId={snapshot.sessionId} /> : null}
 					<VersionSwitchBanner
 						staleBinary={session?.staleBinary}
 						hostId={activeRemoteHostId}

@@ -1982,6 +1982,8 @@
 	"autonomous.leave.failed": "Could not stop the run: {{message}}",
 	"autonomous.start.needsText": "Type the task in the message first: Autonomous starts a run from it.",
 	"autonomous.start.tooLong": "The task is too long for Autonomous (at most {{max}} characters). Shorten it and send again.",
+	"autonomous.strip.aria": "Autonomous run",
+	"autonomous.strip.log": "Log",
 	"autopilot.button.tooltip": "Give this session one task to finish on its own",
 	"autopilot.button.reportReady": "Autonomous report ready",
 	"autopilot.badge.running": "Autonomous on · {{current}} of {{max}}",

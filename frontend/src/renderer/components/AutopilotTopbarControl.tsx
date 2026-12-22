@@ -33,6 +33,7 @@ export function AutopilotTopbarControl({
 	sessionId,
 	sessionTerminated = false,
 	canStart = true,
+	hideWhileOpen = false,
 }: {
 	hostId?: HostId;
 	sessionId: string;
@@ -43,6 +44,8 @@ export function AutopilotTopbarControl({
 	 * while the session has never had a run.
 	 */
 	canStart?: boolean;
+	/** The chat shows an "Autonomous is running" strip with the same status and Stop, so the bar shows nothing while a run is open. */
+	hideWhileOpen?: boolean;
 }) {
 	const { t } = useTranslation();
 	const host = hostId ?? LOCAL_HOST;
@@ -67,6 +70,7 @@ export function AutopilotTopbarControl({
 	if (sessionTerminated && !run) return null;
 	// Nothing to show yet, and starting is done from the mode picker, not from here.
 	if (!canStart && !run) return null;
+	if (hideWhileOpen && isOpen) return null;
 
 	return (
 		<span className="inline-flex items-center" style={noDragStyle} data-testid="autopilot-control">
