@@ -30,11 +30,11 @@ type LANManager struct {
 	loopbackSlots  chan struct{}
 	// pwa serves the phone web app's static shell under /m/ without a password:
 	// the page has to load before the owner can type one. See ADR 0007.
-	pwa http.Handler
-	defaultPort    int
-	log            *slog.Logger
-	state          *authState // shared with authMiddleware; SetPasswordHash writes through here
-	lock           *lockout
+	pwa         http.Handler
+	defaultPort int
+	log         *slog.Logger
+	state       *authState // shared with authMiddleware; SetPasswordHash writes through here
+	lock        *lockout
 
 	transitionMu sync.Mutex // serializes Start and Stop without blocking status reads
 	mu           sync.Mutex
