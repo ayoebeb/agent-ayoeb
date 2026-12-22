@@ -53,6 +53,7 @@ function fakeApi(handlers: { blob?: (path: string, query?: Record<string, unknow
 			return handlers.get?.(path, query);
 		}) as Api["get"],
 		post: vi.fn() as unknown as Api["post"],
+		probe: async () => true,
 		getBlob: async (path, query) => {
 			urls.push(path + (query ? `?${new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString()}` : ""));
 			return handlers.blob!(path, query);
