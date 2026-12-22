@@ -9,7 +9,7 @@ export function dataUrlToBase64(dataUrl: string): string {
 	return comma < 0 ? dataUrl : dataUrl.slice(comma + 1);
 }
 
-function readAsDataUrl(blob: Blob): Promise<string> {
+export function readAsDataUrl(blob: Blob): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => resolve(String(reader.result ?? ""));

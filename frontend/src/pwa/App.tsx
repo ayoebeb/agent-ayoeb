@@ -1,8 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { standWaitingCount } from "../renderer/lib/stand-model";
+import { FileViewer } from "./components/FileViewer";
 import { TabBar, type Tab } from "./components/TabBar";
 import { createApi } from "./lib/api";
+import type { FileRef } from "./lib/files";
+import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
+import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
 import { useStand } from "./lib/queries";
 import { SessionContext } from "./lib/session-context";
@@ -58,22 +62,77 @@ export function App() {
 	);
 }
 
+/** A full-screen view on top of the tabs. They stack: a chat, a file opened from it, another chat opened from that file. */
+type Overlay = { id: number } & ({ kind: "chat"; sessionId: string; title?: string } | { kind: "file"; file: FileRef; title?: string });
+
 function Shell() {
 	const [tab, setTab] = useState<Tab>("stand");
-	const [chat, setChat] = useState<{ id: string; title: string }>();
+	const [overlays, setOverlays] = useState<Overlay[]>([]);
+	const [notice, setNotice] = useState<string>();
+	const nextId = useRef(1);
 	const stand = useStand();
 	const waiting = stand.data ? standWaitingCount(stand.data) : 0;
-	const openChat = (id: string, title: string) => setChat({ id, title });
+
+	const push = useCallback((overlay: DistributiveOmit<Overlay, "id">) => setOverlays((current) => [...current, { ...overlay, id: nextId.current++ } as Overlay]), []);
+	const close = useCallback((id: number) => setOverlays((current) => current.filter((overlay) => overlay.id !== id)), []);
+	const openChat = (id: string, title: string) => push({ kind: "chat", sessionId: id, title });
+
+	useEffect(() => {
+		if (!notice) return;
+		const timer = window.setTimeout(() => setNotice(undefined), 4_000);
+		return () => window.clearTimeout(timer);
+	}, [notice]);
+
+	const opener = useMemo<Opener>(
+		() => ({
+			openFile: (file, title) => push({ kind: "file", file, title }),
+			openLink: (href: string, scope?: LinkScope) => {
+				const target = classifyLink(href, scope?.lookup, scope?.baseDir);
+				switch (target.kind) {
+					case "external":
+						window.open(target.url, "_blank", "noopener,noreferrer");
+						break;
+					case "pc-only":
+						setNotice(PC_ONLY_NOTE);
+						break;
+					case "session":
+						push({ kind: "chat", sessionId: target.sessionId });
+						break;
+					case "artifact":
+						push({ kind: "file", file: { source: "artifact", sessionId: target.sessionId, path: target.path } });
+						break;
+					case "file":
+						if (scope?.sessionId) push({ kind: "file", file: { source: "workspace", sessionId: scope.sessionId, path: target.path, line: target.line } });
+						else setNotice("Open this file from the chat it belongs to.");
+						break;
+					default:
+						break;
+				}
+			},
+		}),
+		[push],
+	);
 
 	return (
-		<div className="pwa-app">
-			<main className="pwa-main">
-				{tab === "stand" ? <StandScreen onOpenChat={openChat} /> : null}
-				{tab === "chats" ? <ChatsScreen onOpen={openChat} /> : null}
-				{tab === "workers" ? <WorkersScreen onOpenChat={openChat} /> : null}
-			</main>
-			<TabBar active={tab} onSelect={setTab} standBadge={waiting} />
-			{chat ? <ChatView onClose={() => setChat(undefined)} sessionId={chat.id} title={chat.title} /> : null}
-		</div>
+		<OpenerContext.Provider value={opener}>
+			<div className="pwa-app">
+				<main className="pwa-main">
+					{tab === "stand" ? <StandScreen onOpenChat={openChat} /> : null}
+					{tab === "chats" ? <ChatsScreen onOpen={openChat} /> : null}
+					{tab === "workers" ? <WorkersScreen onOpenChat={openChat} /> : null}
+				</main>
+				<TabBar active={tab} onSelect={setTab} standBadge={waiting} />
+				{overlays.map((overlay) =>
+					overlay.kind === "chat" ? (
+						<ChatView key={overlay.id} onClose={() => close(overlay.id)} sessionId={overlay.sessionId} title={overlay.title} />
+					) : (
+						<FileViewer file={overlay.file} key={overlay.id} onClose={() => close(overlay.id)} title={overlay.title} />
+					),
+				)}
+				{notice ? <p className="pwa-toast" role="status">{notice}</p> : null}
+			</div>
+		</OpenerContext.Provider>
 	);
 }
+
+type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;

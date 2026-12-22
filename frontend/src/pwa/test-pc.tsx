@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import { App } from "./App";
 import type { ConversationMessage, ConversationSnapshot, ProjectSummary, SessionView, StandResponse } from "./lib/api";
 
-export type Call = { method: string; path: string; query: URLSearchParams; body: Record<string, unknown> | undefined; headers: Headers };
+export type Call = { method: string; path: string; url: string; query: URLSearchParams; body: Record<string, unknown> | undefined; headers: Headers };
 type Reply = unknown | ((call: Call) => unknown);
 
 /**
@@ -20,11 +20,13 @@ export function fakePc(routes: Record<string, Reply>): Call[] {
 			const url = new URL(String(input));
 			const method = init?.method ?? "GET";
 			const raw = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
-			const call: Call = { method, path: url.pathname, query: url.searchParams, body: raw, headers: new Headers(init?.headers) };
+			const call: Call = { method, path: url.pathname, url: url.toString(), query: url.searchParams, body: raw, headers: new Headers(init?.headers) };
 			if (url.pathname !== "/api/v1/identity") calls.push(call);
 			const route = routes[`${method} ${url.pathname}`];
 			if (route === undefined) return new Response(JSON.stringify({ code: "ROUTE_NOT_FOUND", message: "no such route" }), { status: 404 });
 			const body = typeof route === "function" ? (route as (call: Call) => unknown)(call) : route;
+			// A reply that is already a Response is a file (or an error) sent as it is.
+			if (body instanceof Response) return body;
 			const status = (body as { __status?: number } | undefined)?.__status;
 			if (status) return new Response(JSON.stringify({ code: "BAD_PASSWORD", message: "missing or invalid connection password" }), { status });
 			return new Response(JSON.stringify(body ?? {}), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -32,6 +34,13 @@ export function fakePc(routes: Record<string, Reply>): Call[] {
 	);
 	return calls;
 }
+
+/** A file as the PC sends it. */
+export const fileReply = (content: string, type: string) => new Response(content, { status: 200, headers: { "Content-Type": type } });
+
+/** An error answer in the daemon's envelope. */
+export const errorReply = (status: number, code: string, message: string) =>
+	new Response(JSON.stringify({ code, message }), { status, headers: { "Content-Type": "application/json" } });
 
 export function renderApp() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });

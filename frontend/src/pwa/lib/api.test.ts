@@ -84,3 +84,40 @@ describe("describeError", () => {
 		expect(describeError("odd")).toBe("Something went wrong");
 	});
 });
+
+describe("getBlob", () => {
+	const file = (body: string, headers: Record<string, string> = {}) => new Response(body, { status: 200, headers });
+
+	it("asks with the password in the Authorization header and never in the address", async () => {
+		const send = vi.fn(async () => file("%PDF", { "Content-Type": "application/pdf; charset=binary" }));
+		const api = createApi("secret12", { baseUrl: "http://pc:3011", fetch: send as unknown as typeof fetch });
+
+		const { blob, type } = await api.getBlob("/api/v1/sessions/s1/artifact-files/a%20b.pdf", { side: "after" });
+
+		const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe("http://pc:3011/api/v1/sessions/s1/artifact-files/a%20b.pdf?side=after");
+		expect(url).not.toContain("secret12");
+		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret12");
+		expect(init.cache).toBe("no-store");
+		expect(type).toBe("application/pdf");
+		expect(blob.size).toBe(4);
+	});
+
+	it("refuses a file over the limit before reading it, and one that grew past it", async () => {
+		const announced = createApi("x", { baseUrl: "http://pc", fetch: (async () => file("abc", { "Content-Length": "5000000" })) as unknown as typeof fetch });
+		await expect(announced.getBlob("/f", undefined, 1000)).rejects.toMatchObject({ status: 413, code: "FILE_TOO_LARGE" });
+		const grown = createApi("x", { baseUrl: "http://pc", fetch: (async () => file("x".repeat(2000))) as unknown as typeof fetch });
+		await expect(grown.getBlob("/f", undefined, 1000)).rejects.toMatchObject({ status: 413 });
+	});
+
+	it("turns the daemon's answers into errors, and a dead PC into an offline error", async () => {
+		const gone = createApi("x", { baseUrl: "http://pc", fetch: (async () => reply(404, { code: "ARTIFACT_FILE_NOT_FOUND", message: "no such file" })) as unknown as typeof fetch });
+		await expect(gone.getBlob("/f")).rejects.toMatchObject({ status: 404, code: "ARTIFACT_FILE_NOT_FOUND" });
+		const offline = createApi("x", { baseUrl: "http://pc", fetch: (async () => Promise.reject(new TypeError("Failed to fetch"))) as unknown as typeof fetch });
+		await expect(offline.getBlob("/f")).rejects.toMatchObject({ status: 0 });
+		const onUnauthorized = vi.fn();
+		const refused = createApi("x", { baseUrl: "http://pc", onUnauthorized, fetch: (async () => reply(401, { code: "BAD_PASSWORD", message: "no" })) as unknown as typeof fetch });
+		await expect(refused.getBlob("/f")).rejects.toMatchObject({ status: 401 });
+		expect(onUnauthorized).toHaveBeenCalledOnce();
+	});
+});

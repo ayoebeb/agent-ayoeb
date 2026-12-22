@@ -562,7 +562,8 @@ textarea {
 	text-transform: uppercase;
 }
 
-.pwa-explanation p {
+.pwa-explanation p,
+.pwa-explanation .pwa-plain {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
@@ -657,4 +658,419 @@ textarea {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
+}
+
+/* Formatted messages: Markdown in the chat, in Stand explanations and in files */
+.pwa-md {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+.pwa-md > :first-child {
+	margin-top: 0;
+}
+
+.pwa-md > :last-child {
+	margin-bottom: 0;
+}
+
+.pwa-md p,
+.pwa-md ul,
+.pwa-md ol,
+.pwa-md blockquote,
+.pwa-md pre {
+	margin: 0 0 8px;
+}
+
+.pwa-md ul,
+.pwa-md ol {
+	padding-left: 22px;
+}
+
+.pwa-md li + li {
+	margin-top: 2px;
+}
+
+.pwa-md h1,
+.pwa-md h2,
+.pwa-md h3,
+.pwa-md h4 {
+	margin: 12px 0 6px;
+	font-size: 17px;
+	font-weight: 650;
+	line-height: 1.25;
+	text-transform: none;
+	letter-spacing: 0;
+	color: inherit;
+}
+
+.pwa-md h1 {
+	font-size: 20px;
+}
+
+.pwa-md blockquote {
+	padding-left: 10px;
+	border-left: 3px solid var(--border);
+	color: var(--muted-foreground);
+}
+
+.pwa-md hr {
+	border: 0;
+	border-top: 1px solid var(--border);
+}
+
+.pwa-md code {
+	padding: 1px 5px;
+	border-radius: 5px;
+	background: oklch(0 0 0 / 28%);
+	font: 13.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pwa-pre {
+	max-width: 100%;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: oklch(0 0 0 / 32%);
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+	white-space: pre;
+}
+
+.pwa-pre code {
+	padding: 0;
+	background: none;
+	overflow-wrap: normal;
+}
+
+.pwa-table-scroll {
+	max-width: 100%;
+	margin: 0 0 8px;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.pwa-table-scroll table {
+	border-collapse: collapse;
+	font-size: 14px;
+}
+
+.pwa-table-scroll th,
+.pwa-table-scroll td {
+	padding: 6px 10px;
+	border: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+	white-space: nowrap;
+}
+
+.pwa-link {
+	display: inline;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+	/* A finger needs more than the text's own height. */
+	position: relative;
+}
+
+.pwa-link::after {
+	content: "";
+	position: absolute;
+	inset: -12px -4px;
+}
+
+.pwa-bubble-assistant .pwa-link {
+	color: var(--color-markdown-link, oklch(0.78 0.12 250));
+}
+
+.pwa-link-code code {
+	text-decoration: underline;
+}
+
+.pwa-plain {
+	white-space: pre-wrap;
+}
+
+.pwa-bubble {
+	min-width: 0;
+}
+
+.pwa-inline-image {
+	display: block;
+	max-width: 100%;
+	margin: 4px 0;
+	padding: 0;
+	border: 0;
+	border-radius: 10px;
+	background: none;
+	overflow: hidden;
+}
+
+.pwa-inline-image img {
+	display: block;
+	max-width: 100%;
+	max-height: 320px;
+	border-radius: 10px;
+}
+
+.pwa-inline-note {
+	display: inline-block;
+	padding: 4px 0;
+	border: 0;
+	background: none;
+	color: var(--muted-foreground);
+	font-size: 14px;
+	text-align: left;
+}
+
+.pwa-attachments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 6px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.pwa-chip {
+	min-height: 44px;
+	padding: 8px 14px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: oklch(0 0 0 / 25%);
+	font-size: 14px;
+}
+
+/* Full-screen picture with pinch zoom */
+.pwa-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	display: flex;
+	flex-direction: column;
+	background: #000;
+}
+
+.pwa-lightbox-close {
+	align-self: flex-end;
+	min-width: 72px;
+	min-height: var(--pwa-tap);
+	margin: calc(var(--pwa-top) + 4px) 8px 0;
+	border: 0;
+	border-radius: var(--radius);
+	background: oklch(1 0 0 / 14%);
+	color: #fff;
+	font-weight: 600;
+}
+
+.pwa-zoom {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+	overflow: hidden;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.pwa-zoom img {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
+	-webkit-user-drag: none;
+}
+
+/* File viewer */
+.pwa-viewer {
+	z-index: 25;
+}
+
+.pwa-viewer .pwa-overlay-title {
+	flex: 1;
+	min-width: 0;
+}
+
+.pwa-viewer-save {
+	min-height: 44px;
+	padding: 6px 14px;
+	white-space: nowrap;
+}
+
+.pwa-viewer-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.pwa-viewer-image {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	background: #000;
+}
+
+.pwa-viewer-note {
+	margin: 0;
+	padding: 8px 16px;
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+
+.pwa-doc {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px 16px calc(24px + var(--pwa-bottom));
+}
+
+.pwa-doc-toggle {
+	align-self: flex-start;
+	min-height: 44px;
+	padding: 6px 4px;
+}
+
+.pwa-html-frame {
+	width: 100%;
+	min-height: 70vh;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: #fff;
+}
+
+.pwa-code {
+	margin: 0;
+	padding: 0;
+	overflow-x: auto;
+	font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+	counter-reset: line;
+	white-space: pre;
+	tab-size: 4;
+}
+
+.pwa-code-line {
+	display: block;
+	padding-left: 3.6em;
+	position: relative;
+}
+
+.pwa-code-line::before {
+	content: attr(data-n);
+	position: absolute;
+	left: 0;
+	width: 3em;
+	color: var(--muted-foreground);
+	text-align: right;
+}
+
+.pwa-code-line[data-marked] {
+	background: oklch(0.8 0.15 90 / 22%);
+}
+
+.pwa-unknown {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 24px 16px;
+}
+
+.pwa-pdf {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px 0 calc(24px + var(--pwa-bottom));
+	background: oklch(0.3 0 0);
+}
+
+.pwa-pdf-page {
+	width: 100%;
+	background: #fff;
+}
+
+.pwa-pdf-page canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* Sending photos and files */
+.pwa-picked {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+	padding: 8px 12px 0;
+	list-style: none;
+}
+
+.pwa-picked li {
+	position: relative;
+}
+
+.pwa-picked img {
+	display: block;
+	width: 64px;
+	height: 64px;
+	border-radius: 8px;
+	object-fit: cover;
+}
+
+.pwa-picked-file {
+	display: flex;
+	align-items: center;
+	max-width: 180px;
+	height: 64px;
+	padding: 0 12px;
+	border-radius: 8px;
+	background: var(--card);
+	font-size: 13px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pwa-picked button {
+	position: absolute;
+	top: -8px;
+	right: -8px;
+	width: 32px;
+	height: 32px;
+	border: 0;
+	border-radius: 50%;
+	background: var(--popover);
+}
+
+.pwa-attach {
+	flex: none;
+	width: var(--pwa-tap);
+	height: var(--pwa-tap);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--card);
+	font-size: 26px;
+	line-height: 1;
+}
+
+.pwa-toast {
+	position: fixed;
+	right: 16px;
+	bottom: calc(76px + var(--pwa-bottom));
+	left: 16px;
+	z-index: 60;
+	padding: 12px 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	box-shadow: 0 6px 24px oklch(0 0 0 / 40%);
+	text-align: center;
 }

@@ -49,6 +49,12 @@ type Query = Record<string, string | number | boolean | undefined>;
 export type Api = {
 	get<T>(path: string, query?: Query): Promise<T>;
 	post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T>;
+	/**
+	 * A file as it is, for showing from a blob. It carries the password in the
+	 * Authorization header like every other call, never in the address. A file
+	 * larger than `maxBytes` is refused before it is read (a 413 error).
+	 */
+	getBlob(path: string, query?: Query, maxBytes?: number): Promise<{ blob: Blob; type: string }>;
 };
 
 export type ApiOptions = {
@@ -97,9 +103,43 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 		return parsed as T;
 	}
 
+	async function blob(path: string, query?: Query, maxBytes?: number): Promise<{ blob: Blob; type: string }> {
+		const url = new URL(base + path);
+		for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
+		let response: Response;
+		try {
+			response = await send(url.toString(), { method: "GET", headers: { Authorization: `Bearer ${password}` }, cache: "no-store" });
+		} catch {
+			throw new ApiError(0, undefined, "Cannot reach your PC");
+		}
+		if (!response.ok) {
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(await response.text());
+			} catch {
+				parsed = undefined;
+			}
+			const failure = errorFrom(response.status, parsed);
+			if (failure.isUnauthorized) options.onUnauthorized?.();
+			throw failure;
+		}
+		const tooBig = () => new ApiError(413, "FILE_TOO_LARGE", "The file is too big for the phone");
+		const announced = Number(response.headers.get("Content-Length"));
+		if (maxBytes !== undefined && announced > maxBytes) throw tooBig();
+		let data: Blob;
+		try {
+			data = await response.blob();
+		} catch {
+			throw new ApiError(0, undefined, "Cannot reach your PC");
+		}
+		if (maxBytes !== undefined && data.size > maxBytes) throw tooBig();
+		return { blob: data, type: (response.headers.get("Content-Type") ?? data.type).split(";")[0]!.trim().toLowerCase() };
+	}
+
 	return {
 		get: (path, query) => request("GET", path, query),
 		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
+		getBlob: blob,
 	};
 }
 

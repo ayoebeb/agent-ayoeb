@@ -1,8 +1,11 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { MessageText } from "../components/MessageText";
 import type { StandItem } from "../../renderer/lib/stand-model";
 import { describeError } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { prepareImage, type PreparedImage } from "../lib/images";
+import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
+import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useStandAction } from "../lib/queries";
 
 type Pending = { label: string; run: () => void };
@@ -18,7 +21,10 @@ export function StandDetail({ item, onClose }: { item: StandItem; onClose: () =>
 	const fileInput = useRef<HTMLInputElement>(null);
 	const busy = answer.isPending || keep.isPending || dismiss.isPending;
 	const waitsOnOthers = item.group === "others";
-	const safeLink = /^https?:\/\//i.test(item.link) ? item.link : "";
+	const opener = useOpener();
+	const scope = useMemo(() => ({ sessionId: item.sessionId || undefined }), [item.sessionId]);
+	// The card's link: a web address opens outside the app; a chat or a file opens in it; the PC's own addresses explain themselves.
+	const link = classifyLink(item.link);
 
 	function settle<T>(request: Promise<T>) {
 		setError(undefined);
@@ -91,11 +97,17 @@ export function StandDetail({ item, onClose }: { item: StandItem; onClose: () =>
 					</div>
 				) : null}
 
-				{safeLink ? (
-					<a className="pwa-button pwa-button-secondary" href={safeLink} rel="noopener noreferrer" target="_blank">
+				{link.kind === "external" ? (
+					<a className="pwa-button pwa-button-secondary" href={link.url} rel="noopener noreferrer" target="_blank">
 						Open link
 					</a>
 				) : null}
+				{link.kind === "session" || link.kind === "artifact" ? (
+					<button className="pwa-button pwa-button-secondary" onClick={() => opener.openLink(item.link, scope)} type="button">
+						{link.kind === "session" ? "Open chat" : "Open file"}
+					</button>
+				) : null}
+				{link.kind === "pc-only" ? <p className="pwa-muted">{PC_ONLY_NOTE}</p> : null}
 
 				{!waitsOnOthers ? (
 					<section className="pwa-reply">
@@ -172,7 +184,9 @@ export function StandDetail({ item, onClose }: { item: StandItem; onClose: () =>
 				{item.detail ? (
 					<section className="pwa-explanation">
 						<h3>Explanation</h3>
-						<p>{item.detail}</p>
+						<LinkScopeContext.Provider value={scope}>
+							<MessageText text={item.detail} />
+						</LinkScopeContext.Provider>
 					</section>
 				) : null}
 			</div>
