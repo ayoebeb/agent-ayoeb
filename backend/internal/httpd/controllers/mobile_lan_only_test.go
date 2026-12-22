@@ -12,10 +12,11 @@ import (
 func lanOnlyBridge(t *testing.T, tunnel *fakeTunnel) *BridgeService {
 	t.Helper()
 	return &BridgeService{
-		LAN:         &fakeLAN{},
-		ConfigPath:  filepath.Join(t.TempDir(), "mobile.json"),
-		DefaultPort: 3011,
-		Tunnel:      tunnel,
+		LAN:          &fakeLAN{},
+		ConfigPath:   filepath.Join(t.TempDir(), "mobile.json"),
+		DefaultPort:  3011,
+		Tunnel:       tunnel,
+		ServeEntries: func() []mobilebridge.ServeEntry { return nil },
 	}
 }
 
@@ -73,7 +74,7 @@ func TestLANOnlyRestoreDoesNotStartPublicTunnel(t *testing.T) {
 	}
 	state := loadLANOnlyState(t, bridge.ConfigPath)
 	tunnel := &fakeTunnel{}
-	restarted := &BridgeService{LAN: &fakeLAN{}, ConfigPath: bridge.ConfigPath, DefaultPort: 3011, Tunnel: tunnel}
+	restarted := &BridgeService{LAN: &fakeLAN{}, ConfigPath: bridge.ConfigPath, DefaultPort: 3011, Tunnel: tunnel, ServeEntries: func() []mobilebridge.ServeEntry { return nil }}
 	if err := restarted.RestoreOnBoot(state); err != nil {
 		t.Fatal(err)
 	}

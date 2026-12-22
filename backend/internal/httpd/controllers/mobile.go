@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -346,7 +345,11 @@ type BridgeService struct {
 
 	// stateMu protects only the short-lived in-memory status snapshot below. No
 	// listener, filesystem, or connector call may run while it is held.
-	stateMu sync.RWMutex
+	stateMu      sync.RWMutex
+	serveCacheMu sync.Mutex
+	serveCache   []mobilebridge.ServeEntry
+	serveCacheAt time.Time
+
 	// serveErr records the last Apply/Clear failure for Status.
 	serveErr error
 }
@@ -589,6 +592,7 @@ func (b *BridgeService) applyServe(port int) error {
 	if b.ApplyServe != nil {
 		return b.ApplyServe(port)
 	}
+	defer b.dropServeCache()
 	_, err := mobilebridge.NewServe().Apply(context.Background(), port)
 	return err
 }
@@ -599,6 +603,7 @@ func (b *BridgeService) clearServe(bridgePort int) error {
 	if b.ClearServe != nil {
 		return b.ClearServe()
 	}
+	defer b.dropServeCache()
 	return mobilebridge.NewServe().Clear(context.Background(), bridgePort)
 }
 
@@ -615,15 +620,45 @@ func (b *BridgeService) ownServePort() int {
 	if b.ServeEntries != nil {
 		return mobilebridge.OwnServePort(b.ServeEntries(), bound)
 	}
-	// A test that did not inject ServeEntries must never reach the real CLI.
-	if testing.Testing() {
-		return 0
-	}
-	entries, err := mobilebridge.NewServe().Entries(context.Background())
+	entries, err := b.realServeEntries()
 	if err != nil {
 		return 0
 	}
 	return mobilebridge.OwnServePort(entries, bound)
+}
+
+// readServeEntries reads the real tailscale CLI. Tests in this package replace
+// it so none reaches the machine's own Tailscale.
+var readServeEntries = func(ctx context.Context) ([]mobilebridge.ServeEntry, error) {
+	return mobilebridge.NewServe().Entries(ctx)
+}
+
+// serveEntriesCacheTTL keeps Status polls from running the tailscale CLI every
+// time. Each CLI call is already bounded by a 3 second timeout.
+const serveEntriesCacheTTL = 5 * time.Second
+
+// realServeEntries reads the node's serve entries, cached briefly. Apply and
+// Clear drop the cache so a change shows at once.
+func (b *BridgeService) realServeEntries() ([]mobilebridge.ServeEntry, error) {
+	b.serveCacheMu.Lock()
+	defer b.serveCacheMu.Unlock()
+	if time.Since(b.serveCacheAt) < serveEntriesCacheTTL {
+		return b.serveCache, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	entries, err := readServeEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.serveCache, b.serveCacheAt = entries, time.Now()
+	return entries, nil
+}
+
+func (b *BridgeService) dropServeCache() {
+	b.serveCacheMu.Lock()
+	b.serveCacheAt = time.Time{}
+	b.serveCacheMu.Unlock()
 }
 
 // bridgePortFor is the port to look for in serve entries: the live one, or the
