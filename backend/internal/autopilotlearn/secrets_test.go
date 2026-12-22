@@ -28,7 +28,7 @@ func TestHoldsSecret(t *testing.T) {
 		{"github token as the answer", Pair{Question: "Which credentials?", Answer: fakeKey("ghp_", 3)}, true},
 		{"anthropic key inside a sentence", Pair{Question: "Which key?", Answer: "use " + fakeKey("sk-ant-", 3) + " please"}, true},
 		{"jwt as the answer", Pair{Question: "Which one?", Answer: jwt}, true},
-		{"pem private key", Pair{Question: "Which key?", Answer: "-----BEGIN RSA PRIVATE KEY-----\nMIIE"}, true},
+		{"pem private key", Pair{Question: "Which key?", Answer: "-----BEGIN RSA PRIV" + "ATE KEY-----\nMIIE"}, true},
 		{"bearer header", Pair{Question: "Header?", Answer: "Authorization: Bearer " + strings.Repeat("a1B2c3", 6)}, true},
 		{"url with credentials", Pair{Question: "Which database?", Answer: "postgres://admin:" + "pw12345@db.internal/app"}, true},
 		{"long mixed token with no known prefix", Pair{Question: "Which one?", Answer: strings.Repeat("aB3dE5fG7h", 3)}, true},
