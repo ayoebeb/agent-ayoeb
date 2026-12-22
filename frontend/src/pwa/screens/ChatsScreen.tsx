@@ -48,10 +48,21 @@ export function ChatsScreen({ onOpen }: { onOpen: (sessionId: string, title: str
 	);
 }
 
+/** One line of a message without the Markdown marks, so a list row reads like words, not like source. */
+function plainText(text: string): string {
+	return text
+		.replace(/```[\s\S]*?```/g, " ")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+		.replace(/[*_`~]+/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
 function ChatListRow({ session, title, now, run, needsYou, onOpen }: { session: SessionView; title: string; now: number; run: AutopilotRun | undefined; needsYou: boolean; onOpen: () => void }) {
 	const last = useLastMessage(session.id);
 	const message = last.data;
-	const preview = message ? `${message.role === "user" ? "You: " : ""}${message.text.replace(/\s+/g, " ").trim()}` : "";
+	const preview = message ? `${message.role === "user" ? "You: " : ""}${plainText(message.text)}` : "";
 	const tone = statusTone(session.status);
 	return (
 		<button className="pwa-row-button" onClick={onOpen} type="button">

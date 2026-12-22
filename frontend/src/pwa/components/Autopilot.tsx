@@ -143,18 +143,6 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 			{expanded ? (
 				<div className="pwa-run-body">
 					<p className="pwa-muted" data-testid="autopilot-state">{stateText(run)}</p>
-					<dl className="pwa-facts">
-						<Fact label="Task">{run.task}</Fact>
-						<Fact label="Done when">{run.criteria.trim() || "Not written yet. The agent writes it in its first turn."}</Fact>
-						{open && run.lastGap.trim() ? <Fact label="Still open">{run.lastGap}</Fact> : null}
-					</dl>
-					{run.permissionsAllowed + run.permissionsDenied > 0 ? (
-						<p className="pwa-muted">Permission requests: {run.permissionsAllowed} allowed, {run.permissionsDenied} denied</p>
-					) : null}
-					{view.warnings.map((warning) => (
-						<p className="pwa-muted" key={warning}>{warning}</p>
-					))}
-
 					{parked.length > 0 ? (
 						<section aria-label="Waiting for you">
 							<h3 className="pwa-group">Waiting for you <span className="pwa-chip-count">{parked.filter((item) => !item.resolvedAt).length}</span></h3>
@@ -180,6 +168,17 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 							Continue
 						</button>
 					) : null}
+					<dl className="pwa-facts">
+						<Fact label="Task">{run.task}</Fact>
+						<Fact label="Done when">{run.criteria.trim() || "Not written yet. The agent writes it in its first turn."}</Fact>
+						{open && run.lastGap.trim() ? <Fact label="Still open">{run.lastGap}</Fact> : null}
+					</dl>
+					{run.permissionsAllowed + run.permissionsDenied > 0 ? (
+						<p className="pwa-muted">Permission requests: {run.permissionsAllowed} allowed, {run.permissionsDenied} denied</p>
+					) : null}
+					{view.warnings.map((warning) => (
+						<p className="pwa-muted" key={warning}>{warning}</p>
+					))}
 
 					{decisions.length + merged.length + gaps.length > 0 ? (
 						<section aria-label="What Autopilot did">

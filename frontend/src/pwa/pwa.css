@@ -394,6 +394,7 @@ p {
 .pwa-tab-text {
 	position: relative;
 	flex: none;
+	min-width: 44px;
 	min-height: 48px;
 	padding: 0;
 	border: 0;
@@ -1259,9 +1260,8 @@ input[type="text"] {
 
 .pwa-run-title > span:nth-child(2) {
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
 }
 
 .pwa-run-chev {
@@ -1443,7 +1443,7 @@ input[type="text"] {
 .pwa-md code {
 	padding: 1px 5px;
 	border-radius: 5px;
-	background: oklch(0 0 0 / 28%);
+	background: var(--pwa-raise-2);
 	font: 13.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -1451,7 +1451,7 @@ input[type="text"] {
 	max-width: 100%;
 	padding: 10px 12px;
 	border-radius: 10px;
-	background: oklch(0 0 0 / 32%);
+	background: var(--pwa-raise-2);
 	overflow-x: auto;
 	-webkit-overflow-scrolling: touch;
 	white-space: pre;
@@ -1798,4 +1798,24 @@ input[type="text"] {
 	background: var(--popover);
 	box-shadow: 0 6px 24px oklch(0 0 0 / 40%);
 	text-align: center;
+}
+
+/* Narrow phones: the recommended tag sits above the label so the label keeps its width */
+@media (max-width: 400px) {
+	.pwa-button-big:has(.pwa-tag) {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+		padding-block: 8px;
+	}
+
+	.pwa-button-big .pwa-tag {
+		order: -1;
+		margin: 0;
+		font-size: 13px;
+	}
+
+	.pwa-hero-title {
+		font-size: 23px;
+	}
 }

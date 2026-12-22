@@ -245,6 +245,17 @@ describe("Workers and chats", () => {
 	});
 });
 
+describe("Chat list preview", () => {
+	it("shows words, not Markdown marks", async () => {
+		fakePc({ ...baseRoutes, "GET /api/v1/sessions/mer-orch/conversation": snapshot([message(1, "assistant", "## Samenvatting\n\nEr wachten **twee** pull requests, zie [het rapport](https://example.com/r).")]) });
+		renderApp();
+
+		await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+		const row = await screen.findByRole("button", { name: /^Mer/ });
+		await waitFor(() => expect(row).toHaveTextContent("Samenvatting Er wachten twee pull requests, zie het rapport."));
+	});
+});
+
 describe("Formatted text", () => {
 	it("makes a paragraph that is only a link into a row, and leaves a link inside a sentence alone", () => {
 		const { container } = render(<Markdown text={"See this:\n\n[the report](https://example.com/report)\n\nOr read [the notes](https://example.com/notes) first."} />);
