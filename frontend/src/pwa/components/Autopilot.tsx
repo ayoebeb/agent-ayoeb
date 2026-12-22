@@ -142,7 +142,7 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 			{confirmStop ? (
 				<div aria-label="Confirm" className="pwa-confirm" role="alertdialog">
 					<p className="pwa-confirm-title">Stop Autonomous?</p>
-					<p className="pwa-muted">It stops after the step it is on. You can start it again from this chat.</p>
+					<p className="pwa-muted">Stopping it ends the run and interrupts the current turn.</p>
 					<div className="pwa-row">
 						<button className="pwa-button pwa-button-secondary" onClick={() => setConfirmStop(false)} type="button">
 							Cancel
@@ -198,21 +198,26 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 						<section aria-label="What Autonomous did">
 							<h3 className="pwa-group">What Autonomous did</h3>
 							{merged.length > 0 ? (
+								<>
+								<h3 className="pwa-group">Merged pull requests</h3>
 								<ul className="pwa-log">
 									{merged.map((pr) => (
 										<li key={pr.url}>
-											<span>Merged · {pr.title || pr.url}</span>
+											<span>{pr.title || pr.url}</span>
 										</li>
 									))}
 								</ul>
+								</>
 							) : null}
 							{decisions.length > 0 ? (
+								<>
+								<h3 className="pwa-group">Decisions it took instead of asking you</h3>
 								<ul className="pwa-log" data-testid="autopilot-decisions">
 									{decisions.map((decision) => (
 										<li key={decision.id}>
 											<span>
 												{decision.summary}
-												<small>Decided instead of asking you{decision.basedOn.length > 0 ? ", based on your past choices" : ""}</small>
+												{decision.basedOn.length > 0 ? <small>Based on your past choices</small> : null}
 											</span>
 											{decision.resolvedAt ? (
 												<span className="pwa-muted">Undone</span>
@@ -224,6 +229,7 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 										</li>
 									))}
 								</ul>
+								</>
 							) : null}
 							{gaps.length > 0 ? (
 								<>

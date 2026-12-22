@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type { components } from "../../api/schema";
+import type { StandData } from "../../renderer/lib/stand-model";
 import { ApiError } from "./api";
+import { useStand } from "./queries";
 import { useAppSession } from "./session-context";
 
 // Autonomous on the phone: the same routes and the same words as the desktop.
@@ -135,3 +138,24 @@ export const EVENT_LABEL: Record<AutopilotEvent["kind"], string> = {
 	permission_denied: "Permission denied",
 	wait_diverted: "Would have waited",
 };
+
+/**
+ * The Stand without the automatic item of kind "autonomous". PC adds one for every open run, and the phone
+ * already shows each run as a strip, so the item would show the run twice (and count it). Parked items
+ * (kind "autopilot_parked") stay: they are things for the person. If the runs request fails, nothing is left out,
+ * so a run never disappears; while it is still loading the items are left out, because the strip is coming.
+ */
+export function withoutRunItems(stand: StandData, runs: AutopilotRun[] | undefined, runsFailed: boolean): StandData {
+	if (runsFailed) return stand;
+	const shown = new Set((runs ?? []).filter(isOpenRun).map((run) => run.sessionId));
+	const auto = stand.auto.filter((item) => item.kind !== "autonomous" || (runs !== undefined && !shown.has(item.sessionId)));
+	return auto.length === stand.auto.length ? stand : { ...stand, auto };
+}
+
+/** `useStand`, with each Autonomous run shown once (see `withoutRunItems`). The rows, the Do now card and every count read this. */
+export function useStandBoard() {
+	const stand = useStand();
+	const runs = useAutopilotRuns();
+	const data = useMemo(() => (stand.data ? withoutRunItems(stand.data, runs.data, runs.isError) : undefined), [stand.data, runs.data, runs.isError]);
+	return { stand, runs, data };
+}

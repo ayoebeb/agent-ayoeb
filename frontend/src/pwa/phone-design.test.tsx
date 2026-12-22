@@ -135,6 +135,68 @@ describe("Stand card explanation", () => {
 	});
 });
 
+describe("Stand: each Autonomous run once", () => {
+	const runItem = (detail: string, overrides: Record<string, unknown> = {}) => ({
+		kind: "autonomous",
+		key: "run-1",
+		sessionId: "mer-orch",
+		projectId: "mer",
+		projectName: "Mer",
+		who: "mer-orch",
+		title: "Make the importer twice as fast",
+		detail,
+		group: detail === "parked" ? "you" : "others",
+		since: NOW,
+		...overrides,
+	});
+	const parkedItem = { kind: "autopilot_parked", key: "ev-9", sessionId: "mer-orch", projectId: "mer", projectName: "Mer", who: "mer-orch", title: "Pay the invoice for the test server", detail: "", group: "you", since: NOW };
+	const strips = () => screen.queryAllByRole("button", { name: /Autonomous (on|parked|paused)/ });
+
+	it("shows a working run as one strip, not also as a row, and does not count it", async () => {
+		fakePc({
+			...baseRoutes,
+			"GET /api/v1/stand": { items: [], auto: [runItem("4/30")] },
+			"GET /api/v1/autopilot": { runs: [run()] },
+		});
+		renderApp();
+
+		await waitFor(() => expect(strips()).toHaveLength(1));
+		expect(screen.queryByText("Make the importer twice as fast")).not.toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Do now" })).not.toBeInTheDocument();
+		expect(screen.queryByText(/thing(s)? waits? for you/)).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /^Stand$/ })).toBeInTheDocument();
+	});
+
+	it("shows a parked run as one strip, keeps its parked item, and counts only that item", async () => {
+		fakePc({
+			...baseRoutes,
+			"GET /api/v1/stand": { items: [], auto: [runItem("parked"), parkedItem] },
+			"GET /api/v1/autopilot": { runs: [run({ state: "parked", openParkedItemCount: 1 })] },
+		});
+		renderApp();
+
+		expect(await screen.findByText("Pay the invoice for the test server")).toBeInTheDocument();
+		expect(strips()).toHaveLength(1);
+		expect(strips()[0]).toHaveTextContent("Autonomous parked · needs you");
+		expect(screen.queryByText("Make the importer twice as fast")).not.toBeInTheDocument();
+		expect(screen.getByText("1 thing waits for you")).toBeInTheDocument();
+		expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: /Stand/ })).toHaveTextContent("1Stand");
+	});
+
+	it("shows the automatic item when the runs request fails, so a run never disappears", async () => {
+		fakePc({
+			...baseRoutes,
+			"GET /api/v1/stand": { items: [], auto: [runItem("parked")] },
+			"GET /api/v1/autopilot": () => errorReply(500, "BOOM", "The PC could not list runs"),
+		});
+		renderApp();
+
+		expect(await screen.findByText("Make the importer twice as fast", {}, { timeout: 5000 })).toBeInTheDocument();
+		expect(strips()).toHaveLength(0);
+		expect(screen.getByText("1 thing waits for you")).toBeInTheDocument();
+	});
+});
+
 describe("Autonomous in a chat", () => {
 	it("starts from the chip, with the limits written out, and posts the task", async () => {
 		const calls = fakePc({ ...baseRoutes, "POST /api/v1/sessions/mer-orch/autopilot": { run: run() } });

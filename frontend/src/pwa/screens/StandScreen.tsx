@@ -5,8 +5,8 @@ import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { useBackToClose } from "../lib/back";
-import { isOpenRun, runBadge, useAutopilotRuns, type AutopilotRun } from "../lib/autopilot";
-import { useNow, useProjects, useStand, useStandAction } from "../lib/queries";
+import { isOpenRun, runBadge, useStandBoard, type AutopilotRun } from "../lib/autopilot";
+import { useNow, useProjects, useStandAction } from "../lib/queries";
 import { ago } from "../lib/time";
 import { StandDetail } from "./StandDetail";
 
@@ -59,8 +59,7 @@ type Opened = { key: string; confirm?: number };
 
 /** What waits on the person: one focus card with its answer, then the rest as quiet rows. */
 export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, title: string) => void }) {
-	const stand = useStand();
-	const runs = useAutopilotRuns();
+	const { stand, runs, data } = useStandBoard();
 	const projects = useProjects();
 	const { answer } = useStandAction();
 	const now = useNow();
@@ -68,7 +67,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 	const [opened, setOpened] = useState<Opened>();
 	const [infoOpen, setInfoOpen] = useState(false);
 	const [sendError, setSendError] = useState<string>();
-	const model = useMemo(() => buildStandBoard({ items: stand.data?.items ?? [], auto: stand.data?.auto ?? [], now }), [stand.data, now]);
+	const model = useMemo(() => buildStandBoard({ items: data?.items ?? [], auto: data?.auto ?? [], now }), [data, now]);
 
 	const every = [...STAND_COLUMNS.flatMap((column) => model.columns[column]), ...model.info.map((item): StandEntry => ({ item, duplicates: [] }))];
 	const openedItem = opened ? every.find((entry) => standItemKey(entry.item) === opened.key)?.item : undefined;
@@ -79,7 +78,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 	const visible = STAND_COLUMNS.filter((column) => filter === null || filter === column);
 	const projectNames = new Map((projects.data ?? []).map((project) => [project.id, project.name]));
 	const openRuns = (runs.data ?? []).filter(isOpenRun);
-	const waiting = stand.data ? standWaitingCount(stand.data) : 0;
+	const waiting = data ? standWaitingCount(data) : 0;
 	const total = STAND_COLUMNS.reduce((sum, column) => sum + standColumnCount(model, column), 0);
 
 	const open = (item: StandItem, confirm?: number) => {
