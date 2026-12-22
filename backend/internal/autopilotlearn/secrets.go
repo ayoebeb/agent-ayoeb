@@ -38,6 +38,10 @@ var secretValue = regexp.MustCompile(`(?i)` +
 // secretAssignment matches "password: value" or "token=value" in free text.
 var secretAssignment = regexp.MustCompile(`(?i)(^|[^\p{L}])(password|passwd|pwd|secret|token|api[ _-]?key|apikey|access[ _-]?key|pin)\s*[:=]\s*["']?[^\s"',;]{6,}`)
 
+// secretStatement matches a sentence that hands over a secret: "the password is x",
+// "my pin = x". A sentence that merely mentions the word does not match.
+var secretStatement = regexp.MustCompile(`(?i)(^|[^\p{L}])(password|passwd|pwd|passphrase|pin|secret|token|api[ _-]?key|apikey|access[ _-]?key|wachtwoord|passwort)\s*(is|was|=|:|is:|wordt|ist)\s*["']?[^\s"',;.]{4,}`)
+
 // plainWords are common words of a sentence. An answer of several words that holds
 // one is prose ("Yes, change the password later"), not a typed secret.
 var plainWords = map[string]bool{
@@ -73,7 +77,7 @@ func AskedForSecret(label, value string, options []string) bool {
 
 // HoldsSecret reports whether the pair must not be stored.
 func (p Pair) HoldsSecret() bool {
-	if holdsKeyOrToken(p.Question) || holdsKeyOrToken(p.Answer) {
+	if holdsKeyOrToken(p.Question) || holdsKeyOrToken(p.Answer) || secretStatement.MatchString(p.Answer) {
 		return true
 	}
 	lines := strings.Split(strings.ReplaceAll(p.Answer, "\r\n", "\n"), "\n")

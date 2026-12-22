@@ -34,6 +34,9 @@ func TestHoldsSecret(t *testing.T) {
 		{"long mixed token with no known prefix", Pair{Question: "Which one?", Answer: strings.Repeat("aB3dE5fG7h", 3)}, true},
 		{"a key in the question", Pair{Question: "Is " + fakeKey("ghp_", 3) + " the right one?", Answer: "no"}, true},
 
+		{"a sentence that hands over the password", Pair{Question: "Can you log in?", Answer: "the password is hunter2"}, true},
+		{"a pin given in a sentence", Pair{Question: "Unlock?", Answer: "my pin = 4821, use it"}, true},
+
 		// What is kept: normal choices that only mention such a word.
 		{"yes, change the password later", Pair{Question: "Reset the password now?", Answer: "Yes, change the password later"}, false},
 		{"yes to a token question", Pair{Question: "Rotate the API token?", Answer: "Yes"}, false},
