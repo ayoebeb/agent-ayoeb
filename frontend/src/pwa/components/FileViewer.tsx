@@ -139,7 +139,7 @@ function TextBody({ data, file }: { data: LoadedFile; file: FileRef }) {
 					Show text
 				</button>
 				{/* No scripts, no same-origin: the page cannot reach the app, the password or the PC. */}
-				<iframe className="pwa-html-frame" referrerPolicy="no-referrer" sandbox="" srcDoc={text} title={data.name} />
+				<iframe className="pwa-html-frame" referrerPolicy="no-referrer" sandbox="" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">${text}`} title={data.name} />
 			</div>
 		);
 	}

@@ -205,6 +205,32 @@ describe("file references", () => {
 	});
 });
 
+describe("the same file from two links", () => {
+	it("opens at the line of the link tapped, not the line of the first tap", async () => {
+		fakePc(
+			routes(assistant("See `src/app.ts:1` and `src/app.ts:4`"), {
+				"GET /api/v1/sessions/mer-orch/workspace/file": () => ({ path: "src/app.ts", binary: false, content: "a\nb\nc\nd", size: 7, contentTruncated: false }),
+			}),
+		);
+		const chat = await openChat();
+		const markedText = async () => {
+			const viewer = await screen.findByRole("dialog", { name: "app.ts" });
+			return waitFor(() => {
+				const line = viewer.querySelector('[data-marked="true"]');
+				expect(line).not.toBeNull();
+				return line!.textContent;
+			});
+		};
+
+		await userEvent.click(await within(chat).findByRole("button", { name: "src/app.ts:1" }));
+		expect(await markedText()).toContain("a");
+		await userEvent.click(within(screen.getByRole("dialog", { name: "app.ts" })).getByRole("button", { name: /Back/ }));
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "app.ts" })).toBeNull());
+		await userEvent.click(within(chat).getByRole("button", { name: "src/app.ts:4" }));
+		expect(await markedText()).toContain("d");
+	});
+});
+
 describe("pictures", () => {
 	const png = () => fileReply("\u0089PNG", "image/png");
 
@@ -282,6 +308,7 @@ describe("the file viewer", () => {
 		expect(frame.getAttribute("sandbox")).toBe("");
 		expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
 		expect(frame.getAttribute("src")).toBeNull();
+		expect(frame.getAttribute("srcdoc")).toContain("default-src 'none'");
 	});
 
 	it("names an unknown type, with its size, and still offers Open / Save through the share sheet", async () => {
@@ -381,7 +408,7 @@ describe("sending photos and files", () => {
 		const input = within(chat).getByLabelText("Attach a photo or file");
 		await userEvent.upload(input, [new File(["pixels"], "shot.png", { type: "image/png" }), new File(["%PDF-1.4"], "plan.pdf", { type: "application/pdf" })]);
 		const attached = await within(chat).findByRole("list", { name: "Attached" });
-		expect(within(attached).getByText("plan.pdf")).toBeInTheDocument();
+		expect(await within(attached).findByText("plan.pdf")).toBeInTheDocument();
 		await userEvent.type(within(chat).getByLabelText("Message"), "Please check these");
 		await userEvent.click(within(chat).getByRole("button", { name: "Send" }));
 

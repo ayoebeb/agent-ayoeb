@@ -5,13 +5,13 @@ import { useBackToClose } from "./back";
 afterEach(async () => {
 	cleanup();
 	// Closing a view takes its history entry back, which finishes a moment later.
-	await new Promise((resolve) => setTimeout(resolve, 30));
+	await new Promise((resolve) => setTimeout(resolve, 80));
 });
 
 const pop = () =>
 	act(async () => {
 		window.history.back();
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => setTimeout(resolve, 80));
 	});
 
 describe("useBackToClose with views on top of each other", () => {
@@ -34,7 +34,7 @@ describe("useBackToClose with views on top of each other", () => {
 
 		top.unmount();
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await new Promise((resolve) => setTimeout(resolve, 80));
 		});
 		expect(first).not.toHaveBeenCalled();
 

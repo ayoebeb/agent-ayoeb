@@ -9,15 +9,18 @@ import { useAppSession } from "./session-context";
 export function useLoadedFile(ref: FileRef | undefined, maxBytes = MAX_FILE_BYTES) {
 	const { api } = useAppSession();
 	const line = ref?.source === "workspace" ? ref.line : undefined;
-	return useQuery({
+	const query = useQuery({
 		queryKey: ["file", ref?.source, ref?.sessionId, ref?.path, maxBytes],
-		queryFn: async () => ({ ...(await loadFile(api, ref!, maxBytes)), line }),
+		// The line is not part of the cached file: the same file opens at another line from another link.
+		queryFn: async () => ({ ...(await loadFile(api, ref!, maxBytes)), line: undefined }),
 		enabled: ref !== undefined,
 		staleTime: 30_000,
 		gcTime: 30_000,
 		retry: false,
 		networkMode: "always",
 	});
+	const data = useMemo(() => (query.data ? { ...query.data, line } : undefined), [query.data, line]);
+	return { ...query, data } as typeof query;
 }
 
 type WorkspaceFiles = components["schemas"]["ListWorkspaceFilesResponse"];
