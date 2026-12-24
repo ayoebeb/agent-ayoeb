@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { withAttachmentReferences } from "../../renderer/components/chat/messageAttachments";
 import { sortStandItems, type StandAnswer, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
 import { type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
+import { newId } from "./uuid";
 import { useAppSession } from "./session-context";
 import { useLiveInterval } from "./tab-active";
 
@@ -176,7 +177,7 @@ export function useSendMessage(sessionId: string) {
 			}
 			return api.post(
 				`${sessionPath(sessionId)}/conversation/messages`,
-				{ text: body, clientMessageId: crypto.randomUUID(), ...(images.length ? { attachments: images } : {}) },
+				{ text: body, clientMessageId: newId(), ...(images.length ? { attachments: images } : {}) },
 				images.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 			);
 		},
@@ -204,7 +205,7 @@ export function useStartTask() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: ({ projectId, brief }: { projectId: string; brief: string }) =>
-			api.post<{ workerId?: string }>("/api/v1/orchestrators/delegate", { projectId, brief, mode: "chat", clientRequestId: crypto.randomUUID() }),
+			api.post<{ workerId?: string }>("/api/v1/orchestrators/delegate", { projectId, brief, mode: "chat", clientRequestId: newId() }),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["workers"] }),
 	});
 }

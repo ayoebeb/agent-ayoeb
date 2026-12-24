@@ -5,9 +5,11 @@ import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { isOpenRun, runBadge, useStandBoard, type AutopilotRun } from "../lib/autopilot";
+import { hasChat, isUsagePrompt, usagePromptTitle } from "../lib/limit-prompts";
 import { useNow, useProjects, useStandAction } from "../lib/queries";
 import { ago } from "../lib/time";
 import { StandDetail } from "./StandDetail";
+import { UsageLimitSheet } from "./UsageLimitSheet";
 
 export const COLUMN_LABEL: Record<StandColumn, string> = {
 	decide: "Decide",
@@ -66,6 +68,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 	const [opened, setOpened] = useState<Opened>();
 	const [infoOpen, setInfoOpen] = useState(false);
 	const [sendError, setSendError] = useState<string>();
+	const [limitItem, setLimitItem] = useState<StandAutoItem>();
 	const model = useMemo(() => buildStandBoard({ items: data?.items ?? [], auto: data?.auto ?? [], now }), [data, now]);
 
 	const every = [...STAND_COLUMNS.flatMap((column) => model.columns[column]), ...model.info.map((item): StandEntry => ({ item, duplicates: [] }))];
@@ -92,6 +95,12 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 		if (item.confirm) return open(item, index);
 		setSendError(undefined);
 		answer.mutateAsync({ item, answer: { kind: "option", option: index } }).catch((failure: unknown) => setSendError(describeError(failure)));
+	}
+
+	/** A usage limit is answered in its own sheet; any other derived wait is answered in its chat, when it has one. */
+	function openAuto(auto: StandAutoItem) {
+		if (isUsagePrompt(auto)) setLimitItem(auto);
+		else if (hasChat(auto)) onOpenChat(auto.sessionId, auto.projectName || auto.title);
 	}
 
 	return (
@@ -137,13 +146,22 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 						) : null}
 						{nowAuto ? (
 							<>
-								<button className="pwa-hero-open" onClick={() => onOpenChat(nowAuto.sessionId, nowAuto.projectName || nowAuto.title)} type="button">
-									<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />Do now · {nowAuto.projectName} · {nowAuto.who}</span>
-									<span className="pwa-hero-title">{nowAuto.title}</span>
-								</button>
-								<button className="pwa-button pwa-button-primary pwa-button-big pwa-hero-primary" onClick={() => onOpenChat(nowAuto.sessionId, nowAuto.projectName || nowAuto.title)} type="button">
-									Open chat
-								</button>
+								{autoAction(nowAuto) ? (
+									<button className="pwa-hero-open" onClick={() => openAuto(nowAuto)} type="button">
+										<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />{["Do now", nowAuto.projectName, nowAuto.who].filter(Boolean).join(" · ")}</span>
+										<span className="pwa-hero-title">{autoTitle(nowAuto)}</span>
+									</button>
+								) : (
+									<div className="pwa-hero-open">
+										<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />{["Do now", nowAuto.projectName, nowAuto.who].filter(Boolean).join(" · ")}</span>
+										<span className="pwa-hero-title">{autoTitle(nowAuto)}</span>
+									</div>
+								)}
+								{autoAction(nowAuto) ? (
+									<button className="pwa-button pwa-button-primary pwa-button-big pwa-hero-primary" onClick={() => openAuto(nowAuto)} type="button">
+										{autoAction(nowAuto)}
+									</button>
+								) : null}
 							</>
 						) : null}
 					</section>
@@ -176,7 +194,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 							)),
 							...autos.map((auto) => (
 								<li key={`${auto.kind}:${auto.sessionId}:${auto.key}`}>
-									<AutoRow auto={auto} now={now} onOpen={onOpenChat} />
+									<AutoRow auto={auto} now={now} onOpen={openAuto} />
 								</li>
 							)),
 						];
@@ -206,6 +224,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 				) : null}
 			</div>
 			{openedItem ? <StandDetail confirmOption={opened?.confirm} item={openedItem} onClose={() => setOpened(undefined)} /> : null}
+			{limitItem ? <UsageLimitSheet item={limitItem} onClose={() => setLimitItem(undefined)} /> : null}
 		</>
 	);
 }
@@ -239,18 +258,39 @@ function ItemRow({ item, label, now, onOpen }: { item: StandItem; label: string;
 	);
 }
 
-/** A wait AO derived itself (a worker's question, an approval, a parked Autonomous): it is answered in that session's chat. */
-function AutoRow({ auto, now, onOpen }: { auto: StandAutoItem; now: number; onOpen: (sessionId: string, title: string) => void }) {
-	return (
-		<button className="pwa-row-button" onClick={() => onOpen(auto.sessionId, auto.projectName || auto.title)} type="button">
+/** What an automatic item leads to, in words: its own question, its chat, or nothing (an item without a chat never says "Open chat"). */
+export function autoAction(auto: StandAutoItem): string | undefined {
+	if (isUsagePrompt(auto)) return "Switch account or wait";
+	return hasChat(auto) ? "Open chat" : undefined;
+}
+
+/** The title of an automatic item: a usage limit says what is asked, like the desktop card. */
+export function autoTitle(auto: StandAutoItem): string {
+	return isUsagePrompt(auto) ? usagePromptTitle(auto.title) : auto.title;
+}
+
+/** The second line of an automatic row: only the parts that exist, so it never ends in a bare separator. */
+export function autoSub(auto: StandAutoItem): string {
+	return [auto.projectName, auto.who, autoAction(auto)].filter(Boolean).join(" · ");
+}
+
+/** A wait AO derived itself (a worker's question, an approval, a parked Autonomous, a usage limit). */
+function AutoRow({ auto, now, onOpen }: { auto: StandAutoItem; now: number; onOpen: (auto: StandAutoItem) => void }) {
+	const body = (
+		<>
 			<span className="pwa-row-main">
-				<span className="pwa-row-title pwa-row-title-wrap">{auto.title}</span>
-				<span className="pwa-row-sub">
-					{auto.projectName} · {auto.who} · Open chat
-				</span>
+				<span className="pwa-row-title pwa-row-title-wrap">{autoTitle(auto)}</span>
+				<span className="pwa-row-sub">{autoSub(auto)}</span>
 			</span>
 			<span className="pwa-row-time">{ago(auto.since ?? undefined, now)}</span>
+		</>
+	);
+	return autoAction(auto) ? (
+		<button className="pwa-row-button" onClick={() => onOpen(auto)} type="button">
+			{body}
 		</button>
+	) : (
+		<div className="pwa-row-button">{body}</div>
 	);
 }
 

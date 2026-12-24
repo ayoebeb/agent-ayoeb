@@ -349,3 +349,26 @@ func TestWaitClosesThePromptAndLeavesTheSessionsToTheReset(t *testing.T) {
 		t.Fatalf("messages after the reset = %d, want all three continued", len(h.sender.sent))
 	}
 }
+
+// A question nobody answered is closed once the limit has reset: nothing is left
+// to switch away from, and it must not stay open (and on the Stand) for good.
+func TestUnansweredPromptClosesAfterTheLimitResets(t *testing.T) {
+	h, _, _ := promptHarness(t)
+	openCount := func() int {
+		open, err := h.store.ListOpenUsageLimitPrompts(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(open)
+	}
+	h.now = resetAt.Add(-time.Minute)
+	h.sweep()
+	if openCount() != 1 {
+		t.Fatalf("open prompts before the reset = %d, want 1", openCount())
+	}
+	h.now = resetAt.Add(time.Minute)
+	h.sweep()
+	if openCount() != 0 {
+		t.Fatalf("open prompts after the reset = %d, want 0", openCount())
+	}
+}

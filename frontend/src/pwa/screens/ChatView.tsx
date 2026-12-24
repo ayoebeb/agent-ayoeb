@@ -4,7 +4,7 @@ import { AutopilotCard, AutopilotChip, AutopilotStartSheet } from "../components
 import { FileImage } from "../components/FileImage";
 import { Icon, Spinner } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
-import { ApiError, describeError, type ConversationMessage } from "../lib/api";
+import { ApiError, describeError, describeSendFailure, type ConversationMessage } from "../lib/api";
 import { isOpenRun, useAutopilotView } from "../lib/autopilot";
 import { useBackToClose } from "../lib/back";
 import { fitHeight, useChatScroll } from "../lib/chat-scroll";
@@ -104,8 +104,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 		}
 	}
 
-	async function submit(event: FormEvent) {
-		event.preventDefault();
+	async function submit(event?: FormEvent) {
+		event?.preventDefault();
 		const text = draft.trim();
 		if ((!text && picked.length === 0) || send.isPending) return;
 		const attachments = picked;
@@ -154,8 +154,15 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 					</div>
 				</div>
 			</LinkScopeContext.Provider>
-			{send.isError ? <p className="pwa-error pwa-pad" role="alert">{describeError(send.error)}</p> : null}
-			{pickError ? <p className="pwa-error pwa-pad" role="alert">{pickError}</p> : null}
+			{send.isError ? (
+				<div className="pwa-notice" role="alert">
+					<p>{describeSendFailure(send.error)}</p>
+					<button className="pwa-button pwa-button-secondary" disabled={send.isPending} onClick={() => void submit()} type="button">
+						Try again
+					</button>
+				</div>
+			) : null}
+			{pickError ? <p className="pwa-notice" role="alert">{pickError}</p> : null}
 			{picked.length > 0 ? (
 				<ul aria-label="Attached" className="pwa-picked">
 					{picked.map((entry) => (

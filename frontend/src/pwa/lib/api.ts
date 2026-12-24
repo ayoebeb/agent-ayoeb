@@ -11,6 +11,14 @@ export type ConversationMessage = components["schemas"]["ConversationMessageResp
 export type StandResponse = components["schemas"]["StandResponse"];
 export type AttachmentInput = components["schemas"]["AttachmentInput"];
 
+/** An error whose message is already a sentence for the person (a file that is too big). Any other Error is technical and is never shown as it is. */
+export class PlainError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "PlainError";
+	}
+}
+
 /** An error answer of the daemon (its `{ code, message }` envelope) or a failed connection (status 0). */
 export class ApiError extends Error {
 	constructor(
@@ -179,5 +187,12 @@ export function describeError(error: unknown): string {
 		if (error.isLockedOut) return "Too many wrong passwords. Wait a minute and try again.";
 		return error.message;
 	}
-	return error instanceof Error ? error.message : "Something went wrong";
+	// A browser or script error ("crypto.randomUUID is not a function") means nothing to the person.
+	return error instanceof PlainError ? error.message : "Something went wrong";
+}
+
+/** What a message that did not go out says: the connection or password problem when that is it, otherwise one plain sentence. */
+export function describeSendFailure(error: unknown): string {
+	if (error instanceof ApiError && (error.isOffline || error.isUnauthorized || error.isLockedOut)) return describeError(error);
+	return "Your message did not go out. Try again.";
 }
