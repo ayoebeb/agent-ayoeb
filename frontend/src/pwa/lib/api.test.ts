@@ -131,3 +131,12 @@ describe("getBlob", () => {
 		expect(onUnauthorized).toHaveBeenCalledOnce();
 	});
 });
+
+describe("describeError", () => {
+	it("never shows a status code for the known cases", () => {
+		expect(describeError(new ApiError(401, undefined, "x"))).toMatch(/password/);
+		expect(describeError(new ApiError(429, undefined, "x"))).toMatch(/Wait a minute/);
+		expect(describeError(new ApiError(500, undefined, "boom"))).toBe("boom");
+		expect(describeError("odd")).toBe("Something went wrong");
+	});
+});

@@ -8,7 +8,7 @@ import type { FileRef } from "./lib/files";
 import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
 import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
-import { useStand } from "./lib/queries";
+import { useStandBoard } from "./lib/autopilot";
 import { SessionContext } from "./lib/session-context";
 import { ChatView } from "./screens/ChatView";
 import { ChatsScreen } from "./screens/ChatsScreen";
@@ -70,8 +70,8 @@ function Shell() {
 	const [overlays, setOverlays] = useState<Overlay[]>([]);
 	const [notice, setNotice] = useState<string>();
 	const nextId = useRef(1);
-	const stand = useStand();
-	const waiting = stand.data ? standWaitingCount(stand.data) : 0;
+	const { data } = useStandBoard();
+	const waiting = data ? standWaitingCount(data) : 0;
 
 	const push = useCallback((overlay: DistributiveOmit<Overlay, "id">) => setOverlays((current) => [...current, { ...overlay, id: nextId.current++ } as Overlay]), []);
 	const close = useCallback((id: number) => setOverlays((current) => current.filter((overlay) => overlay.id !== id)), []);

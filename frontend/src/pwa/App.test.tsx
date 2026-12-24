@@ -57,7 +57,7 @@ describe("signing in", () => {
 		fakePc({ ...baseRoutes, "GET /api/v1/stand": { __status: 401 } });
 		renderApp();
 
-		expect(await screen.findByRole("status")).toHaveTextContent(/password was changed/i);
+		expect(await screen.findByText(/password was changed/i)).toBeInTheDocument();
 		expect(window.localStorage.getItem("ao.pwa.password")).toBeNull();
 	});
 });
@@ -125,7 +125,7 @@ describe("Stand", () => {
 		signedIn();
 		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [], auto: [] } });
 		renderApp();
-		expect(await screen.findByText("Nothing needs you right now.")).toBeInTheDocument();
+		expect(await screen.findByText("Nothing needs you")).toBeInTheDocument();
 	});
 
 	it("opens a card full screen and answers with a big option button", async () => {
@@ -138,7 +138,6 @@ describe("Stand", () => {
 
 		await userEvent.click(await screen.findByRole("button", { name: /Merge the login fix\?/ }));
 		const detail = await screen.findByRole("dialog", { name: "Merge the login fix?" });
-		expect(within(detail).getByText("What you need to do")).toBeInTheDocument();
 		expect(within(detail).getByText(/Merging closes the issue/)).toBeInTheDocument();
 		expect(within(detail).getByRole("button", { name: /Wait a day/ })).toBeInTheDocument();
 
@@ -158,6 +157,7 @@ describe("Stand", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /Merge the login fix\?/ }));
 		const detail = await screen.findByRole("dialog", { name: "Merge the login fix?" });
 		const long = "Please also check the mobile layout. ".repeat(200);
+		await userEvent.click(within(detail).getByRole("button", { name: "Reply" }));
 		await userEvent.click(within(detail).getByLabelText("Reply"));
 		await userEvent.paste(long);
 		await userEvent.upload(within(detail).getByLabelText("Attach a photo or screenshot"), new File(["pixels"], "shot.png", { type: "image/png" }));
@@ -261,7 +261,7 @@ describe("Workers", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /^Workers/ }));
 		const row = await screen.findByRole("button", { name: /Fix login/ });
 		expect(row).toHaveTextContent("Mer · Working");
-		expect(row.querySelector("[data-tone='working']")).not.toBeNull();
+		expect(row.querySelector(".pwa-spin")).not.toBeNull();
 	});
 
 	it("starts a new task on a project", async () => {
@@ -270,9 +270,9 @@ describe("Workers", () => {
 		renderApp();
 
 		await userEvent.click(await screen.findByRole("button", { name: /^Workers/ }));
-		await userEvent.click(await screen.findByRole("button", { name: "+ New task" }));
+		await userEvent.click(await screen.findByRole("button", { name: "New task" }));
 		const sheet = await screen.findByRole("dialog", { name: "New task" });
-		await userEvent.selectOptions(await within(sheet).findByLabelText("Project"), "yoobi");
+		await userEvent.click(await within(sheet).findByRole("radio", { name: /yoobi/i }));
 		await userEvent.type(within(sheet).getByLabelText("Task"), "Update the price list");
 		await userEvent.click(within(sheet).getByRole("button", { name: "Start" }));
 

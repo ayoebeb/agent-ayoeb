@@ -27,7 +27,7 @@ export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: str
 	return (
 		<main className="pwa-login">
 			<h1>Ayo</h1>
-			<p className="pwa-muted">Enter the connection password from Connect Mobile on your PC. You only do this once on this phone.</p>
+			<p className="pwa-login-lead">Enter the connection password from Connect Mobile on your PC. You only do this once on this phone.</p>
 			{notice ? <p className="pwa-note" role="status">{notice}</p> : null}
 			<form onSubmit={(event) => void submit(event)}>
 				<label htmlFor="pwa-password">Connection password</label>
@@ -43,10 +43,11 @@ export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: str
 					value={password}
 				/>
 				{error ? <p className="pwa-error" role="alert">{error}</p> : null}
-				<button className="pwa-button pwa-button-primary" disabled={busy || !password.trim()} type="submit">
+				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={busy || !password.trim()} type="submit">
 					{busy ? "Checking…" : "Connect"}
 				</button>
 			</form>
+			<p className="pwa-hint">Your password stays on this phone.</p>
 		</main>
 	);
 }
