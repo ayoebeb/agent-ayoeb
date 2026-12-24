@@ -5377,6 +5377,67 @@ paths:
       summary: Start a worker task and refine its title in the background
       tags:
       - sessions
+  /api/v1/phone-links/share:
+    post:
+      operationId: sharePhoneLink
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneLinkShareRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneLinkShareResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unsupported Media Type
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Share a localhost port of this PC with the phone over Tailscale
+      tags:
+      - identity
   /api/v1/projects:
     get:
       operationId: listProjects
@@ -24381,6 +24442,26 @@ components:
       - title
       - targetSha
       - status
+      type: object
+    PhoneLinkShareRequest:
+      properties:
+        port:
+          type: integer
+      required:
+      - port
+      type: object
+    PhoneLinkShareResponse:
+      properties:
+        httpsPort:
+          type: integer
+        origin:
+          type: string
+        port:
+          type: integer
+      required:
+      - port
+      - httpsPort
+      - origin
       type: object
     PrepareTaskResponse:
       properties:

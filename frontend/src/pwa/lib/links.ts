@@ -6,8 +6,10 @@ import { explicitWorkspaceFilePath, normalizeWorkspaceFileReference, workspaceFi
 export type LinkTarget =
 	/** http/https: opens outside the app. */
 	| { kind: "external"; url: string }
-	/** An address of the PC itself (localhost, 127.0.0.1): it cannot open on a phone. */
+	/** An address of the PC itself that cannot be shared (https, another 127.x address, `*.localhost`): it cannot open on a phone. */
 	| { kind: "pc-only"; url: string }
+	/** A page of the PC's own `localhost:<port>` (http): the PC shares that port over Tailscale and the phone opens `path` there. */
+	| { kind: "local-page"; port: number; path: string }
 	/** `ao://sessions/{project}/{session}`: that chat, in the app. */
 	| { kind: "session"; projectId: string; sessionId: string }
 	/** `ao://sessions/{project}/{session}/artifacts/{path}`: that file, in the viewer. */
@@ -54,7 +56,9 @@ export function classifyLink(href: string | undefined, known?: (reference: strin
 			return NONE;
 		}
 		if (url.username || url.password) return NONE;
-		return isHostLocalWebLink(value) ? { kind: "pc-only", url: url.toString() } : { kind: "external", url: url.toString() };
+		if (!isHostLocalWebLink(value)) return { kind: "external", url: url.toString() };
+		const port = sharablePort(url);
+		return port ? { kind: "local-page", port, path: url.pathname + url.search + url.hash } : { kind: "pc-only", url: url.toString() };
 	}
 
 	// What is left names a file. `..` is never followed out of the workspace.
@@ -73,6 +77,20 @@ export function classifyLink(href: string | undefined, known?: (reference: strin
 	if (!normalized || normalized.split("/").includes("..")) return NONE;
 	const line = workspaceFileReferenceLine(reference);
 	return line === undefined ? { kind: "file", path: normalized } : { kind: "file", path: normalized, line };
+}
+
+/**
+ * The port of a plain http link to this PC's own `localhost`, `127.0.0.1`,
+ * `[::1]` or `0.0.0.0`, which the PC can share. Not https (the PC speaks plain
+ * http to the page), not `app.localhost` (its name matters to the app) and not
+ * another 127.x.x.x address.
+ */
+function sharablePort(url: URL): number | undefined {
+	if (url.protocol !== "http:") return undefined;
+	const host = url.hostname.replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+	if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "0.0.0.0") return undefined;
+	const port = url.port ? Number(url.port) : 80;
+	return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined;
 }
 
 /** The short, plain note for a link that cannot open on the phone. */

@@ -121,6 +121,11 @@ export function StandDetail({ item, onClose, confirmOption }: { item: StandItem;
 							{link.kind === "session" ? "Open chat" : "Open file"}
 						</button>
 					) : null}
+					{link.kind === "local-page" ? (
+						<button className="pwa-button pwa-button-secondary" onClick={() => opener.openLink(item.link, scope)} type="button">
+							Open page
+						</button>
+					) : null}
 					{link.kind === "pc-only" ? <p className="pwa-muted">{PC_ONLY_NOTE}</p> : null}
 
 					{!waitsOnOthers && replying ? (

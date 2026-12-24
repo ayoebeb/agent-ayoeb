@@ -12,12 +12,30 @@ describe("classifyLink: web addresses", () => {
 		expect(kind("  HTTPS://Example.com/x  ")).toBe("external");
 	});
 
-	it.each(["http://localhost:3000", "https://localhost/x", "http://127.0.0.1:8080/a", "http://127.5.5.5", "http://[::1]:3000/", "http://app.localhost:5173", "http://0.0.0.0:3000"])(
+	it.each([
+		["http://localhost:3000", 3000, "/"],
+		["http://localhost:3000/login?next=%2Fa#top", 3000, "/login?next=%2Fa#top"],
+		["http://127.0.0.1:8080/a", 8080, "/a"],
+		["http://[::1]:3000/", 3000, "/"],
+		["http://0.0.0.0:5173/x", 5173, "/x"],
+		["http://localhost/docs", 80, "/docs"],
+		["HTTP://LOCALHOST:3000/A", 3000, "/A"],
+		["http://localhost.:3000/", 3000, "/"],
+	])("lets the PC share %s: port %i, then %s", (address, port, path) => {
+		expect(classifyLink(address)).toEqual({ kind: "local-page", port, path });
+	});
+
+	it.each(["https://localhost/x", "https://127.0.0.1:8443/", "http://127.5.5.5", "http://app.localhost:5173", "http://localhost:0", "https://[::1]:3000/"])(
 		"says %s runs on the PC only",
 		(address) => {
 			expect(kind(address)).toBe("pc-only");
 		},
 	);
+
+	it("never shares a port for an address with a password in it", () => {
+		expect(kind("http://user:pass@localhost:3000/")).toBe("none");
+		expect(kind("http://localhost:70000/")).toBe("none");
+	});
 
 	it("never follows an address with a password in it", () => {
 		expect(kind("https://user:pass@example.com/")).toBe("none");

@@ -4451,3 +4451,18 @@ type SwitchUsageLimitPromptResponse struct {
 type WaitUsageLimitPromptResponse struct {
 	OK bool `json:"ok"`
 }
+
+// PhoneLinkShareRequest is the body of POST /api/v1/phone-links/share: the
+// localhost port the person tapped in the phone app.
+type PhoneLinkShareRequest struct {
+	Port int `json:"port"`
+}
+
+// PhoneLinkShareResponse is the answer: the page of localhost:port is now
+// reachable on the tailnet at Origin. The phone appends the path, query and hash
+// of the link it tapped.
+type PhoneLinkShareResponse struct {
+	Port      int    `json:"port"`
+	HTTPSPort int    `json:"httpsPort"`
+	Origin    string `json:"origin"`
+}

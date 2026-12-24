@@ -125,14 +125,83 @@ describe("links in a chat", () => {
 		expect(chat.querySelector('a[href^="javascript"], a[href^="data"], a[href^="file"]')).toBeNull();
 	});
 
-	it("says a localhost address runs on the PC only", async () => {
-		fakePc(routes(assistant(text)));
-		const chat = await openChat();
+	describe("a localhost link", () => {
+		const share = (origin = "https://pc.tail1234.ts.net:23000") => ({ "POST /api/v1/phone-links/share": { port: 3000, httpsPort: 23000, origin } });
+		const fakeTab = () => ({ closed: false, location: { replace: vi.fn() }, document: { title: "", body: { textContent: "" } }, close: vi.fn() });
 
-		await userEvent.click(await within(chat).findByRole("button", { name: "my pc" }));
-		expect(await screen.findByRole("status")).toHaveTextContent(/runs on your PC only/i);
-		await userEvent.click(within(chat).getByRole("button", { name: "loop" }));
-		expect(screen.getByRole("status")).toHaveTextContent(/runs on your PC only/i);
+		it("opens a tab at once, asks the PC to share the port, then sends the tab to the same path on the tailnet", async () => {
+			const tab = fakeTab();
+			const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+			const calls = fakePc(routes(assistant(text), share()));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "my pc" }));
+			// The tab was opened by the tap itself, empty, before the PC answered.
+			expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+			await waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith("https://pc.tail1234.ts.net:23000/app"));
+			const request = calls.find((call) => call.path === "/api/v1/phone-links/share");
+			expect(request?.method).toBe("POST");
+			expect(request?.body).toEqual({ port: 3000 });
+			expect(request?.headers.get("Authorization")).toBe(`Bearer ${PASSWORD}`);
+			expect(tab.close).not.toHaveBeenCalled();
+			expect(screen.queryByRole("status")).toBeNull();
+		});
+
+		it("asks for 127.0.0.1 links by their port too", async () => {
+			const tab = fakeTab();
+			vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+			const calls = fakePc(routes(assistant(text), share("https://pc.tail1234.ts.net:23001")));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "loop" }));
+			await waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith("https://pc.tail1234.ts.net:23001/"));
+			expect(calls.find((call) => call.path === "/api/v1/phone-links/share")?.body).toEqual({ port: 8080 });
+		});
+
+		it("says so, and closes the empty tab, when nothing runs on that port", async () => {
+			const tab = fakeTab();
+			vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+			fakePc(routes(assistant(text), { "POST /api/v1/phone-links/share": errorReply(409, "NOTHING_RUNNING", "Nothing is running on that port on your PC.") }));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "my pc" }));
+			expect(await screen.findByRole("status")).toHaveTextContent("Nothing is running on port 3000 on your PC.");
+			expect(tab.close).toHaveBeenCalled();
+			expect(tab.location.replace).not.toHaveBeenCalled();
+		});
+
+		it("says so when Tailscale is not available", async () => {
+			vi.spyOn(window, "open").mockReturnValue(fakeTab() as unknown as Window);
+			fakePc(routes(assistant(text), { "POST /api/v1/phone-links/share": errorReply(503, "TAILSCALE_UNAVAILABLE", "x") }));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "my pc" }));
+			expect(await screen.findByRole("status")).toHaveTextContent("Tailscale is not available on your PC. Turn it on there and try again.");
+		});
+
+		it("offers a button with a tap of its own when the phone does not allow the tab", async () => {
+			vi.spyOn(window, "open").mockReturnValue(null);
+			fakePc(routes(assistant(text), share()));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "my pc" }));
+			const ready = await screen.findByRole("dialog", { name: "Page ready" });
+			const open = within(ready).getByRole("link", { name: "Open page" });
+			expect(open).toHaveAttribute("href", "https://pc.tail1234.ts.net:23000/app");
+			expect(open).toHaveAttribute("target", "_blank");
+			await userEvent.click(within(ready).getByRole("button", { name: "Close" }));
+			expect(screen.queryByRole("dialog", { name: "Page ready" })).toBeNull();
+		});
+
+		it("still says an https localhost address runs on the PC only", async () => {
+			const open = vi.spyOn(window, "open");
+			fakePc(routes(assistant("[secure](https://localhost:3000/x)")));
+			const chat = await openChat();
+
+			await userEvent.click(await within(chat).findByRole("button", { name: "secure" }));
+			expect(await screen.findByRole("status")).toHaveTextContent(/runs on your PC only/i);
+			expect(open).not.toHaveBeenCalled();
+		});
 	});
 
 	it("opens another chat in the app, and Back returns to this one", async () => {
@@ -380,7 +449,8 @@ describe("Stand cards", () => {
 
 		await userEvent.click(await screen.findByRole("button", { name: /Local card/ }));
 		card = await screen.findByRole("dialog", { name: "Local card" });
-		expect(within(card).getByText(/runs on your PC only/i)).toBeInTheDocument();
+		expect(within(card).getByRole("button", { name: "Open page" })).toBeInTheDocument();
+		expect(within(card).queryByText(/runs on your PC only/i)).toBeNull();
 		expect(within(card).queryByRole("link", { name: "Open link" })).toBeNull();
 		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
 

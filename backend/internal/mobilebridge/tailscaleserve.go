@@ -168,3 +168,68 @@ func (s *Serve) Clear(ctx context.Context, bridgePort int) error {
 	}
 	return nil
 }
+
+// ErrServePortTaken means the HTTPS port already serves something. Nothing was
+// changed: an entry Ayo did not make there is never replaced.
+var ErrServePortTaken = errors.New("tailscale serve port is in use by something else")
+
+// Info reports this node's MagicDNS name and whether the tailnet can issue
+// HTTPS certificates, through the same runner as the other calls.
+func (s *Serve) Info(ctx context.Context) TailscaleInfo {
+	run := s.Run
+	if run == nil {
+		run = execTailscale
+	}
+	return queryTailscale(ctx, run)
+}
+
+// ApplyAt serves httpsPort and proxies it to the loopback port proxyPort. It is
+// for callers that own a proxy of their own (a localhost page shared to a
+// phone), not for the bridge. An entry at httpsPort that already points at
+// proxyPort is reused; any other entry is somebody else's and ErrServePortTaken
+// is returned without touching it.
+func (s *Serve) ApplyAt(ctx context.Context, httpsPort, proxyPort int) error {
+	if httpsPort <= 0 || httpsPort > 65535 || proxyPort <= 0 {
+		return fmt.Errorf("tailscale serve: invalid ports %d -> %d", httpsPort, proxyPort)
+	}
+	entries, err := s.Entries(ctx)
+	if err != nil {
+		return fmt.Errorf("tailscale serve status: %w", err)
+	}
+	for _, e := range entries {
+		if e.HTTPSPort != httpsPort {
+			continue
+		}
+		if e.Proxy == proxyPort {
+			return nil
+		}
+		return ErrServePortTaken
+	}
+	target := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
+	if _, err := s.run(ctx, "serve", "--bg", fmt.Sprintf("--https=%d", httpsPort), target); err != nil {
+		return fmt.Errorf("tailscale serve --https=%d %s: %w", httpsPort, target, err)
+	}
+	return nil
+}
+
+// ClearAt turns off the serve entry on httpsPort only when it proxies to
+// proxyPort, which is what makes it ours. An entry that points anywhere else, or
+// no entry at all, is left alone and is not an error.
+func (s *Serve) ClearAt(ctx context.Context, httpsPort, proxyPort int) error {
+	if httpsPort <= 0 || proxyPort <= 0 {
+		return nil
+	}
+	entries, err := s.Entries(ctx)
+	if err != nil {
+		return fmt.Errorf("tailscale serve status: %w", err)
+	}
+	for _, e := range entries {
+		if e.HTTPSPort == httpsPort && e.Proxy == proxyPort {
+			if _, err := s.run(ctx, "serve", fmt.Sprintf("--https=%d", httpsPort), "off"); err != nil {
+				return fmt.Errorf("tailscale serve --https=%d off: %w", httpsPort, err)
+			}
+			return nil
+		}
+	}
+	return nil
+}

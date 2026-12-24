@@ -757,6 +757,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"MobilebridgeTunnelStatus":                 "MobileTunnelStatus",
 	"ControllersIdentityResponse":              "IdentityResponse",
 	"ControllersEndpointsResponse":             "EndpointsResponse",
+	"ControllersPhoneLinkShareRequest":         "PhoneLinkShareRequest",
+	"ControllersPhoneLinkShareResponse":        "PhoneLinkShareResponse",
 	"ControllersLinkPreviewQuery":              "LinkPreviewQuery",
 	"ControllersLinkPreviewResponse":           "LinkPreviewResponse",
 	"ControllersMobileDeviceResponse":          "MobileDeviceResponse",
@@ -927,6 +929,7 @@ func operations() []operation {
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
+	ops = append(ops, phoneLinksOperations()...)
 	ops = append(ops, linkPreviewOperations()...)
 	ops = append(ops, jiraOperations()...)
 	return ops
@@ -980,6 +983,28 @@ func endpointsOperations() []operation {
 			summary: "List the ways this daemon can currently be reached",
 			resps: []respUnit{
 				{http.StatusOK, controllers.EndpointsResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// phoneLinksOperations declares how the phone asks the PC to share a localhost
+// page. Not under /api/v1/mobile, for the same reason as the endpoints route.
+func phoneLinksOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/phone-links/share", id: "sharePhoneLink", tag: "identity",
+			summary: "Share a localhost port of this PC with the phone over Tailscale",
+			reqBody: controllers.PhoneLinkShareRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.PhoneLinkShareResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusUnsupportedMediaType, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
