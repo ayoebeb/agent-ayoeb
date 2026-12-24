@@ -34,11 +34,14 @@ export function useChatScroll({ changeKey, prependKey }: { changeKey: string | n
 	const contentRef = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	const lastHeight = useRef(0);
+	/** Where the scroller was when we last put it, or the reader last left it. */
+	const knownTop = useRef(-1);
 
 	const pin = useCallback(() => {
 		const el = scrollerRef.current;
 		if (!el) return;
 		el.scrollTop = el.scrollHeight;
+		knownTop.current = el.scrollTop;
 		lastHeight.current = el.scrollHeight;
 	}, []);
 
@@ -69,7 +72,13 @@ export function useChatScroll({ changeKey, prependKey }: { changeKey: string | n
 		if (!el) return;
 		lastHeight.current = el.scrollHeight;
 		const onScroll = () => {
-			stuck.current = isNearBottom(el);
+			// A scroll event can arrive after the content grew but before we followed it
+			// (history drawn above, a table or picture below). The position is then
+			// unchanged: the reader did nothing, so what they chose (stuck or not) stands.
+			const moved = Math.abs(el.scrollTop - knownTop.current) >= 1;
+			knownTop.current = el.scrollTop;
+			if (moved) stuck.current = isNearBottom(el);
+			else if (stuck.current) pin();
 			lastHeight.current = el.scrollHeight;
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });

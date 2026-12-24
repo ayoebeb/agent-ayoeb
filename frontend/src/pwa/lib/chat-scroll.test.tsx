@@ -1,5 +1,5 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { distanceFromBottom, fitHeight, isNearBottom, NEAR_BOTTOM_PX, scrollAfterPrepend, useChatScroll } from "./chat-scroll";
 
 afterEach(cleanup);
@@ -92,6 +92,67 @@ describe("useChatScroll", () => {
 		chat.grow(600);
 		chat.rerender("b", 1);
 		expect(chat.top()).toBe(3600);
+	});
+});
+
+describe("useChatScroll while history is drawn in the background", () => {
+	let observe: (() => void) | undefined;
+	beforeEach(() => {
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(run: () => void) {
+				observe = run;
+			}
+			observe() {}
+			disconnect() {}
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		observe = undefined;
+	});
+
+	it("stays exactly at the bottom when a late scroll event sees growth above and near the end", () => {
+		const chat = mount();
+		chat.rerender("b"); // at the bottom
+		expect(chat.top()).toBe(3000);
+		chat.grow(29000); // older messages drawn above, in one go
+		chat.rerender("b", 1);
+		expect(chat.top()).toBe(32000);
+		chat.grow(122); // formatted text / a table / a picture near the end gets its height later
+		// the scroll event of our own scrolling arrives after that growth, before we followed it
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		act(() => observe?.());
+		expect(chat.top()).toBe(32122);
+		// and the chat is still following
+		chat.grow(300);
+		act(() => observe?.());
+		expect(chat.top()).toBe(32422);
+	});
+
+	it("does not move under the finger of a reader who scrolled up while history is drawn", () => {
+		const chat = mount();
+		chat.rerender("b");
+		chat.setTop(1000);
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		chat.grow(29000);
+		chat.rerender("b", 1); // above: the place is kept
+		expect(chat.top()).toBe(30000);
+		chat.grow(122); // near the end
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		act(() => observe?.());
+		expect(chat.top()).toBe(30000);
+	});
+
+	it("follows again when the reader scrolls back to the bottom", () => {
+		const chat = mount();
+		chat.rerender("b");
+		chat.setTop(1000);
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		chat.setTop(2290); // within reach of the end (3000 - 700)
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		chat.grow(200);
+		act(() => observe?.());
+		expect(chat.top()).toBe(3200);
 	});
 });
 
