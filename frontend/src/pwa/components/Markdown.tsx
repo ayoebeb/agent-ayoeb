@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
@@ -117,7 +117,7 @@ const COMPONENTS: Components = {
  * parser shows it as plain text), and links and pictures go through
  * `classifyLink`, so only the links the phone may follow are clickable.
  */
-export default function Markdown({ text }: { text: string }) {
+function MarkdownText({ text }: { text: string }) {
 	return (
 		<div className="pwa-md">
 			<ReactMarkdown components={COMPONENTS} remarkPlugins={PLUGINS} urlTransform={(url) => url}>
@@ -126,3 +126,5 @@ export default function Markdown({ text }: { text: string }) {
 		</div>
 	);
 }
+
+export default memo(MarkdownText);

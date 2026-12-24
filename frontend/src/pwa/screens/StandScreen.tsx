@@ -4,7 +4,6 @@ import { standItemKey, standWaitingCount, stillWaits, type StandAutoItem, type S
 import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
 import { describeError } from "../lib/api";
-import { useBackToClose } from "../lib/back";
 import { isOpenRun, runBadge, useStandBoard, type AutopilotRun } from "../lib/autopilot";
 import { useNow, useProjects, useStandAction } from "../lib/queries";
 import { ago } from "../lib/time";
@@ -71,7 +70,6 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 
 	const every = [...STAND_COLUMNS.flatMap((column) => model.columns[column]), ...model.info.map((item): StandEntry => ({ item, duplicates: [] }))];
 	const openedItem = opened ? every.find((entry) => standItemKey(entry.item) === opened.key)?.item : undefined;
-	useBackToClose(Boolean(openedItem), () => setOpened(undefined));
 
 	const nowEntry = model.nowKey ? every.find((entry) => standItemKey(entry.item) === model.nowKey) : undefined;
 	const nowAuto = !nowEntry ? model.derived.decide[0] : undefined;

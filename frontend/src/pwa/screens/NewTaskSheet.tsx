@@ -1,12 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
 import { Icon } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { useBackToClose } from "../lib/back";
+import { usePanel } from "../lib/panel";
 import { useProjects, useStartTask } from "../lib/queries";
 
 /** Pick a project from a short list, write the task, start it. */
 export function NewTaskSheet({ onClose }: { onClose: () => void }) {
-	useBackToClose(true, onClose);
+	const panel = usePanel({ kind: "rise", onClose });
+	useBackToClose(true, panel.closeFromHistory);
 	const projects = useProjects();
 	const start = useStartTask();
 	const choices = (projects.data ?? []).filter((project) => project.kind !== "scratch" && !project.folderMissing);
@@ -20,16 +22,16 @@ export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 		if (!selected || !task || start.isPending) return;
 		try {
 			await start.mutateAsync({ projectId: selected, brief: task });
-			onClose();
+			panel.close();
 		} catch {
 			// The error shows below, and the task text stays in the box.
 		}
 	}
 
 	return (
-		<div aria-label="New task" aria-modal="true" className="pwa-overlay" role="dialog">
-			<header className="pwa-nav">
-				<button className="pwa-back" onClick={onClose} type="button">
+		<div aria-label="New task" aria-modal="true" className="pwa-overlay pwa-rise" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
+			<header className="pwa-nav" ref={panel.grabRef as RefObject<HTMLElement>}>
+				<button className="pwa-back" onClick={panel.close} type="button">
 					Cancel
 				</button>
 				<span className="pwa-nav-title">New task</span>

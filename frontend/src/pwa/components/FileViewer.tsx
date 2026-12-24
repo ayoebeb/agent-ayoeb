@@ -1,6 +1,7 @@
 import { Icon } from "./Icon";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useBackToClose } from "../lib/back";
+import { usePanel } from "../lib/panel";
 import { baseName, describeFileError, formatBytes, MAX_MARKDOWN_CHARS, MAX_TEXT_CHARS, shareFile, useBlobUrl, type FileRef, type LoadedFile } from "../lib/files";
 import { LinkScopeContext } from "../lib/open-context";
 import { useLoadedFile, useWorkspaceLookup } from "../lib/use-file";
@@ -15,7 +16,8 @@ const PdfPages = lazy(() => import("./PdfPages"));
  * open in the app; whatever the type, Open / Save sends it to the iOS share sheet.
  */
 export function FileViewer({ file, title, onClose }: { file: FileRef; title?: string; onClose: () => void }) {
-	useBackToClose(true, onClose);
+	const panel = usePanel({ kind: "push", onClose });
+	useBackToClose(true, panel.closeFromHistory);
 	const loaded = useLoadedFile(file);
 	const data = loaded.data;
 	const name = data?.name ?? title ?? baseName(file.path);
@@ -29,9 +31,9 @@ export function FileViewer({ file, title, onClose }: { file: FileRef; title?: st
 	}
 
 	return (
-		<div aria-label={name} aria-modal="true" className="pwa-overlay pwa-viewer" role="dialog">
+		<div aria-label={name} aria-modal="true" className="pwa-overlay pwa-viewer pwa-push" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
 			<header className="pwa-nav">
-				<button className="pwa-back" onClick={onClose} type="button">
+				<button className="pwa-back" onClick={panel.close} type="button">
 					<Icon name="back" size={28} />
 					Back
 				</button>
