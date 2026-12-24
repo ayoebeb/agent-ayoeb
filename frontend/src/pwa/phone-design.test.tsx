@@ -298,7 +298,7 @@ describe("Autonomous in a chat", () => {
 		const decision = { id: "ev-4", kind: "decision", summary: "Kept the old cache format", basedOn: ["a"], confidence: "high", createdAt: NOW };
 		const calls = fakePc({
 			...baseRoutes,
-			"GET /api/v1/sessions/mer-orch/autopilot": view(run({ state: "done", endedAt: new Date().toISOString(), endReason: "done" }), {
+			"GET /api/v1/sessions/mer-orch/autopilot": view(run({ state: "done", endedAt: NOW, endReason: "done" }), {
 				report: { mergedPrs: [], decisions: [decision], parked: [], gaps: [] },
 			}),
 			"POST /api/v1/autopilot/items/ev-4/undo": {},
