@@ -51,8 +51,12 @@ var (
 	plainWorktreeAdd = func() *regexp.Regexp {
 		// What a literal word may not hold, quoted or not.
 		const special = "\\r\\n\"'$`();&|<>*?\\[\\]{}~"
+		// A path word may not start with `~` (home expansion), but a `~` inside
+		// it is plain text, like the 8.3 name C:\Users\RUNNER~1 of a CI temp folder.
+		const pathSpecial = "\\r\\n\"'$`();&|<>*?\\[\\]{}"
 		var (
-			path = `("[^` + special + `]+"|'[^` + special + `]+'|[^ \t` + special + `]+)`
+			path = `("[^~` + pathSpecial + `][^` + pathSpecial + `]*"|'[^~` + pathSpecial + `][^` + pathSpecial + `]*'|` +
+				`[^ \t~` + pathSpecial + `][^ \t` + pathSpecial + `]*)`
 			// No escapes, and no PowerShell splat: either can move the target to
 			// another word than the one checked.
 			ref  = `[^-@ \t\\` + special + `][^ \t\\` + special + `]*`
