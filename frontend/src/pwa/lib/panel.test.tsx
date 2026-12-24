@@ -1,6 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { springAt, SPRING_SHEET } from "./motion";
+import { Sheet } from "../components/Sheet";
 import { usePanel, type PanelHandle, type PanelKind } from "./panel";
 
 afterEach(() => {
@@ -14,7 +15,8 @@ function Panel({ kind = "sheet", onClose, onHandle }: { kind?: PanelKind; onClos
 	const handle = usePanel({ kind, onClose });
 	onHandle?.(handle);
 	return (
-		<div ref={handle.scrimRef as React.RefObject<HTMLDivElement>}>
+		<div>
+			<div data-testid="dim" ref={handle.scrimRef as React.RefObject<HTMLDivElement>} />
 			<div data-testid="panel" ref={handle.panelRef as React.RefObject<HTMLDivElement>} style={{ overflowY: "auto" }}>
 				<div data-testid="scroller" style={{ overflowY: "auto" }}>
 					<input data-testid="field" />
@@ -43,7 +45,36 @@ function pull(target: Element, from: number, to: number, startAt: number, steps:
 
 const translateY = (el: HTMLElement) => Number(/translate3d\(0px, (-?[\d.]+)px|translate3d\(0, (-?[\d.]+)px/.exec(el.style.transform)?.slice(1).find(Boolean) ?? NaN);
 
+/** The opacity a view really shows: its own times that of everything it sits in. */
+function shownOpacity(el: HTMLElement): number {
+	let shown = 1;
+	for (let node: HTMLElement | null = el; node; node = node.parentElement) shown *= node.style.opacity === "" ? 1 : Number(node.style.opacity);
+	return shown;
+}
+
 describe("a sheet pulled down", () => {
+	it("stays fully opaque while it is dragged: only the dimming behind it fades", () => {
+		const view = render(<Panel onClose={vi.fn()} />);
+		const panel = view.getByTestId("panel");
+		const dim = view.getByTestId("dim");
+		finger(panel, "touchstart", 100, 0);
+		for (const [i, y] of [130, 180, 260, 380].entries()) {
+			finger(panel, "touchmove", y, (i + 1) * 40);
+			expect(shownOpacity(panel)).toBe(1);
+		}
+		expect(Number(dim.style.opacity)).toBeLessThan(1);
+		finger(panel, "touchend", 380, 1000);
+		expect(shownOpacity(panel)).toBe(1);
+	});
+
+	it("is not inside the layer that fades (the real Sheet)", () => {
+		const view = render(<Sheet label="Test" onClose={vi.fn()}>content</Sheet>);
+		const panel = view.getByRole("dialog");
+		const dim = panel.parentElement?.querySelector(".pwa-sheet-dim");
+		expect(dim).not.toBeNull();
+		expect(dim?.contains(panel)).toBe(false);
+	});
+
 	it("stays when pulled a little and let go slowly", () => {
 		const onClose = vi.fn();
 		const view = render(<Panel onClose={onClose} />);

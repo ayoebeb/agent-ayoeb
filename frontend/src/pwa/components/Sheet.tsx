@@ -31,7 +31,8 @@ export function Sheet({
 	useBackToClose(history, panel.closeFromHistory);
 	const Panel = as;
 	return (
-		<div className="pwa-sheet-backdrop" onClick={panel.close} ref={panel.scrimRef as RefObject<HTMLDivElement>} role="presentation">
+		<div className="pwa-sheet-backdrop" onClick={panel.close} role="presentation">
+			<div aria-hidden="true" className="pwa-sheet-dim" ref={panel.scrimRef as RefObject<HTMLDivElement>} />
 			<Panel
 				aria-label={label}
 				aria-modal="true"
