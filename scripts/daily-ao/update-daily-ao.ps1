@@ -41,27 +41,6 @@ $cfg = Get-DailyConfig -ConfigFile $ConfigFile
 Initialize-DailyDirs $cfg
 $pendingFile = Join-Path $cfg.DailyDir 'pending-restart.json'
 
-function Get-ChangeKind([string]$Path) {
-	$p = $Path -replace '\\', '/'
-	switch -Regex ($p) {
-		'^backend/' { return 'daemon' }
-		'^frontend/package(-lock)?\.json$' { return 'deps' }
-		'^packages/[^/]+/package(-lock)?\.json$' { return 'deps' }
-		'\.(test|spec)\.(ts|tsx|mts|mjs|js)$' { return 'none' }
-		'\.d\.ts$' { return 'none' }
-		'^frontend/src/renderer/' { return 'renderer' }
-		'^frontend/src/styles/' { return 'renderer' }
-		'^frontend/src/api/' { return 'renderer' }
-		'^frontend/index\.html$' { return 'renderer' }
-		'^frontend/public/' { return 'renderer' }
-		'^packages/product-ui/src/' { return 'renderer' }
-		'^frontend/(e2e|test|docs)/' { return 'none' }
-		'^(docs|test|\.github|\.agents|skills)/' { return 'none' }
-		'\.md$' { return 'none' }
-		default { return 'restart' }
-	}
-}
-
 $rank = @{ none = 0; renderer = 1; restart = 2; deps = 3; daemon = 3 }
 
 function Get-UpdatePlan {
@@ -70,6 +49,7 @@ function Get-UpdatePlan {
 	$head = (Invoke-Git $cfg @('rev-parse', 'HEAD')).Trim()
 	$target = (Invoke-Git $cfg @('rev-parse', "origin/$($cfg.Branch)")).Trim()
 	$commits = @()
+	$script:PhoneAppInputs = Get-PhoneAppInputSet $cfg @($head, $target)
 	if ($head -ne $target) {
 		$list = Invoke-Git $cfg @('rev-list', '--first-parent', '--reverse', "$head..$target")
 		foreach ($c in @($list)) {

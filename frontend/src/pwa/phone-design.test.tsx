@@ -17,7 +17,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-const NOW = "2026-12-22T09:00:00Z";
+// Relative to the real clock: ChatView hides a finished report after a day, so a fixed date rots.
+const NOW = new Date().toISOString();
 
 const run = (overrides: Record<string, unknown> = {}) => ({
 	id: "run-1",

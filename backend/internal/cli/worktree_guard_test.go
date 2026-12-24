@@ -33,6 +33,9 @@ func TestWorktreeGuardRules(t *testing.T) {
 		powershell bool
 		command    string
 	}
+	shortWin := tempFolders{windows: true, foldCase: true, shellTemp: `C:\Users\RUNNER~1\AppData\Local\Temp`,
+		roots: []string{`C:\Users\RUNNER~1\AppData\Local\Temp`}}
+	tildePosix := tempFolders{shellTemp: "/tmp/a~b", roots: []string{"/tmp/a~b"}}
 	allowed := []tc{
 		// Rule 1: not git, worktree and add as words in that order.
 		{temp: posix, command: "git worktree list"},
@@ -60,6 +63,12 @@ func TestWorktreeGuardRules(t *testing.T) {
 		{temp: windows, command: "git worktree add C:/Users/a/AppData/Local/Temp/ao-lab main"},
 		{temp: windows, command: "git -C /c/Users/a/repo worktree add /c/Users/a/AppData/Local/Temp/ao-lab"},
 		{temp: windows, command: "git worktree add /tmp/ao-lab main"},
+		// A `~` inside a path is plain text: the GitHub runner's temp folder is C:\Users\RUNNER~1\...
+		{temp: shortWin, command: `git worktree add "C:\Users\RUNNER~1\AppData\Local\Temp\ao-lab" main`},
+		{temp: shortWin, command: "git worktree add C:/Users/RUNNER~1/AppData/Local/Temp/ao-lab main"},
+		{temp: shortWin, command: "git worktree add /tmp/ao-lab main"},
+		{temp: shortWin, powershell: true, command: `git worktree add C:\Users\RUNNER~1\AppData\Local\Temp\ao-lab main`},
+		{temp: tildePosix, command: "git worktree add /tmp/a~b/ao-lab main"},
 		{temp: windows, command: "git worktree add C:/Users/a/.ao/data/temp/p-1/lab"},
 		{temp: windows, powershell: true, command: `git worktree add C:\Users\a\AppData\Local\Temp\ao-lab main`},
 		{temp: windows, powershell: true, command: `git -C C:\Users\a\repo worktree add "C:\Users\a\.ao\data\temp\p-1\lab"`},
@@ -103,6 +112,8 @@ func TestWorktreeGuardRules(t *testing.T) {
 		{temp: posix, command: "git worktree add /tmp/[ab]"},
 		{temp: posix, command: "git worktree add /tmp/{a,b}"},
 		{temp: posix, command: "git worktree add ~/lab"},
+		{temp: posix, command: `git worktree add "~/lab"`},
+		{temp: posix, command: "git worktree add /tmp/lab ~/x"},
 		{temp: posix, command: "git worktree add /tmp/lab HEAD~1"},
 		{temp: posix, command: `git worktree add "/tmp/"../home/a/lab`},
 		{temp: posix, command: `git worktree add /tmp/lab "main"`},

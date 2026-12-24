@@ -87,9 +87,16 @@ under `.github/` or `packages/mobile/`
 runs just the lanes those start, if the run on the commit it builds on finished
 green. Any other path, even one no lane rule matches, runs everything.
 
+A push that is the merge of one PR whose head commit had a real green CI run
+(its lane jobs ran; a draft run also ends green but starts none, so it never
+counts) runs only the two Windows jobs a PR never runs: Go `windows-workspace`
+and CLI E2E native on `windows-latest`. A workflow or lane-rule change, no PR,
+several commits in the push, or any failed lookup runs everything.
+
 A push starts the native macOS jobs only when macOS paths change, when a workflow
 or the lane rules change, or when its changed files cannot be read. A weekly run
-(Monday) runs every lane in full, with macOS.
+(Monday) runs every lane in full, with macOS, unless `main` has not moved since the
+last green weekly run.
 
 On a PR, vitest runs the tests related to the changed frontend files plus the
 files listed in `frontend/scripts/ci-vitest-always-run.txt`. Add a test to that
