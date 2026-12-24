@@ -91,7 +91,15 @@ try {
 		Assert-Sim ((Get-ChangeKind 'frontend/vite.pwa.config.ts') -eq 'daemon') 'vite.pwa.config.ts -> daemon'
 		Assert-Sim ((Get-ChangeKind 'frontend/src/renderer/components/AppLink.tsx') -eq 'renderer') 'desktop component stays renderer'
 		Assert-Sim ((Get-ChangeKind 'frontend/src/pwa/App.test.tsx') -eq 'none') 'a phone test stays none'
+		foreach ($pkg in 'frontend/package.json', 'frontend/package-lock.json') {
+			Assert-Sim ((Get-ChangeKind $pkg) -eq 'deps') "$pkg -> deps (with the input list)"
+		}
+		$kinds = @('frontend/package-lock.json', 'frontend/src/pwa/screens/ChatsScreen.tsx' | ForEach-Object { Get-ChangeKind $_ } | Sort-Object -Unique)
+		Assert-Sim (($kinds -contains 'deps') -and ($kinds -contains 'daemon')) 'a lockfile + phone commit has both deps and daemon (needsDeps = RestKinds contains deps)'
 		$script:PhoneAppInputs = $null
+		foreach ($pkg in 'frontend/package.json', 'frontend/package-lock.json') {
+			Assert-Sim ((Get-ChangeKind $pkg) -eq 'deps') "$pkg -> deps (fallback, no list)"
+		}
 		Assert-Sim ((Get-ChangeKind 'frontend/src/pwa/screens/ChatsScreen.tsx') -eq 'daemon') 'without a list the phone sources still count (safe fallback)'
 	} else { Assert-Sim $false 'Get-ChangeKind is available to the test' }
 } finally {

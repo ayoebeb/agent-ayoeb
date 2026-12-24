@@ -484,6 +484,8 @@ function Get-DepsKey($cfg) {
 
 function Get-ChangeKind([string]$Path) {
 	$p = $Path -replace '\\', '/'
+	# Package files stay 'deps' (npm ci with Ayo stopped); phoneAppKey covers the lockfile for the phone app rebuild.
+	if ($p -match '^frontend/package(-lock)?\.json$') { return 'deps' }
 	# The phone app is embedded in the daemon binary: what it is built from needs a daemon rebuild.
 	if ($script:PhoneAppInputs -and $script:PhoneAppInputs.Contains($p)) { return 'daemon' }
 	# No list (script missing or failed): everything the phone app could be built from counts.
