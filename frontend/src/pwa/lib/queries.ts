@@ -4,6 +4,7 @@ import { withAttachmentReferences } from "../../renderer/components/chat/message
 import { sortStandItems, type StandAnswer, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
 import { type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
 import { useAppSession } from "./session-context";
+import { useLiveInterval } from "./tab-active";
 
 /** This phone only talks to the PC it was loaded from, which the Stand calls "local". */
 const LOCAL = "local";
@@ -33,6 +34,7 @@ export function usePcOnline(): boolean | undefined {
 
 export function useStand() {
 	const { api } = useAppSession();
+	const every = useLiveInterval(10_000);
 	return useQuery({
 		queryKey: ["stand"],
 		queryFn: async (): Promise<StandData> => {
@@ -42,7 +44,7 @@ export function useStand() {
 				auto: data.auto.map((item) => ({ ...item, hostId: LOCAL }) as StandAutoItem),
 			};
 		},
-		refetchInterval: 10_000,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }
@@ -89,10 +91,11 @@ export function useProjects() {
 /** One orchestrator per project: the chats the phone lists. */
 export function useOrchestrators() {
 	const { api } = useAppSession();
+	const every = useLiveInterval(15_000);
 	return useQuery({
 		queryKey: ["orchestrators"],
 		queryFn: async () => (await api.get<{ sessions: SessionView[] }>("/api/v1/orchestrators")).sessions.filter((session) => !session.isTerminated),
-		refetchInterval: 15_000,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }
@@ -102,6 +105,7 @@ const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponen
 /** The newest message of a chat, for its row in the list. */
 export function useLastMessage(sessionId: string) {
 	const { api } = useAppSession();
+	const every = useLiveInterval(15_000);
 	return useQuery({
 		queryKey: ["last-message", sessionId],
 		// null, not undefined: a chat with no messages is an answer, and React Query treats undefined as an error.
@@ -109,7 +113,7 @@ export function useLastMessage(sessionId: string) {
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
 			return [...snapshot.messages].sort((a, b) => b.sequence - a.sequence)[0] ?? null;
 		},
-		refetchInterval: 15_000,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }
@@ -182,13 +186,14 @@ export function useSendMessage(sessionId: string) {
 
 export function useWorkers() {
 	const { api } = useAppSession();
+	const every = useLiveInterval(10_000);
 	return useQuery({
 		queryKey: ["workers"],
 		queryFn: async () => {
 			const { sessions } = await api.get<{ sessions: SessionView[] }>("/api/v1/sessions", { active: true, kind: "worker" });
 			return sessions.filter((session) => session.kind === "worker" && !session.isTerminated);
 		},
-		refetchInterval: 10_000,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }

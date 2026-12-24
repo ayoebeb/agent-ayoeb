@@ -9,10 +9,10 @@ import {
 	type AutopilotEvent,
 	type AutopilotView,
 } from "../lib/autopilot";
-import { useBackToClose } from "../lib/back";
 import { useNow } from "../lib/queries";
 import { ago } from "../lib/time";
 import { Icon, Spinner } from "./Icon";
+import { Sheet } from "./Sheet";
 
 /** The short word on the chip in a chat's top bar. The full state is its accessible name. */
 function chipWord(view: AutopilotView | undefined): string {
@@ -37,24 +37,22 @@ export function AutopilotChip({ view, onPress }: { view: AutopilotView | undefin
 
 /** Starts an Autonomous run: one task, and what it never does. The text is sent as typed, and stays when the start fails. */
 export function AutopilotStartSheet({ sessionId, task, onTask, onClose, onStarted }: { sessionId: string; task: string; onTask: (task: string) => void; onClose: () => void; onStarted: () => void }) {
-	useBackToClose(true, onClose);
 	const { start } = useAutopilotActions(sessionId);
 	const ready = task.trim().length > 0 && !start.isPending;
 	return (
-		<div className="pwa-sheet-backdrop" onClick={onClose} role="presentation">
-			<form
-				aria-label="Autonomous"
-				aria-modal="true"
-				className="pwa-sheet"
-				onClick={(event) => event.stopPropagation()}
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (!ready) return;
-					start.mutate(task, { onSuccess: onStarted });
-				}}
-				role="dialog"
-			>
-				<div aria-hidden="true" className="pwa-grab" />
+		<Sheet
+			as="form"
+			history
+			label="Autonomous"
+			onClose={onClose}
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (!ready) return;
+				start.mutate(task, { onSuccess: onStarted });
+			}}
+		>
+			<>
+				<div aria-hidden="true" className="pwa-grab" data-grab />
 				<h2>Autonomous</h2>
 				<p className="pwa-muted">Give this chat one task. It keeps working on it, without asking you anything, until it is done and checked.</p>
 				<div className="pwa-field">
@@ -68,8 +66,8 @@ export function AutopilotStartSheet({ sessionId, task, onTask, onClose, onStarte
 					{start.isPending ? "Starting…" : "Start Autonomous"}
 				</button>
 				<p className="pwa-hint">You can stop it at any time from this chat.</p>
-			</form>
-		</div>
+			</>
+		</Sheet>
 	);
 }
 

@@ -2,10 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { installPress } from "./lib/press";
 import { followSystemTheme } from "./lib/theme";
 import "./pwa.css";
 
 followSystemTheme();
+
+// A control shows it was touched on pointer-down, before the engine would set :active.
+installPress();
+// iOS Safari also needs something listening for touches before it shows :active at all.
+document.addEventListener("touchstart", () => undefined, { passive: true });
 
 const queryClient = new QueryClient({
 	defaultOptions: { queries: { retry: 1, staleTime: 2_000, refetchOnWindowFocus: true } },

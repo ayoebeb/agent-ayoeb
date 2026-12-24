@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { ApiError } from "../lib/api";
 import { describeFileError, MAX_INLINE_IMAGE_BYTES, useBlobUrl, type FileRef } from "../lib/files";
 import { useBackToClose } from "../lib/back";
+import { usePanel } from "../lib/panel";
 import { useLoadedFile } from "../lib/use-file";
 import { ZoomImage } from "./ZoomImage";
 
@@ -36,10 +37,11 @@ export function FileImage({ file, alt, onOpenFile }: { file: FileRef; alt: strin
 
 /** A picture over everything, on black, for pinching in. */
 export function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
-	useBackToClose(true, onClose);
+	const panel = usePanel({ kind: "fade", onClose });
+	useBackToClose(true, panel.closeFromHistory);
 	return (
-		<div aria-label={alt || "Picture"} aria-modal="true" className="pwa-lightbox" role="dialog">
-			<button className="pwa-lightbox-close" onClick={onClose} type="button">
+		<div aria-label={alt || "Picture"} aria-modal="true" className="pwa-lightbox" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
+			<button className="pwa-lightbox-close" onClick={panel.close} type="button">
 				Close
 			</button>
 			<ZoomImage alt={alt} src={src} />

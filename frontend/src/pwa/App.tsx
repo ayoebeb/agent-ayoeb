@@ -1,17 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { standWaitingCount } from "../renderer/lib/stand-model";
 import { FileViewer } from "./components/FileViewer";
+import { MarkdownPrimer, preloadMarkdown } from "./components/MessageText";
 import { LocalPageReady } from "./components/LocalPageReady";
 import { TabBar, type Tab } from "./components/TabBar";
 import { createApi } from "./lib/api";
 import type { FileRef } from "./lib/files";
+import { watchKeyboard } from "./lib/keyboard";
 import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
 import { openLocalPage } from "./lib/local-page";
 import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
 import { useStandBoard } from "./lib/autopilot";
 import { SessionContext, useAppSession } from "./lib/session-context";
+import { TabActiveContext } from "./lib/tab-active";
 import { ChatView } from "./screens/ChatView";
 import { ChatsScreen } from "./screens/ChatsScreen";
 import { LoginScreen } from "./screens/LoginScreen";
@@ -76,6 +79,25 @@ function Shell() {
 	const nextId = useRef(1);
 	const { data } = useStandBoard();
 	const waiting = data ? standWaitingCount(data) : 0;
+	const queryClient = useQueryClient();
+	// A tab is built the first time it is shown, and kept from then on.
+	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["stand"]));
+	if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
+
+	// The reader of messages is fetched before the first chat, and the screen follows the keyboard.
+	useEffect(() => {
+		preloadMarkdown();
+		return watchKeyboard();
+	}, []);
+
+	// A tab brought back to the front shows what it had, and quietly asks the PC for news.
+	const shownTab = useRef(tab);
+	useEffect(() => {
+		if (shownTab.current === tab) return;
+		shownTab.current = tab;
+		const keys = tab === "stand" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["last-message"]] : [["workers"]];
+		for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
+	}, [tab, queryClient]);
 
 	const push = useCallback((overlay: DistributiveOmit<Overlay, "id">) => setOverlays((current) => [...current, { ...overlay, id: nextId.current++ } as Overlay]), []);
 	const close = useCallback((id: number) => setOverlays((current) => current.filter((overlay) => overlay.id !== id)), []);
@@ -127,10 +149,11 @@ function Shell() {
 	return (
 		<OpenerContext.Provider value={opener}>
 			<div className="pwa-app">
+				<MarkdownPrimer />
 				<main className="pwa-main">
-					{tab === "stand" ? <StandScreen onOpenChat={openChat} /> : null}
-					{tab === "chats" ? <ChatsScreen onOpen={openChat} /> : null}
-					{tab === "workers" ? <WorkersScreen onOpenChat={openChat} /> : null}
+					<TabPanel active={tab === "stand"} visited={visited.has("stand")}><StandScreen onOpenChat={openChat} /></TabPanel>
+					<TabPanel active={tab === "chats"} visited={visited.has("chats")}><ChatsScreen onOpen={openChat} /></TabPanel>
+					<TabPanel active={tab === "workers"} visited={visited.has("workers")}><WorkersScreen onOpenChat={openChat} /></TabPanel>
 				</main>
 				<TabBar active={tab} onSelect={setTab} standBadge={waiting} />
 				{overlays.map((overlay) =>
@@ -144,6 +167,16 @@ function Shell() {
 				{notice ? <p className="pwa-toast" role="status">{notice}</p> : null}
 			</div>
 		</OpenerContext.Provider>
+	);
+}
+
+/** A tab that stays mounted while another is on show: its scroll position and its data are still there when it comes back. */
+function TabPanel({ active, visited, children }: { active: boolean; visited: boolean; children: ReactNode }) {
+	if (!visited) return null;
+	return (
+		<div aria-hidden={!active || undefined} className="pwa-tabpanel" data-active={active} inert={!active}>
+			<TabActiveContext.Provider value={active}>{children}</TabActiveContext.Provider>
+		</div>
 	);
 }
 

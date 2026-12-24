@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { isStandQuestion, type StandItem } from "../../renderer/lib/stand-model";
 import { Icon } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
+import { Sheet } from "../components/Sheet";
 import { describeError } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { prepareImage, type PreparedImage } from "../lib/images";
@@ -19,6 +20,14 @@ type Pending = { label: string; run?: () => void; option?: number };
  * the Stand card goes straight to it).
  */
 export function StandDetail({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
+	return (
+		<Sheet className="pwa-stand-sheet" history label={item.title} onClose={onClose}>
+			{(close) => <StandBody confirmOption={confirmOption} item={item} onClose={close} />}
+		</Sheet>
+	);
+}
+
+function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
 	const { answer, keep, dismiss } = useStandAction();
 	const waitsOnOthers = item.group === "others";
 	const [text, setText] = useState("");
@@ -79,10 +88,9 @@ export function StandDetail({ item, onClose, confirmOption }: { item: StandItem;
 	}
 
 	return (
-		<div className="pwa-sheet-backdrop" onClick={onClose} role="presentation">
-			<div aria-label={item.title} aria-modal="true" className="pwa-sheet pwa-stand-sheet" onClick={(event) => event.stopPropagation()} role="dialog">
+		<>
 				<div className="pwa-sheet-top">
-					<div aria-hidden="true" className="pwa-grab" />
+					<div aria-hidden="true" className="pwa-grab" data-grab />
 					<button aria-label="Back" className="pwa-sheet-close" onClick={onClose} type="button">
 						<Icon name="close" size={22} />
 					</button>
@@ -225,7 +233,6 @@ export function StandDetail({ item, onClose, confirmOption }: { item: StandItem;
 						</>
 					)}
 				</div>
-			</div>
-		</div>
+		</>
 	);
 }

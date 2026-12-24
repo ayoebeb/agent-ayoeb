@@ -1146,13 +1146,18 @@ input[type="text"]:focus-visible {
 
 /* Chat */
 .pwa-messages {
-	display: flex;
 	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-anchor: none;
+	-webkit-overflow-scrolling: touch;
+}
+
+.pwa-messages-inner {
+	display: flex;
 	flex-direction: column;
 	gap: 18px;
 	padding: 8px 20px 12px;
-	overflow-y: auto;
-	-webkit-overflow-scrolling: touch;
 }
 
 .pwa-msg {
@@ -1818,5 +1823,250 @@ input[type="text"]:focus-visible {
 
 	.pwa-hero-title {
 		font-size: 23px;
+	}
+}
+
+/*
+ * Feel: how the app answers a finger.
+ * - A press shows on touch-down, not on release, and eases back when the finger lifts.
+ * - Controls do not select text and do not zoom on a double tap; messages and files stay selectable.
+ * - Motion is transform and opacity only. The views themselves are moved from script (lib/panel.ts),
+ *   so a finger can grab them mid-flight.
+ */
+:root {
+	--pwa-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+	touch-action: manipulation;
+}
+
+button,
+label,
+summary,
+.pwa-tabbar,
+.pwa-nav,
+.pwa-header {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+}
+
+.pwa-msg,
+.pwa-md,
+.pwa-detail-text,
+.pwa-code,
+.pwa-mono,
+textarea,
+input[type="text"],
+input[type="password"] {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+/* Press: scale and fade at once on touch-down; the way back is eased */
+.pwa-button,
+.pwa-status,
+.pwa-mode,
+.pwa-chip,
+.pwa-attach,
+.pwa-send,
+.pwa-sheet-close,
+.pwa-lightbox-close,
+.pwa-tab,
+.pwa-tab-text,
+.pwa-strip,
+.pwa-hero-open,
+.pwa-inline-image,
+.pwa-inline-note,
+.pwa-group-toggle,
+.pwa-run-title,
+.pwa-back,
+.pwa-row-button,
+.pwa-choice,
+.pwa-picked button {
+	transition:
+		transform 260ms var(--pwa-ease-out),
+		opacity 260ms var(--pwa-ease-out);
+}
+
+.pwa-button[data-pressed],
+.pwa-status[data-pressed],
+.pwa-mode[data-pressed],
+.pwa-chip[data-pressed],
+.pwa-attach[data-pressed],
+.pwa-send[data-pressed],
+.pwa-sheet-close[data-pressed],
+.pwa-lightbox-close[data-pressed],
+.pwa-tab-text[data-pressed],
+.pwa-group-toggle[data-pressed],
+.pwa-run-title[data-pressed],
+.pwa-inline-image[data-pressed],
+.pwa-inline-note[data-pressed],
+.pwa-picked button[data-pressed] {
+	transform: scale(0.96);
+	opacity: 0.78;
+	transition-duration: 0ms;
+}
+
+.pwa-button-big[data-pressed],
+.pwa-strip[data-pressed],
+.pwa-hero-open[data-pressed] {
+	transform: scale(0.985);
+	opacity: 0.82;
+	transition-duration: 0ms;
+}
+
+.pwa-tab[data-pressed] {
+	transform: scale(0.9);
+	opacity: 0.6;
+	transition-duration: 0ms;
+}
+
+.pwa-back[data-pressed] {
+	opacity: 0.35;
+	transition-duration: 0ms;
+}
+
+.pwa-choice[data-pressed] {
+	opacity: 0.6;
+	transition-duration: 0ms;
+}
+
+/* A list row lights up behind its text, a little wider than the row, and costs no layout */
+.pwa-row-button {
+	position: relative;
+	isolation: isolate;
+}
+
+.pwa-row-button::before {
+	content: "";
+	position: absolute;
+	inset: 0 -12px;
+	z-index: -1;
+	border-radius: 12px;
+	background: var(--foreground);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 260ms var(--pwa-ease-out);
+}
+
+.pwa-row-button[data-pressed]::before {
+	opacity: 0.09;
+	transition-duration: 0ms;
+}
+
+.pwa-row-button[data-pressed] {
+	transition-duration: 0ms;
+}
+
+.pwa-inline-note {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+}
+
+/* Views that arrive and leave from script */
+.pwa-push {
+	box-shadow: -12px 0 32px oklch(0 0 0 / 30%);
+}
+
+.pwa-overlay,
+.pwa-sheet-backdrop,
+.pwa-sheet,
+.pwa-sheet-scroll,
+.pwa-messages,
+.pwa-scroll,
+.pwa-viewer-body {
+	overscroll-behavior: contain;
+}
+
+.pwa-sheet {
+	box-shadow: 0 -8px 40px oklch(0 0 0 / 28%);
+}
+
+/* The keyboard: the screen takes the height of what is still visible (set by lib/keyboard.ts) */
+html[data-kb] .pwa-overlay,
+html[data-kb] .pwa-sheet-backdrop {
+	inset: auto 0 auto 0;
+	top: var(--pwa-vv-top, 0px);
+	height: var(--pwa-vv-height, 100%);
+}
+
+html[data-kb] .pwa-sheet {
+	max-height: calc(var(--pwa-vv-height, 100dvh) - 16px);
+}
+
+html[data-kb] .pwa-compose,
+html[data-kb] .pwa-dock {
+	padding-bottom: 8px;
+}
+
+html[data-kb] .pwa-overlay {
+	padding-top: 0;
+}
+
+/* Tabs stay where they were: all three are kept, the others only hidden, so scroll and data survive a switch */
+.pwa-main {
+	position: relative;
+}
+
+.pwa-tabpanel {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.pwa-tabpanel[data-active="false"] {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+/* A message that just arrived or was just sent settles in */
+@keyframes pwa-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+}
+
+.pwa-msg-new,
+.pwa-msg-pending {
+	animation: pwa-in 280ms var(--pwa-ease-out) backwards;
+}
+
+.pwa-compose textarea {
+	resize: none;
+	overflow-y: auto;
+	line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pwa-button[data-pressed],
+	.pwa-status[data-pressed],
+	.pwa-mode[data-pressed],
+	.pwa-chip[data-pressed],
+	.pwa-attach[data-pressed],
+	.pwa-send[data-pressed],
+	.pwa-sheet-close[data-pressed],
+	.pwa-lightbox-close[data-pressed],
+	.pwa-tab[data-pressed],
+	.pwa-tab-text[data-pressed],
+	.pwa-group-toggle[data-pressed],
+	.pwa-run-title[data-pressed],
+	.pwa-inline-image[data-pressed],
+	.pwa-inline-note[data-pressed],
+	.pwa-button-big[data-pressed],
+	.pwa-strip[data-pressed],
+	.pwa-hero-open[data-pressed],
+	.pwa-picked button[data-pressed] {
+		transform: none;
+	}
+
+	.pwa-msg-new,
+	.pwa-msg-pending {
+		animation: none;
 	}
 }
