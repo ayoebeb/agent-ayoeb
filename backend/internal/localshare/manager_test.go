@@ -502,3 +502,64 @@ func TestShareRefusesAyoPortRanges(t *testing.T) {
 		t.Errorf("tailscale called: %v", fx.ts.calls)
 	}
 }
+
+// A leftover of a crashed run that Cleanup has not removed (or could not) stays
+// on the list while this run opens and closes shares.
+func TestLeftoversSurviveOpeningAndClosingShares(t *testing.T) {
+	fx := newFixture(t)
+	leftover := liveEntry{HTTPSPort: 23999, ProxyPort: 40999}
+	fx.ts.entries[leftover.HTTPSPort] = leftover.ProxyPort
+	fx.m.save(state{Live: []liveEntry{leftover}})
+	port := page(t)
+
+	res, err := fx.m.Share(context.Background(), port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live := fx.m.load().Live; len(live) != 2 || !containsEntry(live, leftover) {
+		t.Fatalf("after share: %v", live)
+	}
+	fx.m.CloseAll(context.Background())
+	if live := fx.m.load().Live; len(live) != 1 || live[0] != leftover {
+		t.Fatalf("after close: %v", live)
+	}
+	// A close that fails keeps its own record next to the leftover.
+	if _, err := fx.m.Share(context.Background(), port); err != nil {
+		t.Fatal(err)
+	}
+	fx.ts.down = true
+	fx.m.CloseAll(context.Background())
+	if live := fx.m.load().Live; len(live) != 2 || !containsEntry(live, leftover) {
+		t.Fatalf("after failed close: %v", live)
+	}
+	fx.ts.down = false
+
+	// A share that fails to start takes only its own record back.
+	fx.ts.failServ = true
+	if _, err := fx.m.Share(context.Background(), port); err == nil {
+		t.Fatal("share should fail")
+	}
+	if live := fx.m.load().Live; !containsEntry(live, leftover) {
+		t.Fatalf("after failed share: %v", live)
+	}
+	fx.ts.failServ = false
+
+	// Cleanup in a later run still finds and removes the leftover.
+	fx.build(nil, nil).Cleanup(context.Background())
+	if _, still := fx.ts.snapshot()[leftover.HTTPSPort]; still {
+		t.Error("leftover serve entry was never removed")
+	}
+	if live := fx.m.load().Live; len(live) != 0 {
+		t.Errorf("list after cleanup: %v", live)
+	}
+	_ = res
+}
+
+func containsEntry(live []liveEntry, e liveEntry) bool {
+	for _, x := range live {
+		if x == e {
+			return true
+		}
+	}
+	return false
+}

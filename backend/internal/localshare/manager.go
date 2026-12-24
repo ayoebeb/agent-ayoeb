@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -168,14 +169,21 @@ func (m *Manager) save(st state) {
 	}
 }
 
-// liveOf is the list of serve entries of the open shares.
-func (m *Manager) liveOf() []liveEntry {
-	live := make([]liveEntry, 0, len(m.shares))
-	for _, s := range m.shares {
-		live = append(live, liveEntry{HTTPSPort: s.httpsPort, ProxyPort: s.proxyPort})
+func (s *share) entry() liveEntry { return liveEntry{HTTPSPort: s.httpsPort, ProxyPort: s.proxyPort} }
+
+// withEntry adds one entry to the persisted list. The rest of the list stays:
+// it may hold leftovers of a crashed run that Cleanup has not removed yet, or
+// could not remove, and they must survive until it does.
+func withEntry(live []liveEntry, e liveEntry) []liveEntry {
+	if slices.Contains(live, e) {
+		return live
 	}
-	sort.Slice(live, func(i, j int) bool { return live[i].HTTPSPort < live[j].HTTPSPort })
-	return live
+	return append(slices.Clone(live), e)
+}
+
+// withoutEntry takes one entry off the persisted list and keeps the others.
+func withoutEntry(live []liveEntry, e liveEntry) []liveEntry {
+	return slices.DeleteFunc(slices.Clone(live), func(x liveEntry) bool { return x == e })
 }
 
 // refused reports whether the port is one Ayo must not share: its own
@@ -258,12 +266,12 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 		st.Ports = map[string]int{}
 	}
 	st.Ports[strconv.Itoa(port)] = httpsPort
-	st.Live = m.liveOf()
+	st.Live = withEntry(st.Live, s.entry())
 	m.save(st)
 	if err := m.cfg.Serve.ApplyAt(ctx, httpsPort, proxyPort); err != nil {
 		delete(m.shares, port)
 		_ = s.srv.Close()
-		st.Live = m.liveOf()
+		st.Live = withoutEntry(st.Live, s.entry())
 		m.save(st)
 		if errors.Is(err, mobilebridge.ErrServePortTaken) {
 			return Result{}, ErrNoFreePort
@@ -331,10 +339,11 @@ func (m *Manager) closeShare(ctx context.Context, s *share) {
 	_ = s.srv.Close()
 	err := m.cfg.Serve.ClearAt(ctx, s.httpsPort, s.proxyPort)
 	st := m.load()
-	st.Live = m.liveOf()
 	if err != nil {
 		m.cfg.Log.Warn("localshare: cannot remove serve entry; it is retried at next start", "httpsPort", s.httpsPort, "err", err)
-		st.Live = append(st.Live, liveEntry{HTTPSPort: s.httpsPort, ProxyPort: s.proxyPort})
+		st.Live = withEntry(st.Live, s.entry())
+	} else {
+		st.Live = withoutEntry(st.Live, s.entry())
 	}
 	m.save(st)
 }
