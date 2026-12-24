@@ -6,6 +6,10 @@ on:
       windows:
         type: boolean
         required: true
+      # False when a PR run already covered the Linux jobs for this commit.
+      linux:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ env:
 
 jobs:
   backend-core:
+    if: inputs.linux
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -59,6 +64,7 @@ jobs:
   # These packages run their tests serially inside one test binary, for minutes
   # each, so this job splits each across processes to use the runner's cores.
   storage-race:
+    if: inputs.linux
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -154,6 +160,7 @@ jobs:
         run: go test -race -count=1 -timeout=10m -run '^Test(FindInstalledBinary|WarmReadinessAndFindInstalled|PresslyGoose|Refresh|Probe|ReadinessCoordinator)' ./internal/service/agent
 
   lint:
+    if: inputs.linux
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -200,6 +207,7 @@ jobs:
           # any new issue fails CI rather than being grandfathered.
 
   codegen-drift:
+    if: inputs.linux
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

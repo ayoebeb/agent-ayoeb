@@ -108,7 +108,7 @@ type APIDeps struct {
 	// PhoneLinks shares a localhost page of this PC with a paired phone over
 	// Tailscale, for the phone's localhost links.
 	PhoneLinks controllers.LocalShareService
-	Installer controllers.Installer
+	Installer  controllers.Installer
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService

@@ -6,7 +6,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # A push to main starts the native macOS jobs only when macOS paths change, so
-  # this is what still runs them, and everything else, in full once a week.
+  # this is what still runs them, and everything else, in full once a week. The
+  # run is skipped when main has not moved since the last green weekly run.
   schedule:
     - cron: "37 4 * * 1"
 
@@ -33,6 +34,7 @@ jobs:
       lanes: ${{ steps.pick.outputs.lanes }}
       frontend: ${{ steps.pick.outputs.frontend }}
       full: ${{ steps.pick.outputs.full }}
+      windows_only: ${{ steps.pick.outputs.windows_only }}
       macos: ${{ steps.pick.outputs.macos }}
       vitest: ${{ steps.pick.outputs.vitest }}
     steps:
@@ -44,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
         run: node scripts/ci-lanes.mjs >> "$GITHUB_OUTPUT"
 
   go:
@@ -51,14 +54,16 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.lanes), 'go')
     uses: ./.github/workflows/go.yml
     with:
-      windows: ${{ needs.changes.outputs.full == 'true' }}
+      windows: ${{ needs.changes.outputs.full == 'true' || needs.changes.outputs.windows_only == 'true' }}
+      linux: ${{ needs.changes.outputs.windows_only != 'true' }}
 
   cli-e2e:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'cli-e2e')
     uses: ./.github/workflows/cli-e2e.yml
     with:
-      native: ${{ needs.changes.outputs.full == 'true' }}
+      native: ${{ needs.changes.outputs.full == 'true' || needs.changes.outputs.windows_only == 'true' }}
+      linux: ${{ needs.changes.outputs.windows_only != 'true' }}
       macos: ${{ needs.changes.outputs.macos == 'true' }}
 
   frontend:

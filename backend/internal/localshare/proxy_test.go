@@ -50,7 +50,7 @@ func TestProxyRewritesHostOriginAndReferer(t *testing.T) {
 	local := "localhost:" + strconv.Itoa(port)
 	public := "pc.tail1234.ts.net:23000"
 
-	req, _ := http.NewRequest("GET", p.URL+"/login?next=%2Fa", nil)
+	req, _ := http.NewRequest(http.MethodGet, p.URL+"/login?next=%2Fa", nil)
 	req.Host = public
 	req.Header.Set("X-Forwarded-Host", public)
 	req.Header.Set("Origin", "https://"+public)
@@ -84,7 +84,7 @@ func TestProxyLeavesForeignOriginAlone(t *testing.T) {
 	port, stop := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
 	defer stop()
 	p := proxyFor(t, port)
-	req, _ := http.NewRequest("POST", p.URL+"/", strings.NewReader("x"))
+	req, _ := http.NewRequest(http.MethodPost, p.URL+"/", strings.NewReader("x"))
 	req.Header.Set("Origin", "https://evil.example")
 	req.Header.Set("Referer", "https://evil.example/page")
 	res, err := http.DefaultClient.Do(req)

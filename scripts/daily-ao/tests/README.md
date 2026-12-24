@@ -5,6 +5,7 @@ Alles draait in een eigen map onder `%TEMP%` (`ao-sim-*`), met een eigen "AO-map
 | Bestand | Wat het bewijst | Duur |
 | --- | --- | --- |
 | `sim-unit.ps1` | checksum-weigering, Node-volgorde (fnm, portable, PATH), Git-ontbreekt-melding, scripts kopiëren en bijwerken (ook: kapot script wordt niet overgenomen), geen pc-specifieke namen of paden | seconden |
+| `sim-phone-app.ps1` | een commit die alleen de telefoon-app raakt (ook via gedeelde bestanden zoals `renderer/lib/stand-model`) laat de daemon opnieuw bouwen en wordt als `daemon` geklasseerd; een desktop-only commit niet; een oude state.json zonder `phoneAppKey` geeft precies één herbouw. Met `-ScriptsDir <oude map>` faalt hij op de oude scripts | seconden |
 | `sim-github-token.ps1` | het token per repository-URL tegen een nep-GitHub (`fake-github.mjs`): verkeerd account, te veel rechten en klassiek token geweigerd, clone en fetch terwijl het verkeerde `gh`-account actief is, verlopen token, geen lekken, en de bestaande git/gh-aanmeldingen van de pc (globale config en andere Credential Manager-items) blijven byte voor byte gelijk | ~1 minuut |
 | `sim-guide-clone.ps1` | stap 2 van `tweede-pc-handleiding.nl.md` letterlijk, in Windows PowerShell 5.1 en PowerShell 7 | ~1 minuut |
 | `sim-fresh-machine.ps1` | een verse pc zonder Node en Go: `-Prepare` installeert ze losjes (checksum), bouwt, en verandert niets buiten de simulatiemap | 15 tot 30 minuten (Defender maakt het uitpakken traag), ~4 GB, downloadt echt |

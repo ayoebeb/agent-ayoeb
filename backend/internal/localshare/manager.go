@@ -221,7 +221,7 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 	if s := m.shares[port]; s != nil {
 		// Already open. Check the page is still there before telling the phone to go.
 		if err := m.cfg.Probe(ctx, port); err != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrNothingRunning, err)
+			return Result{}, fmt.Errorf("%w: %w", ErrNothingRunning, err)
 		}
 		s.lastUse.Store(m.cfg.Now().UnixNano())
 		return m.result(ctx, s)
@@ -230,7 +230,7 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 		return Result{}, ErrPortRefused
 	}
 	if err := m.cfg.Probe(ctx, port); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrNothingRunning, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrNothingRunning, err)
 	}
 	info := m.cfg.Serve.Info(ctx)
 	if info.Name == "" {
@@ -241,7 +241,7 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 	}
 	entries, err := m.cfg.Serve.Entries(ctx)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrTailscaleUnavailable, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrTailscaleUnavailable, err)
 	}
 	st := m.load()
 	httpsPort, ok := m.pickHTTPSPort(port, st, entries)
@@ -253,7 +253,12 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("share: listen: %w", err)
 	}
-	proxyPort := ln.Addr().(*net.TCPAddr).Port
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return Result{}, errors.New("share: listener is not TCP")
+	}
+	proxyPort := addr.Port
 	s := &share{target: port, httpsPort: httpsPort, proxyPort: proxyPort}
 	s.lastUse.Store(m.cfg.Now().UnixNano())
 	s.srv = &http.Server{Handler: m.track(s, newProxy(port, m.cfg.Dial)), ReadHeaderTimeout: 30 * time.Second}
@@ -276,7 +281,7 @@ func (m *Manager) Share(ctx context.Context, port int) (Result, error) {
 		if errors.Is(err, mobilebridge.ErrServePortTaken) {
 			return Result{}, ErrNoFreePort
 		}
-		return Result{}, fmt.Errorf("%w: %v", ErrTailscaleUnavailable, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrTailscaleUnavailable, err)
 	}
 	return Result{Port: port, HTTPSPort: httpsPort, Origin: originOf(info.Name, httpsPort)}, nil
 }
@@ -439,7 +444,7 @@ func (m *Manager) probeHTTP(ctx context.Context, port int) error {
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:"+strconv.Itoa(port)+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:"+strconv.Itoa(port)+"/", http.NoBody)
 	if err != nil {
 		return err
 	}
