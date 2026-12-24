@@ -2,14 +2,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { standWaitingCount } from "../renderer/lib/stand-model";
 import { FileViewer } from "./components/FileViewer";
+import { LocalPageReady } from "./components/LocalPageReady";
 import { TabBar, type Tab } from "./components/TabBar";
 import { createApi } from "./lib/api";
 import type { FileRef } from "./lib/files";
 import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
+import { openLocalPage } from "./lib/local-page";
 import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
 import { useStandBoard } from "./lib/autopilot";
-import { SessionContext } from "./lib/session-context";
+import { SessionContext, useAppSession } from "./lib/session-context";
 import { ChatView } from "./screens/ChatView";
 import { ChatsScreen } from "./screens/ChatsScreen";
 import { LoginScreen } from "./screens/LoginScreen";
@@ -69,6 +71,8 @@ function Shell() {
 	const [tab, setTab] = useState<Tab>("stand");
 	const [overlays, setOverlays] = useState<Overlay[]>([]);
 	const [notice, setNotice] = useState<string>();
+	const [readyPage, setReadyPage] = useState<string>();
+	const { api } = useAppSession();
 	const nextId = useRef(1);
 	const { data } = useStandBoard();
 	const waiting = data ? standWaitingCount(data) : 0;
@@ -95,6 +99,13 @@ function Shell() {
 					case "pc-only":
 						setNotice(PC_ONLY_NOTE);
 						break;
+					case "local-page":
+						// Straight from the tap: the tab has to open before the PC is asked.
+						void openLocalPage(api, target).then((outcome) => {
+							if (outcome.kind === "ready") setReadyPage(outcome.url);
+							else if (outcome.kind === "failed") setNotice(outcome.message);
+						});
+						break;
 					case "session":
 						push({ kind: "chat", sessionId: target.sessionId });
 						break;
@@ -110,7 +121,7 @@ function Shell() {
 				}
 			},
 		}),
-		[push],
+		[push, api],
 	);
 
 	return (
@@ -129,6 +140,7 @@ function Shell() {
 						<FileViewer file={overlay.file} key={overlay.id} onClose={() => close(overlay.id)} title={overlay.title} />
 					),
 				)}
+				{readyPage ? <LocalPageReady onClose={() => setReadyPage(undefined)} url={readyPage} /> : null}
 				{notice ? <p className="pwa-toast" role="status">{notice}</p> : null}
 			</div>
 		</OpenerContext.Provider>

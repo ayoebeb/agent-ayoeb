@@ -1278,6 +1278,7 @@ func Run(buildVersion string) error {
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	localShares := newLocalShares(cfg, bs, buildVersion, log)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		Awake:                  awakeSvc,
 		Projects:               projectSvc,
@@ -1285,6 +1286,7 @@ func Run(buildVersion string) error {
 		ArtifactVersions:       lcStack.ArtifactVersions,
 		HostID:                 hostIdentity.HostID,
 		Endpoints:              bs,
+		PhoneLinks:             localShares,
 		Agents:                 agentSvc,
 		CodexAccounts:          agentSvc,
 		AgentAccounts:          freshAccountUsage{agentAccountSvc, usagePipeline},
@@ -1423,6 +1425,14 @@ func Run(buildVersion string) error {
 	}
 	go func() {
 		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
+	}()
+	// Shared localhost pages: remove what a crashed run left on Tailscale, then
+	// close shares nobody uses.
+	go func() {
+		cleanCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		localShares.Cleanup(cleanCtx)
+		cancel()
+		localShares.Run(ctx)
 	}()
 
 	if usagePipeline != nil {
@@ -1663,6 +1673,11 @@ func Run(buildVersion string) error {
 	// authenticated LAN listener behind it. Best-effort and never blocking:
 	// boot restore re-applies it against the next bound port.
 	bs.ShutdownServe()
+	// Shared localhost pages go the same way: their serve entries live in
+	// tailscaled and must not outlive the proxies behind them.
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	localShares.CloseAll(closeCtx)
+	closeCancel()
 	// And the connector before that again, for the same reason: cloudflared is
 	// a separate process that outlives this one, so leaving it would keep a
 	// public hostname resolving to a port that is about to close. Stopping it

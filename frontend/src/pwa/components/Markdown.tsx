@@ -40,6 +40,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 		case "artifact":
 		case "file":
 		case "pc-only":
+		case "local-page":
 			return (
 				<button className="pwa-link" data-link={target.kind} onClick={() => opener.openLink(href ?? "", scope)} title={target.kind === "pc-only" ? PC_ONLY_NOTE : undefined} type="button">
 					{children}

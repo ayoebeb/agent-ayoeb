@@ -105,7 +105,10 @@ type APIDeps struct {
 	// Endpoints reports how this daemon can currently be reached, for the
 	// phone's endpoint-refresh route.
 	Endpoints controllers.EndpointSource
-	Installer controllers.Installer
+	// PhoneLinks shares a localhost page of this PC with a paired phone over
+	// Tailscale, for the phone's localhost links.
+	PhoneLinks controllers.LocalShareService
+	Installer  controllers.Installer
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
@@ -193,6 +196,7 @@ type API struct {
 	system                 *controllers.SystemController
 	identity               *controllers.IdentityController
 	endpoints              *controllers.EndpointsController
+	phoneLinks             *controllers.PhoneLinksController
 	systemInstall          *controllers.SystemInstallController
 	computerUse            *controllers.ComputerUseController
 	agentAuth              *controllers.AgentAuthController
@@ -271,6 +275,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
+		phoneLinks:    &controllers.PhoneLinksController{Svc: deps.PhoneLinks},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
@@ -433,6 +438,7 @@ func (a *API) Register(root chi.Router) {
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)
+			a.phoneLinks.Register(r)
 			a.systemInstall.Register(r)
 			a.computerUse.Register(r)
 			a.agentAuth.Register(r)
