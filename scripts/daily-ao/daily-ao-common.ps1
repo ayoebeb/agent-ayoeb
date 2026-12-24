@@ -482,6 +482,67 @@ function Get-DepsKey($cfg) {
 	(Get-TreeHash $cfg 'frontend/package-lock.json') + '+' + (Get-TreeHash $cfg 'packages/product-ui/package-lock.json')
 }
 
+function Get-ChangeKind([string]$Path) {
+	$p = $Path -replace '\\', '/'
+	# The phone app is embedded in the daemon binary: what it is built from needs a daemon rebuild.
+	if ($script:PhoneAppInputs -and $script:PhoneAppInputs.Contains($p)) { return 'daemon' }
+	# No list (script missing or failed): everything the phone app could be built from counts.
+	if (-not $script:PhoneAppInputs -and $p -match '^frontend/(src/(pwa|api|styles|renderer/lib)/|vite\.pwa\.config\.ts$|scripts/)' -and $p -notmatch '\.(test|spec)\.(ts|tsx|mts|mjs|js)$') { return 'daemon' }
+	switch -Regex ($p) {
+		'^backend/' { return 'daemon' }
+		'^frontend/package(-lock)?\.json$' { return 'deps' }
+		'^packages/[^/]+/package(-lock)?\.json$' { return 'deps' }
+		'\.(test|spec)\.(ts|tsx|mts|mjs|js)$' { return 'none' }
+		'\.d\.ts$' { return 'none' }
+		'^frontend/src/renderer/' { return 'renderer' }
+		'^frontend/src/styles/' { return 'renderer' }
+		'^frontend/src/api/' { return 'renderer' }
+		'^frontend/index\.html$' { return 'renderer' }
+		'^frontend/public/' { return 'renderer' }
+		'^packages/product-ui/src/' { return 'renderer' }
+		'^frontend/(e2e|test|docs)/' { return 'none' }
+		'^(docs|test|\.github|\.agents|skills)/' { return 'none' }
+		'\.md$' { return 'none' }
+		default { return 'restart' }
+	}
+}
+
+# The files the phone app (embedded in the daemon binary) is built from, at a git
+# revision: frontend/scripts/phone-app-inputs.mjs follows the real imports. $null
+# when it cannot be worked out (the callers then fall back to something broader).
+function Get-PhoneAppInputs($cfg, [string]$Rev = 'HEAD') {
+	$script = Join-Path $cfg.Frontend 'scripts\phone-app-inputs.mjs'
+	if (-not (Test-Path -LiteralPath $script)) { return $null }
+	try {
+		$out = & node $script --repo $cfg.Checkout --rev $Rev 2>$null
+		if ($LASTEXITCODE -ne 0) { return $null }
+		$list = @($out | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+		if ($list.Count -lt 3) { return $null }
+		return $list
+	} catch { return $null }
+}
+
+# Union over revisions (an import that a commit removes still changes the build).
+# Without a list, every phone-app source counts, so a change is never missed.
+function Get-PhoneAppInputSet($cfg, [string[]]$Revs) {
+	$set = New-Object 'System.Collections.Generic.HashSet[string]'
+	foreach ($rev in $Revs) {
+		$list = Get-PhoneAppInputs $cfg $rev
+		if (-not $list) { return $null }
+		foreach ($f in $list) { [void]$set.Add($f) }
+	}
+	return ,$set
+}
+
+# Changes whenever anything the phone app is built from changes; compared like depsKey.
+function Get-PhoneAppKey($cfg) {
+	$list = Get-PhoneAppInputs $cfg 'HEAD'
+	if ($list) { $text = (@(& git -C $cfg.Checkout ls-tree -r HEAD -- @($list)) -join "`n") }
+	else { $text = (Get-TreeHash $cfg 'frontend/src') + (Get-TreeHash $cfg 'frontend/scripts') + (Get-TreeHash $cfg 'frontend/vite.pwa.config.ts') + (Get-TreeHash $cfg 'frontend/package-lock.json') }
+	$sha = [System.Security.Cryptography.SHA256]::Create()
+	try { return (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $sha.Dispose() }
+}
+
 function Install-FrontendDeps($cfg, [hashtable]$State, [switch]$Force) {
 	$key = Get-DepsKey $cfg
 	$electronExe = Join-Path $cfg.Frontend 'node_modules\electron\dist\electron.exe'
@@ -513,10 +574,14 @@ function Get-DaemonManifestPath($cfg) {
 function Update-Builds($cfg, [hashtable]$State, [switch]$ForceDaemon) {
 	$log = Join-Path $cfg.LogDir 'build.log'
 	$backend = Get-TreeHash $cfg 'backend'
-	if ($ForceDaemon -or -not (Get-DaemonManifestPath $cfg) -or $State['daemonBackendTree'] -ne $backend) {
+	# The phone app is built into the daemon binary, so it counts as daemon input.
+	# A state.json without phoneAppKey rebuilds once.
+	$phoneKey = Get-PhoneAppKey $cfg
+	if ($ForceDaemon -or -not (Get-DaemonManifestPath $cfg) -or $State['daemonBackendTree'] -ne $backend -or $State['phoneAppKey'] -ne $phoneKey) {
 		Write-Step 'Backend (Go daemon) bouwen'
 		Invoke-Checked -Exe 'node' -Arguments @('scripts/build-daemon.mjs', '--dev') -WorkingDirectory $cfg.Frontend -LogFile $log
 		$State['daemonBackendTree'] = $backend
+		$State['phoneAppKey'] = $phoneKey
 		Write-Ok "daemon: $(Get-DaemonManifestPath $cfg)"
 	} else { Write-Ok 'daemon actueel' }
 	# After every backend build (and when nothing changed: repairs a missing
@@ -1803,7 +1868,7 @@ function Invoke-SwitchCheck($cfg, [hashtable]$State, [switch]$Preflight) {
 		if ($State['depsKey'] -eq (Get-DepsKey $cfg) -and (Test-Path -LiteralPath $electronExe)) { Write-Ok 'npm-afhankelijkheden actueel' }
 		else { Write-Note 'npm-afhankelijkheden niet actueel; de overstap draait eerst npm ci (1-3 minuten)' }
 		$aoExe = Get-DaemonManifestPath $cfg
-		if ($aoExe -and $State['daemonBackendTree'] -eq (Get-TreeHash $cfg 'backend')) { Write-Ok "daemon actueel: $(@(& $aoExe version 2>&1)[0])" }
+		if ($aoExe -and $State['daemonBackendTree'] -eq (Get-TreeHash $cfg 'backend') -and $State['phoneAppKey'] -eq (Get-PhoneAppKey $cfg)) { Write-Ok "daemon actueel: $(@(& $aoExe version 2>&1)[0])" }
 		else { Write-Note 'daemon niet actueel; de overstap bouwt hem eerst (ongeveer 1 minuut)' }
 	}
 	$bootPwsh = Get-BootPwsh $cfg
