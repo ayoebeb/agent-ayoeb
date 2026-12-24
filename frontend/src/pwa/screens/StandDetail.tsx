@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
+import { isStandQuestion, type StandItem } from "../../renderer/lib/stand-model";
+import { Icon } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
-import type { StandItem } from "../../renderer/lib/stand-model";
 import { describeError } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { prepareImage, type PreparedImage } from "../lib/images";
@@ -8,19 +9,30 @@ import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useStandAction } from "../lib/queries";
 
-type Pending = { label: string; run: () => void };
+type Pending = { label: string; run?: () => void; option?: number };
 
-/** One Stand item, full screen: the choices as big buttons, a reply box, Done, Later, and the explanation. */
-export function StandDetail({ item, onClose }: { item: StandItem; onClose: () => void }) {
+/**
+ * One Stand item as a sheet from the bottom: what it is, the choices as big
+ * buttons where the thumb rests, then Reply, Later and Done in one row, and the
+ * explanation folded away. A choice that is hard to undo asks once more.
+ * `confirmOption` opens the sheet already on that question (the big button on
+ * the Stand card goes straight to it).
+ */
+export function StandDetail({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
 	const { answer, keep, dismiss } = useStandAction();
+	const waitsOnOthers = item.group === "others";
 	const [text, setText] = useState("");
 	const [images, setImages] = useState<PreparedImage[]>([]);
-	const [pending, setPending] = useState<Pending>();
+	const [replying, setReplying] = useState(() => !waitsOnOthers && item.options.length === 0 && isStandQuestion(item));
+	const [pending, setPending] = useState<Pending | undefined>(() => {
+		const option = confirmOption === undefined ? undefined : item.options[confirmOption];
+		if (!option || !item.confirm) return undefined;
+		return { label: option.label, option: confirmOption };
+	});
 	const [error, setError] = useState<string>();
 	const [copied, setCopied] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const busy = answer.isPending || keep.isPending || dismiss.isPending;
-	const waitsOnOthers = item.group === "others";
 	const opener = useOpener();
 	const scope = useMemo(() => ({ sessionId: item.sessionId || undefined }), [item.sessionId]);
 	// The card's link: a web address opens outside the app; a chat or a file opens in it; the PC's own addresses explain themselves.
@@ -31,11 +43,22 @@ export function StandDetail({ item, onClose }: { item: StandItem; onClose: () =>
 		setPending(undefined);
 		request.then(onClose, (failure: unknown) => setError(describeError(failure)));
 	}
+	const sendOption = (index: number) => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } }));
 	// An item that asks for a second step shows it before anything is sent.
 	function send(label: string, run: () => void) {
 		if (item.confirm) setPending({ label, run });
 		else run();
 	}
+	const askOption = (index: number) => {
+		const label = item.options[index]?.label ?? "";
+		if (item.confirm) setPending({ label, option: index });
+		else sendOption(index);
+	};
+	const confirmNow = () => {
+		if (!pending) return;
+		if (pending.option !== undefined) sendOption(pending.option);
+		else pending.run?.();
+	};
 
 	const sendReply = () => {
 		const reply = text.trim();
@@ -56,139 +79,147 @@ export function StandDetail({ item, onClose }: { item: StandItem; onClose: () =>
 	}
 
 	return (
-		<div aria-label={item.title} aria-modal="true" className="pwa-overlay" role="dialog">
-			<header className="pwa-overlay-header">
-				<button className="pwa-back" onClick={onClose} type="button">
-					‹ Back
-				</button>
-				<span className="pwa-muted">{item.projectName || item.projectId}</span>
-			</header>
-			<div className="pwa-overlay-body">
-				<h2>What you need to do</h2>
-				<p className="pwa-detail-title">{item.title}</p>
-
-				{!waitsOnOthers && item.options.length > 0 ? (
-					<div className="pwa-options">
-						{item.options.map((option, index) => (
-							<button
-								className={`pwa-button pwa-button-big ${option.recommended ? "pwa-button-primary" : "pwa-button-secondary"}`}
-								disabled={busy}
-								key={`${index}:${option.label}`}
-								onClick={() => send(option.label, () => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } })))}
-								type="button"
-							>
-								{option.label}
-								{option.recommended ? <small>Recommended</small> : null}
-							</button>
-						))}
-					</div>
-				) : null}
-
-				{item.command ? (
-					<div className="pwa-command">
-						<pre>{item.command}</pre>
-						<button
-							className="pwa-button pwa-button-secondary"
-							onClick={() => void copyText(item.command).then((ok) => setCopied(ok))}
-							type="button"
-						>
-							{copied ? "Copied" : "Copy command"}
-						</button>
-					</div>
-				) : null}
-
-				{link.kind === "external" ? (
-					<a className="pwa-button pwa-button-secondary" href={link.url} rel="noopener noreferrer" target="_blank">
-						Open link
-					</a>
-				) : null}
-				{link.kind === "session" || link.kind === "artifact" ? (
-					<button className="pwa-button pwa-button-secondary" onClick={() => opener.openLink(item.link, scope)} type="button">
-						{link.kind === "session" ? "Open chat" : "Open file"}
+		<div className="pwa-sheet-backdrop" onClick={onClose} role="presentation">
+			<div aria-label={item.title} aria-modal="true" className="pwa-sheet pwa-stand-sheet" onClick={(event) => event.stopPropagation()} role="dialog">
+				<div className="pwa-sheet-top">
+					<div aria-hidden="true" className="pwa-grab" />
+					<button aria-label="Back" className="pwa-sheet-close" onClick={onClose} type="button">
+						<Icon name="close" size={22} />
 					</button>
-				) : null}
-				{link.kind === "pc-only" ? <p className="pwa-muted">{PC_ONLY_NOTE}</p> : null}
+				</div>
+				<div className="pwa-sheet-scroll">
+					<p className="pwa-meta">
+						<i aria-hidden="true" className="pwa-dot" data-tone={waitsOnOthers ? undefined : "needs"} />
+						{waitsOnOthers ? "Waiting" : "Do now"} · {item.projectName || item.projectId}
+					</p>
+					<h2 className="pwa-detail-title">{item.title}</h2>
 
-				{!waitsOnOthers ? (
-					<section className="pwa-reply">
-						<label htmlFor="pwa-reply">Reply</label>
-						<textarea id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
-						{images.length > 0 ? (
-							<ul aria-label="Photos" className="pwa-photos">
-								{images.map((image, index) => (
-									<li key={`${index}:${image.name}`}>
-										<img alt={image.name} src={image.previewUrl} />
-										<button aria-label={`Remove ${image.name}`} onClick={() => setImages((current) => current.filter((_, at) => at !== index))} type="button">
-											×
-										</button>
-									</li>
-								))}
-							</ul>
-						) : null}
-						<div className="pwa-row">
-							<input
-								accept="image/*"
-								aria-label="Attach a photo or screenshot"
-								hidden
-								multiple
-								onChange={(event) => {
-									void addPhotos(event.target.files);
-									event.target.value = "";
-								}}
-								ref={fileInput}
-								type="file"
-							/>
-							<button className="pwa-button pwa-button-secondary" onClick={() => fileInput.current?.click()} type="button">
-								Attach photo
-							</button>
-							<button className="pwa-button pwa-button-primary" disabled={busy || (!text.trim() && images.length === 0)} onClick={sendReply} type="button">
-								Send reply
+					{item.detail ? (
+						<div className="pwa-detail-text">
+							<LinkScopeContext.Provider value={scope}>
+								<MessageText text={item.detail} />
+							</LinkScopeContext.Provider>
+						</div>
+					) : null}
+
+					{item.command ? (
+						<div className="pwa-command">
+							<pre>{item.command}</pre>
+							<button className="pwa-button pwa-button-secondary" onClick={() => void copyText(item.command).then((ok) => setCopied(ok))} type="button">
+								{copied ? "Copied" : "Copy command"}
 							</button>
 						</div>
-					</section>
-				) : null}
+					) : null}
 
-				{pending ? (
-					<div className="pwa-confirm" role="alertdialog" aria-label="Confirm">
-						<p>Send {pending.label}?</p>
-						<div className="pwa-row">
-							<button className="pwa-button pwa-button-quiet" onClick={() => setPending(undefined)} type="button">
-								Cancel
-							</button>
-							<button className="pwa-button pwa-button-primary" disabled={busy} onClick={pending.run} type="button">
-								Confirm
-							</button>
-						</div>
-					</div>
-				) : null}
-
-				{error ? <p className="pwa-error" role="alert">{error}</p> : null}
-
-				<div className="pwa-row">
-					{!waitsOnOthers ? (
-						<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } })))} type="button">
-							Done
+					{link.kind === "external" ? (
+						<a className="pwa-button pwa-button-secondary" href={link.url} rel="noopener noreferrer" target="_blank">
+							Open link
+						</a>
+					) : null}
+					{link.kind === "session" || link.kind === "artifact" ? (
+						<button className="pwa-button pwa-button-secondary" onClick={() => opener.openLink(item.link, scope)} type="button">
+							{link.kind === "session" ? "Open chat" : "Open file"}
 						</button>
 					) : null}
-					{!waitsOnOthers ? (
-						<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
-							Later
-						</button>
-					) : (
-						<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => settle(dismiss.mutateAsync(item))} type="button">
-							Dismiss
-						</button>
-					)}
+					{link.kind === "pc-only" ? <p className="pwa-muted">{PC_ONLY_NOTE}</p> : null}
+
+					{!waitsOnOthers && replying ? (
+						<section className="pwa-reply">
+							<label className="pwa-visually-hidden" htmlFor="pwa-reply">Reply</label>
+							<textarea autoFocus={!isStandQuestion(item) ? true : undefined} id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
+							{images.length > 0 ? (
+								<ul aria-label="Photos" className="pwa-photos">
+									{images.map((image, index) => (
+										<li key={`${index}:${image.name}`}>
+											<img alt={image.name} src={image.previewUrl} />
+											<button aria-label={`Remove ${image.name}`} onClick={() => setImages((current) => current.filter((_, at) => at !== index))} type="button">
+												×
+											</button>
+										</li>
+									))}
+								</ul>
+							) : null}
+							<div className="pwa-row">
+								<input
+									accept="image/*"
+									aria-label="Attach a photo or screenshot"
+									hidden
+									multiple
+									onChange={(event) => {
+										void addPhotos(event.target.files);
+										event.target.value = "";
+									}}
+									ref={fileInput}
+									type="file"
+								/>
+								<button className="pwa-button pwa-button-secondary" onClick={() => fileInput.current?.click()} type="button">
+									<Icon name="photo" size={22} />
+									Attach photo
+								</button>
+								<button className="pwa-button pwa-button-primary" disabled={busy || (!text.trim() && images.length === 0)} onClick={sendReply} type="button">
+									Send reply
+								</button>
+							</div>
+						</section>
+					) : null}
+
+					{error ? <p className="pwa-error" role="alert">{error}</p> : null}
 				</div>
 
-				{item.detail ? (
-					<section className="pwa-explanation">
-						<h3>Explanation</h3>
-						<LinkScopeContext.Provider value={scope}>
-							<MessageText text={item.detail} />
-						</LinkScopeContext.Provider>
-					</section>
-				) : null}
+				<div className="pwa-sheet-actions">
+					{pending ? (
+						<div aria-label="Confirm" className="pwa-confirm" role="alertdialog">
+							<p className="pwa-confirm-title">Send “{pending.label}”?</p>
+							<p className="pwa-muted">This one is hard to undo.</p>
+							<div className="pwa-row pwa-row-even">
+								<button className="pwa-button pwa-button-secondary" onClick={() => setPending(undefined)} type="button">
+									Cancel
+								</button>
+								<button className="pwa-button pwa-button-primary" disabled={busy} onClick={confirmNow} type="button">
+									Confirm
+								</button>
+							</div>
+						</div>
+					) : (
+						<>
+							{!waitsOnOthers && item.options.length > 0 ? (
+								<div className="pwa-options">
+									{item.options.map((option, index) => (
+										<button
+											className={`pwa-button pwa-button-big ${option.recommended ? "pwa-button-primary" : "pwa-button-secondary"}`}
+											disabled={busy}
+											key={`${index}:${option.label}`}
+											onClick={() => askOption(index)}
+											type="button"
+										>
+											<span>{option.label}</span>
+											{option.recommended ? <span className="pwa-tag">Recommended</span> : null}
+										</button>
+									))}
+								</div>
+							) : null}
+							<div className="pwa-row pwa-row-even">
+								{!waitsOnOthers ? (
+									<>
+										<button aria-pressed={replying} className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => setReplying(!replying)} type="button">
+											Reply
+										</button>
+										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
+											Later
+										</button>
+										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } })))} type="button">
+											Done
+										</button>
+									</>
+								) : (
+									<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => settle(dismiss.mutateAsync(item))} type="button">
+										Dismiss
+									</button>
+								)}
+							</div>
+						</>
+					)}
+				</div>
 			</div>
 		</div>
 	);

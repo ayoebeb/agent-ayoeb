@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useBackToClose } from "../lib/back";
 import { baseName, describeFileError, formatBytes, MAX_MARKDOWN_CHARS, MAX_TEXT_CHARS, shareFile, useBlobUrl, type FileRef, type LoadedFile } from "../lib/files";
@@ -29,20 +30,27 @@ export function FileViewer({ file, title, onClose }: { file: FileRef; title?: st
 
 	return (
 		<div aria-label={name} aria-modal="true" className="pwa-overlay pwa-viewer" role="dialog">
-			<header className="pwa-overlay-header">
+			<header className="pwa-nav">
 				<button className="pwa-back" onClick={onClose} type="button">
-					‹ Back
+					<Icon name="back" size={28} />
+					Back
 				</button>
-				<span className="pwa-overlay-title">{name}</span>
-				<button className="pwa-button pwa-button-secondary pwa-viewer-save" disabled={!data || data.blob.size === 0} onClick={() => void save()} type="button">
-					Open / Save
-				</button>
+				<div className="pwa-nav-mid">
+					<span className="pwa-nav-title">{name}</span>
+				</div>
+				<span />
 			</header>
 			{note ? <p className="pwa-viewer-note" role="status">{note}</p> : null}
 			<div className="pwa-viewer-body">
 				{loaded.isPending ? <p className="pwa-muted pwa-pad">Opening…</p> : null}
 				{loaded.isError ? <p className="pwa-error" role="alert">{describeFileError(loaded.error)}</p> : null}
 				{data ? <Body data={data} file={file} /> : null}
+			</div>
+			<div className="pwa-dock pwa-viewer-dock">
+				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!data || data.blob.size === 0} onClick={() => void save()} type="button">
+					<Icon name="share" size={22} />
+					Open / Save
+				</button>
 			</div>
 		</div>
 	);
