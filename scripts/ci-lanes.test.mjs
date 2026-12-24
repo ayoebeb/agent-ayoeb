@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { LANES, outputs, pickLanes } from './ci-lanes.mjs';
+import { jobsProveLanes, LANES, outputs, pickLanes, provenMergedPr, readPush, readSchedule } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -183,7 +183,7 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 
 test('outputs are one GitHub output line each', () => {
   const text = outputs(pickLanes(pr(['packages/mobile/a.ts'])));
-  assert.equal(text, 'lanes=["mobile"]\nfrontend=false\nfull=false\nmacos=false\nvitest=\n');
+  assert.equal(text, 'lanes=["mobile"]\nfrontend=false\nfull=false\nwindows_only=false\nmacos=false\nvitest=\n');
 });
 
 test('every lane is used by a workflow', () => {
@@ -199,4 +199,158 @@ test('every always-run vitest file exists', () => {
   for (const path of list) {
     assert.doesNotThrow(() => readFileSync(new URL(`../frontend/${path}`, import.meta.url)), `missing ${path}`);
   }
+});
+
+// A merged PR's lane jobs, as the jobs API lists them.
+const jobs = (...names) => names.map(name => ({ name, conclusion: 'success' }));
+const goJobs = jobs('changes', 'go / backend-core (0)', 'go / lint', 'ci-ok');
+
+test('a push that merges a PR with a proven run runs only the Windows jobs', () => {
+  const pick = pickLanes(push(['backend/internal/cli/x.go', 'frontend/src/a.ts'], { provenPr: true }));
+  assert.deepEqual(pick, { lanes: ['go', 'cli-e2e'], full: false, macos: false, vitest: '', windowsOnly: true });
+  assert.match(outputs(pick), /windows_only=true/);
+  assert.match(outputs(pick), /full=false/);
+});
+
+test('a proven PR push still starts macOS by its own rule', () => {
+  const pick = pickLanes(push(['frontend/native/a.swift'], { provenPr: true }));
+  assert.deepEqual(pick.lanes, ['go', 'cli-e2e', 'mac-native']);
+  assert.equal(pick.macos, true);
+  assert.equal(pick.windowsOnly, true);
+});
+
+test('without a proven PR a push runs everything, as before', () => {
+  const pick = pickLanes(push(['backend/internal/cli/x.go'], { provenPr: false }));
+  assert.equal(pick.full, true);
+  assert.equal(pick.windowsOnly, undefined);
+  assert.match(outputs(pick), /windows_only=false/);
+});
+
+test('a proven PR push that changes a workflow or the lane rules runs everything', () => {
+  for (const path of ['.github/workflows/go.yml', 'scripts/ci-lanes.mjs']) {
+    const pick = pickLanes(push([path], { provenPr: true }));
+    assert.equal(pick.full, true, path);
+    assert.equal(pick.windowsOnly, undefined, path);
+  }
+});
+
+test('a proven PR push with unknown or truncated files runs everything', () => {
+  assert.equal(pickLanes({ event: 'push', provenPr: true, files: null }).full, true);
+  assert.equal(pickLanes(push(Array.from({ length: 3000 }, (_, i) => `backend/f${i}.go`), { provenPr: true })).full, true);
+});
+
+test('a docs-only proven push keeps the cheaper independent skip', () => {
+  const pick = pickLanes(push(['docs/a.md'], { provenPr: true }));
+  assert.equal(pick.windowsOnly, undefined);
+  assert.equal(pick.full, false);
+});
+
+test('a proven PR does not change PR runs', () => {
+  assert.equal(pickLanes(pr(['backend/a.go'], { provenPr: true })).windowsOnly, undefined);
+});
+
+test('jobs prove a PR run only when the lane jobs of its files succeeded', () => {
+  assert.equal(jobsProveLanes(['go', 'cli-e2e'], jobs('go / backend-core (0)', 'cli-e2e / native (ubuntu-latest)')), true);
+  assert.equal(jobsProveLanes(['frontend', 'boundary'], jobs('frontend / vitest', 'changes')), true);
+  assert.equal(jobsProveLanes(['config'], jobs('config')), true);
+});
+
+test('a draft run (green, no lane jobs) proves nothing', () => {
+  const draftRun = jobs('changes', 'ci-ok');
+  assert.equal(jobsProveLanes(['go', 'cli-e2e'], draftRun), false);
+  assert.equal(jobsProveLanes([], draftRun), false);
+  assert.equal(jobsProveLanes(['go'], [...draftRun, { name: 'go', conclusion: 'skipped' }]), false);
+});
+
+test('a failed, cancelled or missing lane job proves nothing', () => {
+  assert.equal(jobsProveLanes(['go'], [...goJobs, { name: 'go / lint', conclusion: 'failure' }]), false);
+  assert.equal(jobsProveLanes(['go', 'cli-e2e'], goJobs), false);
+  assert.equal(jobsProveLanes(['go'], null), false);
+});
+
+// A fake gh: each route answers by a substring of the path.
+const fakeGh = (routes) => (...args) => {
+  const path = args.find(arg => arg.startsWith('repos/'));
+  for (const [needle, answer] of Object.entries(routes)) {
+    if (path.includes(needle)) {
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'string' ? answer : JSON.stringify(answer);
+    }
+  }
+  throw new Error(`unexpected ${path}`);
+};
+const SHA = 'a'.repeat(40);
+const HEAD = 'b'.repeat(40);
+const BEFORE = 'c'.repeat(40);
+const goFile = ['backend/internal/cli/x.go'];
+const mergedPr = { merged_at: 't', merge_commit_sha: SHA, base: { ref: 'main' }, head: { sha: HEAD } };
+const prRoutes = (extra = {}) => ({
+  [`compare/${BEFORE}`]: '1\n',
+  [`commits/${SHA}/pulls`]: [mergedPr],
+  [`head_sha=${HEAD}`]: { workflow_runs: [{ id: 7, conclusion: 'success' }] },
+  'runs/7/jobs': 'go / backend-core (0)\tsuccess\ncli-e2e / native (ubuntu-latest)\tsuccess\nci-ok\tsuccess\n',
+  ...extra,
+});
+const files = goFile.map(filename => ({ status: 'modified', filename }));
+
+test('provenMergedPr accepts a merged PR whose real run passed', () => {
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes())), true);
+});
+
+test('provenMergedPr rejects a draft run that ended green', () => {
+  const api = fakeGh(prRoutes({ 'runs/7/jobs': 'changes\tsuccess\nci-ok\tsuccess\n' }));
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, api), false);
+});
+
+test('provenMergedPr rejects no PR, an unmerged PR, several commits and a failed run', () => {
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes({ [`commits/${SHA}/pulls`]: [] }))), false);
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes({ [`commits/${SHA}/pulls`]: [{ ...mergedPr, merge_commit_sha: HEAD }] }))), false);
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes({ [`compare/${BEFORE}`]: '2\n' }))), false);
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes({ [`head_sha=${HEAD}`]: { workflow_runs: [{ id: 7, conclusion: 'failure' }] } }))), false);
+});
+
+test('provenMergedPr treats any lookup error as unproven', () => {
+  for (const route of [`compare/${BEFORE}`, `commits/${SHA}/pulls`, `head_sha=${HEAD}`, 'runs/7/jobs']) {
+    assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, fakeGh(prRoutes({ [route]: new Error('HTTP 502') }))), false, route);
+  }
+});
+
+test('readPush runs everything when the PR lookup fails', () => {
+  const compare = `ahead\nmodified\t${goFile[0]}\t\n`;
+  const { [`compare/${BEFORE}`]: _total, ...rest } = prRoutes({ [`commits/${SHA}/pulls`]: new Error('HTTP 502') });
+  const routes = { ...rest, [`compare/${BEFORE}...${SHA}`]: compare, 'event=push': 'success\n' };
+  // The compare route answers both calls: total_commits is read from a --jq call.
+  const api = (...args) => (args.includes('.total_commits') ? '1\n' : fakeGh(routes)(...args));
+  const push2 = readPush('o/r', BEFORE, SHA, api);
+  assert.equal(push2.provenPr, false);
+  assert.equal(pickLanes({ event: 'push', ...push2 }).windowsOnly, undefined);
+  const proven = readPush('o/r', BEFORE, SHA, (...args) => (args.includes('.total_commits') ? '1\n' : fakeGh({ ...routes, [`commits/${SHA}/pulls`]: [mergedPr] })(...args)));
+  assert.equal(proven.provenPr, true);
+  assert.equal(pickLanes({ event: 'push', ...proven }).windowsOnly, true);
+});
+
+test('the weekly run is skipped only when main has not moved since the last green weekly run', () => {
+  const same = readSchedule('o/r', SHA, () => `${SHA}\n`);
+  assert.deepEqual(same, { scheduleSkip: true });
+  assert.deepEqual(pickLanes({ event: 'schedule', ...same }), { lanes: [], full: false, macos: false, vitest: '' });
+  for (const answer of [`${HEAD}\n`, '\n']) {
+    const moved = readSchedule('o/r', SHA, () => answer);
+    assert.equal(moved.scheduleSkip, false);
+    assert.equal(pickLanes({ event: 'schedule', ...moved }).full, true);
+  }
+});
+
+test('a failed weekly lookup runs the weekly run', () => {
+  const failed = readSchedule('o/r', SHA, () => {
+    throw new Error('HTTP 500');
+  });
+  assert.equal(failed.scheduleSkip, false);
+  assert.equal(pickLanes({ event: 'schedule', ...failed }).full, true);
+});
+
+test('ci.yml still gates ci-ok on every lane job and passes the new inputs', () => {
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.match(ci, /all\(\.\[\]; \.result == "success" or \.result == "skipped"\)/);
+  assert.match(ci, /needs: \[changes, go, cli-e2e, frontend, mobile, config\]/);
+  assert.match(ci, /linux: \$\{\{ needs\.changes\.outputs\.windows_only != 'true' \}\}/);
 });
