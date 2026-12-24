@@ -7,13 +7,23 @@
 /** A visual viewport this much shorter than the window is a keyboard, not a toolbar. */
 export const KEYBOARD_MIN_PX = 120;
 
-type Viewport = Pick<VisualViewport, "height" | "offsetTop"> & Partial<Pick<VisualViewport, "addEventListener" | "removeEventListener">>;
+type Size = Pick<VisualViewport, "height" | "offsetTop"> & Partial<Pick<VisualViewport, "scale">>;
+type Viewport = Size & Partial<Pick<VisualViewport, "addEventListener" | "removeEventListener">>;
+
+/**
+ * Height the visual viewport lost, in window pixels. Pinch-zoom also shrinks
+ * `visualViewport.height` (to innerHeight / scale), so it is scaled back first:
+ * a zoomed page with no keyboard loses nothing.
+ */
+function lostHeight(viewport: Size, windowHeight: number): number {
+	return windowHeight - viewport.height * (viewport.scale || 1);
+}
 
 /** The keyboard's height, or 0 when there is none. */
-export function keyboardHeight(viewport: Pick<VisualViewport, "height" | "offsetTop">, windowHeight: number): number {
-	const hidden = windowHeight - viewport.height - viewport.offsetTop;
-	const shrunk = windowHeight - viewport.height;
-	return shrunk > KEYBOARD_MIN_PX ? Math.max(0, Math.round(hidden)) : 0;
+export function keyboardHeight(viewport: Size, windowHeight: number): number {
+	const scale = viewport.scale || 1;
+	const hidden = windowHeight - (viewport.height + viewport.offsetTop) * scale;
+	return lostHeight(viewport, windowHeight) > KEYBOARD_MIN_PX ? Math.max(0, Math.round(hidden)) : 0;
 }
 
 /** Keeps `html[data-kb]` and the two variables up to date. Returns the stop function. */
@@ -22,7 +32,7 @@ export function watchKeyboard(root: HTMLElement = document.documentElement, view
 	let frame = 0;
 	const update = () => {
 		frame = 0;
-		const open = window.innerHeight - viewport.height > KEYBOARD_MIN_PX;
+		const open = lostHeight(viewport, window.innerHeight) > KEYBOARD_MIN_PX;
 		if (open) {
 			root.setAttribute("data-kb", "");
 			root.style.setProperty("--pwa-vv-top", `${Math.round(viewport.offsetTop)}px`);
