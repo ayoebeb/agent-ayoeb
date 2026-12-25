@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import { isStandQuestion, type StandItem } from "../../renderer/lib/stand-model";
+import { isStandQuestion, standItemKey, type StandItem } from "../../renderer/lib/stand-model";
 import { Icon } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
 import { Sheet } from "../components/Sheet";
 import { describeError } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { replyDraftKey, useDraft } from "../lib/drafts";
 import { prepareImage, type PreparedImage } from "../lib/images";
 import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
@@ -30,9 +31,11 @@ export function StandDetail({ item, onClose, confirmOption, onSent }: { item: St
 function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; onClose: () => void; confirmOption?: number; onSent?: () => void }) {
 	const { answer, keep, dismiss } = useStandAction();
 	const waitsOnOthers = item.group === "others";
-	const [text, setText] = useState("");
+	// A half-typed reply is kept per item as it is typed: closing the card in any way keeps it, sending it clears it.
+	const [text, setText, clearReply] = useDraft(replyDraftKey(standItemKey(item)));
+	const [restored] = useState(() => text.length > 0);
 	const [images, setImages] = useState<PreparedImage[]>([]);
-	const [replying, setReplying] = useState(() => !waitsOnOthers && item.options.length === 0 && isStandQuestion(item));
+	const [replying, setReplying] = useState(() => !waitsOnOthers && (restored || (item.options.length === 0 && isStandQuestion(item))));
 	const [pending, setPending] = useState<Pending | undefined>(() => {
 		const option = confirmOption === undefined ? undefined : item.options[confirmOption];
 		if (!option || !item.confirm) return undefined;
@@ -53,7 +56,10 @@ function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; 
 		setPending(undefined);
 		request.then(
 			() => {
-				if (sent) onSent?.();
+				if (sent) {
+					clearReply();
+					onSent?.();
+				}
 				onClose();
 			},
 			(failure: unknown) => setError(describeError(failure)),
@@ -146,7 +152,7 @@ function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; 
 					{!waitsOnOthers && replying ? (
 						<section className="pwa-reply">
 							<label className="pwa-visually-hidden" htmlFor="pwa-reply">Reply</label>
-							<textarea autoFocus={!isStandQuestion(item) ? true : undefined} id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
+							<textarea autoFocus={!isStandQuestion(item) && !restored ? true : undefined} id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
 							{images.length > 0 ? (
 								<ul aria-label="Photos" className="pwa-photos">
 									{images.map((image, index) => (

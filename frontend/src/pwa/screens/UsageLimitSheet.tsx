@@ -41,7 +41,7 @@ function LimitBody({ item, title, onClose }: { item: StandAutoItem; title: strin
 		<>
 			<div className="pwa-sheet-top">
 				<div aria-hidden="true" className="pwa-grab" data-grab />
-				<button aria-label="Back" className="pwa-sheet-close" onClick={onClose} type="button">
+				<button aria-label="Close" className="pwa-sheet-close" onClick={onClose} type="button">
 					<Icon name="close" size={22} />
 				</button>
 			</div>
