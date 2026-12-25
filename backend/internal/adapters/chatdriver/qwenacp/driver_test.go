@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -164,4 +165,33 @@ func (p *fakePlugin) ResolveBinary(context.Context) (string, error) {
 func (p *fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 	p.authCalls++
 	return p.status, nil
+}
+
+func TestLongPromptTravelsAheadOfTheFirstMessageOnWindows(t *testing.T) {
+	short := strings.Repeat("a", 24_000)
+	long := strings.Repeat("a", maxWindowsPromptUnits+1)
+	quoted := strings.Repeat(`"`, maxWindowsPromptUnits/2+1)
+	for _, tt := range []struct {
+		name, prompt, goos string
+		preamble           bool
+	}{
+		{"no prompt", "", "windows", false},
+		{"AO's usual prompt fits", short, "windows", false},
+		{"prompt with a handoff note does not", long, "windows", true},
+		{"escaping counts", quoted, "windows", true},
+		{"other systems take it as an argument", long, "linux", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			blocks := preambleFor(tt.prompt, tt.goos)
+			if got := len(blocks) == 1; got != tt.preamble {
+				t.Fatalf("preamble sent = %v, want %v", got, tt.preamble)
+			}
+			if tt.preamble && !strings.Contains(blocks[0].Text.Text, tt.prompt) {
+				t.Fatal("preamble does not carry the instructions")
+			}
+			if tt.prompt != "" && promptFitsArgv(tt.prompt, tt.goos) == tt.preamble {
+				t.Fatal("the instructions must travel exactly once")
+			}
+		})
+	}
 }
