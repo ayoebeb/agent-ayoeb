@@ -466,6 +466,8 @@ try {
 		$app = Start-Ayo @("--remote-debugging-port=$DebugPort", '--remote-allow-origins=*') 'update'
 		Wait-Until { @(Get-AppWindows | Where-Object { $_.Visible }).Count -ge 1 } 120 'the window to show'
 		$mainBefore = (Get-AppMain | Select-Object -First 1).ProcessId
+		# A new launch retires the daemon of the one before (sessions are adopted again); this is the daemon the update has to replace.
+		$daemonPid = [int](Wait-Until { Get-Health } 60 'the daemon to answer').pid
 		$status = Wait-Until {
 			$s = Invoke-Cdp 'window.ao.updates.getStatus()'
 			if ($s.state -eq 'downloaded') { $s }
