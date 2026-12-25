@@ -13,3 +13,10 @@
     WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
   ${endIf}
 !macroend
+
+; Ayo is a per-user app. The stock installer asks "all users or only me?" whenever it
+; cannot decide, and an update started by the app's Restart button (`--updated`) stopped
+; on that page on a clean machine instead of upgrading. Always install for the current user.
+!macro customInstallMode
+  StrCpy $isForceCurrentInstall "1"
+!macroend

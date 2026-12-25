@@ -70,6 +70,13 @@ describe("what it builds", () => {
 	});
 });
 
+describe("the installer", () => {
+	it("always installs for the current user, so an update never stops on the all-users question", () => {
+		// Found by the end-to-end run: the update installer waited on "Who should this be installed for?".
+		const nsh = read("frontend/assets/windows/installer.nsh");
+		expect(nsh).toMatch(/!macro customInstallMode\s+StrCpy \$isForceCurrentInstall "1"\s+!macroend/);
+	});
+});
 describe("the script", () => {
 	it("refuses to run anywhere but GitHub Actions unless told the machine is throwaway", () => {
 		expect(script).toMatch(/GITHUB_ACTIONS -ne 'true' -and -not \$ThrowawayMachine/);
