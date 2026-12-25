@@ -15,7 +15,7 @@ export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 	const choices = (projects.data ?? []).filter((project) => project.kind !== "scratch" && !project.folderMissing);
 	const [projectId, setProjectId] = useState("");
 	// The task text is kept as it is typed (Cancel, swipe down and the back gesture keep it); starting the task clears it.
-	const [brief, setBrief, clearBrief] = useDraft(NEW_TASK_DRAFT_KEY);
+	const { text: brief, change: setBrief, clear: clearBrief } = useDraft(NEW_TASK_DRAFT_KEY);
 	const selected = projectId || choices[0]?.id || "";
 
 	async function submit(event: FormEvent) {

@@ -32,7 +32,7 @@ function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; 
 	const { answer, keep, dismiss } = useStandAction();
 	const waitsOnOthers = item.group === "others";
 	// A half-typed reply is kept per item as it is typed: closing the card in any way keeps it, sending it clears it.
-	const [text, setText, clearReply] = useDraft(replyDraftKey(standItemKey(item)));
+	const { text, change: setText, clear: clearReply } = useDraft(replyDraftKey(standItemKey(item)));
 	const [restored] = useState(() => text.length > 0);
 	const [images, setImages] = useState<PreparedImage[]>([]);
 	const [replying, setReplying] = useState(() => !waitsOnOthers && (restored || (item.options.length === 0 && isStandQuestion(item))));

@@ -208,3 +208,133 @@ describe("the close button of the usage limit sheet", () => {
 		expect(within(sheet).queryByRole("button", { name: "Back" })).toBeNull();
 	});
 });
+
+describe("the message box of a chat", () => {
+	const chatRoutes = {
+		...baseRoutes,
+		"GET /api/v1/orchestrators": {
+			sessions: [
+				session({ id: "mer-orch", kind: "orchestrator", displayName: "Mer orchestrator", lastEventAt: "2026-12-22T09:00:00Z" }),
+				session({ id: "yoobi-orch", kind: "orchestrator", projectId: "yoobi", displayName: "Yoobi orchestrator", lastEventAt: "2026-12-22T08:00:00Z" }),
+			],
+		},
+		"GET /api/v1/sessions/yoobi-orch/conversation": snapshot([message(1, "user", "Hello yoobi")]),
+		"GET /api/v1/sessions/yoobi-orch/autopilot": { events: [], parked: [], warnings: [] },
+		"GET /api/v1/sessions/mer-orch/autopilot": { events: [], parked: [], warnings: [] },
+	};
+	const chatDrafts = () => drafts().filter((key) => key.startsWith("ao.pwa.draft.chat."));
+
+	async function openChat(name: "Mer" | "Yoobi") {
+		const tab = screen.queryByRole("button", { name: /^Chats/ });
+		if (tab) await userEvent.click(tab);
+		await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+		const chat = await screen.findByRole("dialog", { name });
+		return { chat, box: within(chat).getByLabelText("Message") as HTMLTextAreaElement };
+	}
+	async function goBack(name: string) {
+		await userEvent.click(within(screen.getByRole("dialog", { name })).getByRole("button", { name: /Back/ }));
+		await waitFor(() => expect(screen.queryByRole("dialog", { name })).toBeNull());
+	}
+
+	it("is still there after Back and after the back gesture", async () => {
+		fakePc(chatRoutes);
+		renderApp();
+		let { box } = await openChat("Mer");
+		await userEvent.type(box, "Please check the");
+		await goBack("Mer");
+
+		({ box } = await openChat("Mer"));
+		expect(box).toHaveValue("Please check the");
+
+		await act(async () => {
+			window.history.back();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Mer" })).toBeNull());
+		({ box } = await openChat("Mer"));
+		expect(box).toHaveValue("Please check the");
+	});
+
+	it("is still there when the app is closed and opened again", async () => {
+		fakePc(chatRoutes);
+		const first = renderApp();
+		const { box } = await openChat("Mer");
+		await userEvent.type(box, "Before the phone locked");
+		first.unmount();
+
+		renderApp();
+		const again = await openChat("Mer");
+		expect(again.box).toHaveValue("Before the phone locked");
+	});
+
+	it("belongs to its own chat", async () => {
+		fakePc(chatRoutes);
+		renderApp();
+		let { box } = await openChat("Mer");
+		await userEvent.type(box, "for mer");
+		await goBack("Mer");
+
+		({ box } = await openChat("Yoobi"));
+		expect(box).toHaveValue("");
+		await userEvent.type(box, "for yoobi");
+		await goBack("Yoobi");
+
+		({ box } = await openChat("Mer"));
+		expect(box).toHaveValue("for mer");
+		await goBack("Mer");
+		({ box } = await openChat("Yoobi"));
+		expect(box).toHaveValue("for yoobi");
+		expect(chatDrafts()).toHaveLength(2);
+	});
+
+	it("is cleared once the message was sent", async () => {
+		const calls = fakePc({ ...chatRoutes, "POST /api/v1/sessions/mer-orch/conversation/messages": { turnId: "t1" } });
+		renderApp();
+		const { chat, box } = await openChat("Mer");
+		await userEvent.type(box, "Please merge");
+		expect(chatDrafts()).toHaveLength(1);
+
+		await userEvent.click(within(chat).getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
+		await waitFor(() => expect(chatDrafts()).toHaveLength(0));
+		expect(box).toHaveValue("");
+
+		await goBack("Mer");
+		const again = await openChat("Mer");
+		expect(again.box).toHaveValue("");
+	});
+
+	it("is kept when the message did not go out, in the box and for later", async () => {
+		fakePc({ ...chatRoutes, "POST /api/v1/sessions/mer-orch/conversation/messages": () => new Response("{}", { status: 500 }) });
+		renderApp();
+		const { chat, box } = await openChat("Mer");
+		await userEvent.type(box, "Please merge");
+		await userEvent.click(within(chat).getByRole("button", { name: "Send" }));
+
+		await within(chat).findByRole("alert");
+		expect(box).toHaveValue("Please merge");
+		expect(chatDrafts()).toHaveLength(1);
+
+		await goBack("Mer");
+		const again = await openChat("Mer");
+		expect(again.box).toHaveValue("Please merge");
+	});
+
+	it("keeps text typed while a message is on its way, and puts a failed one before it", async () => {
+		fakePc({ ...chatRoutes, "POST /api/v1/sessions/mer-orch/conversation/messages": () => new Response("{}", { status: 500 }) });
+		const realFetch = globalThis.fetch;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (init?.method === "POST" ? gate.then(() => realFetch(input, init)) : realFetch(input, init)));
+		renderApp();
+		const { chat, box } = await openChat("Mer");
+		await userEvent.type(box, "first");
+		await userEvent.click(within(chat).getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(box).toHaveValue(""));
+		await userEvent.type(box, "second");
+
+		release();
+		await within(chat).findByRole("alert");
+		await waitFor(() => expect(box).toHaveValue("first\nsecond"));
+	});
+});

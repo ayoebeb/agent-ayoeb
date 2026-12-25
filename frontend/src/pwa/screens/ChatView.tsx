@@ -13,6 +13,7 @@ import type { FileRef } from "../lib/files";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { usePanel } from "../lib/panel";
 import { useConversation, useSendMessage, useSessionTitle } from "../lib/queries";
+import { chatDraftKey, useDraft } from "../lib/drafts";
 import { pickFile, type Picked } from "../lib/upload";
 import { useWorkspaceLookup } from "../lib/use-file";
 
@@ -34,7 +35,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 	const send = useSendMessage(sessionId);
 	const lookup = useWorkspaceLookup(sessionId);
 	const scope = useMemo(() => ({ sessionId, lookup }), [sessionId, lookup]);
-	const [draft, setDraft] = useState("");
+	// What is typed is kept per chat as it is typed: Back, a swipe, closing the app or switching chats keep it. It goes once the message arrived.
+	const { text: draft, change: setDraft, park: parkDraft, finish: finishDraft, restore: restoreDraft } = useDraft(chatDraftKey(sessionId));
 	const [picked, setPicked] = useState<Picked[]>([]);
 	const [pickError, setPickError] = useState<string>();
 	const [sent, setSent] = useState<string[]>([]);
@@ -111,16 +113,17 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 		if ((!text && picked.length === 0) || send.isPending) return;
 		const attachments = picked;
 		const shown = text || attachments.map((entry) => entry.name).join(", ");
-		setDraft("");
+		parkDraft();
 		setPicked([]);
 		setSent((current) => [...current, shown]);
 		scroll.stick();
 		try {
 			await send.mutateAsync({ text, attachments });
+			finishDraft(text);
 		} catch {
 			// The error shows below; the text and files go back into the box so nothing is lost.
 			setSent((current) => current.filter((entry) => entry !== shown));
-			setDraft(text);
+			restoreDraft(text);
 			setPicked(attachments);
 		}
 	}
