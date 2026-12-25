@@ -32,7 +32,7 @@ The daily run is `electron-forge start` (an unpackaged run) with `AO_DATA_DIR=~/
 | Sign-in start | a Startup shortcut that opens the window minimized | nothing | Plan step (a Startup shortcut). **Not done:** the installed app does not start minimized |
 | Scripts that expect the checkout | `start/update/rollback-daily-ao.ps1` | not used | The daily scripts now also recognise a daemon running from `~/.ao/app-bin` as "installed" (`Get-CurrentDaemon`), so the way back works |
 | `app.isPackaged` differences | window title `Ayo (dev)`, DevTools and dev notification bounce, toast name registered in the registry by `windows-toast-identity.ts`, ACP runtime under `resources/acp-runtime-dev` | title `Ayo`, no DevTools, toast name comes from the Start menu shortcut's AppUserModelID (the installer sets it), ACP runtime `resources/acp-runtime` (in the installer) | Expected differences, no change |
-| Updates | `update-daily-ao.ps1` pulls `main` | none yet | Owner's decision (see D) |
+| Updates | `update-daily-ao.ps1` pulls `main` | GitHub releases of the owner's repo, installed on the owner's click (see D); off until `WINDOWS_INSTALLER_BUILD` is set | Different, built |
 | Windows Firewall | one prompt per new daemon path | same: each new `app-bin/<build>` path asks once | Same as today; only the phone over Wi-Fi is affected, the tunnel keeps working |
 
 Not changed on purpose: the Electron fuses (`RunAsNode` off etc.) and the signing (unsigned build, SmartScreen
@@ -87,7 +87,7 @@ npm run make        # premake builds the phone app + daemon, ACP runtime, browse
 ```
 
 Needs Node 24 and the Go version in `backend/go.mod`. No AO variables must be set (they would point the
-build at live data): strip `AO_*` first. Output: `frontend/out/make/Ayo Setup <version>.exe` (about 187 MiB,
+build at live data): strip `AO_*` first. Output: `frontend/out/make/Ayo-Setup-<version>.exe` (about 187 MiB,
 unsigned) plus its `.blockmap`.
 
 Checked on the built installer without running it: the NSIS archive lists `agent-orchestrator.exe`,
@@ -98,21 +98,55 @@ cache `ayo-updater`) and `app.asar`; the built `ao.exe` contains the phone app's
 Not proven: that the installer installs, that the app starts, and that sessions are adopted. That is the
 isolated test.
 
-## D. Updates
+## D. Updates: GitHub releases, installed on the owner's click
 
-- The feed is the one baked `app-update.yml`, built by `makers/update-feed.ts` from `AO_RELEASE_REPO`
-  (default `ayoebeb/agent-ayoeb`, in CI the repository the run belongs to). Download cache folder: `ayo-updater`.
-- `makers/update-feed.test.ts` proves no address of the previous maker is left: the baked file, the update-related
-  sources (including every URL in `auto-updater.ts`, which must be built from the baked owner/repo), `package.json`'s
-  homepage/repository, the installer script and the workflow.
-- The updater itself stays switched off (`initAutoUpdates` does not start it). How an installed Ayo should
-  find a newer build is the owner's decision (a GitHub release the updater reads, a script, or manual installs).
-  Whatever is chosen must keep the rule that an update never stops agents: the update installer closes
-  only the app, the daemon keeps running from `~/.ao/app-bin`, and the new app replaces it gracefully.
-- `.github/workflows/windows-installer.yml` builds the installer after a merge to `main` and uploads it as a
-  7-day run artifact. It is written but **off**: every job needs the repository variable
-  `WINDOWS_INSTALLER_BUILD` to be `true`, which does not exist. It publishes nothing (no release, tag, secret
-  or write permission; a test checks this).
+How it works once switched on:
+
+1. A merge to `main` runs CI. When that CI run finishes **green**, `.github/workflows/windows-installer.yml`
+   starts (`workflow_run`). It builds a release only if the app itself changed since the last release: docs,
+   tests and CI-file changes alone never make one (`frontend/makers/release-feed.ts`, `isAppFile`). It also skips
+   when a newer merge already sits on `main`.
+2. It makes release `vX.Y.Z` with three files: `Ayo-Setup-X.Y.Z.exe` (the name has no spaces on purpose: GitHub
+   and the updater rewrite spaces), `latest.yml` (the update file the app reads: version, file, size, sha512) and
+   `sha256.txt`. The release is created hidden (draft) and made public only after every file is uploaded, so the
+   app can never see a half-published release.
+3. The installed Ayo checks the newest release of the repository baked into its `app-update.yml` when it starts and
+   then every few hours, downloads it in the background (first run writes `~/.ao/update-settings.json` with
+   automatic download on and no prompt; an existing file, such as an earlier "not now", is respected) and shows the
+   existing "update ready" row and Settings button. The owner clicks, Ayo restarts into the new version.
+4. **Nothing restarts by itself.** Install-on-quit is turned off for the installed app, so quitting never
+   installs; the only installer start is the restart click (`quitAndInstallUpdate`). `AO_DISABLE_UPDATES=1` switches
+   the check off.
+
+Numbers, retention, permissions:
+
+- **Versions only go up and beat 0.15.3.** The next version is one patch above the highest `vX.Y.Z` release,
+  starting at `0.16.0`; the build refuses a number that would not beat `0.15.3` (the previous maker's build still
+  installed). `package.json` stays `0.14.8` in the repository: the workflow sets the version in the build only.
+- **Going back stays possible.** The newest 5 releases are kept (`KEEP_RELEASES` in the workflow); older ones and their
+  tags are removed. Only tags of the form `vX.Y.Z` are ever counted or removed. Going back = download an older
+  `Ayo-Setup-X.Y.Z.exe` and run it (the installer has no downgrade check); the updater itself never downgrades.
+- **Agents keep running during an update.** The installer replaces only the install folder; the daemon and every
+  session host run from `~/.ao/app-bin/<build>/`. On the restart click the app quits with agents preserved. The new
+  version stages its own daemon copy; if the running daemon is a staged copy of an older build, the new app replaces
+  it by the same graceful shutdown the daily scripts use (sessions detach and are adopted again). Not proven end to end
+  (see the isolated test).
+- **Least permissions, no secrets.** The workflow starts with no permissions. `plan` and `build` only read; `build`
+  has no token at all. Only `release` can write (create and remove releases). No repository secret is used, no secret is
+  baked into the installer, and the build fails if a GitHub token pattern is found in the packaged app. The one token
+  is the run's own and is masked in logs.
+- **One switch.** Every job depends on the repository variable `WINDOWS_INSTALLER_BUILD` being `true`. It does not
+  exist, so nothing builds, tags or publishes. After switching it on, the next green merge that changes the app
+  releases; to release right away, re-run the latest CI run on `main`.
+- **Only the owner's feed.** The baked feed is built by `makers/update-feed.ts` from `AO_RELEASE_REPO` (the
+  repository the workflow runs in) with its own download cache folder `ayo-updater`;
+  `makers/update-feed.test.ts` proves no address of the previous maker is left.
+
+Proof (all local, nothing published): `makers/release-feed.test.ts` runs the **real** `GitHubProvider` of
+`electron-updater` (the code the installed app uses) against a fake GitHub on localhost and shows that an installed
+0.15.3 or 0.16.0 is offered 0.16.1, that the installer address is that repository's download address, that its sha512
+and size match, and that the same or an older version is never offered. `makers/windows-installer-workflow.test.ts`
+pins the workflow rules above. Not proven here: a real run of the workflow on GitHub and a real download and install.
 
 ## E. Switch plan and way back
 
@@ -131,7 +165,7 @@ Both run only with the owner's go, at a quiet moment, by the orchestrator. Every
    move `Ayo (daily) autostart.lnk` to the backup folder.
 4. **Stop the daily daemon gracefully, agents detach.** `POST http://127.0.0.1:3001/shutdown` (the call the daily
    scripts use; never `ao stop`), wait until its pid is gone.
-5. **Install.** `& "<path>\Ayo Setup 0.14.8.exe" /S /currentuser` and wait for exit code 0. Silent and per-user, it
+5. **Install.** `& "<path>\Ayo-Setup-0.14.8.exe" /S /currentuser` and wait for exit code 0. Silent and per-user, it
    does not start the app. Nothing runs from the install folder, so the installer stops nothing.
 6. **Start.** Open Ayo from the Start menu (or `agent-orchestrator.exe` in the install folder). It copies the
    daemon to `~/.ao/app-bin/<build>`, starts it on the same data and adopts the sessions.
@@ -168,3 +202,12 @@ The installer shares the real app's registry key (same appId), so install it **o
 app opens with a pre-seeded `~/.ao` copy, the daemon runs from `~/.ao/app-bin`, closing the window keeps it,
 `Ayo Setup` run again (an update) stops no agent, uninstall leaves `~/.ao` whole, `--daemon-only` starts a daemon
 without a window and a normal start afterwards attaches to it.
+
+To test updates there without touching the real repository, build two installers with different versions
+(`npm pkg set version=0.16.1` then `npm run make`, again with `0.16.2`; bake a test repository with
+`AO_RELEASE_REPO=<owner>/<repo>`), publish them as releases in a **private test repository** with a `latest.yml`
+(`node frontend/makers/release-feed.ts latest-yml <installer> <version> latest.yml`), install the older one, and
+check: "update ready" shows up without any restart, the app keeps running and no agent stops, the restart click installs
+and reopens, the agents are still the same sessions afterwards, and the daemon now runs from the new
+`~/.ao/app-bin/<build>/`.
+

@@ -2925,9 +2925,17 @@ export function getMacInstallBlocker(): string | undefined {
 // lie in both directions: the quit-time install fails as silently as the button
 // did, and #3527's dialog only ever covered the button. Turning it off makes
 // the staged build wait for a location it can actually install from.
+// The installed Windows app installs an update only when the owner clicks
+// restart, never as a side effect of quitting. main.ts turns this off there.
+let installOnQuitAllowed = true;
+export function setInstallOnQuitAllowed(allowed: boolean): void {
+  installOnQuitAllowed = allowed;
+  autoUpdater.autoInstallOnAppQuit = autoUpdater.autoInstallOnAppQuit && allowed;
+}
+
 function applyInstallOnQuitPolicy(): void {
   const blocker = getMacInstallBlocker();
-  autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
+  autoUpdater.autoInstallOnAppQuit = installOnQuitAllowed && blocker === undefined &&!awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
   if (awaitingStagedReplacement) {
     console.info(
       "install-on-quit disabled until the replacement build is staged; the cached one belongs to a channel the user left",

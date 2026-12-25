@@ -41,6 +41,26 @@ function buildKey(version: string, size: number, mtimeMs: number): string {
 }
 
 /**
+ * True when the running daemon is a staged copy of an OLDER build: its exe sits
+ * under `<aoHome>/app-bin` but is not the copy this app version staged. After an
+ * update the new app then replaces it (a graceful shutdown; session hosts detach
+ * and are adopted again) so the window never talks to a daemon from another build.
+ * A daemon from anywhere else (daily run, `ao start`, a dev build) is left alone.
+ */
+export function isOutdatedStagedDaemon(input: {
+	runningExecutable: string | undefined;
+	stagedCommand: string | undefined;
+	aoHome: string;
+}): boolean {
+	const { runningExecutable, stagedCommand, aoHome } = input;
+	if (!runningExecutable || !stagedCommand) return false;
+	const norm = (p: string) => path.resolve(p).toLowerCase();
+	const root = norm(path.join(aoHome, APP_BIN_DIR)) + path.sep;
+	const running = norm(runningExecutable);
+	return running.startsWith(root) && running !== norm(stagedCommand);
+}
+
+/**
  * Copies the bundled daemon (and the browser extension it expects beside it) to
  * a per-build folder under `aoHome` and returns the staged path. Idempotent: an
  * existing complete copy is reused. Throws when the source is missing or the

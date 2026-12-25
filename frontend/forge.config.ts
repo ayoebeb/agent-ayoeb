@@ -370,7 +370,7 @@ const config: ForgeConfig = {
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
 				nsis: {
-					artifactName: "Ayo Setup ${version}.${ext}",
+					artifactName: "Ayo-Setup-${version}.${ext}",
 					// No folder page: it appends the product name to whatever folder is
 					// pre-filled, so over the previous maker's install (same appId,
 					// folder "agent-orchestrator") it would nest the app inside the old

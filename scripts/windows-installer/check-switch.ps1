@@ -14,7 +14,7 @@
   Ends with READY or NOT READY (n) and exits 0 or 1. Plan: docs/windows-installer.md.
 
 .EXAMPLE
-  pwsh -NoProfile -File scripts\windows-installer\check-switch.ps1 -InstallerPath "$HOME\Downloads\Ayo Setup 0.14.8.exe"
+  pwsh -NoProfile -File scripts\windows-installer\check-switch.ps1 -InstallerPath "$HOME\Downloads\Ayo-Setup-0.14.8.exe"
 #>
 param(
 	[ValidateSet('ToInstalled', 'ToDaily')][string]$Direction = 'ToInstalled',

@@ -34,6 +34,9 @@ import {
 import {
 	setRendererSink,
 	reportVendorUpdatesDisabled,
+	checkForUpdatesNow,
+	startAutoUpdates,
+	setInstallOnQuitAllowed,
 	ensureUpdatePrefs,
 	downloadUpdateNow,
 	quitAndInstallUpdate,
@@ -213,7 +216,8 @@ import type {
 	BrowserRemoteTabAction,
 } from "./main/browser-live-types";
 import { keepDaemonByDefault, resolveKeepDaemon, shouldLinkOnAttach } from "./main/daemon-owner";
-import { refreshStableCli, stageWindowsDaemon } from "./main/daemon-staging";
+import { isOutdatedStagedDaemon, refreshStableCli, stageWindowsDaemon } from "./main/daemon-staging";
+import { releaseUpdatesActive, seedUpdateDefaults } from "./main/release-updates";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
 import { markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
@@ -2233,10 +2237,17 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 	if (existing) {
 		if (autoRestartIntent) return daemonStatus;
 		const ownership = browserDaemonOwnershipDecision(appRunId, existing);
-		if (shouldReplaceDaemonForStartup({ ownership, forceRequested: forceReplaceAdoptedRequested })) {
+		// After an update the running daemon can be a staged copy of the previous
+		// build: replace it gracefully (agents detach and are adopted again).
+		const outdatedBuild = isOutdatedStagedDaemon({
+			runningExecutable: existing.status.executablePath,
+			stagedCommand: stagedDaemonCommand(),
+			aoHome: path.dirname(runFilePath() ?? path.join(os.homedir(), ".ao", "running.json")),
+		});
+		if (outdatedBuild || shouldReplaceDaemonForStartup({ ownership, forceRequested: forceReplaceAdoptedRequested })) {
 			try {
 				await gracefullyReplaceDaemonForBrowser(existing.status);
-				replacementKeepAlive = keepAliveForReplacement({
+				replacementKeepAlive = outdatedBuild || keepAliveForReplacement({
 					ownership,
 					forceRequested: forceReplaceAdoptedRequested,
 				});
@@ -3628,6 +3639,10 @@ ipcMain.handle("dailyUpdate:apply", () => dailyUpdate.apply());
 ipcMain.handle("updates:check", async (_event, options?: UpdateCheckOptions) => {
 	const runFile = runFilePath();
 	if (!runFile) return;
+	if (releaseUpdatesOn()) {
+		await checkForUpdatesNow(path.dirname(runFile), options);
+		return;
+	}
 	reportVendorUpdatesDisabled(options?.requestId);
 });
 ipcMain.handle("updates:returnHome", async (_event, requestId?: string) => {
@@ -3911,6 +3926,10 @@ app.on("second-instance", (_event, argv) => {
 // (see forge.config.ts publishers). In dev there is no feed, so it is skipped.
 // A live updater additionally requires a signed + notarized build — see
 // frontend/docs/desktop-release.md.
+function releaseUpdatesOn(): boolean {
+	return releaseUpdatesActive({ platform: process.platform, isPackaged: app.isPackaged, env: process.env });
+}
+
 function initAutoUpdates(): void {
 	if (!app.isPackaged) return;
 	const runFile = runFilePath();
@@ -3922,7 +3941,16 @@ function initAutoUpdates(): void {
 	// the renderer on its own. Resolved lazily so a recreated window still gets
 	// pushes.
 	setRendererSink(() => getShellWebContents());
-	// Vendor auto-updater intentionally not started (vendor removal step 4).
+	if (releaseUpdatesOn()) {
+		// The installed Windows app: check the owner's GitHub releases, download in
+		// the background, show "update ready". Installing needs the owner's click.
+		setInstallOnQuitAllowed(false);
+		void seedUpdateDefaults(stateDir)
+			.then(() => startAutoUpdates(stateDir))
+			.catch((error) => console.error("auto-update start failed:", error));
+		return;
+	}
+	// The previous maker's updater stays off everywhere else (vendor removal step 4).
 	void ensureUpdatePrefs(stateDir);
 }
 

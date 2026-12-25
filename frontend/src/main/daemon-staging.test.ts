@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { refreshStableCli, stageWindowsDaemon } from "./daemon-staging";
+import { isOutdatedStagedDaemon, refreshStableCli, stageWindowsDaemon } from "./daemon-staging";
 
 let root: string;
 let resources: string;
@@ -84,6 +84,29 @@ describe("stageWindowsDaemon", () => {
 	it("throws when the bundled daemon is missing so the caller can fall back", () => {
 		rmSync(path.join(resources, "daemon"), { recursive: true });
 		expect(() => stageWindowsDaemon({ resourcesDir: resources, aoHome, version: "1.2.3" })).toThrow();
+	});
+});
+
+describe("isOutdatedStagedDaemon", () => {
+	const staged = path.join("C:\\ao", "app-bin", "0.16.2-1-1", "daemon", "ao.exe");
+	const home = "C:\\ao";
+
+	it("is true for a daemon from an older staged build", () => {
+		const old = path.join(home, "app-bin", "0.16.1-1-1", "daemon", "ao.exe");
+		expect(isOutdatedStagedDaemon({ runningExecutable: old, stagedCommand: staged, aoHome: home })).toBe(true);
+	});
+
+	it("is false for the current build, in any letter case", () => {
+		expect(isOutdatedStagedDaemon({ runningExecutable: staged, stagedCommand: staged, aoHome: home })).toBe(false);
+		expect(isOutdatedStagedDaemon({ runningExecutable: staged.toUpperCase(), stagedCommand: staged, aoHome: home })).toBe(false);
+	});
+
+	it("leaves daemons from anywhere else alone (daily run, install folder, nothing staged)", () => {
+		const daily = path.join(home, "daily", "agent-ayoeb", "frontend", "daemon", "dev-1", "ao.exe");
+		expect(isOutdatedStagedDaemon({ runningExecutable: daily, stagedCommand: staged, aoHome: home })).toBe(false);
+		expect(isOutdatedStagedDaemon({ runningExecutable: "C:\\app\\resources\\daemon\\ao.exe", stagedCommand: staged, aoHome: home })).toBe(false);
+		expect(isOutdatedStagedDaemon({ runningExecutable: undefined, stagedCommand: staged, aoHome: home })).toBe(false);
+		expect(isOutdatedStagedDaemon({ runningExecutable: staged, stagedCommand: undefined, aoHome: home })).toBe(false);
 	});
 });
 

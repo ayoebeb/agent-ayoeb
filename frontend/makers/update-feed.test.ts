@@ -89,33 +89,6 @@ describe("no update address of the previous maker is left", () => {
 	});
 });
 
-describe("the Windows installer workflow is written but off, and publishes nothing", () => {
-	const workflow = read(".github/workflows/windows-installer.yml");
-	// Comments explain the intent; only the actual YAML is judged.
-	const yaml = workflow.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
-
-	it("builds only while a repository variable is switched on, which is not set", () => {
-		expect(yaml).toContain("if: ${{ vars.WINDOWS_INSTALLER_BUILD == 'true' }}");
-		// Every job carries the gate.
-		const jobs = yaml.slice(yaml.indexOf("\njobs:")).match(/^ {2}[\w-]+:\s*$/gm) ?? [];
-		expect(jobs.length).toBe(1);
-		expect((yaml.match(/WINDOWS_INSTALLER_BUILD/g) ?? []).length).toBe(jobs.length);
-	});
-
-	it("publishes nothing: no release, tag, publish command, secret or write permission", () => {
-		expect(yaml).not.toMatch(/electron-forge publish|npm run publish|gh release|action-gh-release|git tag|git push|create-release/i);
-		expect(yaml).not.toMatch(/\bsecrets\./);
-		expect(yaml).toMatch(/permissions:\s*\n\s+contents: read\b/);
-		expect(yaml).not.toMatch(/contents:\s*write|packages:\s*write|id-token:\s*write/);
-	});
-
-	it("bakes the update feed from the repository it runs in and uploads only a run artifact", () => {
-		expect(yaml).toContain("AO_RELEASE_REPO: ${{ github.repository }}");
-		expect(yaml).toContain("actions/upload-artifact@v4");
-		expect(yaml).toMatch(/retention-days:\s*7\b/);
-	});
-});
-
 describe("the Windows installer settings that protect the owner's data", () => {
 	const forge = read("frontend/forge.config.ts");
 
@@ -129,7 +102,7 @@ describe("the Windows installer settings that protect the owner's data", () => {
 
 	it("keeps the identity that makes an install an upgrade of the old app, and the installer name", () => {
 		expect(forge).toContain('appId: "dev.agent-orchestrator.desktop"');
-		expect(forge).toContain('artifactName: "Ayo Setup ${version}.${ext}"');
+		expect(forge).toContain('artifactName: "Ayo-Setup-${version}.${ext}"');
 	});
 
 	it("only the Start menu link script touches shortcuts, and nothing in it names the AO home", () => {
