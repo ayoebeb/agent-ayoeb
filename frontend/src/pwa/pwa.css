@@ -40,11 +40,25 @@
 	-webkit-tap-highlight-color: transparent;
 }
 
+/* --pwa-vh is set by lib/viewport.ts only when the installed iPhone app reports a page one status bar too short */
 html,
 body,
 #root {
-	height: 100%;
+	height: var(--pwa-vh, 100%);
 	margin: 0;
+}
+
+/* The installed app is one screen: the page itself cannot scroll (lists inside screens do). A fixed body adds nothing to the page's scrollable area, so a page taller than its window (see lib/viewport.ts) has nowhere to scroll to. */
+html[data-installed] {
+	overflow: hidden;
+}
+
+html[data-installed] body {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	overflow: hidden;
 }
 
 body {
@@ -104,7 +118,7 @@ p {
 .pwa-app {
 	display: flex;
 	flex-direction: column;
-	height: 100dvh;
+	height: var(--pwa-vh, 100dvh);
 	padding-top: var(--pwa-top);
 }
 
@@ -261,6 +275,39 @@ p {
 
 .pwa-sent:empty {
 	display: none;
+}
+
+/* The measured screen values of the Connection sheet */
+.pwa-details {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 4px 16px;
+	border-radius: 18px;
+	background: var(--pwa-raise);
+	font-size: 15px;
+}
+
+.pwa-details > div {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.pwa-details > div:last-child {
+	border-bottom: 0;
+}
+
+.pwa-details dt {
+	color: var(--muted-foreground);
+}
+
+.pwa-details dd {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
 }
 
 .pwa-note {
@@ -824,6 +871,7 @@ p {
 .pwa-overlay {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
@@ -1087,6 +1135,7 @@ input[type="text"]:focus-visible {
 .pwa-sheet-backdrop {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 30;
 	display: flex;
 	align-items: flex-end;
@@ -1106,7 +1155,7 @@ input[type="text"]:focus-visible {
 	flex-direction: column;
 	gap: 12px;
 	width: 100%;
-	max-height: calc(100dvh - var(--pwa-top) - 16px);
+	max-height: calc(var(--pwa-vh, 100dvh) - var(--pwa-top) - 16px);
 	padding: 10px 20px calc(24px + var(--pwa-bottom));
 	overflow-y: auto;
 	border-radius: 28px 28px 0 0;
@@ -1442,7 +1491,7 @@ input[type="text"]:focus-visible {
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	min-height: 100dvh;
+	min-height: var(--pwa-vh, 100dvh);
 	max-width: 440px;
 	margin: 0 auto;
 	padding: calc(72px + var(--pwa-top)) 20px calc(24px + var(--pwa-bottom));
