@@ -112,9 +112,11 @@ describe("Stand", () => {
 		expect(within(doNow).getByText("Ship it")).toBeInTheDocument();
 
 		const chips = screen.getByRole("group", { name: "Sections" });
-		for (const [label, count] of [["Decide", "1"], ["Test", "1"], ["Do yourself", "0"], ["Waiting", "1"], ["Later", "1"]]) {
+		for (const [label, count] of [["Decide", "1"], ["Test", "1"], ["Waiting", "1"], ["Later", "1"]]) {
 			expect(within(chips).getByRole("button", { name: new RegExp(`^${label} ${count}$`) })).toBeInTheDocument();
 		}
+		// A section with nothing in it has no chip.
+		expect(within(chips).queryByRole("button", { name: /^Do yourself/ })).toBeNull();
 
 		await userEvent.click(within(chips).getByRole("button", { name: /^Test/ }));
 		expect(screen.getByText("Try the new login page")).toBeInTheDocument();

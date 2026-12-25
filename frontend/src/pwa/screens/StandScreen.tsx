@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { buildStandBoard, standColumnCount, standPrimary, STAND_COLUMNS, type StandColumn } from "../../renderer/lib/stand-board";
 import { standItemKey, standWaitingCount, stillWaits, type StandAutoItem, type StandEntry, type StandItem } from "../../renderer/lib/stand-model";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { FilterChips, visibleChips } from "../components/FilterChips";
 import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { isOpenRun, runBadge, useStandBoard, type AutopilotRun } from "../lib/autopilot";
 import { hasChat, isUsagePrompt, usagePromptTitle } from "../lib/limit-prompts";
 import { useNow, useProjects, useStandAction } from "../lib/queries";
+import { useSentNotice } from "../lib/sent-notice";
 import { ago } from "../lib/time";
 import { StandDetail } from "./StandDetail";
 import { UsageLimitSheet } from "./UsageLimitSheet";
@@ -69,6 +72,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 	const [infoOpen, setInfoOpen] = useState(false);
 	const [sendError, setSendError] = useState<string>();
 	const [limitItem, setLimitItem] = useState<StandAutoItem>();
+	const [sentText, flashSent] = useSentNotice();
 	const model = useMemo(() => buildStandBoard({ items: data?.items ?? [], auto: data?.auto ?? [], now }), [data, now]);
 
 	const every = [...STAND_COLUMNS.flatMap((column) => model.columns[column]), ...model.info.map((item): StandEntry => ({ item, duplicates: [] }))];
@@ -94,7 +98,7 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 		const index = primaryOptionIndex(item);
 		if (item.confirm) return open(item, index);
 		setSendError(undefined);
-		answer.mutateAsync({ item, answer: { kind: "option", option: index } }).catch((failure: unknown) => setSendError(describeError(failure)));
+		answer.mutateAsync({ item, answer: { kind: "option", option: index } }).then(() => flashSent(), (failure: unknown) => setSendError(describeError(failure)));
 	}
 
 	/** A usage limit is answered in its own sheet; any other derived wait is answered in its chat, when it has one. */
@@ -107,7 +111,8 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 		<>
 			<Header sub={waiting > 0 ? `${waiting} ${waiting === 1 ? "thing waits" : "things wait"} for you` : undefined} title="Stand" />
 			<div className="pwa-scroll">
-				{stand.isError ? <p className="pwa-error" role="alert">{describeError(stand.error)}</p> : null}
+				<p aria-live="polite" className="pwa-sent" role="status">{sentText}</p>
+				{stand.isError ? <ErrorNotice error={stand.error} onRetry={() => void stand.refetch()} retrying={stand.isFetching} /> : null}
 				{stand.isPending ? <StandSkeleton /> : null}
 				{!stand.isPending && model.empty && openRuns.length === 0 ? (
 					<div className="pwa-empty">
@@ -132,8 +137,8 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 								</button>
 								{primaryLabel(nowEntry.item) ? (
 									<button className="pwa-button pwa-button-primary pwa-button-big pwa-hero-primary" disabled={answer.isPending} onClick={() => primary(nowEntry.item)} type="button">
-										<span>{primaryLabel(nowEntry.item)}</span>
-										{standPrimary(nowEntry.item).kind === "option" && nowEntry.item.options[primaryOptionIndex(nowEntry.item)]?.recommended ? <span className="pwa-tag">Recommended</span> : null}
+										<span>{answer.isPending ? "Sending…" : primaryLabel(nowEntry.item)}</span>
+										{!answer.isPending && standPrimary(nowEntry.item).kind === "option" && nowEntry.item.options[primaryOptionIndex(nowEntry.item)]?.recommended ? <span className="pwa-tag">Recommended</span> : null}
 									</button>
 								) : null}
 								{standPrimary(nowEntry.item).kind === "option" && nowEntry.item.options.length > 1 ? (
@@ -148,13 +153,11 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 							<>
 								{autoAction(nowAuto) ? (
 									<button className="pwa-hero-open" onClick={() => openAuto(nowAuto)} type="button">
-										<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />{["Do now", nowAuto.projectName, nowAuto.who].filter(Boolean).join(" · ")}</span>
-										<span className="pwa-hero-title">{autoTitle(nowAuto)}</span>
+										<AutoHeroText auto={nowAuto} now={now} />
 									</button>
 								) : (
 									<div className="pwa-hero-open">
-										<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />{["Do now", nowAuto.projectName, nowAuto.who].filter(Boolean).join(" · ")}</span>
-										<span className="pwa-hero-title">{autoTitle(nowAuto)}</span>
+										<AutoHeroText auto={nowAuto} now={now} />
 									</div>
 								)}
 								{autoAction(nowAuto) ? (
@@ -168,16 +171,13 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 				) : null}
 
 				{total > 0 ? (
-					<div aria-label="Sections" className="pwa-tabs" role="group">
-						<button aria-pressed={filter === null} className="pwa-tab-text" onClick={() => setFilter(null)} type="button">
-							All <span className="pwa-chip-count">{total}</span>
-						</button>
-						{STAND_COLUMNS.map((column) => (
-							<button aria-pressed={filter === column} className="pwa-tab-text" key={column} onClick={() => setFilter(filter === column ? null : column)} type="button">
-								{COLUMN_LABEL[column]} <span className="pwa-chip-count">{standColumnCount(model, column)}</span>
-							</button>
-						))}
-					</div>
+					<FilterChips
+						all={{ label: "All", count: total }}
+						chips={visibleChips(STAND_COLUMNS.map((column) => ({ id: column, label: COLUMN_LABEL[column], count: standColumnCount(model, column) })), filter)}
+						label="Sections"
+						onChange={setFilter}
+						value={filter}
+					/>
 				) : null}
 
 				<ul className="pwa-list">
@@ -223,8 +223,21 @@ export function StandScreen({ onOpenChat }: { onOpenChat: (sessionId: string, ti
 					</section>
 				) : null}
 			</div>
-			{openedItem ? <StandDetail confirmOption={opened?.confirm} item={openedItem} onClose={() => setOpened(undefined)} /> : null}
+			{openedItem ? <StandDetail confirmOption={opened?.confirm} item={openedItem} onClose={() => setOpened(undefined)} onSent={() => flashSent()} /> : null}
 			{limitItem ? <UsageLimitSheet item={limitItem} onClose={() => setLimitItem(undefined)} /> : null}
+		</>
+	);
+}
+
+/** The words of the Do now card for a wait AO derived itself: where, who, how long, what it is, and why (the first line of its explanation). */
+function AutoHeroText({ auto, now }: { auto: StandAutoItem; now: number }) {
+	const meta = ["Do now", auto.projectName, auto.who, ago(auto.since ?? undefined, now)].filter(Boolean).join(" · ");
+	const context = firstLine(auto.detail);
+	return (
+		<>
+			<span className="pwa-meta"><i aria-hidden="true" className="pwa-dot" data-tone="needs" />{meta}</span>
+			<span className="pwa-hero-title">{autoTitle(auto)}</span>
+			{context ? <span className="pwa-hero-context">{context}</span> : null}
 		</>
 	);
 }

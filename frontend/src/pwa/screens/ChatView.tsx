@@ -1,6 +1,7 @@
 import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import { attachmentName, IMAGE_ATTACHMENT_PATH, stagedAttachmentParts } from "../../renderer/components/chat/messageAttachments";
 import { AutopilotCard, AutopilotChip, AutopilotStartSheet } from "../components/Autopilot";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { FileImage } from "../components/FileImage";
 import { Icon, Spinner } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
@@ -140,7 +141,13 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 			<LinkScopeContext.Provider value={scope}>
 				<div aria-live={hidden > 0 ? "off" : "polite"} className="pwa-messages" ref={scroll.scrollerRef} role="log">
 					<div className="pwa-messages-inner" ref={scroll.contentRef}>
-						{conversation.isError ? <p className="pwa-error" role="alert">{conversation.error instanceof ApiError && conversation.error.status === 404 ? "This chat is gone." : describeError(conversation.error)}</p> : null}
+						{conversation.isError ? (
+							conversation.error instanceof ApiError && conversation.error.status === 404 ? (
+								<p className="pwa-error" role="alert">This chat is gone.</p>
+							) : (
+								<ErrorNotice error={conversation.error} onRetry={() => void conversation.refetch()} retrying={conversation.isFetching} />
+							)
+						) : null}
 						{conversation.isPending ? <p className="pwa-muted pwa-pad">Loading…</p> : null}
 						{shown.map((message) => (
 							<Bubble fresh={openedAt.current !== null && message.sequence > openedAt.current} key={message.id} message={message} sessionId={sessionId} />
@@ -192,8 +199,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 				</button>
 				<textarea aria-label="Message" onChange={(event) => setDraft(event.target.value)} placeholder="Message" ref={box} rows={1} value={draft} />
 				{/* A press on Send must not take the focus from the box: the keyboard stays up for the next message. */}
-				<button aria-label="Send" className="pwa-send" disabled={(!draft.trim() && picked.length === 0) || send.isPending} onMouseDown={(event) => event.preventDefault()} type="submit">
-					<Icon name="up" size={24} />
+				<button aria-busy={send.isPending} aria-label="Send" className="pwa-send" disabled={(!draft.trim() && picked.length === 0) || send.isPending} onMouseDown={(event) => event.preventDefault()} type="submit">
+					{send.isPending ? <Spinner /> : <Icon name="up" size={24} />}
 				</button>
 			</form>
 			{starting ? <AutopilotStartSheet onClose={() => setStarting(false)} onStarted={() => { setStartTask(""); setStarting(false); }} onTask={setStartTask} sessionId={sessionId} task={startTask} /> : null}

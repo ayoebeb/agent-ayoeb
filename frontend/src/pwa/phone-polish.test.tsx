@@ -1,0 +1,233 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { visibleChips } from "./components/FilterChips";
+import { ListSkeleton } from "./components/ListSkeleton";
+import { focusableIn } from "./lib/dialog-focus";
+import { errorReply, fakePc, message, project, renderApp, session, snapshot, standItem } from "./test-pc";
+
+beforeEach(() => {
+	window.localStorage.clear();
+	window.localStorage.setItem("ao.pwa.password", "secret12");
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
+
+const baseRoutes = {
+	"GET /api/v1/identity": { hostId: "h_1" },
+	"GET /api/v1/projects": { projects: [project("mer", "Mer")] },
+	"GET /api/v1/orchestrators": { sessions: [session({ id: "mer-orch", kind: "orchestrator", displayName: "Mer orchestrator", lastEventAt: "2026-12-22T09:00:00Z" })] },
+	"GET /api/v1/sessions": { sessions: [session()] },
+	"GET /api/v1/stand": { items: [], auto: [] },
+	"GET /api/v1/autopilot": { runs: [] },
+	"GET /api/v1/sessions/mer-orch/autopilot": { events: [], parked: [], warnings: [] },
+	"GET /api/v1/sessions/mer-orch/conversation": snapshot([message(1, "user", "Status?"), message(2, "assistant", "Two PRs wait for review.")]),
+};
+
+const parkedItem = (overrides: Record<string, unknown> = {}) => ({
+	kind: "autopilot_parked",
+	group: "you",
+	projectId: "mer",
+	projectName: "Mer",
+	sessionId: "mer-orch",
+	key: "e1",
+	title: "Parked: pick a database",
+	detail: "Two options fit, and the choice is yours.\nPostgres is the safer one.",
+	who: "",
+	status: "",
+	review: "",
+	since: "2026-12-18T10:00:00Z",
+	...overrides,
+});
+
+async function openChat() {
+	await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+	const row = await screen.findByRole("button", { name: /Mer/ });
+	await userEvent.click(row);
+	const chat = await screen.findByRole("dialog", { name: "Mer" });
+	await within(chat).findByText("Status?");
+	return { chat, row };
+}
+
+describe("the Do now card of an item AO derived itself", () => {
+	it("says why it is on top and how long it has waited, with no empty end", async () => {
+		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [], auto: [parkedItem()] } });
+		renderApp();
+
+		const hero = await screen.findByRole("region", { name: "Do now" });
+		expect(within(hero).getByText("Parked: pick a database")).toBeInTheDocument();
+		expect(within(hero).getByText("Two options fit, and the choice is yours.")).toBeInTheDocument();
+		expect(hero).not.toHaveTextContent("Postgres is the safer one");
+		expect(hero.querySelector(".pwa-meta")?.textContent).toMatch(/^Do now · Mer · \d+[mhd]$/);
+	});
+});
+
+describe("answering from the Stand", () => {
+	it("shows Sending… on the big button, then a short Sent line", async () => {
+		const inner = fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [standItem()], auto: [] }, "POST /api/v1/stand/projects/mer/items/merge-42/answer": {} });
+		const realFetch = globalThis.fetch;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (init?.method === "POST" ? gate.then(() => realFetch(input, init)) : realFetch(input, init)));
+		renderApp();
+
+		const hero = await screen.findByRole("region", { name: "Do now" });
+		await userEvent.click(within(hero).getByRole("button", { name: /Ship it/ }));
+		const sending = await within(hero).findByRole("button", { name: "Sending…" });
+		expect(sending).toBeDisabled();
+
+		release();
+		expect(await screen.findByText("Sent")).toBeInTheDocument();
+		expect(inner.filter((call) => call.method === "POST")).toHaveLength(1);
+	});
+});
+
+describe("the chips of the Stand", () => {
+	it("leave out a section with nothing in it, unless it is the one chosen", () => {
+		const chips = [
+			{ id: "decide", label: "Decide", count: 2 },
+			{ id: "test", label: "Test", count: 0 },
+			{ id: "later", label: "Later", count: 0 },
+		];
+		expect(visibleChips(chips, null).map((chip) => chip.id)).toEqual(["decide"]);
+		expect(visibleChips(chips, "later").map((chip) => chip.id)).toEqual(["decide", "later"]);
+	});
+
+	it("bring the chosen chip into view", async () => {
+		const scrollIntoView = vi.fn();
+		HTMLElement.prototype.scrollIntoView = scrollIntoView;
+		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [standItem(), standItem({ id: "t1", category: "test", title: "Try it", options: [] })], auto: [] } });
+		renderApp();
+
+		const chips = await screen.findByRole("group", { name: "Sections" });
+		scrollIntoView.mockClear();
+		await userEvent.click(within(chips).getByRole("button", { name: /^Test/ }));
+		await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+		const lastCall = scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1] as HTMLElement;
+		expect(lastCall).toHaveAttribute("aria-pressed", "true");
+	});
+});
+
+describe("the tab bar", () => {
+	it("speaks the number of things that wait after the name", async () => {
+		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [standItem()], auto: [] } });
+		renderApp();
+
+		const tab = await screen.findByRole("button", { name: /^Stand/ });
+		await waitFor(() => expect(tab).toHaveAccessibleName("Stand, 1 waiting"));
+		// The visible number is not read twice.
+		expect(tab.querySelector(".pwa-badge")).toHaveAttribute("aria-hidden", "true");
+	});
+});
+
+describe("waiting for a list", () => {
+	it("keeps the shape of the rows, and says it is busy", () => {
+		render(<ListSkeleton rows={3} />);
+		const busy = screen.getByRole("status", { name: "Loading" });
+		expect(busy).toHaveAttribute("aria-busy", "true");
+		expect(busy.querySelectorAll(".pwa-sk-row")).toHaveLength(3);
+	});
+});
+
+describe("a list that does not load", () => {
+	function failOnce(ok: unknown) {
+		let attempts = 0;
+		return { calls: () => attempts, reply: () => (++attempts === 1 ? errorReply(503, "UNAVAILABLE", "The PC is busy.") : ok) };
+	}
+
+	it.each([
+		["Stand", "/api/v1/stand", { items: [standItem()], auto: [] }, "Merge the login fix?"],
+		["Chats", "/api/v1/orchestrators", baseRoutes["GET /api/v1/orchestrators"], "Mer"],
+		["Workers", "/api/v1/sessions", baseRoutes["GET /api/v1/sessions"], "Fix login"],
+	])("%s offers Try again and shows the list after it", async (tab, path, ok, text) => {
+		const flaky = failOnce(ok);
+		fakePc({ ...baseRoutes, [`GET ${path}`]: flaky.reply });
+		renderApp();
+		if (tab !== "Stand") await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^${tab}`) }));
+
+		const notice = await screen.findByRole("alert");
+		await userEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+		expect(await screen.findAllByText(new RegExp(text))).not.toHaveLength(0);
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+		expect(flaky.calls()).toBeGreaterThanOrEqual(2);
+	});
+
+	it("gives a chat that is gone no Try again", async () => {
+		fakePc({ ...baseRoutes, "GET /api/v1/sessions/mer-orch/conversation": () => errorReply(404, "NOT_FOUND", "gone") });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /Mer/ }));
+		const chat = await screen.findByRole("dialog", { name: "Mer" });
+		expect(await within(chat).findByText("This chat is gone.")).toBeInTheDocument();
+		expect(within(chat).queryByRole("button", { name: "Try again" })).toBeNull();
+	});
+});
+
+describe("a dialog and the keyboard", () => {
+	it("takes focus, keeps Tab inside, closes on Escape and gives focus back to what opened it", async () => {
+		fakePc({ ...baseRoutes });
+		renderApp();
+		const { chat, row } = await openChat();
+
+		// Focus is on the dialog itself, not on the message box: no keyboard comes up by itself.
+		expect(chat).toHaveFocus();
+		expect(within(chat).getByLabelText("Message")).not.toHaveFocus();
+
+		const items = focusableIn(chat);
+		const last = items[items.length - 1];
+		last.focus();
+		await userEvent.tab();
+		expect(items[0]).toHaveFocus();
+		await userEvent.tab({ shift: true });
+		expect(last).toHaveFocus();
+
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Mer" })).toBeNull());
+		expect(row).toHaveFocus();
+	});
+
+	it("closes only the sheet on Escape when a sheet is open over a chat", async () => {
+		fakePc({ ...baseRoutes });
+		renderApp();
+		const { chat } = await openChat();
+
+		await userEvent.click(within(chat).getByRole("button", { name: "Autonomous" }));
+		const sheet = await screen.findByRole("dialog", { name: "Autonomous" });
+		expect(sheet).toHaveFocus();
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Autonomous" })).toBeNull());
+		expect(screen.getByRole("dialog", { name: "Mer" })).toBeInTheDocument();
+	});
+
+	it("names the close button of a Stand card Close", async () => {
+		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [standItem()], auto: [] } });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: /Other choices/ }));
+		const card = await screen.findByRole("dialog", { name: "Merge the login fix?" });
+		expect(within(card).getByRole("button", { name: "Close" })).toBeInTheDocument();
+	});
+});
+
+describe("sending a message", () => {
+	it("shows the Send button busy while the message is on its way", async () => {
+		fakePc({ ...baseRoutes, "POST /api/v1/sessions/mer-orch/conversation/messages": { turnId: "t1" } });
+		const realFetch = globalThis.fetch;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (init?.method === "POST" ? gate.then(() => realFetch(input, init)) : realFetch(input, init)));
+		renderApp();
+		const { chat } = await openChat();
+
+		await userEvent.type(within(chat).getByLabelText("Message"), "Please merge");
+		const send = within(chat).getByRole("button", { name: "Send" });
+		await userEvent.click(send);
+		await waitFor(() => expect(send).toHaveAttribute("aria-busy", "true"));
+		expect(send.querySelector(".pwa-spin")).not.toBeNull();
+
+		release();
+		await waitFor(() => expect(send).toHaveAttribute("aria-busy", "false"));
+	});
+});

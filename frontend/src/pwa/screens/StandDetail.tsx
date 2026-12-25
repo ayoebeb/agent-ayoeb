@@ -19,15 +19,15 @@ type Pending = { label: string; run?: () => void; option?: number };
  * `confirmOption` opens the sheet already on that question (the big button on
  * the Stand card goes straight to it).
  */
-export function StandDetail({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
+export function StandDetail({ item, onClose, confirmOption, onSent }: { item: StandItem; onClose: () => void; confirmOption?: number; onSent?: () => void }) {
 	return (
 		<Sheet className="pwa-stand-sheet" history label={item.title} onClose={onClose}>
-			{(close) => <StandBody confirmOption={confirmOption} item={item} onClose={close} />}
+			{(close) => <StandBody confirmOption={confirmOption} item={item} onClose={close} onSent={onSent} />}
 		</Sheet>
 	);
 }
 
-function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
+function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; onClose: () => void; confirmOption?: number; onSent?: () => void }) {
 	const { answer, keep, dismiss } = useStandAction();
 	const waitsOnOthers = item.group === "others";
 	const [text, setText] = useState("");
@@ -47,12 +47,19 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 	// The card's link: a web address opens outside the app; a chat or a file opens in it; the PC's own addresses explain themselves.
 	const link = classifyLink(item.link);
 
-	function settle<T>(request: Promise<T>) {
+	/** `sent`: the request is an answer, so the Stand says "Sent" once the sheet has gone. */
+	function settle<T>(request: Promise<T>, sent = false) {
 		setError(undefined);
 		setPending(undefined);
-		request.then(onClose, (failure: unknown) => setError(describeError(failure)));
+		request.then(
+			() => {
+				if (sent) onSent?.();
+				onClose();
+			},
+			(failure: unknown) => setError(describeError(failure)),
+		);
 	}
-	const sendOption = (index: number) => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } }));
+	const sendOption = (index: number) => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } }), true);
 	// An item that asks for a second step shows it before anything is sent.
 	function send(label: string, run: () => void) {
 		if (item.confirm) setPending({ label, run });
@@ -73,7 +80,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 		const reply = text.trim();
 		if (!reply && images.length === 0) return;
 		send("your reply", () =>
-			settle(answer.mutateAsync({ item, answer: { kind: "text", text: reply || "(photo)" }, attachments: images.map(({ mimeType, data }) => ({ mimeType, data })) })),
+			settle(answer.mutateAsync({ item, answer: { kind: "text", text: reply || "(photo)" }, attachments: images.map(({ mimeType, data }) => ({ mimeType, data })) }), true),
 		);
 	};
 
@@ -91,7 +98,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 		<>
 				<div className="pwa-sheet-top">
 					<div aria-hidden="true" className="pwa-grab" data-grab />
-					<button aria-label="Back" className="pwa-sheet-close" onClick={onClose} type="button">
+					<button aria-label="Close" className="pwa-sheet-close" onClick={onClose} type="button">
 						<Icon name="close" size={22} />
 					</button>
 				</div>
@@ -220,7 +227,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
 											Later
 										</button>
-										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } })))} type="button">
+										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } }), true))} type="button">
 											Done
 										</button>
 									</>
