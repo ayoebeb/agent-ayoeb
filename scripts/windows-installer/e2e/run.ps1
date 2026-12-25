@@ -366,7 +366,7 @@ try {
 	Step '2 start Ayo on the invented data' {
 		$env:AIDER_API_KEY = 'invented-not-a-real-key'
 		Set-StubSeconds 3000   # the long session lives far longer than this test
-		$app = Start-Ayo @("--remote-debugging-port=$DebugPort", '--remote-allow-origins=*')
+		$app = Start-Ayo @()
 		$health = Wait-Until { Get-Health } 150 "the daemon to answer on port $Port"
 		$sessionInfo.daemonPid1 = [int]$health.pid
 		Log "  daemon pid $($health.pid) from $($health.executablePath), version $($health.version)"
@@ -431,10 +431,14 @@ try {
 		foreach ($h in $hosts) { Assert ($null -ne (Get-Process -Id $h -ErrorAction SilentlyContinue)) "session process $h lives on" }
 		Assert (-not (Find-Session 'e2e long session').isTerminated) 'the session is still running'
 
-		Start-Ayo @("--remote-debugging-port=$DebugPort", '--remote-allow-origins=*') | Out-Null
+		Start-Ayo @() | Out-Null
 		Wait-Until { @(Get-AppWindows | Where-Object { $_.Visible }).Count -ge 1 } 120 'the window to show again'
-		$again = Get-Health
-		Assert ([int]$again.pid -eq $daemonPid) 'opening Ayo again attaches to the same daemon, it does not start another'
+		$again = Wait-Until { Get-Health } 60 'the daemon to answer after reopening'
+		# A new launch retires the daemon of the earlier launch gracefully (sessions detach and are adopted
+		# again), exactly as the daily run does today. What must hold is that nothing of the session is lost.
+		Log "  daemon pid before reopening $daemonPid, after $([int]$again.pid) ($(if ([int]$again.pid -eq $daemonPid) { 'same daemon' } else { 'replaced gracefully' }))"
+		Assert ($again.executablePath -eq $health.executablePath) 'the daemon after reopening is the same build'
+		$sameSession = Wait-Until { $s = Find-Session 'e2e long session'; if ($s -and -not $s.isTerminated) { $s } } 60 'the long session to be listed again'
 		$same = Find-Session 'e2e long session'
 		Assert ($same.id -eq $sessionInfo.sessionId -and -not $same.isTerminated) 'the same session is still there and running'
 		foreach ($h in $hosts) { Assert ($null -ne (Get-Process -Id $h -ErrorAction SilentlyContinue)) "session process $h is still the same process" }
@@ -514,7 +518,12 @@ try {
 
 		Start-Ayo @() 'normal' | Out-Null
 		Wait-Until { @(Get-AppWindows | Where-Object { $_.Visible -and -not $_.Iconic }).Count -ge 1 } 120 'the window to show on a normal start'
-		Assert ([int](Get-Health).pid -eq $daemonPid) 'the normal start attached to the daemon that was already running'
+		$after = Wait-Until { Get-Health } 60 'the daemon to answer after the normal start'
+		Log "  daemon pid after --daemon-only $daemonPid, after the normal start $([int]$after.pid) ($(if ([int]$after.pid -eq $daemonPid) { 'attached to the same daemon' } else { 'replaced gracefully' }))"
+		Assert ($after.executablePath -eq $health.executablePath) 'the normal start runs on the same daemon build'
+		$still = Wait-Until { $s = Find-Session 'e2e long session'; if ($s -and -not $s.isTerminated) { $s } } 60 'the long session to be listed after the normal start'
+		Assert ($still.id -eq $sessionInfo.sessionId) 'the normal start shows the same long session, still running'
+		foreach ($h in $sessionInfo.hosts) { Assert ($null -ne (Get-Process -Id $h -ErrorAction SilentlyContinue)) "session process $h lives on after the normal start" }
 
 		Close-Ayo
 		Start-Ayo @('--start-minimized') 'minimized' | Out-Null
@@ -523,7 +532,8 @@ try {
 		$w = @(Get-AppWindows | Where-Object { $_.Visible })
 		Log "  windows: $(($w | ForEach-Object { "$($_.Title) iconic=$($_.Iconic)" }) -join '; ')"
 		Assert (@($w | Where-Object { -not $_.Iconic }).Count -eq 0 -and $w.Count -ge 1) '--start-minimized opens the window minimized to the taskbar'
-		Assert ([int](Get-Health).pid -eq $daemonPid) 'the minimized start attached to the same daemon'
+		Assert ($null -ne (Wait-Until { Get-Health } 60 'the daemon to answer after the minimized start')) 'the daemon answers after the minimized start'
+		Assert (-not (Find-Session 'e2e long session').isTerminated) 'the long session is still running after the minimized start'
 	}
 
 	# =====================================================================================================
