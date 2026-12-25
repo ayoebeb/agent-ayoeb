@@ -48,6 +48,19 @@ body,
 	margin: 0;
 }
 
+/* The installed app is one screen: the page itself cannot scroll (lists inside screens do). A fixed body adds nothing to the page's scrollable area, so a page taller than its window (see lib/viewport.ts) has nowhere to scroll to. */
+html[data-installed] {
+	overflow: hidden;
+}
+
+html[data-installed] body {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	overflow: hidden;
+}
+
 body {
 	background: var(--background);
 	color: var(--foreground);

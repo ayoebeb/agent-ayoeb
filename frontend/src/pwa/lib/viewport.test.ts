@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchKeyboard } from "./keyboard";
-import { correctedHeight, watchAppHeight, type Measure } from "./viewport";
+import { correctedHeight, watchAppHeight, watchPageScroll, type Measure } from "./viewport";
 
 // An iPhone 14 Pro Max: 430 x 932 points, a status bar of 59.
 const phone: Measure = { innerWidth: 430, innerHeight: 932, screenWidth: 430, screenHeight: 932, standalone: true };
@@ -138,6 +138,17 @@ describe("watchAppHeight", () => {
 });
 
 describe("the stylesheet", () => {
+	it("cannot scroll the page itself in the installed app, while lists inside screens still scroll", () => {
+		const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "pwa.css"), "utf8");
+		expect(/html\[data-installed\] \{([^}]*)\}/.exec(css)?.[1]).toMatch(/overflow:\s*hidden/);
+		const body = /html\[data-installed\] body \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(body).toMatch(/position:\s*fixed/);
+		expect(body).toMatch(/overflow:\s*hidden/);
+		// The scrolling lists keep their own overflow.
+		expect(/\.pwa-scroll \{([^}]*)\}/.exec(css)?.[1]).toMatch(/overflow-y:\s*auto/);
+		expect(/\.pwa-messages \{([^}]*)\}/.exec(css)?.[1] ?? "overflow-y: auto").toMatch(/overflow-y:\s*(auto|scroll)/);
+	});
+
 	const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "pwa.css"), "utf8");
 
 	it("takes the corrected height in every full-height screen: app, overlays, sheets and sign-in", () => {
@@ -149,5 +160,114 @@ describe("the stylesheet", () => {
 			expect(block, selector).toMatch(/height:\s*var\(--pwa-vh/);
 		}
 		expect(/html,\s*body,\s*#root \{([^}]*)\}/.exec(css)?.[1]).toMatch(/height:\s*var\(--pwa-vh, 100%\)/);
+	});
+});
+
+describe("watchPageScroll", () => {
+	/** A window whose page can be scrolled; the real document is used so a field can have the focus. */
+	function scrollable(standalone: boolean) {
+		const win = new EventTarget() as unknown as Window & { scrollX: number; scrollY: number; scrollTo: (x: number, y: number) => void };
+		const state = { y: 0 };
+		const scrollTo = vi.fn((_x: number, y: number) => {
+			state.y = y;
+		});
+		Object.defineProperties(win, {
+			scrollX: { get: () => 0 },
+			scrollY: { get: () => state.y },
+			scrollTo: { value: scrollTo },
+			navigator: { value: { standalone } },
+			document: { value: document },
+			setTimeout: { value: (run: () => void, ms: number) => window.setTimeout(run, ms) },
+			clearTimeout: { value: (id: number) => window.clearTimeout(id) },
+		});
+		return { win, state, scrollTo };
+	}
+
+	afterEach(() => document.body.replaceChildren());
+
+	it("puts a page that was scrolled by a status bar back to 0 after the focus leaves", () => {
+		vi.useFakeTimers();
+		const root = document.createElement("html");
+		const { win, state } = scrollable(true);
+		const stop = watchPageScroll(root, win as never);
+		const field = document.createElement("textarea");
+		document.body.append(field);
+		field.focus();
+
+		// iOS scrolled the page to keep the field in view: it is left alone while the keyboard is up.
+		state.y = 59;
+		win.dispatchEvent(new Event("scroll"));
+		expect(state.y).toBe(59);
+
+		field.blur();
+		win.dispatchEvent(new Event("focusout"));
+		expect(state.y).toBe(0);
+		stop();
+	});
+
+	it("puts it back on a tab change and on return from the background", () => {
+		vi.useFakeTimers();
+		const root = document.createElement("html");
+		const { win, state } = scrollable(true);
+		const stop = watchPageScroll(root, win as never);
+
+		// The scroll event never came (iOS scrolled without one): a tap on the tab bar sets it right.
+		state.y = 59;
+		win.dispatchEvent(new Event("click"));
+		expect(state.y).toBe(0);
+
+		state.y = 59;
+		document.dispatchEvent(new Event("visibilitychange"));
+		expect(state.y).toBe(0);
+
+		state.y = 59;
+		win.dispatchEvent(new Event("pageshow"));
+		expect(state.y).toBe(0);
+		stop();
+	});
+
+	it("looks again late, after the keyboard has closed", () => {
+		vi.useFakeTimers();
+		const root = document.createElement("html");
+		const { win, state } = scrollable(true);
+		const stop = watchPageScroll(root, win as never);
+		const field = document.createElement("textarea");
+		document.body.append(field);
+		field.focus();
+		win.dispatchEvent(new Event("focusin"));
+		state.y = 59;
+		// The focus goes without any event reaching the page; the late check finds the page still scrolled.
+		field.blur();
+		vi.advanceTimersByTime(2_000);
+		win.dispatchEvent(new Event("resize"));
+		vi.advanceTimersByTime(2_000);
+		expect(state.y).toBe(0);
+		stop();
+	});
+
+	it("marks the installed app for the stylesheet, and does nothing in a Safari tab", () => {
+		const root = document.createElement("html");
+		const app = scrollable(true);
+		const stopApp = watchPageScroll(root, app.win as never);
+		expect(root.hasAttribute("data-installed")).toBe(true);
+		stopApp();
+		expect(root.hasAttribute("data-installed")).toBe(false);
+
+		const tab = scrollable(false);
+		tab.state.y = 59;
+		const stopTab = watchPageScroll(root, tab.win as never);
+		tab.win.dispatchEvent(new Event("scroll"));
+		expect(root.hasAttribute("data-installed")).toBe(false);
+		expect(tab.state.y).toBe(59);
+		stopTab();
+	});
+
+	it("leaves a page that is already at the top alone", () => {
+		const root = document.createElement("html");
+		const { win, scrollTo } = scrollable(true);
+		const stop = watchPageScroll(root, win as never);
+		win.dispatchEvent(new Event("scroll"));
+		expect(scrollTo).not.toHaveBeenCalled();
+		stop();
 	});
 });
