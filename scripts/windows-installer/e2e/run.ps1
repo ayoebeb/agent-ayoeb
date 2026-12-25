@@ -314,11 +314,17 @@ try {
 		Wait-Until { (Get-Health) } 90 'the old build''s daemon to answer'
 		foreach ($name in 'alpha', 'beta') {
 			$repo = Join-Path $invented "invented-$name"
-			$null = New-Item -ItemType Directory -Force $repo
-			git -C $repo init -q -b main
-			Set-Content (Join-Path $repo 'README.md') "invented project $name"
-			git -C $repo add -A
-			git -C $repo -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m 'invented'
+			$origin = Join-Path $invented "origin-$name.git"   # a local remote, so the daemon can resolve the default branch
+			$seedClone = Join-Path $invented "seed-$name"
+			git init -q --bare -b main $origin
+			git clone -q $origin $seedClone 2>$null
+			git -C $seedClone checkout -q -B main
+			Set-Content (Join-Path $seedClone 'README.md') "invented project $name"
+			git -C $seedClone add -A
+			git -C $seedClone -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m 'invented'
+			git -C $seedClone push -q -u origin main
+			git clone -q $origin $repo
+			git -C $repo remote set-head origin main
 			Invoke-Ao @('project', 'add', '--path', $repo, '--name', "Invented $name") | Out-Null
 		}
 		$projects = Get-Projects
