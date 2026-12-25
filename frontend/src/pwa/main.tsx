@@ -3,10 +3,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { installPress } from "./lib/press";
+import { watchAppHeight } from "./lib/viewport";
 import { followSystemTheme } from "./lib/theme";
 import "./pwa.css";
 
 followSystemTheme();
+
+// The installed iPhone app can start one status bar short of the screen; this sets the real height for every full-height screen.
+watchAppHeight();
 
 // A control shows it was touched on pointer-down, before the engine would set :active.
 installPress();

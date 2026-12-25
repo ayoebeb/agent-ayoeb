@@ -40,10 +40,11 @@
 	-webkit-tap-highlight-color: transparent;
 }
 
+/* --pwa-vh is set by lib/viewport.ts only when the installed iPhone app reports a page one status bar too short */
 html,
 body,
 #root {
-	height: 100%;
+	height: var(--pwa-vh, 100%);
 	margin: 0;
 }
 
@@ -99,7 +100,7 @@ p {
 .pwa-app {
 	display: flex;
 	flex-direction: column;
-	height: 100dvh;
+	height: var(--pwa-vh, 100dvh);
 	padding-top: var(--pwa-top);
 }
 
@@ -774,6 +775,7 @@ p {
 .pwa-overlay {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
@@ -1037,6 +1039,7 @@ input[type="text"]:focus-visible {
 .pwa-sheet-backdrop {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 30;
 	display: flex;
 	align-items: flex-end;
@@ -1056,7 +1059,7 @@ input[type="text"]:focus-visible {
 	flex-direction: column;
 	gap: 12px;
 	width: 100%;
-	max-height: calc(100dvh - var(--pwa-top) - 16px);
+	max-height: calc(var(--pwa-vh, 100dvh) - var(--pwa-top) - 16px);
 	padding: 10px 20px calc(24px + var(--pwa-bottom));
 	overflow-y: auto;
 	border-radius: 28px 28px 0 0;
@@ -1383,7 +1386,7 @@ input[type="text"]:focus-visible {
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	min-height: 100dvh;
+	min-height: var(--pwa-vh, 100dvh);
 	max-width: 440px;
 	margin: 0 auto;
 	padding: calc(72px + var(--pwa-top)) 20px calc(24px + var(--pwa-bottom));
