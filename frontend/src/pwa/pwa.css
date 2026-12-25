@@ -239,6 +239,39 @@ p {
 	overflow-wrap: anywhere;
 }
 
+/* The measured screen values of the Connection sheet */
+.pwa-details {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 4px 16px;
+	border-radius: 18px;
+	background: var(--pwa-raise);
+	font-size: 15px;
+}
+
+.pwa-details > div {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.pwa-details > div:last-child {
+	border-bottom: 0;
+}
+
+.pwa-details dt {
+	color: var(--muted-foreground);
+}
+
+.pwa-details dd {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
 .pwa-note {
 	padding: 10px 14px;
 	border-radius: 14px;

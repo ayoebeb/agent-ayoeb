@@ -282,3 +282,24 @@ describe("the header", () => {
 		expect(masked).toEqual([".pwa-tabs"]);
 	});
 });
+
+describe("Screen details", () => {
+	it("is one quiet row in the Connection sheet that opens the measured values", async () => {
+		fakePc({ ...baseRoutes });
+		renderApp();
+
+		await userEvent.click(await screen.findByRole("button", { name: "Connection" }));
+		const sheet = await screen.findByRole("dialog", { name: "Connection" });
+		expect(within(sheet).queryByRole("list", { name: "Screen details" })).not.toBeInTheDocument();
+		const row = within(sheet).getByRole("button", { name: "Screen details" });
+		expect(row).toHaveClass("pwa-button-quiet");
+		await userEvent.click(row);
+
+		const details = within(sheet).getByLabelText("Screen details", { selector: "dl" });
+		for (const label of ["Inner height", "Visual viewport height", "Visual viewport top", "100vh", "100dvh", "100lvh", "Screen height", "Safe area top", "Opened as", "Keyboard flag", "iOS version"]) {
+			expect(within(details).getByText(label)).toBeInTheDocument();
+		}
+		await userEvent.click(row);
+		expect(within(sheet).queryByLabelText("Screen details", { selector: "dl" })).not.toBeInTheDocument();
+	});
+});

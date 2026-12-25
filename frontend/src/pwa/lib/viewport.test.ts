@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { watchKeyboard } from "./keyboard";
 import { correctedHeight, watchAppHeight, type Measure } from "./viewport";
 
 // An iPhone 14 Pro Max: 430 x 932 points, a status bar of 59.
@@ -28,6 +29,17 @@ describe("correctedHeight", () => {
 	it("does not take a keyboard (a gap far above a status bar) for a status bar", () => {
 		expect(correctedHeight({ ...phone, innerHeight: 932, visualHeight: 480, visualScale: 1 })).toBeUndefined();
 		expect(correctedHeight({ ...phone, innerHeight: 500, clientHeight: 500 })).toBeUndefined();
+	});
+
+	it("corrects the short page with the keyboard open too, and leaves the right one alone", () => {
+		// The keyboard shrinks only the visual viewport; the layout height decides.
+		expect(correctedHeight({ ...phone, innerHeight: 873, clientHeight: 873, visualHeight: 873 - 336, visualScale: 1 })).toBe(932);
+		expect(correctedHeight({ ...phone, innerHeight: 932, clientHeight: 932, visualHeight: 932 - 336, visualScale: 1 })).toBeUndefined();
+	});
+
+	it("leaves a Safari tab alone with the keyboard open, whatever the numbers", () => {
+		expect(correctedHeight({ ...phone, standalone: false, innerHeight: 873, visualHeight: 873 - 336, visualScale: 1 })).toBeUndefined();
+		expect(correctedHeight({ ...phone, standalone: false, innerHeight: 932, visualHeight: 932 - 336, visualScale: 1 })).toBeUndefined();
 	});
 
 	it("does not take a pinch-zoomed page for a short one", () => {
@@ -84,6 +96,36 @@ describe("watchAppHeight", () => {
 		win.dispatchEvent(new Event("orientationchange"));
 		expect(root.style.getPropertyValue("--pwa-vh")).toBe("");
 		stop();
+	});
+
+	it("works next to the keyboard watcher: a short page with the keyboard up has both settings, and each lets go by itself", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("innerHeight", 873);
+		const root = document.createElement("html");
+		const { win, state } = fakeWindow(873);
+		const viewport = Object.assign(new EventTarget(), { height: 873, offsetTop: 0, scale: 1 });
+		const stopHeight = watchAppHeight(root, win as never);
+		const stopKeyboard = watchKeyboard(root, viewport as unknown as VisualViewport);
+		const field = document.createElement("textarea");
+		document.body.append(field);
+		field.focus();
+
+		viewport.height = 873 - 336;
+		viewport.dispatchEvent(new Event("resize"));
+		vi.advanceTimersByTime(50);
+		expect(root.hasAttribute("data-kb")).toBe(true);
+		expect(root.style.getPropertyValue("--pwa-vv-height")).toBe("537px");
+		expect(root.style.getPropertyValue("--pwa-vh")).toBe("932px");
+
+		field.blur();
+		viewport.height = 873;
+		state.height = 932;
+		vi.advanceTimersByTime(2_000);
+		expect(root.hasAttribute("data-kb")).toBe(false);
+		expect(root.style.getPropertyValue("--pwa-vh")).toBe("");
+		field.remove();
+		stopHeight();
+		stopKeyboard();
 	});
 
 	it("never sets anything where the height is right", () => {
