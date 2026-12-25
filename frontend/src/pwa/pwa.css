@@ -21,6 +21,8 @@
 	--pwa-scrim: oklch(0 0 0 / 55%);
 	/* The edge of a field: it must be visible on its own, in dark and in light */
 	--pwa-edge: oklch(1 0 0 / 28%);
+	/* A button on a raised surface (a sheet, a notice) is that surface mixed a step toward the text colour: how much of the surface stays. */
+	--pwa-surface-share: 82%;
 	--pwa-font: -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -33,6 +35,7 @@
 	--pwa-need-bg: oklch(0.95 0.03 40);
 	--pwa-scrim: oklch(0 0 0 / 40%);
 	--pwa-edge: oklch(0.58 0 0);
+	--pwa-surface-share: 95%;
 }
 
 * {
@@ -232,6 +235,7 @@ p {
 }
 
 .pwa-error {
+	--pwa-surface: var(--pwa-need-bg);
 	padding: 10px 14px;
 	border-radius: 14px;
 	background: var(--pwa-need-bg);
@@ -242,6 +246,7 @@ p {
 
 /* A notice over the message box: it keeps the side margins of the box, never runs to the screen edge */
 .pwa-notice {
+	--pwa-surface: var(--pwa-need-bg);
 	display: flex;
 	flex: none;
 	flex-direction: column;
@@ -360,6 +365,7 @@ p {
 
 .pwa-button-secondary {
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 	color: var(--foreground);
 }
 
@@ -386,6 +392,7 @@ p {
 
 .pwa-button-danger {
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 	color: var(--pwa-need);
 }
 
@@ -1194,7 +1201,9 @@ input[type="text"]:focus-visible {
 	height: 5px;
 	margin-bottom: 6px;
 	border-radius: 3px;
+	/* a step lighter than the sheet, or the handle is the sheet's own colour in dark mode */
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 }
 
 .pwa-limits {

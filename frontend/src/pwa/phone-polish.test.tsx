@@ -283,3 +283,48 @@ describe("Reply, Later and Done on a Stand card", () => {
 		expect(css).toMatch(/:root\[data-theme="light"\] \{[^}]*--pwa-edge: oklch\(0\.58 0 0\)/);
 	});
 });
+
+describe("a button on a sheet or a notice stands out from it, in dark and in light", () => {
+	const dir = dirname(fileURLToPath(import.meta.url));
+	const css = readFileSync(join(dir, "pwa.css"), "utf8").replace(/\r\n/g, "\n");
+	const tokens = readFileSync(join(dir, "..", "styles", "tokens.css"), "utf8").replace(/\r\n/g, "\n");
+	/** The lightness values of one token, in file order: the first is the dark theme, the second the light one. */
+	const lightness = (source: string, name: string) => [...source.matchAll(new RegExp(`(?:^|\\s)--${name}:\\s*oklch\\(([\\d.]+)`, "g"))].map((match) => Number(match[1]));
+	const shares = [...css.matchAll(/--pwa-surface-share:\s*(\d+)%/g)].map((match) => Number(match[1]) / 100);
+	/** A button is its surface mixed toward the text colour: that mix, as a lightness. */
+	const buttonLightness = (surface: number, foreground: number, share: number) => surface * share + foreground * (1 - share);
+
+	it("has one step per theme", () => {
+		expect(shares).toHaveLength(2);
+		expect(lightness(tokens, "popover")).toHaveLength(2);
+		expect(lightness(tokens, "foreground")).toHaveLength(2);
+		expect(lightness(css, "pwa-need-bg")).toHaveLength(2);
+	});
+
+	it.each([
+		["dark", 0, 0.08],
+		["light", 1, 0.03],
+	])("is clearly different from the sheet and from a notice in %s mode", (_theme, at, least) => {
+		const foreground = lightness(tokens, "foreground")[at];
+		const sheet = lightness(tokens, "popover")[at];
+		const notice = lightness(css, "pwa-need-bg")[at];
+		expect(Math.abs(buttonLightness(sheet, foreground, shares[at]) - sheet)).toBeGreaterThanOrEqual(least);
+		expect(Math.abs(buttonLightness(notice, foreground, shares[at]) - notice)).toBeGreaterThanOrEqual(least);
+	});
+
+	it("is no longer the secondary fill, which was the sheet's own colour in dark mode", () => {
+		// The old fill (--secondary) against the sheet (--popover), dark: the bug.
+		expect(Math.abs(lightness(tokens, "secondary")[0] - lightness(tokens, "popover")[0])).toBeLessThan(0.01);
+		const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+		for (const selector of [".pwa-button-secondary", ".pwa-button-danger", ".pwa-grab"]) {
+			const body = rule(selector);
+			expect(body, selector).toContain("color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground))");
+			// The plain fill stays only as the fallback for a browser without color-mix; the mix is the last word.
+			const fills = [...body.matchAll(/background: ([^;]+);/g)].map((match) => match[1]);
+			expect(fills[fills.length - 1], selector).toContain("color-mix(");
+		}
+		// On a notice the surface is the notice's own colour.
+		expect(rule(".pwa-error")).toContain("--pwa-surface: var(--pwa-need-bg)");
+		expect(rule(".pwa-notice")).toContain("--pwa-surface: var(--pwa-need-bg)");
+	});
+});
