@@ -415,6 +415,9 @@ func resolveModelChoice(harness domain.AgentHarness, choices []ports.ChatConfigO
 	if resolved, ok := resolveLegacyModelChoice(choices, requested); ok {
 		return resolved, true
 	}
+	if harness == domain.HarnessQwen {
+		return resolveAuthSuffixedChoice(choices, requested)
+	}
 	if harness != domain.HarnessHermes {
 		return "", false
 	}
@@ -425,6 +428,26 @@ func resolveModelChoice(harness domain.AgentHarness, choices []ports.ChatConfigO
 		return resolveProviderPrefixedChoice(choices, model)
 	}
 	return resolveProviderPrefixedChoice(choices, requested)
+}
+
+// resolveAuthSuffixedChoice maps a bare model id onto the advertised choice that
+// adds an auth type. Qwen Code advertises qwen3-coder(openai) for the model its
+// settings.json, and so AO's catalog, names qwen3-coder. An id offered under
+// several auth types stays ambiguous rather than guessed.
+func resolveAuthSuffixedChoice(choices []ports.ChatConfigOptionChoice, requested string) (string, bool) {
+	matched := ""
+	for _, choice := range choices {
+		suffix, found := strings.CutPrefix(choice.Value, requested+"(")
+		authType, closed := strings.CutSuffix(suffix, ")")
+		if requested == "" || !found || !closed || authType == "" || strings.ContainsAny(authType, "()") {
+			continue
+		}
+		if matched != "" && matched != choice.Value {
+			return "", false
+		}
+		matched = choice.Value
+	}
+	return matched, matched != ""
 }
 
 // resolveProviderPrefixedChoice maps a bare model value onto an advertised

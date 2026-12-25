@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
@@ -12,6 +13,10 @@ import (
 // TestMain serves the detached chat-host child so live tests can start real
 // provider processes. Mirrors the hook in the acp package.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && strings.HasSuffix(os.Args[1], "cli-entry.js") {
+		runFakeQwen()
+		os.Exit(0)
+	}
 	if len(os.Args) >= 7 && os.Args[1] == "chat-host" {
 		protocol := persistenthost.ProtocolRaw
 		fingerprint := ""

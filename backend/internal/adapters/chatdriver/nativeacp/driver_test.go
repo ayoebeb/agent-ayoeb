@@ -3,6 +3,10 @@ package nativeacp
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -153,5 +157,39 @@ func TestBindingReusesPluginRuntimeEnvironment(t *testing.T) {
 	if plugin.dataDir != "/ao" || launch.Env["PROVIDER_DATA_DIR"] != "/ao/provider" ||
 		launch.Env["KEEP"] != "yes" {
 		t.Fatalf("plugin data dir/env = %q, %#v", plugin.dataDir, launch.Env)
+	}
+}
+
+func TestBindingBypassesNpmShimOnlyWhenAsked(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("npm writes .cmd shims with Windows path separators only on Windows")
+	}
+	dir, nodeDir := t.TempDir(), t.TempDir()
+	shim, entry, node := filepath.Join(dir, "tool.cmd"), filepath.Join(dir, "tool.js"), filepath.Join(nodeDir, "node.exe")
+	body := ") ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\"%_prog%\"  \"%dp0%\\tool.js\" %*\r\n"
+	for path, content := range map[string]string{shim: body, entry: "", node: ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bypass := range []bool{false, true} {
+		cfg := buildConfig(fakePlugin{binary: shim}, Config{
+			Harness: domain.HarnessQwen, BypassNpmShim: bypass,
+			Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+				return []string{"--acp"}, nil, nil
+			},
+		}, nil)
+		// Node comes from the session's PATH, as it does through the shim.
+		launch, err := cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"Path": nodeDir}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := append([]string{launch.Command}, launch.Args...), []string{shim, "--acp"}
+		if bypass {
+			want = []string{node, entry, "--acp"}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("bypass=%v argv = %#v, want %#v", bypass, got, want)
+		}
 	}
 }

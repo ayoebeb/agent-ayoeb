@@ -24,8 +24,11 @@ type process struct {
 	// closing, so a persistent host signals it without the stdin grace.
 	quickStop   atomic.Bool
 	reconnected bool
-	gate        *gatedReader
-	acpState    *persistenthost.ACPState
+	// startupStderr returns the end of the provider's stderr once it has ended;
+	// nil when it is not kept. See withStartupStderr.
+	startupStderr func() string
+	gate          *gatedReader
+	acpState      *persistenthost.ACPState
 }
 
 type gatedReader struct {
@@ -49,6 +52,21 @@ func (r *gatedReader) Read(dst []byte) (int, error) {
 
 func (r *gatedReader) Open() { r.once.Do(func() { close(r.ready) }) }
 
+const maxStartupStderr = 4 << 10
+
+// withStartupStderr adds the provider's last stderr output to an error from a
+// start it did not survive, which otherwise only says the peer disconnected.
+// Call it after the process was stopped, so the output is complete.
+func withStartupStderr(err error, startupStderr func() string) error {
+	if err == nil || startupStderr == nil {
+		return err
+	}
+	if output := startupStderr(); output != "" {
+		return fmt.Errorf("%w; agent stderr: %s", err, output)
+	}
+	return err
+}
+
 type spawnFunc func(Launch, string) (*process, error)
 
 func spawnAgent(launch Launch, workdir string) (*process, error) {
@@ -65,24 +83,23 @@ func spawnAgent(launch Launch, workdir string) (*process, error) {
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
-	}
+	// ACP owns stdout. Always drain stderr separately so a verbose adapter cannot
+	// fill its OS pipe and deadlock the protocol; its end explains a failed start.
+	stderr := &aoprocess.TailBuffer{Limit: maxStartupStderr}
+	cmd.Stderr = stderr
+	// A helper that inherited stderr must not hold Wait after the agent exits.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", launch.Command, err)
 	}
-
-	// ACP owns stdout. Always drain stderr separately so a verbose adapter cannot
-	// fill its OS pipe and deadlock the protocol.
-	go func() { _, _ = io.Copy(io.Discard, stderr) }()
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var once sync.Once
 	return &process{
-		stdin:  stdin,
-		stdout: stdout,
+		stdin:         stdin,
+		stdout:        stdout,
+		startupStderr: stderr.String,
 		stop: func() error {
 			var stopErr error
 			once.Do(func() {
@@ -136,7 +153,7 @@ func persistentTerminate(
 }
 
 func processExitError(err error) error {
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return nil
 	}
 	var exitErr *exec.ExitError
