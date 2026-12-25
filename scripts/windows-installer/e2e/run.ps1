@@ -416,12 +416,13 @@ try {
 		Assert (-not $session.isTerminated) "the session is running (id $($session.id))"
 		$health = Get-Health
 		$daemonPid = [int]$health.pid
-		$hosts = @(Get-StagedProcs | Where-Object { $_.ProcessId -ne $daemonPid -and $before -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId })
-		$stubs = @(Get-Process -Name aider -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$StubDir*" } | ForEach-Object { $_.Id })
-		Assert ($stubs.Count -ge 1) "the agent process of the session runs (aider stand-in, pid $($stubs -join ', '))"
-		$hosts = @($hosts + $stubs | Select-Object -Unique)
-		Log "  session processes from ~/.ao/app-bin: $($hosts -join ', ')"
-		Assert ($hosts.Count -ge 1) 'the session has processes of its own (host and agent)'
+		# The session's own processes: its pty-host (a copy of the daemon exe) and the agent it runs. The daemon
+		# also starts short probes of the same program; those are not part of the session.
+		$host1 = Wait-Until { Get-ProcessTable | Where-Object { $_.CommandLine -match "pty-host $([regex]::Escape($session.id)) " } | Select-Object -First 1 } 30 'the session host process' 
+		$agent1 = Wait-Until { Get-ProcessTable | Where-Object { $_.ParentProcessId -eq $host1.ProcessId -and $_.ExecutablePath -like "$StubDir*" } | Select-Object -First 1 } 30 'the agent process under the session host'
+		$hosts = @([int]$host1.ProcessId, [int]$agent1.ProcessId)
+		Log "  session host pid $($host1.ProcessId) ($($host1.ExecutablePath)), agent pid $($agent1.ProcessId)"
+		Assert ($host1.ExecutablePath.StartsWith((Join-Path $AoHome 'app-bin'), [StringComparison]::OrdinalIgnoreCase)) 'the session host runs from ~/.ao/app-bin, not from the install folder'
 		$sessionInfo.hosts = $hosts
 
 		Close-Ayo
