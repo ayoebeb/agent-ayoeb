@@ -381,8 +381,18 @@ try {
 		foreach ($n in $sessionInfo.inventedProjects) { Assert ($projectNames -contains $n) "invented project '$n' is there" }
 		$sessionNames = @(Get-Sessions | ForEach-Object { $_.displayName })
 		foreach ($n in $sessionInfo.inventedSessions) { Assert ($sessionNames -contains $n) "invented session '$n' is there" }
-		$page = Invoke-WebRequest -Uri "$Api/m/" -TimeoutSec 20 -UseBasicParsing
-		Assert ($page.StatusCode -eq 200 -and $page.Content -match '<html' -and $page.Content.Length -gt 200) "/m/ serves the phone app ($($page.Content.Length) bytes)"
+		# The phone app is served by the second listener that Connect Mobile switches on (no public tunnel).
+		$mobile = Invoke-RestMethod -Method Post -Uri "$Api/api/v1/mobile/enable-lan-only" -TimeoutSec 30
+		Log "  mobile status: enabled=$($mobile.enabled) port=$($mobile.port)"
+		Assert ($mobile.enabled -and $mobile.port -gt 0) 'Connect Mobile (LAN only) came up on a port'
+		try {
+			$page = Wait-Until { Invoke-WebRequest -Uri "http://127.0.0.1:$($mobile.port)/m/" -TimeoutSec 20 -UseBasicParsing } 30 'the phone app to answer'
+			Assert ($page.StatusCode -eq 200 -and $page.Content -match '<html' -and $page.Content.Length -gt 200) "/m/ serves the phone app ($($page.Content.Length) bytes)"
+			$manifest = Invoke-WebRequest -Uri "http://127.0.0.1:$($mobile.port)/m/manifest.webmanifest" -TimeoutSec 20 -UseBasicParsing
+			Assert ($manifest.StatusCode -eq 200) '/m/manifest.webmanifest is there (the phone app can be installed)'
+		} finally {
+			try { Invoke-RestMethod -Method Post -Uri "$Api/api/v1/mobile/disable" -TimeoutSec 30 | Out-Null } catch { Log "  disable mobile: $($_.Exception.Message)" }
+		}
 		Assert (Test-Path (Join-Path $AoHome 'bin\ao.exe')) '~/.ao/bin/ao.exe (the stable ao) exists'
 		$version = & (Join-Path $AoHome 'bin\ao.exe') version 2>&1 | Out-String
 		Log "  ao version: $($version.Trim())"
