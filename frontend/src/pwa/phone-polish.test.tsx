@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -229,5 +232,54 @@ describe("sending a message", () => {
 
 		release();
 		await waitFor(() => expect(send).toHaveAttribute("aria-busy", "false"));
+	});
+});
+
+describe("Reply, Later and Done on a Stand card", () => {
+	async function openCard() {
+		fakePc({ ...baseRoutes, "GET /api/v1/stand": { items: [standItem()], auto: [] } });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: /Other choices/ }));
+		return screen.findByRole("dialog", { name: "Merge the login fix?" });
+	}
+
+	it("are three buttons in one row: Reply and Later filled, Done an outline kept apart", async () => {
+		const card = await openCard();
+		const reply = within(card).getByRole("button", { name: "Reply" });
+		const later = within(card).getByRole("button", { name: "Later" });
+		const done = within(card).getByRole("button", { name: "Done" });
+
+		expect(reply.parentElement).toBe(later.parentElement);
+		expect(reply.parentElement).toBe(done.parentElement);
+		expect([...(reply.parentElement?.children ?? [])]).toEqual([reply, later, done]);
+		expect(reply).toHaveClass("pwa-button-secondary");
+		expect(later).toHaveClass("pwa-button-secondary");
+		expect(done).toHaveClass("pwa-button-outline");
+		expect(done).not.toHaveClass("pwa-button-secondary");
+		expect(done).not.toHaveClass("pwa-button-quiet");
+	});
+
+	it("keep the Reply button's pressed state readable", async () => {
+		const card = await openCard();
+		const reply = within(card).getByRole("button", { name: "Reply" });
+		expect(reply).toHaveAttribute("aria-pressed", "false");
+		await userEvent.click(reply);
+		expect(reply).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("are at least 44px high, on one line, and Done is set apart, in both themes", () => {
+		const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "pwa.css"), "utf8").replace(/\r\n/g, "\n");
+		const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()>*+]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+		const px = (block: string, prop: string) => Number(new RegExp(`${prop}: (\\d+(?:\\.\\d+)?)px`).exec(block)?.[1] ?? 0);
+
+		expect(px(rule(".pwa-button"), "min-height")).toBeGreaterThanOrEqual(44);
+		expect(rule(".pwa-row-even > .pwa-button")).toContain("white-space: nowrap");
+		// Done: 24px from the button before it (a 10px gap and 14px of margin), an outline with an edge that shows in dark and light.
+		expect(px(rule(".pwa-row-even > .pwa-button-outline"), "margin-left")).toBeGreaterThanOrEqual(14);
+		const outline = rule(".pwa-button-outline");
+		expect(outline).toContain("border: 1.5px solid var(--pwa-edge)");
+		expect(outline).toContain("background: transparent");
+		expect(css).toMatch(/--pwa-edge: oklch\(1 0 0 \/ 28%\)/);
+		expect(css).toMatch(/:root\[data-theme="light"\] \{[^}]*--pwa-edge: oklch\(0\.58 0 0\)/);
 	});
 });

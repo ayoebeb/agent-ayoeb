@@ -227,13 +227,14 @@ function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; 
 							<div className="pwa-row pwa-row-even">
 								{!waitsOnOthers ? (
 									<>
-										<button aria-pressed={replying} className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => setReplying(!replying)} type="button">
+										<button aria-pressed={replying} className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => setReplying(!replying)} type="button">
 											Reply
 										</button>
-										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
+										<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
 											Later
 										</button>
-										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } }), true))} type="button">
+										{/* Done is final and often not asked twice: it sits apart and looks different (an outline), so a thumb aiming at Later does not send it. */}
+											<button className="pwa-button pwa-button-outline" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } }), true))} type="button">
 											Done
 										</button>
 									</>

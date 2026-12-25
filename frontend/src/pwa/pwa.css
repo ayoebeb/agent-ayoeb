@@ -363,6 +363,17 @@ p {
 	color: var(--foreground);
 }
 
+/* Reply and Later are quiet filled buttons: .pwa-button-secondary. Done is an outline, kept apart from them (see .pwa-row-even below). */
+.pwa-button-outline {
+	border: 1.5px solid var(--pwa-edge);
+	background: transparent;
+	color: var(--foreground);
+}
+
+.pwa-button-secondary[aria-pressed="true"] {
+	box-shadow: inset 0 0 0 2px var(--pwa-edge);
+}
+
 .pwa-button-quiet {
 	background: transparent;
 	color: var(--muted-foreground);
@@ -1063,6 +1074,12 @@ input[type="text"]:focus-visible {
 .pwa-row-even > .pwa-button {
 	min-width: 0;
 	padding: 0 8px;
+	white-space: nowrap;
+}
+
+/* Done keeps 24px from the button before it (10px gap + 14px), so the thumb has to mean it */
+.pwa-row-even > .pwa-button-outline {
+	margin-left: 14px;
 }
 
 .pwa-reply {
