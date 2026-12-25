@@ -347,7 +347,7 @@ try {
 		Set-Content (Join-Path $env:AO_DATA_DIR 'e2e-sentinel.json') '{"invented":true}'
 		Stop-DaemonGracefully
 		Wait-Until { -not (Get-Process -Id $seed.Id -ErrorAction SilentlyContinue) } 30 'the seed daemon process to exit'
-		'AO_DATA_DIR', 'AO_RUN_FILE', 'AO_OWNER' | ForEach-Object { Remove-Item "env:$_" }
+		'AO_DATA_DIR', 'AO_RUN_FILE', 'AO_OWNER' | ForEach-Object { Remove-Item "env:$_" -ErrorAction SilentlyContinue }
 
 		# Now Ayo over the old build.
 		Install-Build $BaseInstaller
