@@ -1,0 +1,170 @@
+# Ayo as an installed Windows app
+
+Goal: "Ayo Setup.exe", install, open Ayo from the Start menu like any program. No PowerShell, Node, npm
+or checkout needed to run it, and the same data as the daily run (`scripts/daily-ao`): projects, chats,
+sessions, sign-ins, settings, Connect Mobile, the phone app at `/m/`. Nothing is copied, nothing is
+lost, and agents keep running when the window closes or an update installs.
+
+This is **phase 1**: analysis, the code that must be equal, the build, and the plans. Nothing has been
+installed, started or changed on any machine. Everything marked "not proven" below needs the isolated
+test in [Test it in isolation](#test-it-in-isolation).
+
+## A. Installed app compared with the daily run
+
+The daily run is `electron-forge start` (an unpackaged run) with `AO_DATA_DIR=~/.ao/data`,
+`AO_RUN_FILE=~/.ao/running.json`, `AO_PORT=3001`, `AO_DEV_ELECTRON_DIR=~/.ao/electron`,
+`AO_KEEP_DAEMON=1`. The installed app is a packaged run with none of those set.
+
+| What | Daily run | Installed app | Result |
+| --- | --- | --- | --- |
+| Data dir | `~/.ao/data` (env) | `~/.ao/data` (default, `desktop-data-dir.ts`) | Same, no change |
+| Electron profile (cookies, storage) | `~/.ao/electron` (env) | `~/.ao/electron` (pinned in `main.ts`) | Same, no change |
+| Port | 3001 (env) | 3001 (default `DEFAULT_DAEMON_PORT`) | Same (the dev port 3002 only applies to unpackaged runs without `AO_PORT`) |
+| Run file | `~/.ao/running.json` | `~/.ao/running.json` (`defaultRunFilePath`) | Same |
+| Sign-ins, remotes, UI settings, phone pairing | files under `~/.ao` | same files | Same: read from the same place, nothing to migrate |
+| WorkOS client id, redirect | no `VITE_*` (the daily scripts strip it), daemon built-in default; sign-in redirects are loopback URLs | same, as long as the installer is built without `VITE_WORKOS_CLIENT_ID` | Same. The installer workflow below sets none (the older `build-artifacts.yml` demands it; that is for the previous maker's release flow) |
+| Remote host, phone listener, `/m/` | daemon behaviour, driven by the same settings files | same; the phone app is embedded in `ao.exe` | Same. Phone app embedded: checked in the built `ao.exe` |
+| **Daemon lifetime** | `AO_KEEP_DAEMON=1`: the daemon outlives the window | **default: the daemon stops with the app** | **Different, fixed:** the installed Windows app now keeps the daemon by default (`keepDaemonByDefault`); an explicit `AO_KEEP_DAEMON=0` still opts out |
+| **Where the daemon runs from** | a per-build folder in the checkout | `<install>\resources\daemon\ao.exe` | **Different, fixed.** The NSIS installer and uninstaller stop *every* process whose exe lives in the install folder (`allowOnlyOneInstallerInstance.nsh`: `FIND_PROCESS`/`KILL_PROCESS` match on the install path), and every session host is a copy of the daemon exe. An update or uninstall would kill all agents. The app now copies the daemon to `~/.ao/app-bin/<build>/daemon/ao.exe` (plus `browser-extension/` beside it) and runs it from there, like the daily run's per-build folders. Old builds are pruned, the three newest stay |
+| `ao` on the user's PATH | `~/.ao/daily/bin/ao.exe`, refreshed by the daily scripts | nothing | **Different, fixed in code:** the app keeps `~/.ao/bin/ao.exe` equal to the running daemon. Adding that folder to the PATH is a switch-plan step (the app never edits the registry) |
+| `ao` inside sessions | the daemon puts its own folder first on `PATH` | same mechanism | Same, now pointing at the staged copy |
+| Before sign-in | a boot task runs the daily script with `-Boot`: daemon only, no window | nothing | **Different, fixed in code:** `agent-orchestrator.exe --daemon-only` starts the daemon without a window and exits; if a normal start arrives meanwhile it relaunches the app normally afterwards. The boot task has to point at it (switch plan, needs UAC once) |
+| Sign-in start | a Startup shortcut that opens the window minimized | nothing | Plan step (a Startup shortcut). **Not done:** the installed app does not start minimized |
+| Scripts that expect the checkout | `start/update/rollback-daily-ao.ps1` | not used | The daily scripts now also recognise a daemon running from `~/.ao/app-bin` as "installed" (`Get-CurrentDaemon`), so the way back works |
+| `app.isPackaged` differences | window title `Ayo (dev)`, DevTools and dev notification bounce, toast name registered in the registry by `windows-toast-identity.ts`, ACP runtime under `resources/acp-runtime-dev` | title `Ayo`, no DevTools, toast name comes from the Start menu shortcut's AppUserModelID (the installer sets it), ACP runtime `resources/acp-runtime` (in the installer) | Expected differences, no change |
+| Updates | `update-daily-ao.ps1` pulls `main` | none yet | Owner's decision (see D) |
+| Windows Firewall | one prompt per new daemon path | same: each new `app-bin/<build>` path asks once | Same as today; only the phone over Wi-Fi is affected, the tunnel keeps working |
+
+Not changed on purpose: the Electron fuses (`RunAsNode` off etc.) and the signing (unsigned build, SmartScreen
+may ask once).
+
+## B. The installer meets the old installed app
+
+The old app (the previous maker's 0.15.3) has the same appId `dev.agent-orchestrator.desktop`, so
+electron-builder gives it the same uninstall key (`HKCU\...\Uninstall\d06535a3-65f7-5495-a483-b4bc9f28c80a`)
+and install key (`HKCU\Software\d06535a3-...`, `InstallLocation`, `KeepShortcuts`, `ShortcutName`).
+
+Evidence is the NSIS template that ships with the pinned electron-builder
+(`node_modules/app-builder-lib/templates/nsis`), plus the registry and folders on the owner's machine
+(read only).
+
+- **Upgrade in place.** The installer reads `InstallLocation` from that key and installs there (the folder is
+  named `agent-orchestrator`, whatever the product is called). A fresh machine gets
+  `%LOCALAPPDATA%\Programs\Ayo`. The folder page is switched off (`allowToChangeInstallationDirectory: false`):
+  with it, the template appends the product name to the pre-filled folder and would nest Ayo inside the old
+  folder.
+- **Version order.** The installer has no downgrade check (no version comparison anywhere in the NSIS
+  templates), so our 0.14.8 installs over 0.15.3 and the Apps list then shows 0.14.8. The only consequence
+  is for the updater later: its `allowDowngrade` is off, so any release it should offer must be numbered above
+  whatever is installed. Pick release numbers with that in mind; do not bump `package.json` just for this.
+- **What runs first.** `uninstallOldVersion` copies the old uninstaller to a temp file and runs it as
+  `/S /KEEP_APP_DATA /currentuser --updated _?=<install folder>`. With `--updated` no app data is deleted.
+  The old uninstaller removes the old program files and shortcuts. It also stops every process that runs from
+  the install folder; on the owner's machine none does (the daily run lives under `~/.ao/daily`).
+- **Shortcuts.** For a manual run of `Ayo Setup` the template recreates the Start menu and desktop links. For
+  updates (`--updated`) it only renames an existing link and never creates a missing one, and on a machine
+  where the daily switch moved the old links away that would leave no Start menu entry. So
+  `assets/windows/installer.nsh` creates the Start menu link when it is missing.
+- **Leftovers, all harmless.** The previous maker's last downloaded installer in
+  `%LOCALAPPDATA%\agent-orchestrator-updater\pending` (Ayo uses `ayo-updater`, so it is never read; delete it
+  later if you like). `~/.ao/staged-update.json` (a notice of that update; only the updater reads it and the
+  updater is not started). The old shortcuts that the daily switch saved under `~/.ao/daily/backup`.
+  The boot task is not touched by the installer.
+- **Uninstalling never deletes `~/.ao`.** The uninstaller removes the install folder, the shortcuts and the
+  registry keys. Its only data deletion is the `--delete-app-data` flag, which removes the Roaming folders named
+  after the app (`%APPDATA%\Ayo`, `...\agent-orchestrator`), never `~/.ao`; the app keeps nothing in Roaming
+  because `userData` is pinned to `~/.ao/electron`. `deleteAppDataOnUninstall: false` and a test keep the
+  installer config that way, and because the daemon runs from `~/.ao/app-bin`, an uninstall or update also
+  stops no agent.
+
+## C. Building the installer on Windows
+
+```powershell
+cd frontend
+npm ci
+(cd ..\packages\product-ui; npm ci)
+npm run make        # premake builds the phone app + daemon, ACP runtime, browser extension, then NSIS
+```
+
+Needs Node 24 and the Go version in `backend/go.mod`. No AO variables must be set (they would point the
+build at live data): strip `AO_*` first. Output: `frontend/out/make/Ayo Setup <version>.exe` (about 187 MiB,
+unsigned) plus its `.blockmap`.
+
+Checked on the built installer without running it: the NSIS archive lists `agent-orchestrator.exe`,
+`resources\daemon\ao.exe`, `resources\acp-runtime\node\node.exe` and the Claude ACP adapter,
+`resources\browser-extension\manifest.json`, `resources\app-update.yml` (owner `ayoebeb`, repo `agent-ayoeb`,
+cache `ayo-updater`) and `app.asar`; the built `ao.exe` contains the phone app's files; `main.js` inside
+`app.asar` carries the new code and none of the previous maker's addresses; the exe's file properties say Ayo.
+Not proven: that the installer installs, that the app starts, and that sessions are adopted. That is the
+isolated test.
+
+## D. Updates
+
+- The feed is the one baked `app-update.yml`, built by `makers/update-feed.ts` from `AO_RELEASE_REPO`
+  (default `ayoebeb/agent-ayoeb`, in CI the repository the run belongs to). Download cache folder: `ayo-updater`.
+- `makers/update-feed.test.ts` proves no address of the previous maker is left: the baked file, the update-related
+  sources (including every URL in `auto-updater.ts`, which must be built from the baked owner/repo), `package.json`'s
+  homepage/repository, the installer script and the workflow.
+- The updater itself stays switched off (`initAutoUpdates` does not start it). How an installed Ayo should
+  find a newer build is the owner's decision (a GitHub release the updater reads, a script, or manual installs).
+  Whatever is chosen must keep the rule that an update never stops agents: the update installer closes
+  only the app, the daemon keeps running from `~/.ao/app-bin`, and the new app replaces it gracefully.
+- `.github/workflows/windows-installer.yml` builds the installer after a merge to `main` and uploads it as a
+  7-day run artifact. It is written but **off**: every job needs the repository variable
+  `WINDOWS_INSTALLER_BUILD` to be `true`, which does not exist. It publishes nothing (no release, tag, secret
+  or write permission; a test checks this).
+
+## E. Switch plan and way back
+
+Both run only with the owner's go, at a quiet moment, by the orchestrator. Every step is reversible.
+
+### Switch (daily run to installed app)
+
+1. **Read-only check.** `pwsh -NoProfile -File scripts\windows-installer\check-switch.ps1 -InstallerPath "<path to Ayo Setup.exe>"`.
+   Changes nothing. It must end with `READY`; it shows the daemon, the live session count, boot tasks, the
+   installed app and what the installer would stop. Write the session count down.
+2. **Back up** (new folder `~/.ao/installer/backup`): copy `~/.ao/daily/state.json`, export the boot task's XML
+   (the daily state also keeps the original), copy the Startup shortcut, save the user PATH value, and save the
+   ids of the live sessions (`GET http://127.0.0.1:3001/api/v1/sessions?includeTerminated=false`).
+3. **Stop what would reopen the daily window.** Stop the update watcher (the pid in `state.json` as
+   `watcherPid`), close the daily window (tray, Quit; the daemon is persistent and keeps every agent running),
+   move `Ayo (daily) autostart.lnk` to the backup folder.
+4. **Stop the daily daemon gracefully, agents detach.** `POST http://127.0.0.1:3001/shutdown` (the call the daily
+   scripts use; never `ao stop`), wait until its pid is gone.
+5. **Install.** `& "<path>\Ayo Setup 0.14.8.exe" /S /currentuser` and wait for exit code 0. Silent and per-user, it
+   does not start the app. Nothing runs from the install folder, so the installer stops nothing.
+6. **Start.** Open Ayo from the Start menu (or `agent-orchestrator.exe` in the install folder). It copies the
+   daemon to `~/.ao/app-bin/<build>`, starts it on the same data and adopts the sessions.
+7. **Verify.** `/healthz` shows `executablePath` under `~/.ao/app-bin`, `owner` is `persistent` in `running.json`;
+   the live session ids equal the saved ones; the window title is `Ayo`; the phone app opens at `/m/` through
+   Connect Mobile; `~/.ao/bin/ao.exe` exists and `ao version` answers. If any of this fails, do the way back.
+8. **Make it permanent**, each as its own reversible change: a Startup shortcut `Ayo` for sign-in; the boot task's
+   action pointed at `conhost.exe --headless "<install folder>\agent-orchestrator.exe" --daemon-only` (one UAC
+   prompt, the same task helper the daily switch uses; trigger, account and stored password stay); the user PATH with
+   `~/.ao/bin` in front of `~/.ao/daily/bin`.
+9. The daily checkout and scripts stay where they are. They are the way back.
+
+### Way back (installed app to daily run)
+
+1. **Read-only check.** `pwsh -NoProfile -File scripts\windows-installer\check-switch.ps1 -Direction ToDaily`.
+2. Save the live session ids again.
+3. Quit the installed app from the tray (the daemon and agents keep running), then `POST /shutdown` to the daemon as above.
+4. Put back from the backup: the boot task's XML (UAC once), `Ayo (daily) autostart.lnk`, the user PATH. Move the
+   installed app's Startup shortcut to the backup folder.
+5. `pwsh -File "$HOME\.ao\daily\scripts\start-daily-ao.ps1"`. It starts the watcher and the daily window and adopts
+   the sessions.
+6. Verify the same way as step 7 above, with the daily daemon path.
+7. Optional: uninstall Ayo from Windows Apps. It removes the program only, never `~/.ao`.
+
+Do not alternate between the two while the daily run moves ahead: database migrations only go forward, and an
+older installed build cannot read a database a newer one migrated. After the switch, stop the daily run for good
+or rebuild the installer from the same commit before switching back to the installed app.
+
+## Test it in isolation
+
+The installer shares the real app's registry key (same appId), so install it **only in a throwaway Windows
+(Windows Sandbox, a VM or another user account)**, never on the owner's account. There: install the old
+0.15.3 first if possible, then `Ayo Setup`, and check: in-place folder, Start menu link, no nested folder, the
+app opens with a pre-seeded `~/.ao` copy, the daemon runs from `~/.ao/app-bin`, closing the window keeps it,
+`Ayo Setup` run again (an update) stops no agent, uninstall leaves `~/.ao` whole, `--daemon-only` starts a daemon
+without a window and a normal start afterwards attaches to it.

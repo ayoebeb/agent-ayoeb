@@ -1,0 +1,94 @@
+# .github/workflows/windows-installer.yml
+name: Windows installer
+
+# Builds "Ayo Setup <version>.exe" (unsigned) after a merge to main, so a
+# fresh installer is ready to try. WRITTEN BUT NOT ENABLED: every job is
+# gated on the repository variable WINDOWS_INSTALLER_BUILD being "true", and
+# that variable does not exist, so on a merge the run shows up as skipped and
+# builds nothing. The owner turns it on (Settings > Secrets and variables >
+# Actions > Variables) once they decide how updates should arrive.
+#
+# It PUBLISHES NOTHING: no release, no tag, no `electron-forge publish`, no
+# secrets, read-only token. The one output is a run artifact (the installer and
+# its sha256) that expires after 7 days. How an installed Ayo finds a newer
+# build (a GitHub release the updater reads, or something else) is a separate
+# decision and a separate change.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - "packages/**"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ vars.WINDOWS_INSTALLER_BUILD == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: frontend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+      # The daemon is compiled by build-daemon.mjs during premake, so the Go
+      # toolchain must be present and pinned.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+      - name: Install product UI dependencies
+        run: npm ci
+        working-directory: packages/product-ui
+      # No VITE_WORKOS_CLIENT_ID: the daemon keeps its built-in default, exactly
+      # like the daily run (which strips VITE_*), so the installed app signs in the same way.
+      - name: Build the installer (unsigned, no publish)
+        env:
+          # Bake the update feed's owner/repo from the repo this build runs in.
+          AO_RELEASE_REPO: ${{ github.repository }}
+        run: npm run make
+      - name: Verify the baked update feed
+        run: |
+          set -euo pipefail
+          owner="$(sed -n 's/^owner:[[:space:]]*//p' app-update.yml)"
+          repo="$(sed -n 's/^repo:[[:space:]]*//p' app-update.yml)"
+          echo "baked feed: $owner/$repo (expected $GITHUB_REPOSITORY)"
+          [ "$owner/$repo" = "$GITHUB_REPOSITORY" ] || { echo "::error::app-update.yml bakes $owner/$repo, not $GITHUB_REPOSITORY" >&2; exit 1; }
+      - name: Collect the installer and compute its digest
+        id: collect
+        run: |
+          set -euo pipefail
+          src="$(find out/make -maxdepth 1 -name 'Ayo Setup *.exe' | head -n1)"
+          [ -n "$src" ] || { echo "::error::no 'Ayo Setup *.exe' in out/make" >&2; exit 1; }
+          mkdir -p dist-installer
+          cp "$src" "dist-installer/$(basename "$src")"
+          hash="$(openssl dgst -sha256 "$src" | awk '{print $NF}')"
+          echo "$hash  $(basename "$src")" > dist-installer/sha256.txt
+          echo "### $(basename "$src")" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha256 \`$hash\`, $(stat -c %s "$src") bytes, unsigned" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the installer (run artifact only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayo-windows-installer
+          path: frontend/dist-installer/*
+          retention-days: 7
+          if-no-files-found: error

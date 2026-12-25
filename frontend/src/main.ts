@@ -212,7 +212,8 @@ import type {
 	BrowserRemoteNavigation,
 	BrowserRemoteTabAction,
 } from "./main/browser-live-types";
-import { keepDaemonAlive, shouldLinkOnAttach } from "./main/daemon-owner";
+import { keepDaemonByDefault, resolveKeepDaemon, shouldLinkOnAttach } from "./main/daemon-owner";
+import { refreshStableCli, stageWindowsDaemon } from "./main/daemon-staging";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
 import { markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
@@ -1666,7 +1667,34 @@ async function ensureBundledTmuxStaged(): Promise<void> {
 	stagedBundledTmuxBinary = destination;
 }
 
-function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv {
+// The installed Windows app runs its daemon from a copy under the AO home, never
+// from the install folder: the installer and uninstaller stop every process whose
+// exe lives there, which would kill every running agent (see main/daemon-staging.ts).
+// Staged once, on first use; on failure the in-place binary is used and logged.
+let windowsDaemonStage: { command: string | undefined } | undefined;
+function stagedDaemonCommand(): string | undefined {
+	if (!app.isPackaged || process.platform !== "win32" || process.env.AO_DAEMON_COMMAND?.trim()) return undefined;
+	if (!windowsDaemonStage) {
+		try {
+			const aoHome = path.dirname(runFilePath() ?? path.join(os.homedir(), ".ao", "running.json"));
+			const staged = stageWindowsDaemon({ resourcesDir: process.resourcesPath, aoHome, version: app.getVersion() });
+			refreshStableCli({ stagedCommand: staged.command, aoHome });
+			windowsDaemonStage = { command: staged.command };
+		} catch (error) {
+			console.warn(`AO: could not stage the daemon outside the install folder (${String(error)}); running it in place`);
+			windowsDaemonStage = { command: undefined };
+		}
+	}
+	return windowsDaemonStage.command;
+}
+
+// AO_KEEP_DAEMON, with the installed Windows app keeping its daemon by default
+// (see keepDaemonByDefault). An explicit AO_KEEP_DAEMON=0 still opts out.
+function keepDaemon(): boolean {
+	return resolveKeepDaemon(process.env, keepDaemonByDefault(process.platform, app.isPackaged));
+}
+
+function daemonEnv(forceKeep = keepDaemon()): NodeJS.ProcessEnv {
 	// AO_OWNER is the daemon's durable spawn-mode record: the daemon writes it
 	// into running.json and the attach path reads it to decide the supervisor
 	// link from the daemon's own state (not this Electron process's env, which
@@ -2041,6 +2069,7 @@ async function refreshDaemonStatus(): Promise<DaemonStatus> {
 		app.getAppPath(),
 		os.homedir(),
 		process.platform,
+		stagedDaemonCommand(),
 	);
 	if (!launch) return daemonStatus;
 	const existing = await inspectExistingDaemon(launch);
@@ -2185,6 +2214,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 		app.getAppPath(),
 		os.homedir(),
 		process.platform,
+		stagedDaemonCommand(),
 	);
 	if (!launch) {
 		setDaemonStatus({
@@ -2423,7 +2453,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 	// defeating the keep-alive. Redirect stdio to ~/.ao/daemon.log and unref the
 	// child so the parent does not wait on it. Port discovery then relies on the
 	// running.json handshake (the log pipe scan is skipped).
-	const keep = autoRestartIntent?.keepAlive ?? replacementKeepAlive ?? keepDaemonAlive(process.env);
+	const keep = autoRestartIntent?.keepAlive ?? replacementKeepAlive ?? keepDaemon();
 	// We are about to own the daemon and hand it this launch's runtime token, so
 	// any forced replacement has been honored and must not leak into a later
 	// startup in this process.
@@ -2722,7 +2752,7 @@ function scheduleDaemonAutoRestart(crashedPid: number | null, runFilePresent: bo
 
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
-		keepAlive: keepDaemonAlive(process.env),
+		keepAlive: keepDaemon(),
 		appRunId,
 		status: daemonStatus,
 		preserveAgents: () => preserveAgentsOnQuit || isUpdateRestartRequested(),
@@ -2862,6 +2892,7 @@ registerCliShadowIpc({
 			app.getAppPath(),
 			os.homedir(),
 			process.platform,
+			stagedDaemonCommand(),
 		);
 		return launch && launch.source !== "configured" ? launch.command : undefined;
 	},
@@ -3818,7 +3849,37 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 	}
 });
 
+// `agent-orchestrator.exe --daemon-only`: what a boot-time scheduled task runs
+// before anyone signs in. It starts the daemon alone (the phone listener and the
+// tunnel re-arm themselves), opens no window and exits; the daemon outlives it
+// (keepDaemonByDefault) and the sign-in start attaches to it. Windows installed
+// app only: elsewhere the flag is ignored and the app starts normally.
+function isDaemonOnlyLaunch(): boolean {
+	return app.isPackaged && process.platform === "win32" && process.argv.includes("--daemon-only");
+}
+let windowRequestedDuringDaemonOnly = false;
+
+async function runDaemonOnly(): Promise<void> {
+	try {
+		await startDaemon();
+	} catch (error) {
+		console.error("AO: daemon-only start failed", error);
+	}
+	if (windowRequestedDuringDaemonOnly) {
+		// A normal launch (the sign-in autostart) hit the single-instance lock while
+		// this run was starting the daemon. Hand over by starting the app again.
+		app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== "--daemon-only") });
+	}
+	app.quit();
+}
+
 app.on("second-instance", (_event, argv) => {
+	// This instance is the boot-time daemon-only run and has no window. Remember
+	// the request: runDaemonOnly relaunches the app normally once the daemon is up.
+	if (isDaemonOnlyLaunch()) {
+		windowRequestedDuringDaemonOnly = true;
+		return;
+	}
 	// A folder dropped on the taskbar icon/shortcut while already running.
 	// Usually the renderer is already mounted and listening, so send directly
 	// — but this can still fire while the first instance is early in
@@ -4017,6 +4078,11 @@ app.whenReady().then(async () => {
 		console.warn("stale AO copy cleanup failed:", err);
 	}
 
+	if (isDaemonOnlyLaunch()) {
+		await runDaemonOnly();
+		return;
+	}
+
 	const keybindingRunFile = runFilePath();
 	if (keybindingRunFile) {
 		keybindingOverrides = await readKeybindingOverrides(path.dirname(keybindingRunFile));
@@ -4185,7 +4251,7 @@ app.on("before-quit", (event) => {
 // supervisor link so it persists across app quit, so this orphan-cleanup kill
 // must be skipped — otherwise it would defeat the whole point on quit.
 process.on("exit", () => {
-	if (daemonProcess && !supervisorLink?.connected && !keepDaemonAlive(process.env) && !desktopAgentShutdownAccepted) {
+	if (daemonProcess && !supervisorLink?.connected && !keepDaemon() && !desktopAgentShutdownAccepted) {
 		killDaemon(daemonProcess);
 	}
 });
