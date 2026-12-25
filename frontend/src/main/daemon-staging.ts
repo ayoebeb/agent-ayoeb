@@ -1,12 +1,15 @@
 import {
+	closeSync,
 	copyFileSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	renameSync,
 	rmSync,
 	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -72,6 +75,8 @@ export function stageWindowsDaemon(input: {
 	version: string;
 	/** How many build folders to keep, the current one included. */
 	keep?: number;
+	/** Tells whether an old build's exe is free to delete. Tests replace it. */
+	exeIsFree?: (exe: string) => boolean;
 }): StagedDaemon {
 	const sourceExe = path.join(input.resourcesDir, "daemon", "ao.exe");
 	const stat = statSync(sourceExe);
@@ -100,11 +105,44 @@ export function stageWindowsDaemon(input: {
 		}
 	}
 
-	pruneOldBuilds(parent, key, input.keep ?? 3);
+	pruneOldBuilds(parent, key, input.keep ?? 3, input.exeIsFree ?? exeIsFree);
 	return { command, root };
 }
 
-function pruneOldBuilds(parent: string, currentKey: string, keep: number): void {
+/**
+ * True when nothing runs from this exe. Windows refuses to open a running image
+ * for writing, so a failed open means a daemon or session host still uses it.
+ */
+function exeIsFree(exe: string): boolean {
+	try {
+		closeSync(openSync(exe, "r+"));
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
+}
+
+/**
+ * Removes one old build, but never half of it: the exe goes first, and a build
+ * whose exe is in use (or cannot be deleted) is left completely untouched, with
+ * its .complete marker and browser extension, so the daemon running from it keeps
+ * everything it needs. Returns whether the folder was removed.
+ */
+function removeBuild(dir: string, probe: (exe: string) => boolean): boolean {
+	const exe = path.join(dir, "daemon", "ao.exe");
+	try {
+		if (existsSync(exe)) {
+			if (!probe(exe)) return false;
+			rmSync(exe);
+		}
+		rmSync(dir, { recursive: true, force: true });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function pruneOldBuilds(parent: string, currentKey: string, keep: number, probe: (exe: string) => boolean): void {
 	let entries: { name: string; mtimeMs: number }[];
 	try {
 		entries = readdirSync(parent)
@@ -114,14 +152,11 @@ function pruneOldBuilds(parent: string, currentKey: string, keep: number): void 
 	} catch {
 		return;
 	}
+	// Folders in use are skipped and tried again on a later launch. The order is the
+	// folder's age, which is only a hint: a long-running older daemon is protected by
+	// the in-use check, not by its position.
 	for (const entry of entries.slice(Math.max(0, keep - 1))) {
-		try {
-			// A build whose daemon or session hosts still run keeps its exe locked:
-			// the delete fails, the folder stays, and the next launch tries again.
-			rmSync(path.join(parent, entry.name), { recursive: true, force: true });
-		} catch {
-			// In use.
-		}
+		removeBuild(path.join(parent, entry.name), probe);
 	}
 }
 
@@ -137,8 +172,10 @@ export function refreshStableCli(input: { stagedCommand: string; aoHome: string 
 	try {
 		const source = statSync(input.stagedCommand);
 		try {
+			// Same size AND same modified time: the copy below stamps the source's time on
+			// the target, so any other time (older or newer) means a different build.
 			const current = statSync(target);
-			if (current.size === source.size && current.mtimeMs >= source.mtimeMs) return true;
+			if (current.size === source.size && Math.trunc(current.mtimeMs) === Math.trunc(source.mtimeMs)) return true;
 		} catch {
 			// Not there yet.
 		}
@@ -146,6 +183,7 @@ export function refreshStableCli(input: { stagedCommand: string; aoHome: string 
 		const temporary = `${target}.tmp-${process.pid}`;
 		try {
 			copyFileSync(input.stagedCommand, temporary);
+			utimesSync(temporary, source.atime, source.mtime);
 			renameSync(temporary, target);
 		} finally {
 			rmSync(temporary, { force: true });

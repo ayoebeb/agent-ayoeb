@@ -703,6 +703,11 @@ function applyRuntimeAppIcon(): void {
 // sooner (focusMainWindow, deep links, the dock) can still show it directly.
 const WINDOW_SHOW_FALLBACK_MS = 2_500;
 
+// `--start-minimized` (the Startup shortcut at sign-in) opens the first window
+// minimized to the taskbar, like the daily autostart does, so signing in does not
+// throw a window over what the owner is doing. Only the first window of a process.
+let startMinimizedPending = process.platform === "win32" && process.argv.includes("--start-minimized");
+
 function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void {
 	let shown = false;
 	const show = () => {
@@ -710,6 +715,11 @@ function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void
 		shown = true;
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible()) return;
+		if (startMinimizedPending) {
+			startMinimizedPending = false;
+			window.minimize();
+			return;
+		}
 		window.show();
 	};
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);

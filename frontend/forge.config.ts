@@ -364,7 +364,11 @@ const config: ForgeConfig = {
 				appId: "dev.agent-orchestrator.desktop",
 				// The name shown in the installer, the updater, the shortcuts, and
 				// Windows Apps. It matches the app's display name in main.ts.
-				productName: WINDOWS_DISPLAY_NAME,
+				// AO_E2E_LEGACY_PRODUCT is for the installer end-to-end test only
+				// (.github/workflows/windows-installer-e2e.yml): it builds a stand-in for
+				// the previous maker's app, with the old product name, so the in-place
+				// upgrade runs against it. Unset in every real build.
+				productName: process.env.AO_E2E_LEGACY_PRODUCT?.trim() || WINDOWS_DISPLAY_NAME,
 				// Match the packaged binary name so the Start menu shortcut targets
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,

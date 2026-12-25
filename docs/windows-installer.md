@@ -29,7 +29,7 @@ The daily run is `electron-forge start` (an unpackaged run) with `AO_DATA_DIR=~/
 | `ao` on the user's PATH | `~/.ao/daily/bin/ao.exe`, refreshed by the daily scripts | nothing | **Different, fixed in code:** the app keeps `~/.ao/bin/ao.exe` equal to the running daemon. Adding that folder to the PATH is a switch-plan step (the app never edits the registry) |
 | `ao` inside sessions | the daemon puts its own folder first on `PATH` | same mechanism | Same, now pointing at the staged copy |
 | Before sign-in | a boot task runs the daily script with `-Boot`: daemon only, no window | nothing | **Different, fixed in code:** `agent-orchestrator.exe --daemon-only` starts the daemon without a window and exits; if a normal start arrives meanwhile it relaunches the app normally afterwards. The boot task has to point at it (switch plan, needs UAC once) |
-| Sign-in start | a Startup shortcut that opens the window minimized | nothing | Plan step (a Startup shortcut). **Not done:** the installed app does not start minimized |
+| Sign-in start | a Startup shortcut that opens the window minimized | nothing | `agent-orchestrator.exe --start-minimized` opens the window minimized to the taskbar, like the daily autostart (built; the Startup shortcut itself is a plan step) |
 | Scripts that expect the checkout | `start/update/rollback-daily-ao.ps1` | not used | The daily scripts now also recognise a daemon running from `~/.ao/app-bin` as "installed" (`Get-CurrentDaemon`), so the way back works |
 | `app.isPackaged` differences | window title `Ayo (dev)`, DevTools and dev notification bounce, toast name registered in the registry by `windows-toast-identity.ts`, ACP runtime under `resources/acp-runtime-dev` | title `Ayo`, no DevTools, toast name comes from the Start menu shortcut's AppUserModelID (the installer sets it), ACP runtime `resources/acp-runtime` (in the installer) | Expected differences, no change |
 | Updates | `update-daily-ao.ps1` pulls `main` | GitHub releases of the owner's repo, installed on the owner's click (see D); off until `WINDOWS_INSTALLER_BUILD` is set | Different, built |
@@ -172,7 +172,7 @@ Both run only with the owner's go, at a quiet moment, by the orchestrator. Every
 7. **Verify.** `/healthz` shows `executablePath` under `~/.ao/app-bin`, `owner` is `persistent` in `running.json`;
    the live session ids equal the saved ones; the window title is `Ayo`; the phone app opens at `/m/` through
    Connect Mobile; `~/.ao/bin/ao.exe` exists and `ao version` answers. If any of this fails, do the way back.
-8. **Make it permanent**, each as its own reversible change: a Startup shortcut `Ayo` for sign-in; the boot task's
+8. **Make it permanent**, each as its own reversible change: a Startup shortcut `Ayo` for sign-in whose target is `agent-orchestrator.exe --start-minimized`; the boot task's
    action pointed at `conhost.exe --headless "<install folder>\agent-orchestrator.exe" --daemon-only` (one UAC
    prompt, the same task helper the daily switch uses; trigger, account and stored password stay); the user PATH with
    `~/.ao/bin` in front of `~/.ao/daily/bin`.
@@ -194,7 +194,27 @@ Do not alternate between the two while the daily run moves ahead: database migra
 older installed build cannot read a database a newer one migrated. After the switch, stop the daily run for good
 or rebuild the installer from the same commit before switching back to the installed app.
 
-## Test it in isolation
+## Automated test on a throwaway runner
+
+`.github/workflows/windows-installer-e2e.yml` runs on a pull request that changes the installer, the main
+process or the daemon (`frontend/src/main*`, `forge.config.ts`, `makers`, `assets/windows`, the daemon sources,
+`scripts/windows-installer`). It never runs on the owner's computer: `scripts/windows-installer/e2e/run.ps1` refuses
+to run outside GitHub Actions. Three installers of the commit are built in parallel (an old stand-in stamped 0.15.3 with the previous
+maker's product name, Ayo 0.16.1, and 0.16.2), then one Windows runner, within 30 minutes, with a `~/.ao` filled with
+invented projects, sessions and sentinel files:
+
+1. install the old build, then Ayo over it: same folder, not nested, Start menu link;
+2. start Ayo: window stays up, daemon on port 3001 from `~/.ao/app-bin`, invented data visible, `/m/` served;
+3. start a long session through the daemon, close the window (daemon and session live on), open again (same daemon, same session);
+4. real update through the updater against a local fake release feed: it asks first, installs only on the click, the
+   session keeps running, the daemon ends on the new build;
+5. `--daemon-only` without a window, then a normal start that attaches to it, then `--start-minimized`;
+6. uninstall: program gone, `~/.ao` unchanged (file list and SHA-256 of every file).
+
+Each step prints PASS or FAIL; the job summary shows the table; logs, and on a failure a screenshot and the state of
+`~/.ao`, are uploaded as the `installer-e2e-logs` artifact.
+
+## Test it in isolation (by hand)
 
 The installer shares the real app's registry key (same appId), so install it **only in a throwaway Windows
 (Windows Sandbox, a VM or another user account)**, never on the owner's account. There: install the old

@@ -81,6 +81,30 @@ describe("stageWindowsDaemon", () => {
 		expect(existsSync(commands[1])).toBe(false);
 	});
 
+	it("leaves a build whose daemon still runs completely untouched, marker and extension included", () => {
+		const commands: string[] = [];
+		for (let i = 1; i <= 4; i++) {
+			writeDaemon(`daemon-${"x".repeat(i)}`, new Date(2026, 0, i));
+			commands.push(stageWindowsDaemon({ resourcesDir: resources, aoHome, version: `1.0.${i}`, keep: 4 }).command);
+			utimesSync(path.dirname(path.dirname(commands[i - 1])), new Date(2026, 0, i), new Date(2026, 0, i));
+		}
+		const oldest = path.dirname(path.dirname(commands[0]));
+		// Build 1 is the oldest, but its daemon is still running (its exe cannot be opened for writing).
+		writeDaemon("daemon-xxxxx", new Date(2026, 0, 5));
+		stageWindowsDaemon({
+			resourcesDir: resources,
+			aoHome,
+			version: "1.0.5",
+			keep: 3,
+			exeIsFree: (exe) => exe !== commands[0],
+		});
+		expect(existsSync(commands[0])).toBe(true);
+		expect(existsSync(path.join(oldest, ".complete"))).toBe(true);
+		expect(existsSync(path.join(oldest, "browser-extension", "manifest.json"))).toBe(true);
+		// The free ones beyond the limit are still removed whole.
+		expect(existsSync(path.dirname(path.dirname(commands[1])))).toBe(false);
+	});
+
 	it("throws when the bundled daemon is missing so the caller can fall back", () => {
 		rmSync(path.join(resources, "daemon"), { recursive: true });
 		expect(() => stageWindowsDaemon({ resourcesDir: resources, aoHome, version: "1.2.3" })).toThrow();
@@ -121,6 +145,19 @@ describe("refreshStableCli", () => {
 		const next = stageWindowsDaemon({ resourcesDir: resources, aoHome, version: "1.2.4" });
 		expect(refreshStableCli({ stagedCommand: next.command, aoHome })).toBe(true);
 		expect(readFileSync(stable, "utf8")).toBe("daemon-v2-longer");
+	});
+
+	it("replaces a stale copy of the same size whose time is older or newer", () => {
+		const staged = stageWindowsDaemon({ resourcesDir: resources, aoHome, version: "1.2.3" });
+		const stable = path.join(aoHome, "bin", "ao.exe");
+		refreshStableCli({ stagedCommand: staged.command, aoHome });
+		// Another build of exactly the same size, with an OLDER time than the stale copy.
+		writeDaemon("daemon-v2", new Date("2025-06-01T00:00:00Z"));
+		const next = stageWindowsDaemon({ resourcesDir: resources, aoHome, version: "1.2.4" });
+		utimesSync(stable, new Date("2026-06-01T00:00:00Z"), new Date("2026-06-01T00:00:00Z"));
+		expect(refreshStableCli({ stagedCommand: next.command, aoHome })).toBe(true);
+		expect(readFileSync(stable, "utf8")).toBe("daemon-v2");
+		expect(Math.trunc(statSync(stable).mtimeMs)).toBe(Math.trunc(statSync(next.command).mtimeMs));
 	});
 
 	it("reports false instead of throwing when the source is gone", () => {
