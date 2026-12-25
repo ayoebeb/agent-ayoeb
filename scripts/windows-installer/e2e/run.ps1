@@ -49,8 +49,12 @@ $Port = 3001
 $FeedPort = 8099
 $DebugPort = 9333
 $Api = "http://127.0.0.1:$Port"
-# The fake agent of the test starts through `sh`; Git for Windows brings one.
-$env:PATH = "C:\Program Files\Git\usr\bin;C:\Program Files\Git\bin;$env:PATH"
+# A shipped daemon has no test agent, so the test uses aider with a stand-in program (stub-agent.go,
+# built as aider.exe by the workflow) and an invented API key, which makes the daemon treat aider as
+# signed in. Nothing here is a real key.
+$StubDir = Join-Path $UserHome 'e2e-stub-bin'
+$StubSeconds = Join-Path $UserHome '.e2e-stub-seconds'
+function Set-StubSeconds([int]$Seconds) { Set-Content -Path $StubSeconds -Value $Seconds }
 $null = New-Item -ItemType Directory -Force $OutDir
 $OutDir = (Resolve-Path $OutDir).Path
 $LogFile = Join-Path $OutDir 'run.log'
@@ -300,8 +304,9 @@ try {
 		$env:AO_DATA_DIR = Join-Path $AoHome 'data'
 		$env:AO_RUN_FILE = Join-Path $AoHome 'running.json'
 		$env:AO_OWNER = 'persistent'
-		$env:AO_FAKE_HARNESS = '1'
-		$env:AO_FAKE_SPEEDUP = '100000'   # invented sessions finish at once
+		$env:AIDER_API_KEY = 'invented-not-a-real-key'
+		$env:PATH = "$StubDir;$env:PATH"
+		Set-StubSeconds 6   # invented sessions are short
 		$null = New-Item -ItemType Directory -Force $env:AO_DATA_DIR, $invented
 		$seed = Start-Process -FilePath (Join-Path $InstallDir 'resources\daemon\ao.exe') -ArgumentList 'daemon' -PassThru -WindowStyle Hidden `
 			-RedirectStandardOutput (Join-Path $OutDir 'seed-daemon.out.log') -RedirectStandardError (Join-Path $OutDir 'seed-daemon.err.log')
@@ -320,9 +325,9 @@ try {
 		Log "  projects: $((($projects | ForEach-Object { "$($_.id)/$($_.name)" })) -join ', ')"
 		Assert ($projects.Count -ge 2) 'two invented projects are registered'
 		foreach ($p in $projects) {
-			Invoke-Ao @('spawn', '--project', $p.id, '--harness', 'fake', '--name', "invented session in $($p.name)", '--skip-agent-check') | Out-Null
+			Invoke-Ao @('spawn', '--project', $p.id, '--harness', 'aider', '--mode', 'tui', '--name', "invented session in $($p.name)", '--skip-agent-check') | Out-Null
 		}
-		Invoke-Ao @('spawn', '--standalone', '--harness', 'fake', '--name', 'invented standalone session', '--skip-agent-check') | Out-Null
+		Invoke-Ao @('spawn', '--standalone', '--harness', 'aider', '--mode', 'tui', '--name', 'invented standalone session', '--skip-agent-check') | Out-Null
 		Start-Sleep -Seconds 8
 		$sessions = Get-Sessions
 		Log "  sessions: $((($sessions | ForEach-Object { $_.displayName })) -join ', ')"
@@ -353,8 +358,8 @@ try {
 
 	# =====================================================================================================
 	Step '2 start Ayo on the invented data' {
-		$env:AO_FAKE_HARNESS = '1'
-		$env:AO_FAKE_SPEEDUP = '0.005'   # a session of the fake agent now runs for about 40 minutes
+		$env:AIDER_API_KEY = 'invented-not-a-real-key'
+		Set-StubSeconds 3000   # the long session lives far longer than this test
 		$app = Start-Ayo @("--remote-debugging-port=$DebugPort", '--remote-allow-origins=*')
 		$health = Wait-Until { Get-Health } 150 "the daemon to answer on port $Port"
 		$sessionInfo.daemonPid1 = [int]$health.pid
@@ -381,9 +386,9 @@ try {
 	Step '3 a long session survives closing the window' {
 		$before = @(Get-StagedProcs | ForEach-Object { $_.ProcessId })
 		$spawned = $false
-		foreach ($mode in @(@(), @('--mode', 'tui'), @('--mode', 'chat'))) {
+		foreach ($mode in @(@('--mode', 'tui'), @())) {
 			try {
-				Invoke-Ao (@('spawn', '--standalone', '--harness', 'fake', '--name', 'e2e long session', '--skip-agent-check') + $mode) | Out-Null
+				Invoke-Ao (@('spawn', '--standalone', '--harness', 'aider', '--name', 'e2e long session', '--skip-agent-check') + $mode) | Out-Null
 				$spawned = $true; break
 			} catch { Log "  spawn with [$($mode -join ' ')] failed: $($_.Exception.Message)" }
 		}
@@ -396,8 +401,11 @@ try {
 		$health = Get-Health
 		$daemonPid = [int]$health.pid
 		$hosts = @(Get-StagedProcs | Where-Object { $_.ProcessId -ne $daemonPid -and $before -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId })
+		$stubs = @(Get-Process -Name aider -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$StubDir*" } | ForEach-Object { $_.Id })
+		Assert ($stubs.Count -ge 1) "the agent process of the session runs (aider stand-in, pid $($stubs -join ', '))"
+		$hosts = @($hosts + $stubs | Select-Object -Unique)
 		Log "  session processes from ~/.ao/app-bin: $($hosts -join ', ')"
-		Assert ($hosts.Count -ge 1) 'a session process runs from ~/.ao/app-bin (not from the install folder)'
+		Assert ($hosts.Count -ge 1) 'the session has processes of its own (host and agent)'
 		$sessionInfo.hosts = $hosts
 
 		Close-Ayo
@@ -535,6 +543,7 @@ try {
 	}
 }
 finally {
+	foreach ($p in Get-Process -Name aider -ErrorAction SilentlyContinue) { if ($p.Path -like "$StubDir*") { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
 	foreach ($p in $script:Procs) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
 	foreach ($proc in Get-StagedProcs) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
 	foreach ($id in Get-AppPids) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }

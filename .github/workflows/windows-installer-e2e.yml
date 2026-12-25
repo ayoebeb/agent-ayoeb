@@ -123,6 +123,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Build the stand-in agent
+        shell: pwsh
+        run: |
+          # A shipped daemon has no test agent; the test runs aider with this stand-in program.
+          New-Item -ItemType Directory -Force "$HOME/e2e-stub-bin" | Out-Null
+          go build -o "$HOME/e2e-stub-bin/aider.exe" ./scripts/windows-installer/e2e/stub-agent.go
       - uses: actions/download-artifact@v4
         with:
           pattern: e2e-installer-*
