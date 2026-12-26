@@ -119,3 +119,53 @@ describe("the script", () => {
 		}
 	});
 });
+
+describe("the switch script test", () => {
+	const switchTest = read("scripts/windows-installer/e2e/switch.ps1");
+	const switchScript = read("scripts/windows-installer/switch-to-installed.ps1");
+	const switchJob = job("switch");
+
+	it("runs in its own job, on a runner it throws away, within 30 minutes", () => {
+		expect(switchJob).toContain("runs-on: windows-latest");
+		expect(Number(/timeout-minutes:\s*(\d+)/.exec(switchJob)![1])).toBeLessThanOrEqual(30);
+		expect(switchJob).toContain("switch.ps1");
+		expect(switchJob).toMatch(/if: \$\{\{ always\(\) \}\}/);
+	});
+
+	it("refuses to run anywhere but GitHub Actions", () => {
+		expect(switchTest).toMatch(/GITHUB_ACTIONS -ne 'true'\) \{ throw/);
+	});
+
+	it("covers a wrong checksum, a refused permission, a forced failure, success and the way back", () => {
+		for (const needle of ["'A: a wrong sha256", "'B: a refused permission", "'B2: a failure before the stop", "'B3: a session still busy","'C: a forced failure goes back by itself", "'D: the switch succeeds", "'D2: -SwitchBack with a busy session","'E: -SwitchBack"]) {
+			expect(switchTest).toContain(needle);
+		}
+		expect(switchTest).toContain("RefusePermission");
+		expect(switchTest).toContain("FailVerification");
+	});
+
+	it("checks that the same sessions and the same session processes survive", () => {
+		expect(switchTest).toContain("the very same session processes");
+		expect(switchTest).toContain("~/.ao/data and the sentinel files did not change");
+	});
+
+	it("keeps the fault switch out of reach outside GitHub Actions", () => {
+		expect(switchScript).toMatch(/\$TestFault -ne 'None' -and \$env:GITHUB_ACTIONS -ne 'true'\) \{ throw/);
+	});
+
+	it("reuses the daily helpers instead of copying them", () => {
+		expect(switchScript).toContain("daily-ao-common.ps1");
+		for (const fn of ["Stop-DaemonGracefully", "Save-SessionSnapshot", "Confirm-SessionsSurvived", "Invoke-TaskOps", "Get-CurrentDaemon", "Enable-DailyCliPath"]) {
+			expect(switchScript).toContain(fn);
+			expect(switchScript).not.toMatch(new RegExp(`^\\s*function ${fn}\\b`, "m"));
+		}
+	});
+
+	it("never stops agents, never touches the data folder and never deletes recursively", () => {
+		const code = switchScript.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
+		expect(code).not.toMatch(/\bao(\.exe)?['"]?\s+stop\b|\$ao\s+stop|'stop'/);
+		expect(code).not.toMatch(/Remove-Item[^\n]*-Recurse|-Recurse[^\n]*Remove-Item/);
+		expect(code).not.toMatch(/Stop-Process\b/);
+		expect(code).not.toMatch(/\bDataDir\b/);
+	});
+});

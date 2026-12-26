@@ -15,6 +15,9 @@ name: Windows installer e2e
 #             next    0.16.2  the higher version the updater installs from a local fake release feed
 #   e2e     scripts/windows-installer/e2e/run.ps1 (steps 1 to 6). Logs and, on a failure,
 #           a screenshot of the window and the state of ~/.ao are uploaded.
+#   switch  scripts/windows-installer/e2e/switch.ps1: the switch script (daily run -> installed app) against a
+#           simulated daily run with invented data, on its own runner, in parallel with e2e: a wrong
+#           sha256, a refused permission, a forced failure that goes back by itself, success, and -SwitchBack.
 
 on:
   pull_request:
@@ -34,6 +37,7 @@ on:
       - "backend/go.mod"
       - "backend/go.sum"
       - "scripts/windows-installer/**"
+      - "scripts/daily-ao/**"
       - ".github/workflows/windows-installer-e2e.yml"
   workflow_dispatch:
 
@@ -151,5 +155,47 @@ jobs:
         with:
           name: installer-e2e-logs
           path: e2e-out
+          retention-days: 7
+          if-no-files-found: warn
+
+  switch:
+    name: Switch script on a clean runner
+    needs: build
+    runs-on: windows-latest
+    # Hard cap for the whole test run.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Build the stand-in agent
+        shell: pwsh
+        run: |
+          # A shipped daemon has no test agent; the test runs aider with this stand-in program.
+          New-Item -ItemType Directory -Force "$HOME/e2e-stub-bin" | Out-Null
+          go build -o "$HOME/e2e-stub-bin/aider.exe" ./scripts/windows-installer/e2e/stub-agent.go
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-installer-*
+          path: installers
+      - name: Run the switch scenarios
+        shell: pwsh
+        # Leaves time to upload the logs when a scenario hangs.
+        timeout-minutes: 24
+        run: |
+          ./scripts/windows-installer/e2e/switch.ps1 `
+            -LegacyInstaller "$PWD/installers/e2e-installer-legacy/legacy.exe" `
+            -NextInstaller "$PWD/installers/e2e-installer-next/next.exe" `
+            -OutDir "$PWD/switch-out"
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: switch-e2e-logs
+          path: switch-out
           retention-days: 7
           if-no-files-found: warn

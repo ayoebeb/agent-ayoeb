@@ -57,7 +57,10 @@ if ($u) {
 }
 $inInstall = @()
 if ($loc) { $inInstall = @(Get-CimInstance Win32_Process | Where-Object { Inside $_.ExecutablePath $loc }) }
-if ($inInstall.Count -gt 0) {
+if ($Direction -eq 'ToDaily') {
+	# Going back, the installed Ayo is what is running; it is stopped on purpose (daemon first, agents keep running).
+	if ($inInstall.Count -gt 0) { Info "$($inInstall.Count) process(es) run from the install folder (the installed Ayo; the way back stops it)" }
+} elseif ($inInstall.Count -gt 0) {
 	Bad "$($inInstall.Count) process(es) run from the install folder; the installer stops all of them: $((($inInstall | Select-Object -First 4).Name | Sort-Object -Unique) -join ', ')"
 } else { Ok 'nothing runs from the install folder, so the installer stops nothing' }
 $pending = Join-Path $env:LOCALAPPDATA 'agent-orchestrator-updater\pending'

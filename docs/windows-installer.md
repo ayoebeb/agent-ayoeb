@@ -152,6 +152,44 @@ pins the workflow rules above. Not proven here: a real run of the workflow on Gi
 
 Both run only with the owner's go, at a quiet moment, by the orchestrator. Every step is reversible.
 
+### One script: `scripts/windows-installer/switch-to-installed.ps1`
+
+Ayo closes halfway through the switch, and nobody can type steps then, so the plan below is one script (PowerShell 7.4,
+Dutch messages like the daily scripts). It reuses `scripts/daily-ao/daily-ao-common.ps1` (daemon, sessions, tasks, PATH and
+notice helpers) and starts the daily run again with the same `start-daily-ao.ps1` the shortcuts use; nothing is copied.
+`rollback-to-installed-ao.ps1` could not simply become it: that one goes back to the OLD installed app and never installs, verifies or
+detaches. It stays as it is.
+
+```powershell
+# What it would do. Changes nothing, writes nothing (it does run check-switch.ps1, which only reads).
+pwsh -NoProfile -File scripts\windows-installer\switch-to-installed.ps1 -Version 0.16.0 -WhatIf
+# The switch. Downloads Ayo-Setup-0.16.0.exe + sha256.txt from the GitHub release, or use -InstallerPath <file> -Sha256 <hash> -Version <x.y.z>.
+pwsh -NoProfile -File scripts\windows-installer\switch-to-installed.ps1 -Version 0.16.0 -Yes
+# Later, on purpose: installed app -> daily run.
+pwsh -NoProfile -File scripts\windows-installer\switch-to-installed.ps1 -SwitchBack -Yes
+```
+
+- **Before anything changes** (the part you start): get the installer and check its sha256; run `check-switch.ps1` and stop on
+  anything but `READY`; list the sessions that are in the middle of a turn; then everything that needs permission, first:
+  the boot task is pointed at `agent-orchestrator.exe --daemon-only` (one UAC prompt, only if Windows asks; for a boot task that
+  an administrator made it works from the copy the daily switch kept). Refused or failed = nothing changed, exit code 2.
+- **Detached**: the rest runs in a separate process started by a one-off scheduled task, so it keeps going when the window and the
+  daemon stop. It waits up to `-WaitIdleMinutes` (10) for sessions that are mid-turn, then goes on: agents are separate processes and
+  keep running. Then back up, stop the update watcher, the daily window and the daily daemon (`POST /shutdown`), move
+  `Ayo (daily) autostart.lnk` to the backup, install silently, start Ayo and verify: daemon from `~/.ao/app-bin`, owner
+  `persistent`, phone app at `/m/`, `~/.ao/bin/ao.exe`, and every live session id from before.
+- **Any failed check goes back by itself** (exit code 4): the installed Ayo is stopped, the Startup link, PATH, autostart link, daily
+  state and boot task are put back from the backup, `start-daily-ao.ps1` starts the daily run, and the same session check runs.
+- **After success**: Startup shortcut `Ayo.lnk` (`--start-minimized`), the boot task, `~/.ao/bin` first on the user PATH, and the daily
+  state switched off so the daily watcher, autostart and boot start do nothing by themselves.
+- A small Windows notice at the start and at the end ("Gelukt: ..." / "Teruggezet: ..."), a log in `~/.ao/installer/logs`, the outcome in
+  `~/.ao/installer/last-result.json` (exit codes: 0 done, 2 permission refused, 3 not ready, 4 at the daily run, 5 the way back did not finish).
+- Never `ao stop`, never kills agents, never touches `~/.ao/data`, never deletes the daily checkout, no recursive delete.
+- `-Wait` keeps the first process in the foreground until the result is there. `-TestFault` exists only for the runner test and
+  refuses to work anywhere but GitHub Actions.
+
+The numbered plans below are what the script does, step by step, and what to do by hand if it is ever not available.
+
 ### Switch (daily run to installed app)
 
 1. **Read-only check.** `pwsh -NoProfile -File scripts\windows-installer\check-switch.ps1 -InstallerPath "<path to Ayo Setup.exe>"`.
@@ -221,6 +259,12 @@ What the runs found and fixed (all visible in the history of PR 111):
   that the session and its processes survive, not that the daemon process id stays the same.
 - Phone app: `/m/` is served by the Connect Mobile listener (switched on with `enable-lan-only`), not by port 3001.
 - The daemon has no test agent in a shipped build, so the run uses `aider` with a stand-in program (`stub-agent.go`) and an invented key.
+A second job in the same workflow, `switch`, runs `scripts/windows-installer/e2e/switch.ps1` on its own runner against a simulated
+daily run with invented data (a daemon with two sessions, a stand-in window and update watcher, a Startup autostart link, a boot-style
+scheduled task and a daily state): a wrong sha256 stops before any change; a refused permission changes nothing; a forced failure after
+the real install goes back by itself; success; and `-SwitchBack`. Each one checks that the very same session processes keep running and
+that the task, the PATH and the Startup folder are back exactly as they were.
+
 Each step prints PASS or FAIL; the job summary shows the table; logs, and on a failure a screenshot and the state of
 `~/.ao`, are uploaded as the `installer-e2e-logs` artifact.
 
