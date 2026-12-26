@@ -348,7 +348,6 @@ function Start-DetachedWorker([string]$Plan) {
 	$pwsh = Get-PwshPath $cfg
 	$argLine = "--headless `"$pwsh`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Worker -PlanFile `"$Plan`""
 	if ($cfg.ConfigFile) { $argLine += " -ConfigFile `"$($cfg.ConfigFile)`"" }
-	if ($TestFault -ne 'None') { $argLine += " -TestFault $TestFault" }
 	$marker = "$Plan.started"
 	$conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 	$viaTask = $false
@@ -703,6 +702,8 @@ function Invoke-SwitchBackWorker($Plan) {
 if ($Worker) {
 	$plan = Get-Content -Raw -LiteralPath $PlanFile | ConvertFrom-Json -AsHashtable
 	$script:Plan = $plan
+	# The launcher checked the GitHub-only guard; a detached worker does not get the runner's environment.
+	$TestFault = [string]$plan['testFault']
 	$script:Stamp = [string]$plan['stamp']
 	$script:LogFile = Join-Path $LogDir "switch-$($script:Stamp)-worker.log"
 	Start-Transcript -LiteralPath $script:LogFile -Append | Out-Null
@@ -805,7 +806,7 @@ function Invoke-Launcher {
 	@{
 		stamp = $script:Stamp; direction = $direction; version = if ($installer) { $installer.Version } else { '' }
 		installer = if ($installer) { $installer.Path } else { '' }; waitIdleMinutes = $WaitIdleMinutes; readyTimeoutSeconds = $ReadyTimeoutSeconds
-		ignoreSessions = @($ignore); noNotice = [bool]$NoNotice
+		ignoreSessions = @($ignore); noNotice = [bool]$NoNotice; testFault = $TestFault
 	} | ConvertTo-Json | Set-Content -LiteralPath $planFile -Encoding utf8
 	Write-Step 'Het overstapprogramma starten (los van Ayo)'
 	Start-DetachedWorker $planFile

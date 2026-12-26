@@ -9,7 +9,7 @@ param(
 	[string]$ConfigFile
 )
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This stand-in only runs on GitHub Actions (the isolated test run).' }
+if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.ao\daily\e2e-simulation.marker'))) { throw 'This stand-in only runs in the isolated test run (no simulation marker).' }
 
 # Children must not inherit this script's stdout/stderr: whoever waits for this script through a pipe
 # (the switch worker does) would otherwise wait for the daemon too. The real daily scripts do the same.

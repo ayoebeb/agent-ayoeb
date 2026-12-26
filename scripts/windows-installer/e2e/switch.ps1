@@ -160,6 +160,7 @@ try {
 		# Its daemon binary stands in for the daily daemon.
 		$sim = Join-Path $Frontend 'daemon\dev-sim'
 		$null = New-Item -ItemType Directory -Force $sim, (Join-Path $Frontend 'node_modules\electron\dist'), $ScriptsDir, (Join-Path $Daily 'logs')
+		Set-Content (Join-Path $Daily 'e2e-simulation.marker') 'made by switch.ps1 on a GitHub runner'
 		Copy-Item (Join-Path $InstallDir 'resources\daemon\ao.exe') (Join-Path $sim 'ao.exe')
 		@{ path = (Join-Path $sim 'ao.exe') } | ConvertTo-Json | Set-Content (Join-Path $Frontend 'daemon\dev-daemon.json')
 		Copy-Item (Join-Path $env:SystemRoot 'System32\PING.EXE') (Join-Path $Frontend 'node_modules\electron\dist\electron.exe')
