@@ -175,7 +175,7 @@ export function refreshStableCli(input: { stagedCommand: string; aoHome: string 
 			// Same size AND same modified time: the copy below stamps the source's time on
 			// the target, so any other time (older or newer) means a different build.
 			const current = statSync(target);
-			if (current.size === source.size && Math.trunc(current.mtimeMs) === Math.trunc(source.mtimeMs)) return true;
+			if (current.size === source.size && Math.abs(current.mtimeMs - source.mtimeMs) < 2) return true;
 		} catch {
 			// Not there yet.
 		}

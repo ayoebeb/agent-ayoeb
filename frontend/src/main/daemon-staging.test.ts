@@ -157,7 +157,8 @@ describe("refreshStableCli", () => {
 		utimesSync(stable, new Date("2026-06-01T00:00:00Z"), new Date("2026-06-01T00:00:00Z"));
 		expect(refreshStableCli({ stagedCommand: next.command, aoHome })).toBe(true);
 		expect(readFileSync(stable, "utf8")).toBe("daemon-v2");
-		expect(Math.trunc(statSync(stable).mtimeMs)).toBe(Math.trunc(statSync(next.command).mtimeMs));
+		// Equal to the millisecond (a Date carries no more than that, so allow one of rounding).
+		expect(Math.abs(statSync(stable).mtimeMs - statSync(next.command).mtimeMs)).toBeLessThan(2);
 	});
 
 	it("reports false instead of throwing when the source is gone", () => {
