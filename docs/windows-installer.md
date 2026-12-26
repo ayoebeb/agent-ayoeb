@@ -205,12 +205,22 @@ invented projects, sessions and sentinel files:
 
 1. install the old build, then Ayo over it: same folder, not nested, Start menu link;
 2. start Ayo: window stays up, daemon on port 3001 from `~/.ao/app-bin`, invented data visible, `/m/` served;
-3. start a long session through the daemon, close the window (daemon and session live on), open again (same daemon, same session);
+3. start a long session through the daemon, close the window (daemon and session live on), open again (same session, same processes);
 4. real update through the updater against a local fake release feed: it asks first, installs only on the click, the
    session keeps running, the daemon ends on the new build;
-5. `--daemon-only` without a window, then a normal start that attaches to it, then `--start-minimized`;
+5. `--daemon-only` without a window, then a normal start that finds the same session still running, then `--start-minimized`;
 6. uninstall: program gone, `~/.ao` unchanged (file list and SHA-256 of every file).
 
+What the runs found and fixed (all visible in the history of PR 111):
+
+- The update installer stopped on its "Who should this be installed for?" page and then on "Completing Ayo Setup", so the
+  Restart button left a wizard open and the app never came back. The installer is now always per-user
+  (`customInstallMode`), and the update runs without its wizard and starts Ayo again.
+- A new launch of the app replaces the daemon of the earlier launch gracefully (the same build, new process; sessions detach
+  and are adopted again), also after `--daemon-only`. This is how the daily run behaves today. The test therefore checks
+  that the session and its processes survive, not that the daemon process id stays the same.
+- Phone app: `/m/` is served by the Connect Mobile listener (switched on with `enable-lan-only`), not by port 3001.
+- The daemon has no test agent in a shipped build, so the run uses `aider` with a stand-in program (`stub-agent.go`) and an invented key.
 Each step prints PASS or FAIL; the job summary shows the table; logs, and on a failure a screenshot and the state of
 `~/.ao`, are uploaded as the `installer-e2e-logs` artifact.
 
