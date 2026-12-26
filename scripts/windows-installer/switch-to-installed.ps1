@@ -16,7 +16,9 @@
 #               "Ayo --daemon-only" (one UAC prompt, only when Windows asks for it).
 #               Refused = nothing changed.
 #             5 start the worker detached (a one-off scheduled task, so it is not a child of Ayo)
-#   Worker    wait (up to -WaitIdleMinutes) until no session is mid-turn, back up, stop the
+#   Worker    wait (up to -WaitIdleMinutes, default 20) until no session is mid-turn (still busy
+#             then: stop, nothing changed, boot task put back; -Force goes on), record the phone
+#             connection, check the idle state once more, back up, stop the
 #             update watcher, the daily window and the daily daemon (graceful, agents keep
 #             running), install silently, start Ayo, verify (daemon from ~/.ao/app-bin, owner
 #             persistent, phone app /m/, ~/.ao/bin/ao.exe, every session id from before).
@@ -53,12 +55,14 @@ param(
 	# Stay in the foreground until the worker is done; the exit code is the result.
 	[switch]$Wait,
 	[switch]$NoNotice,
-	# Sessions in the middle of a turn: wait this long for them to become idle, then go on.
-	[int]$WaitIdleMinutes = 10,
+	# Sessions in the middle of a turn: wait this long for them to become idle. Still busy after that:
+	# stop with nothing changed, unless -Force (going on can cut that turn short).
+	[double]$WaitIdleMinutes = 20,
+	[switch]$Force,
 	[int]$ReadyTimeoutSeconds = 240,
 	[string]$ConfigFile,
 	# Only for the isolated test run on a GitHub runner (refuses anywhere else).
-	[ValidateSet('None', 'RefusePermission', 'FailBeforeStop', 'FailVerification')][string]$TestFault = 'None',
+	[ValidateSet('None', 'RefusePermission', 'BusySession', 'FailBeforeStop', 'FailVerification')][string]$TestFault = 'None',
 	# Internal: the detached part.
 	[switch]$Worker,
 	[string]$PlanFile
@@ -147,14 +151,17 @@ function Get-InstallerExeVersion {
 }
 
 function Get-BusySessions([int]$Port, [string[]]$Ignore = @()) {
+	$list = @()
 	try {
-		@(Get-Sessions $cfg $Port | Where-Object {
+		$list = @(Get-Sessions $cfg $Port | Where-Object {
 				-not $_.isTerminated -and (Get-SessionActivity $_) -eq 'active' -and ($Ignore -notcontains [string]$_.id)
 			} | ForEach-Object {
 				$n = if ($_.PSObject.Properties['displayName'] -and $_.displayName) { $_.displayName } elseif ($_.PSObject.Properties['name'] -and $_.name) { $_.name } else { '' }
 				"$($_.id) $n".Trim()
 			})
-	} catch { @() }
+	} catch { }
+	if ($TestFault -eq 'BusySession') { $list += 'test-busy (verzonnen sessie midden in een beurt)' }
+	return @($list)
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -325,12 +332,13 @@ function Get-StepList([string]$Direction, $Installer, $TaskPlan) {
 			"Installatieprogramma $($Installer.Version) staat klaar en de sha256 is gecontroleerd; check-switch.ps1 zegt READY.",
 			$perm,
 			"Het overstapprogramma gaat los van Ayo draaien (een eenmalige taak), zodat het blijft draaien als Ayo sluit.",
-			"Wachten (maximaal $WaitIdleMinutes minuten) tot geen sessie midden in een beurt zit; daarna toch doorgaan: agents blijven lopen.",
+			"Wachten (maximaal $WaitIdleMinutes minuten) tot geen sessie midden in een beurt zit; zit er daarna nog een in een beurt, dan stopt het programma met 'er is niets veranderd' (met -Force gaat het toch door).",
+			'De telefoonverbinding (aan/uit, poort, instellingen) wordt vastgelegd en na de overstap alleen gecontroleerd, nooit aan- of uitgezet.',
 			"Vastleggen in $BackupRoot : daily-status, running.json, de lopende sessie-id's, de gebruikers-PATH, de opstart-taak.",
 			'Update-watcher stoppen, het daily venster sluiten, de daily daemon netjes stoppen (POST /shutdown, niet het stopcommando van ao; agents blijven lopen).',
 			"'Ayo (daily) autostart.lnk' naar de backup verplaatsen (niet verwijderen).",
 			"Ayo $($Installer.Version) stil installeren (/S /currentuser) en starten.",
-			"Controleren: daemon vanuit ~/.ao/app-bin, owner persistent, telefoon-app /m/, ~/.ao/bin/ao.exe, en elke sessie van daarvoor loopt nog.",
+			"Controleren: daemon vanuit ~/.ao/app-bin, owner persistent, telefoonverbinding weer aan op dezelfde poort met /m/ (als hij aan stond; anders nog uit), ~/.ao/bin/ao.exe, en elke sessie van daarvoor loopt nog.",
 			'Een controle mislukt = automatisch terug naar de daily run (zelfde sessiecontrole) en een melding "teruggezet".',
 			"Gelukt: start bij aanmelden (geminimaliseerd) via $StartupLinkPath, ~/.ao/bin vooraan in de gebruikers-PATH, daily status uit (watcher en autostart starten niet meer vanzelf), melding 'gelukt'.",
 			"Log: $LogDir ; uitkomst: $ResultFile ; terugdraaien later: dit script met -SwitchBack.")
@@ -395,11 +403,12 @@ function Remove-SwitchTask {
 # =============================================================================================
 # WORKER
 # =============================================================================================
-function Wait-ForIdleSessions($Plan) {
+function Wait-ForIdleSessions($Plan, [double]$Minutes = -1) {
 	$daemon = Get-CurrentDaemon $cfg
 	if (-not $daemon) { return }
 	$ignore = @($Plan['ignoreSessions'] | Where-Object { $_ })
-	$deadline = (Get-Date).AddMinutes([int]$Plan['waitIdleMinutes'])
+	if ($Minutes -lt 0) { $Minutes = [double]$Plan['waitIdleMinutes'] }
+	$deadline = (Get-Date).AddMinutes($Minutes)
 	$last = ''
 	while ($true) {
 		$busy = @(Get-BusySessions $daemon.Port $ignore)
@@ -407,8 +416,11 @@ function Wait-ForIdleSessions($Plan) {
 		$key = ($busy -join '|')
 		if ($key -ne $last) { Write-Warn2 "$($busy.Count) sessie(s) zitten midden in een beurt; wachten tot ze klaar zijn:"; $busy | ForEach-Object { Write-Note "  $_" }; $last = $key }
 		if ((Get-Date) -ge $deadline) {
-			Write-Warn2 "na $($Plan['waitIdleMinutes']) minuten zitten er nog $($busy.Count) sessie(s) midden in een beurt; ik ga door. Hun agents blijven lopen (alleen de daemon en het venster worden vervangen)."
-			return
+			if ($Plan['force']) {
+				Write-Warn2 "na $Minutes minuten zitten er nog $($busy.Count) sessie(s) midden in een beurt; ik ga door omdat -Force is gegeven. Die beurten kunnen worden afgebroken; de agents blijven lopen."
+				return
+			}
+			throw "na $Minutes minuten zitten er nog $($busy.Count) sessie(s) midden in een beurt ($($busy -join '; ')). Doorgaan kan die beurt afbreken, dus er is niets veranderd. Probeer het later opnieuw, of gebruik -Force."
 		}
 		Start-Sleep -Seconds 5
 	}
@@ -427,33 +439,60 @@ function Stop-UpdateWatcher([hashtable]$Daily) {
 	$Daily['watcherPid'] = $null
 }
 
-function Test-PhoneApp([int]$Port) {
-	$api = "http://127.0.0.1:$Port/api/v1/mobile"
-	$wasOn = $false; $phonePort = 0
+# The phone connection (Connect Mobile) as the owner has it. Only reads: it is never switched on or off
+# here. The password field of the status is never read into this record, so it cannot end up in a log.
+function Get-PhoneState([int]$Port) {
 	try {
-		$st = Invoke-RestMethod -Uri "$api/status" -TimeoutSec 15
-		if ((Get-Prop $st 'enabled') -and [int](Get-Prop $st 'port') -gt 0) { $wasOn = $true; $phonePort = [int](Get-Prop $st 'port') }
-	} catch { }
-	try {
-		if (-not $wasOn) {
-			$r = Invoke-RestMethod -Method Post -Uri "$api/enable-lan-only" -TimeoutSec 30
-			$phonePort = [int](Get-Prop $r 'port')
+		$st = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/v1/mobile/status" -TimeoutSec 15
+		return @{
+			known = $true; enabled = [bool](Get-Prop $st 'enabled'); port = [int](Get-Prop $st 'port')
+			browserRemoteAccess = [bool](Get-Prop $st 'browserRemoteAccess'); loopbackOnly = [bool](Get-Prop $st 'loopbackOnly'); noPublicTunnel = [bool](Get-Prop $st 'noPublicTunnel')
 		}
-		if ($phonePort -le 0) { return 'Connect Mobile gaf geen poort voor de telefoon-app' }
-		$deadline = (Get-Date).AddSeconds(30)
-		$page = $null
-		while (-not $page -and (Get-Date) -lt $deadline) {
-			try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$phonePort/m/" -TimeoutSec 10 -UseBasicParsing } catch { Start-Sleep -Seconds 1 }
-		}
-		if (-not $page -or $page.StatusCode -ne 200 -or $page.Content.Length -lt 200) { return 'de telefoon-app (/m/) antwoordt niet' }
-		Write-Ok "telefoon-app /m/ antwoordt (poort $phonePort, $($page.Content.Length) bytes)"
-		return $null
-	} catch { return "telefoon-app controleren mislukt: $($_.Exception.Message)" }
-	finally { if (-not $wasOn) { try { Invoke-RestMethod -Method Post -Uri "$api/disable" -TimeoutSec 30 | Out-Null } catch { } } }
+	} catch { return @{ known = $false } }
 }
 
+function Format-PhoneState($S) {
+	if (-not $S -or -not $S['known']) { return 'onbekend' }
+	if (-not $S['enabled']) { return 'uit' }
+	return "aan, poort $($S['port']), browser-toegang $($S['browserRemoteAccess']), alleen-lokaal $($S['loopbackOnly']), geen publieke tunnel $($S['noPublicTunnel'])"
+}
+
+function Test-SamePhoneState($A, $B) {
+	foreach ($k in 'enabled', 'port', 'browserRemoteAccess', 'loopbackOnly', 'noPublicTunnel') { if ([string]$A[$k] -ne [string]$B[$k]) { return $false } }
+	return $true
+}
+
+# Compares the phone connection after a start with the one recorded before the old daemon stopped.
+# Was on: wait up to $WaitSeconds until it is back by itself, on the same port with the same settings,
+# then /m/ must answer. Was off: it must still be off (/m/ is skipped). Returns $null when fine, else the reason.
+function Test-PhoneApp([int]$Port, $Before, [int]$WaitSeconds = 60) {
+	if (-not $Before -or -not $Before['known']) { Write-Note 'telefoonverbinding: de stand van voor de overstap is niet bekend; niet gecontroleerd'; return $null }
+	if (-not $Before['enabled']) {
+		$now = Get-PhoneState $Port
+		if (-not $now['known']) { return 'telefoonverbinding: de stand na de overstap is niet te lezen' }
+		if ($now['enabled']) { return 'telefoonverbinding stond uit en staat nu aan' }
+		Write-Ok 'telefoonverbinding stond uit en staat nog uit (/m/ niet gecontroleerd)'
+		return $null
+	}
+	$deadline = (Get-Date).AddSeconds($WaitSeconds)
+	$now = $null
+	while ($true) {
+		$now = Get-PhoneState $Port
+		if ($now['known'] -and (Test-SamePhoneState $now $Before)) { break }
+		if ((Get-Date) -ge $deadline) { return "telefoonverbinding is na $WaitSeconds seconden niet terug zoals voor de overstap (voor: $(Format-PhoneState $Before); nu: $(Format-PhoneState $now))" }
+		Start-Sleep -Seconds 2
+	}
+	$page = $null
+	$pageDeadline = (Get-Date).AddSeconds(30)
+	while (-not $page -and (Get-Date) -lt $pageDeadline) {
+		try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$($Before['port'])/m/" -TimeoutSec 10 -UseBasicParsing } catch { Start-Sleep -Seconds 1 }
+	}
+	if (-not $page -or $page.StatusCode -ne 200 -or $page.Content.Length -lt 200) { return 'de telefoon-app (/m/) antwoordt niet' }
+	Write-Ok "telefoonverbinding is terug op poort $($Before['port']) met dezelfde instellingen; /m/ antwoordt ($($page.Content.Length) bytes)"
+	return $null
+}
 # Every check of step "Controleren". Returns the list of failures (empty = all good).
-function Test-InstalledRun($Ready, [string[]]$Before, [string]$ExpectedVersion) {
+function Test-InstalledRun($Ready, [string[]]$Before, [string]$ExpectedVersion, $PhoneBefore) {
 	$fail = [Collections.Generic.List[string]]::new()
 	if (Test-PathInside $Ready.Exe $AppBinDir) { Write-Ok "daemon draait vanuit ~/.ao/app-bin ($($Ready.Exe))" } else { $fail.Add("de daemon draait niet vanuit ~/.ao/app-bin maar uit $($Ready.Exe)") }
 	if (Test-PathInside $Ready.Exe $cfg.InstalledDir) { $fail.Add('de daemon draait in de installatiemap: een update of verwijdering zou alle agents stoppen') }
@@ -461,7 +500,7 @@ function Test-InstalledRun($Ready, [string[]]$Before, [string]$ExpectedVersion) 
 	if ($owner -eq 'persistent') { Write-Ok 'owner is persistent: de daemon overleeft het venster' } else { $fail.Add("owner is '$owner' in plaats van persistent") }
 	$ver = Get-InstallerExeVersion
 	if ($ExpectedVersion -and $ver -ne $ExpectedVersion) { $fail.Add("geinstalleerde versie is $ver, verwacht $ExpectedVersion") } else { Write-Ok "geinstalleerde Ayo $ver" }
-	$phone = Test-PhoneApp $Ready.Port
+	$phone = Test-PhoneApp $Ready.Port $PhoneBefore
 	if ($phone) { $fail.Add($phone) }
 	$ao = Join-Path $AoBinDir 'ao.exe'
 	if (-not (Test-Path -LiteralPath $ao)) { $fail.Add("$ao bestaat niet") }
@@ -536,6 +575,14 @@ function Invoke-SwitchWorker($Plan) {
 		Write-SwitchState $Sw
 		if ($TestFault -eq 'FailBeforeStop') { throw 'geforceerde testfout voor het stoppen (-TestFault FailBeforeStop)' }
 
+		# A new turn may have started since the first wait: look once more right before anything is stopped.
+		Wait-ForIdleSessions $Plan 5
+		# The phone connection as it is now, read only (no password), before the daemon stops.
+		$dNow = Get-CurrentDaemon $cfg
+		$Sw['phoneBefore'] = if ($dNow) { Get-PhoneState $dNow.Port } else { @{ known = $false } }
+		Write-Note "telefoonverbinding voor de overstap: $(Format-PhoneState $Sw['phoneBefore'])"
+		$Sw['phase'] = 'stopping'; Write-SwitchState $Sw
+
 		Write-Step '2/6 Stoppen (agents blijven lopen)'
 		Stop-UpdateWatcher $daily
 		Stop-DailyFrontend $cfg
@@ -573,7 +620,7 @@ function Invoke-SwitchWorker($Plan) {
 		$Sw['phase'] = 'started'; Write-SwitchState $Sw
 
 		Write-Step '5/6 Controleren'
-		$failures = @(Test-InstalledRun $ready $before ([string]$Plan['version']))
+		$failures = @(Test-InstalledRun $ready $before ([string]$Plan['version']) $Sw['phoneBefore'])
 		if ($failures.Count -gt 0) { throw "controle mislukt: $($failures -join ' | ')" }
 		$Sw['phase'] = 'verified'; Write-SwitchState $Sw
 
@@ -585,10 +632,24 @@ function Invoke-SwitchWorker($Plan) {
 	} catch {
 		$why = "$($_.Exception.Message)"
 		Write-Warn2 "Er ging iets mis: $why"
+		if ($Sw['phase'] -eq 'worker') {
+			# Nothing was stopped yet: the daily run is untouched and keeps running. Only the boot task,
+			# which the launcher already repointed, has to go back. No restart of the daily run.
+			Write-Warn2 'Er is nog niets gestopt of veranderd; alleen de opstart-taak wordt teruggezet.'
+			$tasksOk = $false
+			try { $tasksOk = [bool](Restore-BootTasks $Sw) } catch { Write-Warn2 "opstart-taak terugzetten mislukt: $($_.Exception.Message)" }
+			$Sw['phase'] = 'rolledback'; $Sw['failure'] = $why; Write-SwitchState $Sw
+			$text = if ($tasksOk) { "Gestopt zonder iets te veranderen: $why" } else { "Gestopt, maar de opstart-taak terugzetten lukte niet ($why). Herstel: dit script met -SwitchBack. Zie het logboek $($script:LogFile)." }
+			$code = if ($tasksOk) { 3 } else { 5 }
+			Write-Result $(if ($tasksOk) { 'niet-gereed' } else { 'mislukt' }) $text $code @{ reason = $why; nothingChanged = [bool]$tasksOk }
+			Send-Notice $text
+			$script:ExitCode = $code
+			return
+		}
 		Write-Warn2 'Automatisch terug naar de daily run.'
 		$Sw['phase'] = 'failed'; $Sw['failure'] = $why; Write-SwitchState $Sw
 		$back = Invoke-WayBack $Sw $before "overstap mislukt: $why"
-		$allBack = $back.DailyBack -and $back.SessionsOk -and $back.TasksOk
+		$allBack = $back.DailyBack -and $back.SessionsOk -and $back.PhoneOk -and $back.TasksOk
 		$text = if ($allBack) { "Teruggezet: de overstap lukte niet ($why). Ayo (daily) draait weer en alle $($before.Count) sessie(s) lopen." }
 			elseif ($back.DailyBack) { "Teruggezet, maar niet alles: $($back.Problems -join '; '). Zie het logboek $($script:LogFile)." }
 			else { "Terugzetten is niet gelukt: $($back.Problems -join '; '). Zie het logboek $($script:LogFile)." }
@@ -654,7 +715,7 @@ function Invoke-WayBack([hashtable]$Sw, [string[]]$Before, [string]$Reason, [swi
 
 	# 3. Start the daily run again with the script the shortcuts use; it starts the watcher and the
 	#    window and adopts the sessions.
-	$dailyBack = $false; $sessionsOk = $false
+	$dailyBack = $false; $sessionsOk = $false; $phoneOk = $true
 	try {
 		$start = Join-Path $cfg.ScriptsDir 'start-daily-ao.ps1'
 		if (-not (Test-Path -LiteralPath $start)) { $start = Join-Path $PSScriptRoot '..\daily-ao\start-daily-ao.ps1' }
@@ -674,6 +735,9 @@ function Invoke-WayBack([hashtable]$Sw, [string[]]$Before, [string]$Reason, [swi
 		$left = @($Before | Where-Object { (Get-LiveSessionIds $cfg $ready.Port) -notcontains $_ })
 		$sessionsOk = ($left.Count -eq 0)
 		if (-not $sessionsOk) { $problems.Add("sessie(s) lopen niet meer: $($left -join ', ')") }
+		# The same phone check as after the switch: back on its own, on the same port, never switched by this script.
+		$ph = Test-PhoneApp $ready.Port $Sw['phoneBefore']
+		if ($ph) { $phoneOk = $false; $problems.Add($ph) }
 		$daily = Read-DailyState $cfg
 		$daily['pendingSessions'] = @()
 		Write-DailyState $cfg $daily
@@ -684,7 +748,7 @@ function Invoke-WayBack([hashtable]$Sw, [string[]]$Before, [string]$Reason, [swi
 	if (-not $tasksOk -and -not ($problems -match 'opstart-taak')) { $problems.Add('de opstart-taak staat nog op de nieuwe app (herstel: dit script met -SwitchBack)') }
 	$Sw['phase'] = 'rolledback'
 	Write-SwitchState $Sw
-	[pscustomobject]@{ DailyBack = $dailyBack; SessionsOk = $sessionsOk; TasksOk = $tasksOk; Problems = @($problems) }
+	[pscustomobject]@{ DailyBack = $dailyBack; SessionsOk = $sessionsOk; PhoneOk = $phoneOk; TasksOk = $tasksOk; Problems = @($problems) }
 }
 
 # The way back on purpose (-SwitchBack), worker part.
@@ -694,9 +758,14 @@ function Invoke-SwitchBackWorker($Plan) {
 	$d = Get-CurrentDaemon $cfg
 	Send-Notice 'Ayo gaat terug naar de daily run. Dit duurt een paar minuten; je sessies blijven lopen.' 8
 	Wait-ForIdleSessions $Plan
-	if ($d) { $daily = Read-DailyState $cfg; $before = @(Save-SessionSnapshot $cfg $d.Port 'before-switch-back' $daily) }
+	if ($d) {
+		$daily = Read-DailyState $cfg; $before = @(Save-SessionSnapshot $cfg $d.Port 'before-switch-back' $daily)
+		$Sw['phoneBefore'] = Get-PhoneState $d.Port
+		Write-Note "telefoonverbinding voor het terugzetten: $(Format-PhoneState $Sw['phoneBefore'])"
+		Write-SwitchState $Sw
+	}
 	$back = Invoke-WayBack $Sw $before 'op verzoek: terug naar de daily run' -TasksFirst
-	$ok = $back.DailyBack -and $back.SessionsOk -and $back.TasksOk
+	$ok = $back.DailyBack -and $back.SessionsOk -and $back.PhoneOk -and $back.TasksOk
 	$text = if ($ok) { "Teruggezet: Ayo (daily) draait weer en alle $($before.Count) sessie(s) lopen." } else { "Terugzetten niet helemaal gelukt: $($back.Problems -join '; '). Zie het logboek $($script:LogFile)." }
 	$code = if ($ok) { 4 } elseif ($back.DailyBack) { 4 } else { 5 }
 	Write-Result $(if ($back.DailyBack) { 'teruggezet' } else { 'mislukt' }) $text $code @{ allBack = [bool]$ok }
@@ -772,12 +841,15 @@ function Invoke-Launcher {
 	if (-not $ready) { throw 'check-switch.ps1 zegt NOT READY (zie LET OP hierboven). Er is niets veranderd.' }
 	Write-Ok 'check-switch.ps1: READY'
 
-	$ignore = @(if ($env:AO_SESSION_ID) { $env:AO_SESSION_ID })
+	# The session that starts this script only counts as idle together with -Wait (then it sits in this very command,
+	# not in the middle of an answer). Without -Wait it is a normal chat turn that is still finishing its reply to
+	# the owner, and a switch now would cut that reply off, so it is waited for like every other session.
+	$ignore = @(if ($env:AO_SESSION_ID -and $Wait) { $env:AO_SESSION_ID })
 	if ($daemon) {
 		$busy = @(Get-BusySessions $daemon.Port $ignore)
-		if ($busy.Count -gt 0) { Write-Warn2 "$($busy.Count) sessie(s) zitten nu midden in een beurt; het overstapprogramma wacht daar op (maximaal $WaitIdleMinutes min):"; $busy | ForEach-Object { Write-Note "  $_" } }
+		if ($busy.Count -gt 0) { Write-Warn2 "$($busy.Count) sessie(s) zitten nu midden in een beurt; het overstapprogramma wacht daar op (maximaal $WaitIdleMinutes min; daarna stopt het zonder iets te veranderen, behalve met -Force):"; $busy | ForEach-Object { Write-Note "  $_" } }
 		else { Write-Ok 'geen enkele andere sessie zit midden in een beurt' }
-		if ($ignore.Count -gt 0) { Write-Note "deze sessie ($($ignore[0])) telt niet mee: die draait dit script" }
+		if ($ignore.Count -gt 0) { Write-Note "deze sessie ($($ignore[0])) telt niet mee: die wacht in dit commando (-Wait)" }
 	}
 
 	$steps = @(Get-StepList $direction $installer $taskPlan)
@@ -818,7 +890,7 @@ function Invoke-Launcher {
 	$planFile = Join-Path $InstallerHome "plan-$($script:Stamp).json"
 	@{
 		stamp = $script:Stamp; direction = $direction; version = if ($installer) { $installer.Version } else { '' }
-		installer = if ($installer) { $installer.Path } else { '' }; waitIdleMinutes = $WaitIdleMinutes; readyTimeoutSeconds = $ReadyTimeoutSeconds
+		installer = if ($installer) { $installer.Path } else { '' }; waitIdleMinutes = $WaitIdleMinutes; force = [bool]$Force; readyTimeoutSeconds = $ReadyTimeoutSeconds
 		ignoreSessions = @($ignore); noNotice = [bool]$NoNotice; testFault = $TestFault
 	} | ConvertTo-Json | Set-Content -LiteralPath $planFile -Encoding utf8
 	Write-Step 'Het overstapprogramma starten (los van Ayo)'

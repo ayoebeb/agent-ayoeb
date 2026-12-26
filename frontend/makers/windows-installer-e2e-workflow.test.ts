@@ -137,7 +137,7 @@ describe("the switch script test", () => {
 	});
 
 	it("covers a wrong checksum, a refused permission, a forced failure, success and the way back", () => {
-		for (const needle of ["'A: a wrong sha256", "'B: a refused permission", "'B2: a failure before the stop", "'C: a forced failure goes back by itself", "'D: the switch succeeds", "'E: -SwitchBack"]) {
+		for (const needle of ["'A: a wrong sha256", "'B: a refused permission", "'B2: a failure before the stop", "'B3: a session still busy","'C: a forced failure goes back by itself", "'D: the switch succeeds", "'E: -SwitchBack"]) {
 			expect(switchTest).toContain(needle);
 		}
 		expect(switchTest).toContain("RefusePermission");

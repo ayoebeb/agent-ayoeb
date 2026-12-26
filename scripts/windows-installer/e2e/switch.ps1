@@ -67,6 +67,21 @@ function ConvertTo-List($R) {
 	foreach ($n in 'data', 'sessions', 'projects', 'items') { if ($R.PSObject.Properties.Name -contains $n) { return @($R.$n) } }
 	@($R)
 }
+# The phone connection as the status endpoint reports it (never the password).
+function Get-PhoneNow {
+	try {
+		$s = Invoke-RestMethod -Uri "$Api/api/v1/mobile/status" -TimeoutSec 8
+		@{ enabled = [bool]$s.enabled; port = [int]$s.port; browserRemoteAccess = [bool]$s.browserRemoteAccess; loopbackOnly = [bool]$s.loopbackOnly; noPublicTunnel = [bool]$s.noPublicTunnel }
+	} catch { $null }
+}
+function Test-SamePhone($A, $B) { if (-not $A -or -not $B) { return $false }; foreach ($k in 'enabled', 'port', 'browserRemoteAccess', 'loopbackOnly', 'noPublicTunnel') { if ([string]$A[$k] -ne [string]$B[$k]) { return $false } }; $true }
+# The phone connection was on before: it must be back by itself, on the same port with the same settings, and /m/ must answer.
+function Assert-PhoneSame([string]$Why) {
+	$null = Wait-Until { Test-SamePhone (Get-PhoneNow) $ctx.Phone } 60 "$Why : the phone connection is back with the same settings"
+	Log "  ok: $Why : the phone connection is on, port $($ctx.Phone.port), same settings"
+	$null = Wait-Until { (Invoke-WebRequest -Uri "http://127.0.0.1:$($ctx.Phone.port)/m/" -UseBasicParsing -TimeoutSec 8).StatusCode -eq 200 } 30 "$Why : /m/ answers"
+	Log "  ok: $Why : the phone app /m/ answers"
+}
 function Get-LiveIds {
 	@(ConvertTo-List (Invoke-RestMethod -Uri "$Api/api/v1/sessions?includeTerminated=false" -TimeoutSec 15) | Where-Object { -not $_.isTerminated } | ForEach-Object { [string]$_.id } | Sort-Object)
 }
@@ -144,6 +159,7 @@ function Assert-DailyRunning([string[]]$Sessions, [int[]]$PtyPids, [string]$Task
 	Assert ((Get-UserPath) -ceq $PathBefore) "$Why : the user PATH is exactly as it was"
 	Assert ((Get-DailyState).active -eq $true) "$Why : the daily state is active"
 	Assert ((Get-InstalledAppPids).Count -eq 0) "$Why : the installed Ayo is not running"
+	Assert-PhoneSame $Why
 }
 
 $sessionNames = @('invented session one', 'invented session two')
@@ -200,6 +216,10 @@ try {
 		Wait-Until { Get-Health } 60 'the daily daemon'
 		$projectless = $sessionNames | ForEach-Object { Invoke-Ao @('spawn', '--standalone', '--harness', 'aider', '--mode', 'tui', '--name', $_, '--skip-agent-check') }
 		Start-Sleep -Seconds 8
+		# The owner's phone connection is on (private network only); it must survive every scenario untouched.
+		Invoke-RestMethod -Method Post -Uri "$Api/api/v1/mobile/enable-lan-only" -TimeoutSec 30 | Out-Null
+		$ctx.Phone = Get-PhoneNow
+		Assert ($ctx.Phone -and $ctx.Phone.enabled -and $ctx.Phone.port -gt 0) "the phone connection is on (port $($ctx.Phone.port))"
 		$ctx.Sessions = Get-LiveIds
 		$ctx.PtyPids = Get-PtyHostPids
 		$ctx.PathBefore = Get-UserPath
@@ -230,17 +250,29 @@ try {
 		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after B'
 	}
 
-	# The boot task is already repointed when the worker starts; a failure before anything is stopped must put it back.
-	Step 'B2: a failure before the stop goes back too' {
+	# The boot task is already repointed when the worker starts; a failure before anything is stopped must put it
+	# back and leave the daily run completely alone (no restart at all).
+	Step 'B2: a failure before the stop changes nothing' {
 		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'FailBeforeStop')
-		Assert ($r.Code -eq 4) "exit code 4, back at the daily run (was $($r.Code))"
+		Assert ($r.Code -eq 3) "exit code 3, nothing changed (was $($r.Code))"
 		$res = Get-LastResult
-		Assert ($res.outcome -eq 'teruggezet' -and $res.allBack -eq $true) "the result says 'teruggezet' and everything came back ($($res.text))"
+		Assert ($res.outcome -eq 'niet-gereed' -and $res.nothingChanged -eq $true) "the result says nothing changed ($($res.text))"
+		Assert ((Get-Health).pid -eq $ctx.DailyDaemonPid) 'the daily daemon was never touched (same process)'
 		Assert ((Get-InstalledVersion) -eq '0.15.3') 'nothing was installed'
 		Assert ((Get-Content (Get-ChildItem (Join-Path $InstallerHome 'logs') -Filter 'switch-*-worker.log' | Sort-Object LastWriteTime | Select-Object -Last 1).FullName -Raw) -match 'testfout voor het stoppen') 'the log names the forced failure'
 		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after B2'
 	}
 
+	# A session still in the middle of a turn after the waiting time: stop, nothing changed, boot task put back (no -Force).
+	Step 'B3: a session still busy after the wait stops the switch' {
+		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'BusySession', '-WaitIdleMinutes', '0.05')
+		Assert ($r.Code -eq 3) "exit code 3, nothing changed (was $($r.Code))"
+		$res = Get-LastResult
+		Assert ($res.outcome -eq 'niet-gereed' -and $res.nothingChanged -eq $true -and $res.text -match 'midden in een beurt') "the result says a session was still busy and nothing changed ($($res.text))"
+		Assert ((Get-Health).pid -eq $ctx.DailyDaemonPid) 'the daily daemon was never touched (same process)'
+		Assert ((Get-InstalledVersion) -eq '0.15.3') 'nothing was installed'
+		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after B3'
+	}
 	Step 'C: a forced failure goes back by itself' {
 		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'FailVerification')
 		Assert ($r.Code -eq 4) "exit code 4, back at the daily run (was $($r.Code))"
@@ -263,6 +295,7 @@ try {
 		Assert ((Get-Content -Raw (Join-Path $AoHome 'running.json') | ConvertFrom-Json).owner -eq 'persistent') 'owner is persistent'
 		Assert (((Get-LiveIds) -join ',') -eq ($ctx.Sessions -join ',')) 'every live session from before is still live'
 		Assert (((Get-PtyHostPids) -join ',') -eq ($ctx.PtyPids -join ',')) 'the very same session processes run'
+		Assert-PhoneSame 'after D'
 		Assert ((Get-InstalledAppPids).Count -ge 1) 'the installed Ayo runs'
 		Assert ((Get-InstalledVersion) -eq $NextVersion) "Windows lists version $NextVersion"
 		Assert (Test-Path (Join-Path $AoHome 'bin\ao.exe')) '~/.ao/bin/ao.exe exists'
