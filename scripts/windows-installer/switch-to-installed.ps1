@@ -276,6 +276,8 @@ function Get-BootTaskPlan($Daily) {
 function Set-BootTasks([hashtable]$Sw, $TaskPlan) {
 	if (@($TaskPlan.Ops).Count -eq 0) { Write-Ok 'geen opstart-taak van Ayo (daily) gevonden: er is geen toestemming nodig; na de overstap start Ayo alleen bij het aanmelden'; return }
 	$Sw['tasks'] = @($TaskPlan.Records)
+	# Keep the new definition too: a -SwitchBack that stops (a session still busy) puts it back with it.
+	foreach ($r in $Sw['tasks']) { $op = @($TaskPlan.Ops | Where-Object { $_.path -eq $r.path -and $_.name -eq $r.name })[0]; if ($op) { $r['newXml'] = $op.xml } }
 	Write-SwitchState $Sw
 	try {
 		if ($TestFault -eq 'RefusePermission') { throw 'Geen toestemming gegeven (UAC); er is niets aangepast.' }
@@ -320,6 +322,28 @@ function Restore-BootTasks([hashtable]$Sw) {
 	}
 	Write-SwitchState $Sw
 	return (@($Sw['tasks'] | Where-Object { $_ -and -not $_['restored'] }).Count -eq 0)
+}
+
+# The reverse of Restore-BootTasks: a -SwitchBack that stops with nothing changed (the installed Ayo keeps
+# running) must leave the boot task on the installed Ayo again, as the switch had set it.
+function Restore-InstalledBootTasks([hashtable]$Sw) {
+	$ops = @(); $purpose = @(); $todo = @()
+	foreach ($r in @($Sw['tasks'] | Where-Object { $_ -and $_['restored'] })) {
+		if (-not $r['newXml']) { Write-Warn2 "taak $($r.path)$($r.name): de definitie van de geinstalleerde Ayo is niet bewaard; niet opnieuw ingesteld"; continue }
+		$ops += @{ op = 'register'; path = $r.path; name = $r.name; xml = $r.newXml; logonType = $r.logonType; dacl = $r.originalDacl }
+		$purpose += "Taak '$($r.path)$($r.name)': weer de geinstalleerde Ayo laten starten (--daemon-only), omdat het terugzetten is gestopt."
+		$todo += $r
+	}
+	if ($ops.Count -gt 0) { Invoke-TaskOps $cfg $ops $purpose }
+	foreach ($r in $todo) {
+		$now = Get-TaskDefinitionInfo $r.path $r.name
+		if ($now -and $now.Xml -notmatch '--daemon-only') { Write-Warn2 "taak $($r.path)$($r.name) wijst niet naar de geinstalleerde Ayo na het opnieuw instellen"; continue }
+		$r['restored'] = $false
+		if ($now) { $r['newHash'] = $now.XmlHash }
+		Write-Ok "taak $($r.path)$($r.name) start weer de geinstalleerde Ayo (--daemon-only)"
+	}
+	Write-SwitchState $Sw
+	return (@($Sw['tasks'] | Where-Object { $_ -and $_['restored'] }).Count -eq 0)
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -757,12 +781,32 @@ function Invoke-SwitchBackWorker($Plan) {
 	$before = @()
 	$d = Get-CurrentDaemon $cfg
 	Send-Notice 'Ayo gaat terug naar de daily run. Dit duurt een paar minuten; je sessies blijven lopen.' 8
-	Wait-ForIdleSessions $Plan
-	if ($d) {
-		$daily = Read-DailyState $cfg; $before = @(Save-SessionSnapshot $cfg $d.Port 'before-switch-back' $daily)
-		$Sw['phoneBefore'] = Get-PhoneState $d.Port
-		Write-Note "telefoonverbinding voor het terugzetten: $(Format-PhoneState $Sw['phoneBefore'])"
-		Write-SwitchState $Sw
+	# Nothing is stopped yet in this part. The launcher already put the boot task back on the daily launcher,
+	# so a stop here (a session still busy after the wait, or any other failure) sets it back on the
+	# installed Ayo, which keeps running: nothing changed.
+	try {
+		Wait-ForIdleSessions $Plan
+		if ($d) {
+			$daily = Read-DailyState $cfg; $before = @(Save-SessionSnapshot $cfg $d.Port 'before-switch-back' $daily)
+			$Sw['phoneBefore'] = Get-PhoneState $d.Port
+			Write-Note "telefoonverbinding voor het terugzetten: $(Format-PhoneState $Sw['phoneBefore'])"
+			Write-SwitchState $Sw
+		}
+		if ($TestFault -eq 'FailBeforeStop') { throw 'geforceerde testfout voor het stoppen (-TestFault FailBeforeStop)' }
+		# A new turn may have started since the first wait: look once more right before anything is stopped.
+		Wait-ForIdleSessions $Plan 5
+	} catch {
+		$why = "$($_.Exception.Message)"
+		Write-Warn2 "Er ging iets mis: $why"
+		Write-Warn2 'Er is nog niets gestopt of veranderd; alleen de opstart-taak wordt weer op de geinstalleerde Ayo gezet.'
+		$tasksOk = $false
+		try { $tasksOk = [bool](Restore-InstalledBootTasks $Sw) } catch { Write-Warn2 "opstart-taak opnieuw instellen mislukt: $($_.Exception.Message)" }
+		$text = if ($tasksOk) { "Gestopt zonder iets te veranderen: $why" } else { "Gestopt, maar de opstart-taak staat nog op Ayo (daily) ($why). Herstel: dit script opnieuw zonder -SwitchBack, of -SwitchBack nog eens. Zie het logboek $($script:LogFile)." }
+		$code = if ($tasksOk) { 3 } else { 5 }
+		Write-Result $(if ($tasksOk) { 'niet-gereed' } else { 'mislukt' }) $text $code @{ reason = $why; nothingChanged = [bool]$tasksOk }
+		Send-Notice $text
+		$script:ExitCode = $code
+		return
 	}
 	$back = Invoke-WayBack $Sw $before 'op verzoek: terug naar de daily run' -TasksFirst
 	$ok = $back.DailyBack -and $back.SessionsOk -and $back.PhoneOk -and $back.TasksOk

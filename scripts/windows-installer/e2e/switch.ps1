@@ -316,6 +316,26 @@ try {
 		Assert (($now -join ';') -eq ($ctx.Sentinels -join ';')) '~/.ao/data and the sentinel files did not change'
 	}
 
+	# -SwitchBack with a session still busy after the wait: the launcher already put the boot task back on the daily
+	# launcher, so the worker must set it on the installed Ayo again and leave everything running.
+	Step 'D2: -SwitchBack with a busy session stops with nothing changed' {
+		$pidBefore = [int](Get-Health).pid
+		$r = Invoke-Switch @('-SwitchBack', '-Yes', '-Wait', '-NoNotice', '-TestFault', 'BusySession', '-WaitIdleMinutes', '0.05')
+		Assert ($r.Code -eq 3) "exit code 3, nothing changed (was $($r.Code))"
+		$res = Get-LastResult
+		Assert ($res.outcome -eq 'niet-gereed' -and $res.nothingChanged -eq $true -and $res.text -match 'midden in een beurt') "the result says a session was still busy and nothing changed ($($res.text))"
+		$h = Get-Health
+		Assert ([int]$h.pid -eq $pidBefore -and $h.executablePath.StartsWith((Join-Path $AoHome 'app-bin') + '\', [StringComparison]::OrdinalIgnoreCase)) 'the installed daemon was never touched (same process)'
+		Assert (((Get-LiveIds) -join ',') -eq ($ctx.Sessions -join ',')) 'every live session is still live'
+		Assert (((Get-PtyHostPids) -join ',') -eq ($ctx.PtyPids -join ',')) 'the very same session processes run'
+		Assert ((Get-InstalledAppPids).Count -ge 1) 'the installed Ayo still runs'
+		$xml = Get-TaskXml
+		Assert ($xml -match '--daemon-only' -and $xml -notmatch 'start-daily-ao') 'the boot task is back on the installed Ayo (--daemon-only)'
+		Assert ((Get-DailyState).active -eq $false) 'the daily state is still off'
+		Assert (Test-Path $AyoLink) "'Ayo.lnk' is still in the Startup folder"
+		Assert (((Get-UserPath) -split ';')[0] -ieq (Join-Path $AoHome 'bin')) '~/.ao/bin is still first on the user PATH'
+		Assert-PhoneSame 'after D2'
+	}
 	Step 'E: -SwitchBack returns to the daily run' {
 		$r = Invoke-Switch @('-SwitchBack', '-Yes', '-Wait', '-NoNotice')
 		Assert ($r.Code -eq 4) "exit code 4, at the daily run (was $($r.Code))"
