@@ -2868,6 +2868,13 @@ export async function setMacDifferentialUpdates(
   });
 }
 
+// On Windows the update installer runs without its wizard: the Restart click is the
+// owner's consent, and the visible installer stopped on its "Completing setup" page
+// (found by the installer end-to-end test), so the app never came back. The installer
+// is per-user and needs no elevation. The flag means nothing on the other platforms.
+function silentInstallerOnThisOs(): boolean {
+  return process.platform === "win32";
+}
 // getMacInstallBlocker is the macOS install preflight. An app launched straight
 // from where it was downloaded runs under App Translocation: a randomized
 // READ-ONLY mount beneath /private/var/folders/.../AppTranslocation. Squirrel
@@ -2925,9 +2932,17 @@ export function getMacInstallBlocker(): string | undefined {
 // lie in both directions: the quit-time install fails as silently as the button
 // did, and #3527's dialog only ever covered the button. Turning it off makes
 // the staged build wait for a location it can actually install from.
+// The installed Windows app installs an update only when the owner clicks
+// restart, never as a side effect of quitting. main.ts turns this off there.
+let installOnQuitAllowed = true;
+export function setInstallOnQuitAllowed(allowed: boolean): void {
+  installOnQuitAllowed = allowed;
+  autoUpdater.autoInstallOnAppQuit = autoUpdater.autoInstallOnAppQuit && allowed;
+}
+
 function applyInstallOnQuitPolicy(): void {
   const blocker = getMacInstallBlocker();
-  autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
+  autoUpdater.autoInstallOnAppQuit = installOnQuitAllowed && blocker === undefined &&!awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
   if (awaitingStagedReplacement) {
     console.info(
       "install-on-quit disabled until the replacement build is staged; the cached one belongs to a channel the user left",
@@ -3000,7 +3015,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
     try {
-      autoUpdater.quitAndInstall(false, true);
+      autoUpdater.quitAndInstall(silentInstallerOnThisOs(), true);
     } catch (error) {
       clearUpdateRestartRequest();
       throw error;
@@ -3068,7 +3083,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       ]);
       assertInstallActive();
       recordUpdateDiagnostic("quit-and-install", { version });
-      autoUpdater.quitAndInstall(false, true);
+      autoUpdater.quitAndInstall(silentInstallerOnThisOs(), true);
       if (!updateRestartRequested) throw nativePreparationError ?? new Error("The installer could not restart Ayo.");
     } catch (err) {
       if (installAbandoned) {

@@ -3891,7 +3891,7 @@ describe("quitAndInstallUpdate", () => {
       nativeAutoUpdater.emit("update-downloaded");
       await Promise.all([install, duplicate, afterDownloadedEvent]);
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
-      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true);
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(process.platform === "win32", true);
     } finally {
       restore();
     }
@@ -4252,7 +4252,7 @@ describe("quitAndInstallUpdate", () => {
       await module.quitAndInstallUpdate();
 
       expect(dialog.showMessageBox).not.toHaveBeenCalled();
-      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true);
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(process.platform === "win32", true);
     } finally {
       restore();
     }

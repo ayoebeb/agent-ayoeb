@@ -1009,7 +1009,10 @@ function Get-CurrentDaemon($cfg) {
 	if (-not $run -or -not $run.port) { return $null }
 	$h = Get-DaemonHealth ([int]$run.port)
 	if (-not $h -or [int]$h.pid -ne [int]$run.pid) { return $null }
+	# The installed app runs its daemon from a copy under <AO home>\app-bin (so an
+	# update or uninstall never kills agents); the in-place binary is the old maker's.
 	$kind = if (Test-SamePath $h.executablePath $cfg.InstalledAo) { 'installed' }
+		elseif (Test-PathInside $h.executablePath (Join-Path $cfg.AoHome 'app-bin')) { 'installed' }
 		elseif (Test-PathInside $h.executablePath (Join-Path $cfg.Frontend 'daemon')) { 'daily' }
 		else { 'other' }
 	# A headless daemon (`ao daemon`) writes no owner; never assume optional fields.

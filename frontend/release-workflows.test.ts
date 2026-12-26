@@ -73,7 +73,12 @@ describe("desktop release workflows", () => {
   it("prevents public workflows from mutating releases or release tags", async () => {
     const workflows = await readWorkflows();
 
-    expect(findReleaseMutationViolations(workflows)).toEqual([]);
+    // windows-installer.yml is the one owner-approved exception: it publishes the Windows installer to
+    // this repository's releases. It is off unless the repository variable WINDOWS_INSTALLER_BUILD is set, and
+    // makers/windows-installer-workflow.test.ts pins its permissions (a write token only in the release job).
+    const checked = workflows.filter(({ name }) => name !== "windows-installer.yml");
+    expect(checked.length).toBe(workflows.length - 1);
+    expect(findReleaseMutationViolations(checked)).toEqual([]);
   });
 
   it("recognizes multiline mutations without rejecting allowed workflows", () => {

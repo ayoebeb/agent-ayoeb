@@ -21,6 +21,9 @@ export function resolveDaemonLaunch(
 	appPath: string,
 	homeDir: string,
 	platform: NodeJS.Platform,
+	// A copy of the bundled daemon outside the install folder (see
+	// main/daemon-staging.ts). Used instead of the in-place binary when given.
+	stagedDaemonCommand?: string,
 ): DaemonLaunchSpec | null {
 	const configuredCommand = env.AO_DAEMON_COMMAND?.trim();
 	if (configuredCommand) {
@@ -47,7 +50,7 @@ export function resolveDaemonLaunch(
 	}
 
 	return {
-		command: joinPath(resourcesPath, "daemon", bundledDaemonBinaryName(platform)),
+		command: stagedDaemonCommand || joinPath(resourcesPath, "daemon", bundledDaemonBinaryName(platform)),
 		args: ["daemon"],
 		cwd: joinPath(homeDir, ".ao"),
 		shell: false,

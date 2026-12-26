@@ -1,0 +1,242 @@
+# .github/workflows/windows-installer.yml
+name: Windows installer release
+
+# After a merge to main, once the CI run of that merge has PASSED, build the
+# Windows installer and publish it as a GitHub release. The installed Ayo checks
+# these releases (the owner/repo baked into its app-update.yml), downloads the
+# newest one in the background and shows "update ready"; it installs and restarts
+# only when the owner clicks. Agents keep running: the daemon runs from ~/.ao,
+# not from the install folder the installer replaces.
+#
+# WRITTEN BUT NOT ENABLED. Every job is gated on the repository variable
+# WINDOWS_INSTALLER_BUILD being "true". It does not exist, so every run of this
+# workflow shows up as skipped and nothing is built, tagged or published. The
+# owner switches it on (Settings > Secrets and variables > Actions > Variables)
+# after their own test. To release right away after switching on, re-run the
+# latest CI run on main.
+#
+# What it does, in order:
+#   plan     decide IF a release is needed and which version. Read-only.
+#   build    build the installer with that version. Read-only, no token, no secret.
+#   release  the only job with write access: create the release, keep the newest
+#            few, remove older ones.
+#
+# A release is made only when
+#   - the CI run for that merge finished green (workflow_run, conclusion success),
+#   - that commit is still the tip of main (a newer merge makes its own release),
+#   - the app itself changed since the last release (docs, tests and CI-file
+#     changes alone never make one; see frontend/makers/release-feed.ts).
+# Versions come from frontend/makers/release-feed.ts: one patch above the highest
+# release, starting at 0.16.0, so they only go up and beat the installed 0.15.3.
+# No secrets are used: the one token is the run's own, held only by the steps that
+# call GitHub, and never put into the installer.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+# One release at a time, so two merges can never pick the same version number.
+concurrency:
+  group: windows-installer-release
+  cancel-in-progress: false
+
+env:
+  # How many releases stay available to go back to. Older ones are removed.
+  KEEP_RELEASES: "5"
+
+jobs:
+  plan:
+    name: Plan the release
+    if: ${{ vars.WINDOWS_INSTALLER_BUILD == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          skip() { echo "release=false" >> "$GITHUB_OUTPUT"; echo "No release: $1"; echo "No release: $1" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [ "$tip" = "$SHA" ] || skip "a newer merge is already on main; its own run decides."
+
+          tags="$(gh release list --limit 200 --json tagName --jq '.[].tagName')"
+          latest_tag="$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+
+          if [ -n "$latest_tag" ]; then
+            last_sha="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$latest_tag" --jq .target_commitish)"
+            if git cat-file -e "$last_sha^{commit}" 2>/dev/null; then
+              changed="$(git diff --name-only "$last_sha" "$SHA" | node frontend/makers/release-feed.ts app-changed)"
+              [ "$changed" = "true" ] || skip "only docs, tests or CI files changed since $latest_tag."
+            fi
+          fi
+
+          version="$(printf '%s\n' "$tags" | node frontend/makers/release-feed.ts next-version)"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release $version from $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build the installer
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+      # The daemon is compiled by build-daemon.mjs during premake, so the Go
+      # toolchain must be present and pinned.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+      - name: Install product UI dependencies
+        run: npm ci
+        working-directory: packages/product-ui
+      - name: Set the release version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: npm pkg set version="$VERSION"
+      # No VITE_WORKOS_CLIENT_ID and no token: the daemon keeps its built-in
+      # default, exactly like the daily run, and nothing secret can end up inside.
+      - name: Build the installer (unsigned)
+        env:
+          # Bake the update feed's owner/repo from the repo this build runs in.
+          AO_RELEASE_REPO: ${{ github.repository }}
+        run: npm run make
+      - name: Verify the baked update feed and the installer name
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          owner="$(sed -n 's/^owner:[[:space:]]*//p' app-update.yml)"
+          repo="$(sed -n 's/^repo:[[:space:]]*//p' app-update.yml)"
+          echo "baked feed: $owner/$repo (expected $GITHUB_REPOSITORY)"
+          [ "$owner/$repo" = "$GITHUB_REPOSITORY" ] || { echo "::error::app-update.yml bakes $owner/$repo, not $GITHUB_REPOSITORY" >&2; exit 1; }
+          [ -f "out/make/Ayo-Setup-$VERSION.exe" ] || { echo "::error::out/make/Ayo-Setup-$VERSION.exe was not built" >&2; ls out/make >&2; exit 1; }
+      - name: Check that no token or key ended up in the app
+        run: |
+          set -euo pipefail
+          # Prints file names only, never the matching text.
+          if grep -rlaE 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' out/*-win32-x64/resources; then
+            echo "::error::a GitHub token pattern was found in the packaged app" >&2
+            exit 1
+          fi
+      - name: Write the update file and digest
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          cp "out/make/Ayo-Setup-$VERSION.exe" dist-release/
+          node makers/release-feed.ts latest-yml "dist-release/Ayo-Setup-$VERSION.exe" "$VERSION" dist-release/latest.yml
+          hash="$(openssl dgst -sha256 "dist-release/Ayo-Setup-$VERSION.exe" | awk '{print $NF}')"
+          echo "$hash  Ayo-Setup-$VERSION.exe" > dist-release/sha256.txt
+          cat dist-release/latest.yml
+      # Hand-over to the release job only; deleted after a day.
+      - name: Hand the files to the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayo-windows-release
+          path: frontend/dist-release/*
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: [plan, build]
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The only write permission in this workflow: create and remove releases.
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ayo-windows-release
+          path: dist-release
+      - name: Check the files before publishing
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist-release
+          sha256sum -c sha256.txt
+          grep -q "^version: $VERSION$" latest.yml
+          grep -q "path: Ayo-Setup-$VERSION.exe$" latest.yml
+      - name: Create the release (hidden until every file is uploaded)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # A hidden draft left by an earlier failed run is replaced; a published release never is.
+          stale="$(gh release list --limit 200 --json tagName,isDraft --jq ".[] | select(.isDraft and .tagName == \"$tag\") | .tagName")"
+          if [ -n "$stale" ]; then
+            gh release delete "$tag" --yes
+          fi
+          gh release create "$tag" \
+            "dist-release/Ayo-Setup-$VERSION.exe" dist-release/latest.yml dist-release/sha256.txt \
+            --draft --target "$SHA" --title "Ayo $VERSION" \
+            --notes "Ayo $VERSION, built from commit $SHA by workflow run $GITHUB_RUN_ID. Unsigned: Windows SmartScreen may ask once. Installed copies offer this as an update; going back means installing an older release by hand."
+          gh release edit "$tag" --draft=false --latest
+      - name: Keep the newest releases, remove older ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | node frontend/makers/release-feed.ts prune "$KEEP_RELEASES" \
+            | while read -r old; do
+                [ -n "$old" ] || continue
+                echo "removing $old"
+                gh release delete "$old" --cleanup-tag --yes
+              done

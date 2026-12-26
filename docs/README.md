@@ -22,6 +22,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [cli/README.md](cli/README.md)                         | CLI commands and daemon control surface.                                                                              |
 | [cloud-development.md](cloud-development.md)           | Current public Cloud sources, local stack, tests, and hosted-environment boundaries. |
 | [cloud-refactor.md](cloud-refactor.md)                 | Historical split design for shared Cloud contracts and UI; not the current setup guide. |
+| [windows-installer.md](windows-installer.md)           | Ayo as an installed Windows app: what differs from the daily run, upgrading over the old app, the installer build, updates, and the switch and way-back plans. |
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
 | [development.md](development.md)                       | Prerequisites, build steps, running tests, and troubleshooting for local development.                                 |
 | [phone-web-app.md](phone-web-app.md)                   | The phone web app (Safari, Add to Home Screen) served by the Connect Mobile listener at `/m/`.                        |
