@@ -286,4 +286,6 @@ try {
 		"### switch-to-installed.ps1 on a clean runner`n`n| Step | Result | Detail |`n|---|---|---|`n" + (($Results | ForEach-Object { "| $($_.Step) | $($_.Result) | $($_.Detail) |" }) -join "`n") | Add-Content $env:GITHUB_STEP_SUMMARY
 	}
 }
+# The last native command here is the switch script, whose exit code (4 = back at the daily run) would otherwise become this one's.
 if ($script:Failed) { exit 1 }
+exit 0
