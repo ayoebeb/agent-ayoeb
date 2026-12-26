@@ -1363,6 +1363,37 @@ function ConvertTo-RepointedTaskXml($cfg, [string]$Xml) {
 	return $doc.OuterXml
 }
 
+# The reverse of the repoint, for the switch to the new installed Ayo (see
+# scripts/windows-installer/switch-to-installed.ps1): the action that starts the
+# daily boot launcher (start-daily-ao.ps1 -Boot) becomes "<exe> --daemon-only"
+# (through conhost --headless, so no window opens). Everything else in the
+# definition stays. Returns $null when no action starts the daily boot launcher.
+function ConvertTo-InstalledBootTaskXml([string]$Xml, [string]$ExePath) {
+	$doc = [xml]$Xml
+	$ns = New-TaskXmlNs $doc
+	$n = 0
+	foreach ($e in @($doc.SelectNodes('//t:Actions/t:Exec', $ns))) {
+		$argNode = $e.SelectSingleNode('t:Arguments', $ns)
+		$argText = if ($argNode) { $argNode.InnerText } else { '' }
+		if ($argText -notmatch 'start-daily-ao\.ps1' -or $argText -notmatch '(^|\s)-Boot(\s|$)') { continue }
+		foreach ($child in @($e.ChildNodes)) { [void]$e.RemoveChild($child) }
+		# The schema wants Command, Arguments, WorkingDirectory in this order.
+		$values = [ordered]@{
+			Command          = (Join-Path $env:SystemRoot 'System32\conhost.exe')
+			Arguments        = "--headless `"$ExePath`" --daemon-only"
+			WorkingDirectory = (Split-Path $ExePath -Parent)
+		}
+		foreach ($name in $values.Keys) {
+			$node = $doc.CreateElement($name, $script:TaskNs)
+			$node.InnerText = $values[$name]
+			[void]$e.AppendChild($node)
+		}
+		$n++
+	}
+	if ($n -eq 0) { return $null }
+	return $doc.OuterXml
+}
+
 # The definition without the actions that start the installed app or the boot
 # start: this part must be identical before and after a repoint.
 function Get-TaskXmlCore($cfg, [string]$Xml) {
@@ -1760,14 +1791,14 @@ public delegate bool EnumProc(IntPtr h, IntPtr l);
 	return $false
 }
 
-function Show-Notice([string]$Text) {
+function Show-Notice([string]$Text, [string]$Title = 'Ayo (daily)', [int]$LingerSeconds = 16) {
 	try {
 		Add-Type -AssemblyName System.Windows.Forms
 		$n = New-Object System.Windows.Forms.NotifyIcon
 		$n.Icon = [System.Drawing.SystemIcons]::Information
 		$n.Visible = $true
-		$n.ShowBalloonTip(15000, 'Ayo (daily)', $Text, [System.Windows.Forms.ToolTipIcon]::Info)
-		Start-Sleep -Seconds 16
+		$n.ShowBalloonTip(15000, $Title, $Text, [System.Windows.Forms.ToolTipIcon]::Info)
+		Start-Sleep -Seconds $LingerSeconds
 		$n.Dispose()
 	} catch { }
 }
