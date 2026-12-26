@@ -16,9 +16,11 @@ export function TabBar({ active, onSelect, standBadge = 0 }: { active: Tab; onSe
 				<button aria-current={active === tab.id ? "page" : undefined} className="pwa-tab" key={tab.id} onClick={() => onSelect(tab.id)} type="button">
 					<span className="pwa-tab-icon">
 						<Icon name={tab.id} size={26} />
-						{tab.id === "stand" && standBadge > 0 ? <span aria-label={`${standBadge} waiting`} className="pwa-badge">{standBadge}</span> : null}
+						{tab.id === "stand" && standBadge > 0 ? <span aria-hidden="true" className="pwa-badge">{standBadge}</span> : null}
 					</span>
 					<span>{tab.label}</span>
+					{/* The count is spoken after the name: "Stand, 3 waiting". (An aria-label on a plain span is ignored.) */}
+					{tab.id === "stand" && standBadge > 0 ? <span className="pwa-visually-hidden">, {standBadge} waiting</span> : null}
 				</button>
 			))}
 		</nav>

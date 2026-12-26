@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type RefObject } from "react";
+import { NEW_TASK_DRAFT_KEY, useDraft } from "../lib/drafts";
 import { Icon } from "../components/Icon";
 import { describeError } from "../lib/api";
 import { useBackToClose } from "../lib/back";
@@ -13,7 +14,8 @@ export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 	const start = useStartTask();
 	const choices = (projects.data ?? []).filter((project) => project.kind !== "scratch" && !project.folderMissing);
 	const [projectId, setProjectId] = useState("");
-	const [brief, setBrief] = useState("");
+	// The task text is kept as it is typed (Cancel, swipe down and the back gesture keep it); starting the task clears it.
+	const { text: brief, change: setBrief, clear: clearBrief } = useDraft(NEW_TASK_DRAFT_KEY);
 	const selected = projectId || choices[0]?.id || "";
 
 	async function submit(event: FormEvent) {
@@ -22,6 +24,7 @@ export function NewTaskSheet({ onClose }: { onClose: () => void }) {
 		if (!selected || !task || start.isPending) return;
 		try {
 			await start.mutateAsync({ projectId: selected, brief: task });
+			clearBrief();
 			panel.close();
 		} catch {
 			// The error shows below, and the task text stays in the box.

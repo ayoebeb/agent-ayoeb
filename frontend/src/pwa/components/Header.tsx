@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { collectScreenDetails, type Detail } from "../lib/screen-details";
 import { usePcOnline } from "../lib/queries";
 import { Sheet } from "./Sheet";
 import { useAppSession } from "../lib/session-context";
@@ -36,6 +37,7 @@ function ConnectionSheet({ online, onClose }: { online: boolean | undefined; onC
 						{online === undefined ? "Checking whether your PC answers." : online ? "Your PC answers." : "Your PC does not answer. Check that Ayo is running on it and that Connect Mobile is on."}
 					</p>
 					<p className="pwa-mono">{window.location.host}</p>
+					<ScreenDetails />
 					<button className="pwa-button pwa-button-danger" onClick={logout} type="button">
 						Log out
 					</button>
@@ -45,5 +47,27 @@ function ConnectionSheet({ online, onClose }: { online: boolean | undefined; onC
 				</>
 			)}
 		</Sheet>
+	);
+}
+
+/** One quiet row that shows what this phone reports about its screen: one screenshot of it settles a layout question. */
+function ScreenDetails() {
+	const [details, setDetails] = useState<Detail[]>();
+	return (
+		<>
+			<button aria-expanded={details !== undefined} className="pwa-button pwa-button-quiet" onClick={() => setDetails(details ? undefined : collectScreenDetails())} type="button">
+				Screen details
+			</button>
+			{details ? (
+				<dl aria-label="Screen details" className="pwa-details">
+					{details.map((detail) => (
+						<div key={detail.label}>
+							<dt>{detail.label}</dt>
+							<dd>{detail.value}</dd>
+						</div>
+					))}
+				</dl>
+			) : null}
+		</>
 	);
 }

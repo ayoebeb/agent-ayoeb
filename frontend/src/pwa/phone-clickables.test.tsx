@@ -445,20 +445,20 @@ describe("Stand cards", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /Web card/ }));
 		let card = await screen.findByRole("dialog", { name: "Web card" });
 		expect(within(card).getByRole("link", { name: "Open link" })).toHaveAttribute("href", "https://claude.ai/public/artifacts/xyz");
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Local card/ }));
 		card = await screen.findByRole("dialog", { name: "Local card" });
 		expect(within(card).getByRole("button", { name: "Open page" })).toBeInTheDocument();
 		expect(within(card).queryByText(/runs on your PC only/i)).toBeNull();
 		expect(within(card).queryByRole("link", { name: "Open link" })).toBeNull();
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Bad card/ }));
 		card = await screen.findByRole("dialog", { name: "Bad card" });
 		expect(within(card).queryByRole("link", { name: "Open link" })).toBeNull();
 		expect(within(card).queryByRole("button", { name: /Open (chat|file)/ })).toBeNull();
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Chat card/ }));
 		card = await screen.findByRole("dialog", { name: "Chat card" });

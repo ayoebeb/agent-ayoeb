@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
-import { describeError, type SessionView } from "../lib/api";
+import { ListSkeleton } from "../components/ListSkeleton";
+import { type SessionView } from "../lib/api";
 import { useNow, useProjects, useWorkers } from "../lib/queries";
 import { ago } from "../lib/time";
 import { NewTaskSheet } from "./NewTaskSheet";
@@ -78,8 +80,8 @@ export function WorkersScreen({ onOpenChat }: { onOpenChat: (sessionId: string, 
 		<>
 			<Header title="Workers" />
 			<div className="pwa-scroll">
-				{workers.isError ? <p className="pwa-error" role="alert">{describeError(workers.error)}</p> : null}
-				{workers.isPending ? <p className="pwa-muted pwa-pad">Loading…</p> : null}
+				{workers.isError ? <ErrorNotice error={workers.error} onRetry={() => void workers.refetch()} retrying={workers.isFetching} /> : null}
+				{workers.isPending ? <ListSkeleton /> : null}
 				{!workers.isPending && rows.length === 0 && !workers.isError ? (
 					<div className="pwa-empty">
 						<span aria-hidden="true" className="pwa-empty-ring"><Icon name="workers" size={44} /></span>

@@ -1,6 +1,8 @@
+import { ErrorNotice } from "../components/ErrorNotice";
 import { Header } from "../components/Header";
 import { Icon, Spinner } from "../components/Icon";
-import { describeError, type SessionView } from "../lib/api";
+import { ListSkeleton } from "../components/ListSkeleton";
+import { type SessionView } from "../lib/api";
 import { runBadge, runForSession, useAutopilotRuns, type AutopilotRun } from "../lib/autopilot";
 import { useLastMessage, useNow, useOrchestrators, useProjects } from "../lib/queries";
 import { ago } from "../lib/time";
@@ -27,12 +29,13 @@ export function ChatsScreen({ onOpen }: { onOpen: (sessionId: string, title: str
 		<>
 			<Header title="Chats" />
 			<div className="pwa-scroll">
-				{orchestrators.isError ? <p className="pwa-error" role="alert">{describeError(orchestrators.error)}</p> : null}
-				{orchestrators.isPending ? <p className="pwa-muted pwa-pad">Loading…</p> : null}
+				{orchestrators.isError ? <ErrorNotice error={orchestrators.error} onRetry={() => void orchestrators.refetch()} retrying={orchestrators.isFetching} /> : null}
+				{orchestrators.isPending ? <ListSkeleton /> : null}
 				{!orchestrators.isPending && rows.length === 0 && !orchestrators.isError ? (
 					<div className="pwa-empty">
 						<span aria-hidden="true" className="pwa-empty-ring"><Icon name="chats" size={44} /></span>
-						<p>No project chats on this PC yet.</p>
+						<h2>No chats yet</h2>
+						<p>No project chats on this PC yet. Add a project in Ayo on your PC and its chat shows up here.</p>
 					</div>
 				) : null}
 				<ul className="pwa-list">

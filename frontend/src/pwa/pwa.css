@@ -21,6 +21,8 @@
 	--pwa-scrim: oklch(0 0 0 / 55%);
 	/* The edge of a field: it must be visible on its own, in dark and in light */
 	--pwa-edge: oklch(1 0 0 / 28%);
+	/* A button on a raised surface (a sheet, a notice) is that surface mixed a step toward the text colour: how much of the surface stays. */
+	--pwa-surface-share: 82%;
 	--pwa-font: -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -33,6 +35,7 @@
 	--pwa-need-bg: oklch(0.95 0.03 40);
 	--pwa-scrim: oklch(0 0 0 / 40%);
 	--pwa-edge: oklch(0.58 0 0);
+	--pwa-surface-share: 95%;
 }
 
 * {
@@ -40,11 +43,25 @@
 	-webkit-tap-highlight-color: transparent;
 }
 
+/* --pwa-vh is set by lib/viewport.ts only when the installed iPhone app reports a page one status bar too short */
 html,
 body,
 #root {
-	height: 100%;
+	height: var(--pwa-vh, 100%);
 	margin: 0;
+}
+
+/* The installed app is one screen: the page itself cannot scroll (lists inside screens do). A fixed body adds nothing to the page's scrollable area, so a page taller than its window (see lib/viewport.ts) has nowhere to scroll to. */
+html[data-installed] {
+	overflow: hidden;
+}
+
+html[data-installed] body {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	overflow: hidden;
 }
 
 body {
@@ -84,6 +101,11 @@ p {
 	background: color-mix(in oklch, var(--pwa-link) 35%, transparent);
 }
 
+/* A dialog takes focus itself when it opens (so a screen reader starts in it); the container needs no ring */
+[role="dialog"]:focus {
+	outline: none;
+}
+
 .pwa-visually-hidden {
 	position: absolute;
 	width: 1px;
@@ -99,7 +121,7 @@ p {
 .pwa-app {
 	display: flex;
 	flex-direction: column;
-	height: 100dvh;
+	height: var(--pwa-vh, 100dvh);
 	padding-top: var(--pwa-top);
 }
 
@@ -213,12 +235,84 @@ p {
 }
 
 .pwa-error {
+	--pwa-surface: var(--pwa-need-bg);
 	padding: 10px 14px;
 	border-radius: 14px;
 	background: var(--pwa-need-bg);
 	color: var(--pwa-need);
 	font-size: 16px;
 	overflow-wrap: anywhere;
+}
+
+/* A notice over the message box: it keeps the side margins of the box, never runs to the screen edge */
+.pwa-notice {
+	--pwa-surface: var(--pwa-need-bg);
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+	margin: 0 12px 8px;
+	padding: 12px 16px;
+	border-radius: 18px;
+	background: var(--pwa-need-bg);
+	color: var(--pwa-need);
+	font-size: 16px;
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+/* An error with its one next step: try again */
+.pwa-error-retry {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+}
+
+/* "Sent": a short line that confirms an answer went; empty, it takes no room */
+.pwa-sent {
+	margin: 0 0 8px;
+	color: var(--pwa-ready);
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.pwa-sent:empty {
+	display: none;
+}
+
+/* The measured screen values of the Connection sheet */
+.pwa-details {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 4px 16px;
+	border-radius: 18px;
+	background: var(--pwa-raise);
+	font-size: 15px;
+}
+
+.pwa-details > div {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.pwa-details > div:last-child {
+	border-bottom: 0;
+}
+
+.pwa-details dt {
+	color: var(--muted-foreground);
+}
+
+.pwa-details dd {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
 }
 
 .pwa-note {
@@ -271,7 +365,19 @@ p {
 
 .pwa-button-secondary {
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 	color: var(--foreground);
+}
+
+/* Reply and Later are quiet filled buttons: .pwa-button-secondary. Done is an outline, kept apart from them (see .pwa-row-even below). */
+.pwa-button-outline {
+	border: 1.5px solid var(--pwa-edge);
+	background: transparent;
+	color: var(--foreground);
+}
+
+.pwa-button-secondary[aria-pressed="true"] {
+	box-shadow: inset 0 0 0 2px var(--pwa-edge);
 }
 
 .pwa-button-quiet {
@@ -286,6 +392,7 @@ p {
 
 .pwa-button-danger {
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 	color: var(--pwa-need);
 }
 
@@ -386,8 +493,11 @@ p {
 	border-bottom: 1px solid var(--border);
 	overflow-x: auto;
 	scrollbar-width: none;
-	-webkit-mask-image: linear-gradient(90deg, #000 90%, transparent);
-	mask-image: linear-gradient(90deg, #000 90%, transparent);
+	/* The side that has more behind it fades (set from FilterChips); a chip cut at the edge reads as "scroll this way" */
+	--fade-start: 0px;
+	--fade-end: 0px;
+	-webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+	mask-image: linear-gradient(90deg, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
 }
 
 .pwa-tabs::-webkit-scrollbar {
@@ -625,6 +735,28 @@ p {
 	padding-top: 4px;
 }
 
+.pwa-sk-row {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	min-height: 72px;
+	border-bottom: 1px solid var(--border);
+}
+
+.pwa-sk-lead {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+}
+
+.pwa-sk-lines {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 10px;
+}
+
 .pwa-sk {
 	display: block;
 	border-radius: 18px;
@@ -707,7 +839,7 @@ p {
 	border: 0;
 	background: none;
 	color: var(--muted-foreground);
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 500;
 }
 
@@ -757,6 +889,7 @@ p {
 .pwa-overlay {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
@@ -948,6 +1081,12 @@ input[type="text"]:focus-visible {
 .pwa-row-even > .pwa-button {
 	min-width: 0;
 	padding: 0 8px;
+	white-space: nowrap;
+}
+
+/* Done keeps 24px from the button before it (10px gap + 14px), so the thumb has to mean it */
+.pwa-row-even > .pwa-button-outline {
+	margin-left: 14px;
 }
 
 .pwa-reply {
@@ -1020,6 +1159,7 @@ input[type="text"]:focus-visible {
 .pwa-sheet-backdrop {
 	position: fixed;
 	inset: 0;
+	height: var(--pwa-vh, auto);
 	z-index: 30;
 	display: flex;
 	align-items: flex-end;
@@ -1039,7 +1179,7 @@ input[type="text"]:focus-visible {
 	flex-direction: column;
 	gap: 12px;
 	width: 100%;
-	max-height: calc(100dvh - var(--pwa-top) - 16px);
+	max-height: calc(var(--pwa-vh, 100dvh) - var(--pwa-top) - 16px);
 	padding: 10px 20px calc(24px + var(--pwa-bottom));
 	overflow-y: auto;
 	border-radius: 28px 28px 0 0;
@@ -1061,7 +1201,9 @@ input[type="text"]:focus-visible {
 	height: 5px;
 	margin-bottom: 6px;
 	border-radius: 3px;
+	/* a step lighter than the sheet, or the handle is the sheet's own colour in dark mode */
 	background: var(--pwa-raise-2);
+	background: color-mix(in oklch, var(--pwa-surface, var(--popover)) var(--pwa-surface-share), var(--foreground));
 }
 
 .pwa-limits {
@@ -1206,7 +1348,7 @@ input[type="text"]:focus-visible {
 .pwa-compose {
 	display: flex;
 	align-items: flex-end;
-	gap: 10px;
+	gap: 12px;
 	padding: 8px 12px calc(8px + var(--pwa-bottom));
 	background: var(--background);
 }
@@ -1238,6 +1380,15 @@ input[type="text"]:focus-visible {
 
 .pwa-send:disabled {
 	opacity: 0.35;
+}
+
+/* While a message is on its way the button shows a spinner, at full strength */
+.pwa-send[aria-busy="true"]:disabled {
+	opacity: 1;
+}
+
+.pwa-send .pwa-spin {
+	color: var(--primary-foreground);
 }
 
 /* Autonomous card of a chat */
@@ -1366,7 +1517,7 @@ input[type="text"]:focus-visible {
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	min-height: 100dvh;
+	min-height: var(--pwa-vh, 100dvh);
 	max-width: 440px;
 	margin: 0 auto;
 	padding: calc(72px + var(--pwa-top)) 20px calc(24px + var(--pwa-bottom));
@@ -1939,7 +2090,9 @@ input[type="password"] {
 	transition-duration: 0ms;
 }
 
-.pwa-choice[data-pressed] {
+.pwa-choice[data-pressed],
+.pwa-link[data-pressed],
+.pwa-photos button[data-pressed] {
 	opacity: 0.6;
 	transition-duration: 0ms;
 }
