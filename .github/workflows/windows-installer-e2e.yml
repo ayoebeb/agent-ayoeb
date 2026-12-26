@@ -184,6 +184,8 @@ jobs:
           path: installers
       - name: Run the switch scenarios
         shell: pwsh
+        # Leaves time to upload the logs when a scenario hangs.
+        timeout-minutes: 24
         run: |
           ./scripts/windows-installer/e2e/switch.ps1 `
             -LegacyInstaller "$PWD/installers/e2e-installer-legacy/legacy.exe" `

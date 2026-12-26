@@ -11,6 +11,17 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This stand-in only runs on GitHub Actions (the isolated test run).' }
 
+# Children must not inherit this script's stdout/stderr: whoever waits for this script through a pipe
+# (the switch worker does) would otherwise wait for the daemon too. The real daily scripts do the same.
+Add-Type -Namespace AoSim -Name Kernel32 -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
+'@
+foreach ($n in -10, -11, -12) {
+	$h = [AoSim.Kernel32]::GetStdHandle($n)
+	if ($h -ne [IntPtr]::Zero -and $h -ne [IntPtr]::new(-1)) { [void][AoSim.Kernel32]::SetHandleInformation($h, 1, 0) }
+}
+
 $ao = Join-Path $env:USERPROFILE '.ao'
 $daily = Join-Path $ao 'daily'
 $frontend = Join-Path $daily 'agent-ayoeb\frontend'

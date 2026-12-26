@@ -188,8 +188,12 @@ try {
 		# The daily state the daily scripts would have written.
 		@{ active = $true; installedLoginItems = @{ runValues = @(); startupLinks = @(); tasks = @(@{ path = $TaskPath; name = $TaskName; mode = 'repointed'; originalXml = $ctx.TaskXml; logonType = 3 }) }; autostartLink = $AutostartLink } |
 			ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Daily 'state.json')
-		& pwsh -NoProfile -File (Join-Path $ScriptsDir 'start-daily-ao.ps1') 2>&1 | ForEach-Object { Log "  daily start: $_" }
-		Assert ($LASTEXITCODE -eq 0) 'the simulated daily start finished'
+		# Through files, not a pipe: nothing the start leaves running can then hold this script up.
+		$startOut = Join-Path $OutDir 'daily-start.out.log'
+		$sp = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', (Join-Path $ScriptsDir 'start-daily-ao.ps1') -Wait -PassThru -WindowStyle Hidden `
+			-RedirectStandardOutput $startOut -RedirectStandardError "$startOut.err"
+		Log "  daily start: $(Get-Content $startOut -Raw) $(Get-Content "$startOut.err" -Raw)"
+		Assert ($sp.ExitCode -eq 0) 'the simulated daily start finished'
 		Wait-Until { Get-Health } 60 'the daily daemon'
 		$projectless = $sessionNames | ForEach-Object { Invoke-Ao @('spawn', '--standalone', '--harness', 'aider', '--mode', 'tui', '--name', $_, '--skip-agent-check') }
 		Start-Sleep -Seconds 8
