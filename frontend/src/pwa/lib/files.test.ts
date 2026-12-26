@@ -41,7 +41,8 @@ describe("describeFileError", () => {
 		expect(describeFileError(new ApiError(404, "ARTIFACT_FILE_NOT_FOUND", "x"))).toMatch(/gone/i);
 		expect(describeFileError(new ApiError(413, "FILE_TOO_LARGE", "x"))).toMatch(/too big/i);
 		expect(describeFileError(new ApiError(0, undefined, "x"))).toMatch(/cannot reach your pc/i);
-		expect(describeFileError(new Error("boom"))).toBe("boom");
+		// A script error is technical: the person gets a plain sentence, not "boom".
+		expect(describeFileError(new Error("boom"))).toBe("Something went wrong");
 	});
 });
 

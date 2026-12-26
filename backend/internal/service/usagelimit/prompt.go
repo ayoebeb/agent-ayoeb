@@ -243,6 +243,26 @@ func (s *Service) ListPrompts(ctx context.Context) ([]Prompt, error) {
 	return out, nil
 }
 
+// closeResetPrompts closes the open questions whose limit has reset. Once the
+// window is over there is nothing left to switch away from, so the question is
+// answered as "wait" (what the sessions do anyway); without this a question the
+// owner never answered stayed open, and on the Stand, for good.
+func (s *Service) closeResetPrompts(ctx context.Context, now time.Time) error {
+	open, err := s.store.ListOpenUsageLimitPrompts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range open {
+		if p.ResetsAt == nil || p.ResetsAt.After(now) {
+			continue
+		}
+		if _, err := s.store.DecideUsageLimitPrompt(ctx, p.ID, domain.UsageLimitPromptWaiting, "", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Switch moves every session that stopped on the prompt's limit to targetID and,
 // as each move completes, continues the turn it interrupted. The prompt is
 // answered once: a second answer finds it closed.
