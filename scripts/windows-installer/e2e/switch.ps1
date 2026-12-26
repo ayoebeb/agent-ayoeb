@@ -230,6 +230,17 @@ try {
 		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after B'
 	}
 
+	# The boot task is already repointed when the worker starts; a failure before anything is stopped must put it back.
+	Step 'B2: a failure before the stop goes back too' {
+		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'FailBeforeStop')
+		Assert ($r.Code -eq 4) "exit code 4, back at the daily run (was $($r.Code))"
+		$res = Get-LastResult
+		Assert ($res.outcome -eq 'teruggezet' -and $res.allBack -eq $true) "the result says 'teruggezet' and everything came back ($($res.text))"
+		Assert ((Get-InstalledVersion) -eq '0.15.3') 'nothing was installed'
+		Assert ((Get-Content (Get-ChildItem (Join-Path $InstallerHome 'logs') -Filter 'switch-*-worker.log' | Sort-Object LastWriteTime | Select-Object -Last 1).FullName -Raw) -match 'testfout voor het stoppen') 'the log names the forced failure'
+		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after B2'
+	}
+
 	Step 'C: a forced failure goes back by itself' {
 		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'FailVerification')
 		Assert ($r.Code -eq 4) "exit code 4, back at the daily run (was $($r.Code))"

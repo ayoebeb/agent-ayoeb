@@ -58,7 +58,7 @@ param(
 	[int]$ReadyTimeoutSeconds = 240,
 	[string]$ConfigFile,
 	# Only for the isolated test run on a GitHub runner (refuses anywhere else).
-	[ValidateSet('None', 'RefusePermission', 'FailVerification')][string]$TestFault = 'None',
+	[ValidateSet('None', 'RefusePermission', 'FailBeforeStop', 'FailVerification')][string]$TestFault = 'None',
 	# Internal: the detached part.
 	[switch]$Worker,
 	[string]$PlanFile
@@ -66,6 +66,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($TestFault -ne 'None' -and $env:GITHUB_ACTIONS -ne 'true') { throw '-TestFault only runs on GitHub Actions (the isolated test run).' }
+# A download address must be https (only this computer itself may use http); the sha256.txt next to the
+# installer only guards against a damaged download, not against a hostile server.
+if ($ReleaseBaseUrl -and $ReleaseBaseUrl -notmatch '^(https://|http://(127\.0\.0\.1|localhost)[:/])') { throw '-ReleaseBaseUrl moet met https:// beginnen.' }
 
 $commonCandidates = @(
 	(Join-Path $PSScriptRoot '..\daily-ao\daily-ao-common.ps1'),
@@ -509,25 +512,30 @@ function Invoke-SwitchWorker($Plan) {
 	$Sw['phase'] = 'worker'
 	$daily = Read-DailyState $cfg
 	$backupDir = [string]$Sw['backupDir']
-	$null = New-Item -ItemType Directory -Force -Path $backupDir
-	Send-Notice "Ayo wordt nu vervangen door de geinstalleerde app (versie $($Plan['version'])). Dit duurt een paar minuten; je sessies blijven lopen." 8
-	Wait-ForIdleSessions $Plan
-
-	$daemon = Get-CurrentDaemon $cfg
 	$before = @()
-	Write-Step '1/6 Vastleggen'
-	foreach ($f in @($cfg.StateFile, $cfg.RunFile)) { if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination (Join-Path $backupDir (Split-Path $f -Leaf)) -Force } }
-	$pathNow = Get-UserPathValue $cfg
-	$Sw['pathBefore'] = @{ exists = $pathNow.Exists; raw = $pathNow.Raw; kind = $pathNow.Kind }
-	$Sw['dailyWasActive'] = [bool]$daily['active']
-	if ($daemon) {
-		$before = @(Save-SessionSnapshot $cfg $daemon.Port 'before-installed-switch' $daily)
-		Copy-Item -LiteralPath (Join-Path $cfg.DailyDir 'sessions-before-installed-switch.json') -Destination $backupDir -Force
-	} else { Write-Note 'er draait geen daemon; er zijn geen sessies om te controleren' }
-	$Sw['sessionsBefore'] = @($before)
-	Write-SwitchState $Sw
 
+	# Everything from here on is inside the try: the launcher has already repointed the boot task, so
+	# any failure (also in the backup, the snapshot or the idle wait) must take the way back, which
+	# puts the boot task back too.
 	try {
+		$null = New-Item -ItemType Directory -Force -Path $backupDir
+		Send-Notice "Ayo wordt nu vervangen door de geinstalleerde app (versie $($Plan['version'])). Dit duurt een paar minuten; je sessies blijven lopen." 8
+		Wait-ForIdleSessions $Plan
+
+		$daemon = Get-CurrentDaemon $cfg
+		Write-Step '1/6 Vastleggen'
+		foreach ($f in @($cfg.StateFile, $cfg.RunFile)) { if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination (Join-Path $backupDir (Split-Path $f -Leaf)) -Force } }
+		$pathNow = Get-UserPathValue $cfg
+		$Sw['pathBefore'] = @{ exists = $pathNow.Exists; raw = $pathNow.Raw; kind = $pathNow.Kind }
+		$Sw['dailyWasActive'] = [bool]$daily['active']
+		if ($daemon) {
+			$before = @(Save-SessionSnapshot $cfg $daemon.Port 'before-installed-switch' $daily)
+			Copy-Item -LiteralPath (Join-Path $cfg.DailyDir 'sessions-before-installed-switch.json') -Destination $backupDir -Force
+		} else { Write-Note 'er draait geen daemon; er zijn geen sessies om te controleren' }
+		$Sw['sessionsBefore'] = @($before)
+		Write-SwitchState $Sw
+		if ($TestFault -eq 'FailBeforeStop') { throw 'geforceerde testfout voor het stoppen (-TestFault FailBeforeStop)' }
+
 		Write-Step '2/6 Stoppen (agents blijven lopen)'
 		Stop-UpdateWatcher $daily
 		Stop-DailyFrontend $cfg
@@ -714,6 +722,11 @@ if ($Worker) {
 		if ($plan['direction'] -eq 'ToInstalled') { Invoke-SwitchWorker $plan } else { Invoke-SwitchBackWorker $plan }
 	} catch {
 		Write-Warn2 "onverwachte fout: $_"
+		# Last resort: a switch that did not finish must not leave the boot task on an app that is not there.
+		if ($plan['direction'] -eq 'ToInstalled') {
+			try { $swNow = Read-SwitchState; if ($swNow['phase'] -ne 'done' -and $swNow['phase'] -ne 'rolledback') { [void](Restore-BootTasks $swNow); Write-Note 'opstart-taak teruggezet' } }
+			catch { Write-Warn2 "opstart-taak terugzetten mislukt: $($_.Exception.Message)" }
+		}
 		Write-Result 'mislukt' "Onverwachte fout: $($_.Exception.Message). Zie het logboek $($script:LogFile)." 5
 		$script:ExitCode = 5
 	} finally {
