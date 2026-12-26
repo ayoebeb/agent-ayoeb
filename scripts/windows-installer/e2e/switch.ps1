@@ -188,12 +188,14 @@ try {
 		# The daily state the daily scripts would have written.
 		@{ active = $true; installedLoginItems = @{ runValues = @(); startupLinks = @(); tasks = @(@{ path = $TaskPath; name = $TaskName; mode = 'repointed'; originalXml = $ctx.TaskXml; logonType = 3 }) }; autostartLink = $AutostartLink } |
 			ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Daily 'state.json')
-		# Through files, not a pipe: nothing the start leaves running can then hold this script up.
+		# Through files, not a pipe, and WaitForExit instead of Start-Process -Wait: -Wait also waits for every
+		# process the start leaves running (the daemon, the window, the watcher), which is forever.
 		$startOut = Join-Path $OutDir 'daily-start.out.log'
-		$sp = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', (Join-Path $ScriptsDir 'start-daily-ao.ps1') -Wait -PassThru -WindowStyle Hidden `
+		$sp = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', (Join-Path $ScriptsDir 'start-daily-ao.ps1') -PassThru -WindowStyle Hidden `
 			-RedirectStandardOutput $startOut -RedirectStandardError "$startOut.err"
+		Assert ($sp.WaitForExit(180000)) 'the simulated daily start finished within 3 minutes'
 		Log "  daily start: $(Get-Content $startOut -Raw) $(Get-Content "$startOut.err" -Raw)"
-		Assert ($sp.ExitCode -eq 0) 'the simulated daily start finished'
+		Assert ($sp.ExitCode -eq 0) 'the simulated daily start exited with 0'
 		Wait-Until { Get-Health } 60 'the daily daemon'
 		$projectless = $sessionNames | ForEach-Object { Invoke-Ao @('spawn', '--standalone', '--harness', 'aider', '--mode', 'tui', '--name', $_, '--skip-agent-check') }
 		Start-Sleep -Seconds 8
