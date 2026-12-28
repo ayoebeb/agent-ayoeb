@@ -242,7 +242,7 @@ async function run(): Promise<void> {
 		assert.equal(readFileSync(csv.path, "utf8"), CSV_BODY);
 		assert.equal(csv.size, Buffer.byteLength(CSV_BODY));
 		assert.equal(csv.host, `127.0.0.1:${address.port}`);
-		assert.ok(!JSON.stringify(csv).includes("/report.csv"), "no URL path in what the agent sees");
+		assert.ok(!JSON.stringify(csv).includes(`${base}/`) && !JSON.stringify(csv).includes("http"), "no URL in what the agent sees");
 		assert.equal(hits.csv, 1, "saved from the original request");
 		pass("csv with content-disposition, hidden panel");
 
