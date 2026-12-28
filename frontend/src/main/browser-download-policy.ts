@@ -140,7 +140,6 @@ export function createUniqueFile(directory: string, fileName: string, unavailabl
 	throw new Error("No free file name");
 }
 
-/** Removes the empty placeholder of a download that never wrote anything. */
 /**
  * Makes sure the empty file a download will be written into exists again before
  * it resumes (it is removed when the download is interrupted). False when
@@ -160,6 +159,7 @@ export function reclaimPlaceholder(filePath: string): boolean {
 	}
 }
 
+/** Removes the empty placeholder of a download that never wrote anything. */
 export function removeEmptyPlaceholder(filePath: string): void {
 	try {
 		const stat = lstatSync(filePath);
