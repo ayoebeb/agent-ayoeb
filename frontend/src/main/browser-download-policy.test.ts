@@ -11,6 +11,7 @@ import {
 	ensureMarkOfTheWeb,
 	isInsideGitWorktree,
 	isRiskyDownloadName,
+	reclaimPlaceholder,
 	validateDownloadFolder,
 } from "./browser-download-policy";
 
@@ -149,6 +150,40 @@ describe("limits per tab", () => {
 		expect(limiter.acquire("a", 2, 900 * 1024 ** 2)).toBeUndefined();
 		expect(limiter.acquire("a", 3, 900 * 1024 ** 2)).toBeUndefined();
 		expect(limiter.acquire("a", 4, 900 * 1024 ** 2)).toBe("too-large");
+	});
+});
+
+describe("limits per session", () => {
+	it("counts files over all tabs of a session, and gives a claim back", () => {
+		const limiter = createAutoSaveLimiter();
+		for (let index = 0; index < 30; index += 1) expect(limiter.acquire(`tab${index % 4}`, 1_000 + index, 10, "s1")).toBeUndefined();
+		expect(limiter.acquire("tab9", 2_000, 10, "s1")).toBe("too-many");
+		expect(limiter.acquire("tab9", 2_000, 10, "s2")).toBeUndefined();
+		limiter.release("tab0", 1_000, 10, "s1");
+		expect(limiter.acquire("tab9", 2_001, 10, "s1")).toBeUndefined();
+	});
+	it("counts bytes over all tabs of a session", () => {
+		const limiter = createAutoSaveLimiter();
+		for (let index = 0; index < 4; index += 1) expect(limiter.acquire(`tab${index}`, 10 + index, 1024 ** 3 - 1, "s1")).toBeUndefined();
+		expect(limiter.acquire("tab5", 20, 1024 ** 3, "s1")).toBe("too-large");
+		expect(limiter.acquire("tab5", 20, 1024 ** 3, "s2")).toBeUndefined();
+	});
+});
+
+describe("the empty file of a download that resumes", () => {
+	it("is made again when the name is free, kept when it is our own empty file, and refused when it is not", () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "ao-reclaim-"));
+		try {
+			const file = path.join(root, "big.zip");
+			expect(reclaimPlaceholder(file)).toBe(true);
+			expect(readFileSync(file, "utf8")).toBe("");
+			expect(reclaimPlaceholder(file)).toBe(true);
+			writeFileSync(file, "data");
+			expect(reclaimPlaceholder(file)).toBe(false);
+			expect(readFileSync(file, "utf8")).toBe("data");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

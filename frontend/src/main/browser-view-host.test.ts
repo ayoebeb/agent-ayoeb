@@ -6868,6 +6868,27 @@ describe("browser downloads in the agent's commands", () => {
 		expect(noneOwner({ id: none.views[0]!.webContents.id })).toEqual({ sessionId: "sess-1" });
 	});
 
+	it("looks the project up again when a download finds it unknown, after two seconds", async () => {
+		const test = setupDownloadHost();
+		test.resolveSessionProject.mockResolvedValueOnce(undefined as never);
+		await test.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const ownerOf = test.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		const contents = { id: test.views[0]!.webContents.id };
+		expect(ownerOf(contents)).toEqual({ sessionId: "sess-1", projectUnknown: true });
+		// Too soon: no new lookup. Later: one, and the next download sees the project.
+		expect(test.resolveSessionProject).toHaveBeenCalledTimes(1);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 3_000);
+		try {
+			ownerOf(contents);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			clock.mockRestore();
+		}
+		expect(test.resolveSessionProject).toHaveBeenCalledTimes(2);
+		expect(ownerOf(contents)).toEqual({ sessionId: "sess-1", project: { id: "p-demo", name: "Demo Shop" } });
+	});
+
 	it("lets only the app's own window read or change a project's download folder", async () => {
 		const { invoke, invokeFromTab, settings, host } = setupDownloadHost();
 		await host.execute("sess-1", "open", { url: "https://app.example.test/" });

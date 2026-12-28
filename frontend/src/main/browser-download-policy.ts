@@ -15,6 +15,11 @@ const RISKY_EXTENSIONS = new Set([
 	"appx", "appxbundle", "msix", "msixbundle", "chm", "hlp", "sh", "bash", "zsh", "command", "desktop",
 	"py", "pyw", "pyc", "pl", "rb", "dmg", "pkg", "app", "apk", "deb", "rpm",
 	"docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "sldm",
+	// Windows shell and search shortcuts, themes, diagnostic and web packages,
+	// legacy script and database formats, and other files that launch something.
+	"settingcontent-ms", "library-ms", "search-ms", "searchconnector-ms", "scf", "theme", "themepack",
+	"deskthemepack", "diagcab", "diagcfg", "diagpkg", "xbap", "vb", "wsc", "sct", "slk", "iqy", "rqy", "dqy",
+	"oqy", "website", "rdp", "ade", "adp", "mda", "mde", "accde", "csh", "ksh", "udl", "cab",
 ]);
 
 const RESERVED_WINDOWS_NAMES = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
@@ -136,6 +141,25 @@ export function createUniqueFile(directory: string, fileName: string, unavailabl
 }
 
 /** Removes the empty placeholder of a download that never wrote anything. */
+/**
+ * Makes sure the empty file a download will be written into exists again before
+ * it resumes (it is removed when the download is interrupted). False when
+ * another program put a real file there meanwhile: resuming would replace it.
+ */
+export function reclaimPlaceholder(filePath: string): boolean {
+	try {
+		closeSync(openSync(filePath, "wx", 0o600));
+		return true;
+	} catch {
+		try {
+			const stat = lstatSync(filePath);
+			return stat.isFile() && stat.size === 0;
+		} catch {
+			return false;
+		}
+	}
+}
+
 export function removeEmptyPlaceholder(filePath: string): void {
 	try {
 		const stat = lstatSync(filePath);
@@ -177,44 +201,67 @@ export const AUTO_SAVE_LIMITS = {
 	bytesPerWindow: 2 * 1024 ** 3,
 	bytesWindowMs: 10 * 60_000,
 	bytesPerFile: 1024 ** 3,
+	// Per session, on top of the tab limits: a page can open popups and new tabs,
+	// and each of them would otherwise start with a fresh allowance.
+	sessionFilesPerWindow: 30,
+	sessionBytesPerWindow: 4 * 1024 ** 3,
 } as const;
 
 export type AutoSaveRefusal = "too-many" | "too-large";
 
-/** Counts what each tab saved lately, so a page in a loop cannot fill the disk. */
+type Scope = { files: number[]; bytes: Array<{ at: number; size: number }> };
+
+/** Counts what each tab and session saved lately, so a page in a loop cannot fill the disk. */
 export function createAutoSaveLimiter(limits: typeof AUTO_SAVE_LIMITS = AUTO_SAVE_LIMITS) {
-	const files = new Map<string, number[]>();
-	const bytes = new Map<string, Array<{ at: number; size: number }>>();
+	const scopes = new Map<string, Scope>();
+	const scopeFor = (key: string, now: number): Scope => {
+		const scope = scopes.get(key) ?? { files: [], bytes: [] };
+		scope.files = scope.files.filter((at) => now - at < limits.filesWindowMs);
+		scope.bytes = scope.bytes.filter((entry) => now - entry.at < limits.bytesWindowMs);
+		scopes.set(key, scope);
+		return scope;
+	};
+	const sum = (scope: Scope) => scope.bytes.reduce((total, entry) => total + entry.size, 0);
 	return {
-		/** Claims one save for a tab. `size` is 0 when the size is not known yet. */
-		acquire(tab: string, now: number, size: number): AutoSaveRefusal | undefined {
-			const recentFiles = (files.get(tab) ?? []).filter((at) => now - at < limits.filesWindowMs);
-			const recentBytes = (bytes.get(tab) ?? []).filter((entry) => now - entry.at < limits.bytesWindowMs);
-			files.set(tab, recentFiles);
-			bytes.set(tab, recentBytes);
-			if (recentFiles.length >= limits.filesPerWindow) return "too-many";
+		/**
+		 * Claims one save for a tab, and for its session when one is given. `size`
+		 * is 0 when the size is not known yet. Nothing is claimed when it refuses.
+		 */
+		acquire(tab: string, now: number, size: number, session?: string): AutoSaveRefusal | undefined {
+			const tabScope = scopeFor(`tab:${tab}`, now);
+			const sessionScope = session ? scopeFor(`session:${session}`, now) : undefined;
+			if (tabScope.files.length >= limits.filesPerWindow) return "too-many";
+			if (sessionScope && sessionScope.files.length >= limits.sessionFilesPerWindow) return "too-many";
 			if (size > limits.bytesPerFile) return "too-large";
-			if (recentBytes.reduce((sum, entry) => sum + entry.size, 0) + size > limits.bytesPerWindow) return "too-large";
-			recentFiles.push(now);
-			if (size > 0) recentBytes.push({ at: now, size });
+			if (sum(tabScope) + size > limits.bytesPerWindow) return "too-large";
+			if (sessionScope && sum(sessionScope) + size > limits.sessionBytesPerWindow) return "too-large";
+			for (const scope of [tabScope, sessionScope]) {
+				if (!scope) continue;
+				scope.files.push(now);
+				if (size > 0) scope.bytes.push({ at: now, size });
+			}
 			return undefined;
 		},
 		/** Gives back a claim whose download never started. */
-		release(tab: string, now: number, size: number): void {
-			const claimed = files.get(tab) ?? [];
-			const index = claimed.lastIndexOf(now);
-			if (index >= 0) claimed.splice(index, 1);
-			const sizes = bytes.get(tab) ?? [];
-			const sizeIndex = size > 0 ? sizes.map((entry) => entry.at === now && entry.size === size).lastIndexOf(true) : -1;
-			if (sizeIndex >= 0) sizes.splice(sizeIndex, 1);
+		release(tab: string, now: number, size: number, session?: string): void {
+			for (const key of [`tab:${tab}`, session ? `session:${session}` : undefined]) {
+				const scope = key ? scopes.get(key) : undefined;
+				if (!scope) continue;
+				const index = scope.files.lastIndexOf(now);
+				if (index >= 0) scope.files.splice(index, 1);
+				const sizeIndex = size > 0 ? scope.bytes.map((entry) => entry.at === now && entry.size === size).lastIndexOf(true) : -1;
+				if (sizeIndex >= 0) scope.bytes.splice(sizeIndex, 1);
+			}
 		},
 		/** Adds bytes of a file whose size was not known when it started. */
-		addBytes(tab: string, now: number, size: number): void {
-			if (size > 0) bytes.set(tab, [...(bytes.get(tab) ?? []), { at: now, size }]);
+		addBytes(tab: string, now: number, size: number, session?: string): void {
+			if (size <= 0) return;
+			for (const key of [`tab:${tab}`, session ? `session:${session}` : undefined]) {
+				if (key) scopeFor(key, now).bytes.push({ at: now, size });
+			}
 		},
 		forget(tab: string): void {
-			files.delete(tab);
-			bytes.delete(tab);
+			scopes.delete(`tab:${tab}`);
 		},
 		maxFileBytes: limits.bytesPerFile,
 	};

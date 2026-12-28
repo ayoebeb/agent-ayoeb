@@ -1628,7 +1628,7 @@ export function createBrowserViewHost(
     const now = Date.now();
     if (
       session.projectLookupAt !== undefined &&
-      now - session.projectLookupAt < 5_000
+      now - session.projectLookupAt < 2_000
     )
       return;
     session.projectLookupAt = now;
@@ -1652,6 +1652,10 @@ export function createBrowserViewHost(
     const viewId = viewIdsBySessionId.get(entry.sessionId);
     const session = viewId ? entries.get(viewId) : undefined;
     const project = session?.project;
+    // A download cannot wait for an answer, so an unknown project makes this one
+    // wait for the user; the next download finds the answer ready.
+    if (session && options.resolveSessionProject && !session.projectResolved)
+      void resolveSessionProject(session);
     return {
       sessionId: entry.sessionId,
       ...(project ? { project } : {}),

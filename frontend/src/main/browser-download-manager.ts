@@ -12,6 +12,7 @@ import type {
 import {
 	cleanDownloadFileName,
 	createAutoSaveLimiter,
+	reclaimPlaceholder,
 	createUniqueFile,
 	downloadHost,
 	ensureMarkOfTheWeb,
@@ -104,6 +105,7 @@ const MAX_DOWNLOAD_HISTORY = 200;
 const MAX_BLOCKED_DOWNLOADS = 20;
 const DOWNLOAD_DESTINATION_ERROR = "Could not prepare the Downloads folder.";
 const DOWNLOAD_DELETE_ERROR = "Could not delete the downloaded file.";
+const DOWNLOAD_RESUME_BLOCKED_ERROR = "A file with this name appeared in the folder, so the download was not resumed. Download it again.";
 const DOWNLOAD_UNAVAILABLE_ERROR = "This download is no longer available. Open the link again.";
 // How long an explicit approval waits for Chromium to request the file again.
 const DOWNLOAD_APPROVAL_TTL_MS = 60_000;
@@ -441,7 +443,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 				return;
 			}
 			const markOfTheWeb = doneState === "completed" ? ensureMarkOfTheWeb(savePath, platform) : undefined;
-			if (doneState === "completed" && auto && !auto.sizeKnown) limiter.addBytes(auto.tabKey, clock(), item.getReceivedBytes());
+			if (doneState === "completed" && auto && !auto.sizeKnown) limiter.addBytes(auto.tabKey, clock(), item.getReceivedBytes(), owner?.sessionId);
 			const failure = doneState === "interrupted" ? INTERRUPTED_MESSAGE : doneState === "cancelled" ? "The download was cancelled." : undefined;
 			downloads = downloads.map((candidate) => candidate.id === id
 				? { ...candidate, ...(failure ? { failure } : {}), ...(markOfTheWeb ? { markOfTheWeb } : {}) }
@@ -492,7 +494,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		const tabKey = `${owner.sessionId}:${tab?.id ?? 0}`;
 		const totalBytes = Math.max(0, item.getTotalBytes());
 		const claimedAt = clock();
-		const refusal = limiter.acquire(tabKey, claimedAt, totalBytes);
+		const refusal = limiter.acquire(tabKey, claimedAt, totalBytes, owner.sessionId);
 		if (refusal) return block(event, item, session, tab, refusal, owner);
 		const saved = start(item, {
 			id: (options.createId ?? randomUUID)(),
@@ -503,7 +505,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			auto: { session, webContents: tab, tabKey, sizeKnown: totalBytes > 0 },
 		});
 		if (!saved) {
-			limiter.release(tabKey, claimedAt, totalBytes);
+			limiter.release(tabKey, claimedAt, totalBytes, owner.sessionId);
 			block(event, item, session, tab, "no-folder", owner);
 		}
 	};
@@ -643,6 +645,12 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 					return publish(true);
 				case "resume":
 					if (!item) throw new Error("Download is no longer active");
+					// The empty file was removed when the download broke off. Make it
+					// again, and never resume over a file someone else put there.
+					if (!reclaimPlaceholder(download.savePath)) {
+						item.cancel();
+						throw new Error(DOWNLOAD_RESUME_BLOCKED_ERROR);
+					}
 					item.resume();
 					updateItem(input.id, item, "progressing");
 					return publish(true);

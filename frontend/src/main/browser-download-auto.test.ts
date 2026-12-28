@@ -317,6 +317,80 @@ describe("what still waits for the user", () => {
 		expect(test.start(test.tab("s1", demo), new FakeItem("fine.txt")).preventDefault).not.toHaveBeenCalled();
 	});
 
+	it("also limits the whole session: popups and new tabs do not start with a fresh allowance", () => {
+		const test = setup();
+		const tabs = Array.from({ length: 4 }, () => test.tab("s1", demo));
+		const events = tabs.flatMap((tab, tabIndex) =>
+			Array.from({ length: 8 }, (_, index) => test.start(tab, new FakeItem(`t${tabIndex}-${index}.txt`, `https://files.example.test/${tabIndex}/${index}`))));
+		// Eight per tab is within every tab's own limit, but 32 files in a minute is not.
+		expect(events.slice(0, 30).every((event) => event.preventDefault.mock.calls.length === 0)).toBe(true);
+		expect(events.slice(30).every((event) => event.preventDefault.mock.calls.length === 1)).toBe(true);
+		expect(test.manager.list().downloads.filter((download) => download.status === "blocked")).toMatchObject([{ reason: "too-many" }, { reason: "too-many" }]);
+		// Another session is not held back by it.
+		expect(test.start(test.tab("s2", demo), new FakeItem("other.txt")).preventDefault).not.toHaveBeenCalled();
+	});
+
+	it("counts the bytes of one session over all its tabs", () => {
+		const test = setup();
+		const tabs = Array.from({ length: 3 }, () => test.tab("s1", demo));
+		const big = (tab: (typeof tabs)[number], name: string) => {
+			const item = new FakeItem(name, `https://files.example.test/${name}`);
+			item.totalBytes = 900 * 1024 ** 2;
+			return test.start(tab, item);
+		};
+		// 4 GiB for the session: four 900 MB files fit (each tab stays far below its own 2 GiB).
+		const results = Array.from({ length: 6 }, (_, index) => big(tabs[index % 3]!, `big${index}.bin`));
+		expect(results.slice(0, 4).every((event) => event.preventDefault.mock.calls.length === 0)).toBe(true);
+		expect(results.slice(4).every((event) => event.preventDefault.mock.calls.length === 1)).toBe(true);
+		expect(test.manager.list().downloads.filter((download) => download.status === "blocked")).toMatchObject([{ reason: "too-large" }, { reason: "too-large" }]);
+	});
+
+	it("waits for every type that can launch something, also behind another extension", () => {
+		const test = setup();
+		const tab = test.tab("s1", demo);
+		const names = ["a.settingcontent-ms", "a.library-ms", "a.search-ms", "a.searchconnector-ms", "a.scf", "a.theme", "a.themepack",
+			"a.deskthemepack", "a.diagcab", "a.diagcfg", "a.diagpkg", "a.xbap", "a.vb", "a.wsc", "a.sct", "a.slk", "a.iqy", "a.rqy", "a.dqy",
+			"a.oqy", "a.website", "a.rdp", "a.ade", "a.adp", "a.mda", "a.mde", "a.accde", "a.csh", "a.ksh", "a.udl", "a.cab", "photo.jpg.RDP"];
+		for (const name of names) {
+			// Distinct tabs: this is about the type, not about the limits.
+			const event = test.start(test.tab("s-" + name, demo), new FakeItem(name, `https://files.example.test/${name}`));
+			expect(event.preventDefault, name).toHaveBeenCalled();
+		}
+		expect(tab).toBeDefined();
+		expect(test.manager.list().downloads.every((download) => download.status === "blocked" && download.reason === "risky-type")).toBe(true);
+	});
+
+	it("does not resume over a file another program put there after the download broke off", async () => {
+		const test = setup();
+		const tab = test.tab("s1", demo);
+		const item = new FakeItem("big.zip");
+		item.canResume = () => true;
+		test.start(tab, item);
+		const target = item.savedPath();
+		item.emit("updated", {}, "interrupted");
+		expect(existsSync(target)).toBe(false);
+		// Someone else saves a file under that name meanwhile.
+		writeFileSync(target, "someone else's data");
+		await expect(test.manager.action({ id: "d1", action: "resume" })).rejects.toThrow(/not resumed/);
+		expect(item.resume).not.toHaveBeenCalled();
+		expect(item.cancel).toHaveBeenCalled();
+		expect(readFileSync(target, "utf8")).toBe("someone else's data");
+	});
+
+	it("resumes into a fresh empty file when the name is still free", async () => {
+		const test = setup();
+		const tab = test.tab("s1", demo);
+		const item = new FakeItem("big.zip");
+		item.canResume = () => true;
+		test.start(tab, item);
+		const target = item.savedPath();
+		item.emit("updated", {}, "interrupted");
+		expect(existsSync(target)).toBe(false);
+		await test.manager.action({ id: "d1", action: "resume" });
+		expect(item.resume).toHaveBeenCalled();
+		expect(readFileSync(target, "utf8")).toBe("");
+	});
+
 	it("holds a file that is announced as too large", () => {
 		const test = setup();
 		const item = new FakeItem("huge.bin");
