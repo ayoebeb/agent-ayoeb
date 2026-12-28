@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -260,6 +260,40 @@ describe("what still waits for the user", () => {
 		const sessionLevel = { preventDefault: vi.fn() };
 		test.session.emit("will-download", sessionLevel, new FakeItem("other.csv"), null);
 		expect(sessionLevel.preventDefault).toHaveBeenCalled();
+	});
+
+	it("waits when the project of the session could not be looked up, then saves once it is known", () => {
+		const test = setup();
+		// The project is set to ask first, but the lookup of the project failed.
+		test.settings.set({ projectId: demo.id, projectName: demo.name, askFirst: true });
+		const tab = test.tab("s1");
+		test.owners.set(tab, { sessionId: "s1", projectUnknown: true });
+		const item = new FakeItem("report.csv");
+		expect(test.start(tab, item).preventDefault).toHaveBeenCalled();
+		expect(item.setSavePath).not.toHaveBeenCalled();
+		expect(test.manager.list().downloads[0]).toMatchObject({ status: "blocked", reason: "no-folder" });
+		expect(existsSync(path.join(test.downloadsDirectory, "Ayo"))).toBe(false);
+		// Once the lookup worked, the project's own setting counts again.
+		test.owners.set(tab, { sessionId: "s1" });
+		const next = new FakeItem("again.csv");
+		expect(test.start(tab, next).preventDefault).not.toHaveBeenCalled();
+		expect(next.savedPath()).toBe(path.join(test.downloadsDirectory, "Ayo", "again.csv"));
+	});
+
+	it("removes the empty file and gives the slot back when Chromium refuses the save path", () => {
+		const test = setup();
+		const tab = test.tab("s1", demo);
+		const folder = path.join(test.downloadsDirectory, "Ayo", "Demo Shop");
+		// More failures than a tab may start in a minute: none of them may use up a slot.
+		for (let attempt = 0; attempt < 12; attempt += 1) {
+			const broken = new FakeItem(`broken-${attempt}.csv`, `https://files.example.test/${attempt}`);
+			broken.setSavePath.mockImplementation(() => { throw new Error("refused"); });
+			expect(test.start(tab, broken).preventDefault).toHaveBeenCalled();
+		}
+		expect(readdirSync(folder)).toEqual([]);
+		const fine = new FakeItem("fine.csv");
+		expect(test.start(tab, fine).preventDefault).not.toHaveBeenCalled();
+		expect(fine.savedPath()).toBe(path.join(folder, "fine.csv"));
 	});
 
 	it("waits instead of saving into a git working tree", () => {

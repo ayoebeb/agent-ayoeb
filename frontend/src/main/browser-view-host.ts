@@ -522,7 +522,10 @@ export type BrowserViewHostOptions = {
   // Where each project saves its downloads. Only the shell window changes it.
   browserDownloadSettings?: BrowserDownloadSettings;
   // The project a session belongs to, so its downloads go to that project's folder.
-  resolveSessionProject?: (sessionId: string) => Promise<{ id: string; name: string } | undefined>;
+  // null: the session has no project. undefined: it could not be found out.
+  resolveSessionProject?: (
+    sessionId: string,
+  ) => Promise<{ id: string; name: string } | null | undefined>;
   clearBrowserProfileData?: (partition: string) => Promise<void>;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
@@ -675,6 +678,8 @@ type BrowserSessionEntry = {
   // The project this session belongs to (decides the downloads folder), once known.
   project?: { id: string; name: string };
   projectLookupAt?: number;
+  // The lookup got an answer, even if that answer is "no project".
+  projectResolved?: boolean;
   profileId: BrowserProfileId | null;
   profilePartition: string;
   tabs: Map<string, BrowserEntry>;
@@ -1619,18 +1624,22 @@ export function createBrowserViewHost(
   const resolveSessionProject = async (
     session: BrowserSessionEntry,
   ): Promise<void> => {
-    if (session.project || !options.resolveSessionProject) return;
+    if (session.projectResolved || !options.resolveSessionProject) return;
     const now = Date.now();
     if (
       session.projectLookupAt !== undefined &&
-      now - session.projectLookupAt < 30_000
+      now - session.projectLookupAt < 5_000
     )
       return;
     session.projectLookupAt = now;
     try {
-      session.project = await options.resolveSessionProject(session.sessionId);
+      const found = await options.resolveSessionProject(session.sessionId);
+      // Without an answer nothing is saved by itself until there is one.
+      if (found === undefined) return;
+      session.project = found ?? undefined;
+      session.projectResolved = true;
     } catch {
-      // Without a project the files go to the folder for browsers with none.
+      // Same: the project stays unknown.
     }
   };
 
@@ -1641,8 +1650,15 @@ export function createBrowserViewHost(
         : undefined;
     if (!entry) return undefined;
     const viewId = viewIdsBySessionId.get(entry.sessionId);
-    const project = viewId ? entries.get(viewId)?.project : undefined;
-    return { sessionId: entry.sessionId, ...(project ? { project } : {}) };
+    const session = viewId ? entries.get(viewId) : undefined;
+    const project = session?.project;
+    return {
+      sessionId: entry.sessionId,
+      ...(project ? { project } : {}),
+      ...(options.resolveSessionProject && !session?.projectResolved
+        ? { projectUnknown: true }
+        : {}),
+    };
   };
 
   const ensureSessionReady = async (

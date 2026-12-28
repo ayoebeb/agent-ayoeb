@@ -199,6 +199,15 @@ export function createAutoSaveLimiter(limits: typeof AUTO_SAVE_LIMITS = AUTO_SAV
 			if (size > 0) recentBytes.push({ at: now, size });
 			return undefined;
 		},
+		/** Gives back a claim whose download never started. */
+		release(tab: string, now: number, size: number): void {
+			const claimed = files.get(tab) ?? [];
+			const index = claimed.lastIndexOf(now);
+			if (index >= 0) claimed.splice(index, 1);
+			const sizes = bytes.get(tab) ?? [];
+			const sizeIndex = size > 0 ? sizes.map((entry) => entry.at === now && entry.size === size).lastIndexOf(true) : -1;
+			if (sizeIndex >= 0) sizes.splice(sizeIndex, 1);
+		},
 		/** Adds bytes of a file whose size was not known when it started. */
 		addBytes(tab: string, now: number, size: number): void {
 			if (size > 0) bytes.set(tab, [...(bytes.get(tab) ?? []), { at: now, size }]);

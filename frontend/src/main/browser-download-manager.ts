@@ -46,7 +46,13 @@ type DownloadEventLike = { preventDefault: () => void };
 
 // Who a tab belongs to: the Ayo session whose Browser panel it is in, and that
 // session's project (which decides the folder).
-export type DownloadOwner = { sessionId: string; project?: { id: string; name: string } };
+export type DownloadOwner = {
+	sessionId: string;
+	project?: { id: string; name: string };
+	// The session's project could not be looked up (yet). Its settings are not
+	// known, so nothing is saved by itself.
+	projectUnknown?: boolean;
+};
 
 // A blocked download keeps only what is needed to request it again after the
 // user allows it. Nothing has been written to disk for it.
@@ -363,7 +369,12 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		try {
 			mkdirSync(folder, { recursive: true });
 			savePath = createUniqueFile(folder, fileName, reservedPaths);
-			item.setSavePath(savePath);
+			try {
+				item.setSavePath(savePath);
+			} catch (setSavePathError) {
+				removeEmptyPlaceholder(savePath);
+				throw setSavePathError;
+			}
 		} catch {
 			if (!auto) {
 				try {
@@ -472,13 +483,16 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		const owner = ownerOf?.(tab);
 		const settings = options.settings;
 		if (!settings || !owner) return block(event, item, session, tab, "ask-first", owner);
+		// Fail closed: the project's own choice (a folder, or asking first) cannot be read.
+		if (owner.projectUnknown) return block(event, item, session, tab, "no-folder", owner);
 		const target = settings.resolve(owner.project);
 		if (target.mode === "ask") return block(event, item, session, tab, target.reason, owner);
 		const fileName = cleanDownloadFileName(item.getFilename());
 		if (isRiskyDownloadName(fileName)) return block(event, item, session, tab, "risky-type", owner);
 		const tabKey = `${owner.sessionId}:${tab?.id ?? 0}`;
 		const totalBytes = Math.max(0, item.getTotalBytes());
-		const refusal = limiter.acquire(tabKey, clock(), totalBytes);
+		const claimedAt = clock();
+		const refusal = limiter.acquire(tabKey, claimedAt, totalBytes);
 		if (refusal) return block(event, item, session, tab, refusal, owner);
 		const saved = start(item, {
 			id: (options.createId ?? randomUUID)(),
@@ -488,7 +502,10 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			owner,
 			auto: { session, webContents: tab, tabKey, sizeKnown: totalBytes > 0 },
 		});
-		if (!saved) block(event, item, session, tab, "no-folder", owner);
+		if (!saved) {
+			limiter.release(tabKey, claimedAt, totalBytes);
+			block(event, item, session, tab, "no-folder", owner);
+		}
 	};
 
 	const agentStatus = (download: StoredDownload): BrowserAgentDownload["status"] =>

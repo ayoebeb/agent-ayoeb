@@ -6854,6 +6854,20 @@ describe("browser downloads in the agent's commands", () => {
 		expect(ownerOf(undefined)).toBeUndefined();
 	});
 
+	it("marks the project as unknown when the lookup failed, and as none when the session has no project", async () => {
+		const failed = setupDownloadHost();
+		failed.resolveSessionProject.mockResolvedValue(undefined as never);
+		await failed.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const failedOwner = failed.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		expect(failedOwner({ id: failed.views[0]!.webContents.id })).toEqual({ sessionId: "sess-1", projectUnknown: true });
+
+		const none = setupDownloadHost();
+		none.resolveSessionProject.mockResolvedValue(null as never);
+		await none.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const noneOwner = none.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		expect(noneOwner({ id: none.views[0]!.webContents.id })).toEqual({ sessionId: "sess-1" });
+	});
+
 	it("lets only the app's own window read or change a project's download folder", async () => {
 		const { invoke, invokeFromTab, settings, host } = setupDownloadHost();
 		await host.execute("sess-1", "open", { url: "https://app.example.test/" });

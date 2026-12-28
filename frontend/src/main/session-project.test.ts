@@ -32,15 +32,20 @@ describe("lookupSessionProject", () => {
 	it("falls back to the project id when the project has no name", async () => {
 		const fetchImpl = fetchFor({
 			"/api/v1/sessions/s": { body: { projectId: "p3" } },
-			"/api/v1/projects/p3": "throw",
+			"/api/v1/projects/p3": { body: {} },
 		});
 		await expect(lookupSessionProject(1, "s", fetchImpl)).resolves.toEqual({ id: "p3", name: "p3" });
 	});
 
-	it("answers nothing for a session without a project, an error, or an unreachable daemon", async () => {
-		await expect(lookupSessionProject(1, "s", fetchFor({ "/api/v1/sessions/s": { body: {} } }))).resolves.toBeUndefined();
+	it("says null for a session without a project, and undefined when it cannot find out", async () => {
+		await expect(lookupSessionProject(1, "s", fetchFor({ "/api/v1/sessions/s": { body: {} } }))).resolves.toBeNull();
 		await expect(lookupSessionProject(1, "s", fetchFor({ "/api/v1/sessions/s": { ok: false, body: { projectId: "p" } } }))).resolves.toBeUndefined();
 		await expect(lookupSessionProject(1, "s", fetchFor({ "/api/v1/sessions/s": "throw" }))).resolves.toBeUndefined();
+		// The project is known by id, but its name could not be read.
+		await expect(lookupSessionProject(1, "s", fetchFor({
+			"/api/v1/sessions/s": { body: { projectId: "p3" } },
+			"/api/v1/projects/p3": "throw",
+		}))).resolves.toBeUndefined();
 	});
 
 	it("gives up when the daemon does not answer in time", async () => {

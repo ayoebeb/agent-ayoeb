@@ -17,7 +17,9 @@ export async function lookupSessionProject(
 	sessionId: string,
 	fetchImpl: FetchLike,
 	timeoutMs = 2_000,
-): Promise<{ id: string; name: string } | undefined> {
+): Promise<{ id: string; name: string } | null | undefined> {
+	// null: the daemon answered and the session has no project.
+	// undefined: it could not be found out, so callers must not assume "none".
 	const base = `http://127.0.0.1:${port}/api/v1`;
 	const get = async (route: string): Promise<Record<string, unknown> | undefined> => {
 		const controller = new AbortController();
@@ -32,9 +34,11 @@ export async function lookupSessionProject(
 		}
 	};
 	const sessionBody = await get(`/sessions/${encodeURIComponent(sessionId)}`);
-	const id = text(sessionBody, "projectId") ?? text(record(sessionBody?.session), "projectId");
-	if (!id) return undefined;
+	if (!sessionBody) return undefined;
+	const id = text(sessionBody, "projectId") ?? text(record(sessionBody.session), "projectId");
+	if (!id) return null;
 	const projectBody = await get(`/projects/${encodeURIComponent(id)}`);
-	const name = text(projectBody, "name") ?? text(record(projectBody?.project), "name") ?? id;
+	if (!projectBody) return undefined;
+	const name = text(projectBody, "name") ?? text(record(projectBody.project), "name") ?? id;
 	return { id, name };
 }
