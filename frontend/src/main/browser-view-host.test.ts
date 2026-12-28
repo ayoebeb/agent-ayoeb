@@ -1230,6 +1230,7 @@ function setupTabHost(
 	clearBrowserProfileData = vi.fn(async (_partition: string) => undefined),
 	overrides?: { entryReadyTimeoutMs?: number },
 	prepareBrowserPartition?: (partition: string) => void,
+	extraOptions?: Record<string, unknown>,
 ) {
 	const constructorOptions: Array<{
 		webPreferences: Electron.WebPreferences;
@@ -1461,6 +1462,7 @@ function setupTabHost(
 		entryReadyTimeoutMs: overrides?.entryReadyTimeoutMs,
 		onNativeViewAdded,
 		onTabCloseFailure,
+		...(extraOptions ?? {}),
 		// Kept only as a regression tripwire: the removed auto-send path used
 		// this option to discover the daemon before calling net.fetch.
 		...({ getDaemonPort: () => 43123 } as Record<string, unknown>),
@@ -6764,5 +6766,150 @@ describe("browser human pointer and annotated screenshots", () => {
 		expect(runtime.screenshot).toHaveBeenNthCalledWith(2, "sess-1", expect.anything(), undefined, { annotate: true });
 		expect(plain).toMatchObject({ width: 1, height: 1 });
 		expect(annotated).toMatchObject({ annotations: [{ number: 1, ref: "e1", role: "button", name: "Save" }] });
+	});
+});
+
+describe("browser downloads in the agent's commands", () => {
+	const finished = { id: "d1", file: "report.csv", path: "C:\\Downloads\\Ayo\\Demo\\report.csv", size: 8, status: "completed" as const };
+	function setupDownloadHost(startedAfterAction: unknown[] = []) {
+		const manager = {
+			attach: vi.fn(),
+			setOwnerResolver: vi.fn(),
+			dispose: vi.fn(),
+			list: vi.fn(() => ({ downloads: [] })),
+			action: vi.fn(),
+			clear: vi.fn(),
+			listForSession: vi.fn((sessionId: string) => (sessionId === "sess-1" ? [finished] : [])),
+			markAction: vi.fn(() => 1_000),
+			startedSince: vi.fn(() => startedAfterAction),
+			waitForDownload: vi.fn(async () => finished),
+		};
+		const settings = {
+			get: vi.fn((project: { id: string }) => ({ projectId: project.id, folder: null, defaultFolder: "C:\\D\\Ayo", effectiveFolder: "C:\\D\\Ayo", askFirst: false })),
+			set: vi.fn((input: { projectId: string }) => ({ projectId: input.projectId, folder: "D:\\X", defaultFolder: "C:\\D\\Ayo", effectiveFolder: "D:\\X", askFirst: false })),
+		};
+		const resolveSessionProject = vi.fn(async () => ({ id: "p-demo", name: "Demo Shop" }));
+		const test = setupTabHost(undefined, false, undefined, undefined, undefined, undefined, undefined, {
+			browserDownloadManager: manager,
+			browserDownloadSettings: settings,
+			resolveSessionProject,
+		});
+		// The handlers answer synchronously; a caller over IPC always gets a promise.
+		const invoke = async (channel: string, ...args: unknown[]) => test.invoke(channel, ...args);
+		const invokeFromTab = async (channel: string, senderId: number, ...args: unknown[]) => test.invokeFromTab(channel, senderId, ...args);
+		return { ...test, invoke, invokeFromTab, manager, settings, resolveSessionProject };
+	}
+
+	it("lists the session's own downloads without opening a page", async () => {
+		const { host, manager } = setupDownloadHost();
+		await expect(host.execute("sess-1", "downloads")).resolves.toMatchObject({ downloads: [finished] });
+		await expect(host.execute("sess-2", "downloads")).resolves.toMatchObject({ downloads: [] });
+		expect(manager.listForSession).toHaveBeenCalledWith("sess-2");
+	});
+
+	it("waits for the download the last action started", async () => {
+		const { host, manager } = setupDownloadHost();
+		await expect(host.execute("sess-1", "wait", { download: true, timeoutMs: 3_000 })).resolves.toMatchObject({ download: finished });
+		expect(manager.waitForDownload).toHaveBeenCalledWith("sess-1", 3_000, undefined);
+	});
+
+	it("does not treat a read-only command as an action", async () => {
+		const { host, manager } = setupDownloadHost();
+		await host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		expect(manager.markAction).toHaveBeenCalledTimes(1);
+		await host.execute("sess-1", "snapshot");
+		await host.execute("sess-1", "tabs");
+		await host.execute("sess-1", "downloads");
+		expect(manager.markAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("says in the result of an action that it started a download", async () => {
+		const { host } = setupDownloadHost([finished]);
+		await host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const result = await host.execute("sess-1", "click", { ref: "e2" });
+		expect(result).toMatchObject({ download: finished, downloads: [finished] });
+	});
+
+	it("reports the download, not an empty page, when the page is a download", async () => {
+		const { host, runtime } = setupDownloadHost([finished]);
+		vi.mocked(runtime.runAction).mockRejectedValueOnce({ code: "AGENT_BROWSER_COMMAND_FAILED", message: "net::ERR_ABORTED" });
+		const result = (await host.execute("sess-1", "open", { url: "https://app.example.test/export.csv" })) as Record<string, unknown>;
+		expect(result).toMatchObject({ url: "", download: finished, downloads: [finished] });
+		expect(JSON.stringify(result)).not.toContain("about:blank");
+	});
+
+	it("still fails an open that failed without starting a download", async () => {
+		const { host, runtime } = setupDownloadHost([]);
+		vi.mocked(runtime.runAction).mockRejectedValueOnce({ code: "AGENT_BROWSER_COMMAND_FAILED", message: "net::ERR_NAME_NOT_RESOLVED" });
+		await expect(host.execute("sess-1", "open", { url: "https://nothing.example.test/" })).rejects.toMatchObject({ message: "net::ERR_NAME_NOT_RESOLVED" });
+	});
+
+	it("tells the download manager which session and project a tab belongs to", async () => {
+		const { host, manager, views, resolveSessionProject } = setupDownloadHost();
+		await host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		expect(resolveSessionProject).toHaveBeenCalledWith("sess-1");
+		const ownerOf = manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number } | undefined) => unknown;
+		expect(ownerOf({ id: views[0]!.webContents.id })).toEqual({ sessionId: "sess-1", project: { id: "p-demo", name: "Demo Shop" } });
+		expect(ownerOf({ id: 424242 })).toBeUndefined();
+		expect(ownerOf(undefined)).toBeUndefined();
+	});
+
+	it("marks the project as unknown when the lookup failed, and as none when the session has no project", async () => {
+		const failed = setupDownloadHost();
+		failed.resolveSessionProject.mockResolvedValue(undefined as never);
+		await failed.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const failedOwner = failed.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		expect(failedOwner({ id: failed.views[0]!.webContents.id })).toEqual({ sessionId: "sess-1", projectUnknown: true });
+
+		const none = setupDownloadHost();
+		none.resolveSessionProject.mockResolvedValue(null as never);
+		await none.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const noneOwner = none.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		expect(noneOwner({ id: none.views[0]!.webContents.id })).toEqual({ sessionId: "sess-1" });
+	});
+
+	it("looks the project up again when a download finds it unknown, after two seconds", async () => {
+		const test = setupDownloadHost();
+		test.resolveSessionProject.mockResolvedValueOnce(undefined as never);
+		await test.host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const ownerOf = test.manager.setOwnerResolver.mock.calls[0]![0] as (contents: { id: number }) => unknown;
+		const contents = { id: test.views[0]!.webContents.id };
+		expect(ownerOf(contents)).toEqual({ sessionId: "sess-1", projectUnknown: true });
+		// Too soon: no new lookup. Later: one, and the next download sees the project.
+		expect(test.resolveSessionProject).toHaveBeenCalledTimes(1);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 3_000);
+		try {
+			ownerOf(contents);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			clock.mockRestore();
+		}
+		expect(test.resolveSessionProject).toHaveBeenCalledTimes(2);
+		expect(ownerOf(contents)).toEqual({ sessionId: "sess-1", project: { id: "p-demo", name: "Demo Shop" } });
+	});
+
+	it("lets only the app's own window read or change a project's download folder", async () => {
+		const { invoke, invokeFromTab, settings, host } = setupDownloadHost();
+		await host.execute("sess-1", "open", { url: "https://app.example.test/" });
+		const input = { projectId: "p-demo", projectName: "Demo Shop", folder: "D:\\X" };
+		await expect(invoke("browser:downloads:projectSettings:set", input)).resolves.toMatchObject({ folder: "D:\\X" });
+		expect(settings.set).toHaveBeenCalledWith({ projectId: "p-demo", projectName: "Demo Shop", folder: "D:\\X" });
+		// a page's own web contents is another sender
+		await expect(invokeFromTab("browser:downloads:projectSettings:set", 100, input)).rejects.toMatchObject({ code: "BROWSER_TARGET_UNAVAILABLE" });
+		await expect(invokeFromTab("browser:downloads:projectSettings:get", 100, input)).rejects.toMatchObject({ code: "BROWSER_TARGET_UNAVAILABLE" });
+		expect(settings.set).toHaveBeenCalledTimes(1);
+		// the CLI has no action for it either
+		await expect(host.execute("sess-1", "downloads-settings")).rejects.toThrow();
+		await expect(host.execute("sess-1", "set-download-folder", { folder: "D:\\Y" })).rejects.toThrow();
+	});
+
+	it("passes a refusal of a folder on in plain words", async () => {
+		const { invoke, settings } = setupDownloadHost();
+		settings.set.mockImplementationOnce(() => { throw new Error("The folder must be a full path, for example C:\\Users\\you\\Downloads."); });
+		await expect(invoke("browser:downloads:projectSettings:set", { projectId: "p", projectName: "P", folder: "rel" })).rejects.toMatchObject({
+			code: "INVALID_ARGUMENT",
+			message: expect.stringContaining("full path"),
+		});
 	});
 });

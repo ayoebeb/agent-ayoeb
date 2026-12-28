@@ -183,6 +183,8 @@ import { CertificateTrustStore } from "./main/browser-certificate-trust";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
+import { createBrowserDownloadSettings } from "./main/browser-download-settings";
+import { lookupSessionProject } from "./main/session-project";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
@@ -1163,6 +1165,11 @@ async function createWindowInternal(): Promise<void> {
 		() => artifactZoomEngaged,
 	);
 
+	// Per-project download folders; only the shell window changes them.
+	const browserDownloadSettings = createBrowserDownloadSettings({
+		filePath: path.join(desktopDataDir, "browser-download-settings.json"),
+		downloadsRoot: app.getPath("downloads"),
+	});
 	browserViewHost = createBrowserViewHost({
 		onTabCloseFailure: createBrowserCloseDiagnostics(browserProfileStateDir(), app.getVersion()),
 		// Agent tabs: only a connected host's own
@@ -1189,7 +1196,13 @@ async function createWindowInternal(): Promise<void> {
 			historyPath: path.join(desktopDataDir, "browser-downloads.json"),
 			shell,
 			notify: (state) => { awakeDownloads.update(state); shellWebContents.send("browser:downloadsChanged", state); },
+			settings: browserDownloadSettings,
 		}),
+		browserDownloadSettings,
+		resolveSessionProject: (sessionId) =>
+			daemonStatus.state === "ready" && daemonStatus.port
+				? lookupSessionProject(daemonStatus.port, sessionId, (url, init) => fetch(url, init))
+				: Promise.resolve(undefined),
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		loopbackRoutes,
 		prepareBrowserPartition: (partition) =>

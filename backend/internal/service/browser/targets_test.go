@@ -93,6 +93,39 @@ func TestServiceRoutesBySessionTarget(t *testing.T) {
 	}
 }
 
+func TestDownloadsOnlyExistInThePanel(t *testing.T) {
+	service, panel, chrome, _, token := chromeService(t)
+	ctx := context.Background()
+	if _, _, err := service.Execute(ctx, "s1", token, "downloads", nil); err != nil {
+		t.Fatalf("panel downloads: %v", err)
+	}
+	if _, _, err := service.Execute(ctx, "s1", token, "wait", map[string]interface{}{"download": true}); err != nil {
+		t.Fatalf("panel wait --download: %v", err)
+	}
+	if _, _, err := service.Execute(ctx, "s1", token, "target", map[string]interface{}{"target": "chrome"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		action string
+		args   map[string]interface{}
+	}{
+		{"downloads", nil},
+		{"wait", map[string]interface{}{"download": true}},
+	} {
+		_, _, err := service.Execute(ctx, "s1", token, tc.action, tc.args)
+		if apiErrorCode(err) != "BROWSER_DOWNLOADS_PANEL_ONLY" {
+			t.Fatalf("%s in Chrome mode: error = %v", tc.action, err)
+		}
+	}
+	// Other waits are untouched.
+	if _, _, err := service.Execute(ctx, "s1", token, "wait", map[string]interface{}{"load": true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(panel.actions) != 2 || len(chrome.actions) != 1 || chrome.actions[0] != "wait" {
+		t.Fatalf("panel=%v chrome=%v", panel.actions, chrome.actions)
+	}
+}
+
 func TestServiceWithoutChromeRejectsChromeTarget(t *testing.T) {
 	authority := NewAuthority()
 	token, verifier, err := authority.Issue("s1")

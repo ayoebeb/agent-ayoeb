@@ -160,6 +160,8 @@ function setupBridge() {
 			list: vi.fn(async () => ({ downloads: [] })),
 			action: vi.fn(async () => ({ downloads: [] })),
 			clear: vi.fn(async () => ({ downloads: [] })),
+			getProjectSettings: vi.fn(async (input: { projectId: string }) => ({ projectId: input.projectId, folder: null, defaultFolder: '', effectiveFolder: null, askFirst: false })),
+			setProjectSettings: vi.fn(async (input: { projectId: string }) => ({ projectId: input.projectId, folder: null, defaultFolder: '', effectiveFolder: null, askFirst: false })),
 			onChanged: vi.fn(() => () => { /* no-op test subscription */ }),
 		},
 		destroy: vi.fn(),

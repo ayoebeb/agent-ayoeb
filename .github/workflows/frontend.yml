@@ -320,6 +320,9 @@ jobs:
       - name: Run guarded-navigation browser integration
         run: npm run test:browser-postcondition-integration
 
+      - name: Run browser download integration
+        run: npm run test:browser-download-integration
+
   product-ui:
     if: contains(fromJSON(inputs.lanes), 'product-ui')
     runs-on: ubuntu-latest

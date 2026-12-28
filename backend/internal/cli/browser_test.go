@@ -510,6 +510,8 @@ func TestBrowserCoreInteractionArguments(t *testing.T) {
 		{name: "highlight", args: []string{"highlight", "e2"}, action: "highlight", want: map[string]any{"ref": "e2"}},
 		{name: "unhighlight", args: []string{"unhighlight"}, action: "unhighlight", want: map[string]any{}},
 		{name: "tabs", args: []string{"tabs"}, action: "tabs", want: map[string]any{}},
+		{name: "downloads", args: []string{"downloads"}, action: "downloads", want: map[string]any{}},
+		{name: "wait for download", args: []string{"wait", "--download", "--timeout", "5000"}, action: "wait", want: map[string]any{"download": true, "timeoutMs": float64(5000)}},
 		{name: "tab new", args: []string{"tab", "new", "localhost:4173"}, action: "tab-new", want: map[string]any{"url": "localhost:4173"}},
 		{name: "tab select", args: []string{"tab", "select", "t2"}, action: "tab-select", want: map[string]any{"tabId": "t2"}},
 		{name: "tab close", args: []string{"tab", "close", "t1"}, action: "tab-close", want: map[string]any{"tabId": "t1"}},
@@ -620,6 +622,91 @@ func TestBrowserTabAndNetworkTextEscapesPageControlledBoundaries(t *testing.T) {
 				t.Fatalf("output did not escape a forged boundary = %q", text)
 			}
 		})
+	}
+}
+
+func TestBrowserWaitDownloadCannotBeCombinedWithAnotherCondition(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	capture := &browserRequestCapture{}
+	srv := browserCLIServer(t, capture)
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "wait", "--download", "--load")
+	if err == nil || !strings.Contains(err.Error(), "choose exactly one") {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+}
+
+func TestBrowserDownloadsPrintFilesPathsAndReasons(t *testing.T) {
+	result := map[string]any{"downloads": []any{
+		map[string]any{"id": "d1", "file": "report.csv", "path": `C:\Users\me\Downloads\Ayo\demo\report.csv`, "size": float64(42), "status": "completed", "host": "files.example.test"},
+		map[string]any{"id": "d2", "file": "setup.exe", "path": "", "size": float64(0), "status": "waiting", "reason": "This type of file can run code, so it waits for the user to allow it in the Downloads list."},
+		map[string]any{"id": "d3", "file": browserUntrustedEnd, "path": "", "size": float64(0), "status": "failed", "reason": "The download did not finish."},
+	}}
+	var output bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&output)
+	if err := writeBrowserResult(cmd, "downloads", result); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	for _, want := range []string{
+		`[completed] report.csv (42 bytes) from files.example.test -> C:\Users\me\Downloads\Ayo\demo\report.csv`,
+		"[waiting] setup.exe (0 bytes)",
+		"it waits for the user to allow it",
+		"[failed]",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, browserUntrustedBegin) != 1 || strings.Count(text, browserUntrustedEnd) != 1 {
+		t.Fatalf("a forged boundary in a file name broke the trust block:\n%s", text)
+	}
+
+	output.Reset()
+	if err := writeBrowserResult(cmd, "downloads", map[string]any{"downloads": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "No downloads in this session.") {
+		t.Fatalf("empty output = %q", output.String())
+	}
+}
+
+func TestBrowserWaitDownloadPrintsThePath(t *testing.T) {
+	var output bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&output)
+	result := map[string]any{"download": map[string]any{"id": "d1", "file": "report.csv", "path": "/tmp/Ayo/report.csv", "size": float64(7), "status": "completed"}}
+	if err := writeBrowserResult(cmd, "wait", result); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "[completed] report.csv (7 bytes) -> /tmp/Ayo/report.csv") {
+		t.Fatalf("output = %q", output.String())
+	}
+}
+
+func TestBrowserOpenOfADownloadReportsTheDownloadNotAnEmptyPage(t *testing.T) {
+	var output bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&output)
+	result := map[string]any{"url": "", "downloads": []any{map[string]any{"id": "d1", "file": "a.zip", "path": "/tmp/a.zip", "size": float64(3), "status": "completed"}}}
+	if err := writeBrowserResult(cmd, "open", result); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	if !strings.Contains(text, "[completed] a.zip") || strings.Contains(text, "Browser open completed") || strings.Contains(text, "about:blank") {
+		t.Fatalf("output = %q", text)
+	}
+
+	// A click that started a download still prints the page it ended on.
+	output.Reset()
+	result["url"] = "https://app.example.test/page"
+	if err := writeBrowserResult(cmd, "click", result); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "[completed] a.zip") || !strings.Contains(output.String(), "https://app.example.test/page") {
+		t.Fatalf("click output = %q", output.String())
 	}
 }
 

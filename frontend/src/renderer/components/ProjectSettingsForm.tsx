@@ -25,6 +25,7 @@ import { JiraConnectionSettings } from "./JiraConnectionSettings";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { SettingsRow } from "./settings/SettingsRow";
+import { ProjectBrowserDownloadsSettings } from "./settings/ProjectBrowserDownloadsSettings";
 import { Button } from "./ui/button";
 
 type Project = components["schemas"]["Project"];
@@ -375,7 +376,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : null}
-			{isScratchProject ? null : <JiraConnectionSettings projectId={projectId} hostId={hostId} />}
+			{hostId ? null : <ProjectBrowserDownloadsSettings projectId={projectId} projectName={project.name} />}
+				{isScratchProject ? null : <JiraConnectionSettings projectId={projectId} hostId={hostId} />}
 		</>}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />;
 }
