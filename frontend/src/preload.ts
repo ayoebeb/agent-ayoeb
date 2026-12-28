@@ -78,6 +78,8 @@ import type {
 } from "./shared/browser-profile-import";
 import type {
 	BrowserDownloadActionInput,
+	BrowserDownloadProjectSettings,
+	BrowserDownloadProjectSettingsInput,
 	BrowserDownloadsState,
 } from "./shared/browser-downloads";
 import type { BrowserTrustedCertificate } from "./shared/browser-certificate";
@@ -481,6 +483,10 @@ const api = {
 			action: (input: BrowserDownloadActionInput) =>
 				ipcRenderer.invoke("browser:downloads:action", input) as Promise<BrowserDownloadsState>,
 			clear: () => ipcRenderer.invoke("browser:downloads:clear") as Promise<BrowserDownloadsState>,
+			getProjectSettings: (input: BrowserDownloadProjectSettingsInput) =>
+				ipcRenderer.invoke("browser:downloads:projectSettings:get", input) as Promise<BrowserDownloadProjectSettings>,
+			setProjectSettings: (input: BrowserDownloadProjectSettingsInput) =>
+				ipcRenderer.invoke("browser:downloads:projectSettings:set", input) as Promise<BrowserDownloadProjectSettings>,
 			onChanged: (listener: (state: BrowserDownloadsState) => void) => {
 				const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserDownloadsState) => listener(state);
 				ipcRenderer.on("browser:downloadsChanged", wrapped);

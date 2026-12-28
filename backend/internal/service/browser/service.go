@@ -21,7 +21,7 @@ var actions = map[string]struct{}{
 	"uncheck": {}, "get": {}, "wait": {}, "screenshot": {}, "network-start": {},
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
-	"devtools-open": {}, "devtools-close": {}, "target": {},
+	"devtools-open": {}, "devtools-close": {}, "target": {}, "downloads": {},
 }
 
 type sessionReader interface {
@@ -115,6 +115,15 @@ func (s *Service) Execute(
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
+		// Files are saved by the Ayo Browser panel into the project's folder.
+		// The user's own Chrome saves where Chrome does, and AO cannot see it.
+		if action == "downloads" || (action == "wait" && args["download"] == true) {
+			return browserruntime.Result{}, action, apierr.Invalid(
+				"BROWSER_DOWNLOADS_PANEL_ONLY",
+				"Downloads are only available in the Ayo Browser panel. This session drives your own Chrome, which saves files where Chrome does; switch the session to the panel with `ao browser target panel`.",
+				nil,
+			)
+		}
 	}
 	result, err := s.runtimeFor(target).Execute(ctx, sessionID, action, args)
 	return result, action, err

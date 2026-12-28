@@ -437,11 +437,14 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 
 	var waitText, waitTextGone, waitSelector, waitSelectorGone, waitURL string
 	var waitMS, waitStableMS, timeoutMS int
-	var waitLoad bool
+	var waitLoad, waitDownload bool
 	waitCmd := &cobra.Command{
 		Use:   "wait",
-		Short: "Wait for page load, DOM stability, time, text, selector, or URL state",
-		Args:  noArgs,
+		Short: "Wait for page load, DOM stability, time, text, selector, URL state, or a finished download",
+		Long: "Wait for one condition. With --download, wait for the download the last browser action started\n" +
+			"and print the path of the saved file. It fails when the download failed, was cancelled, is\n" +
+			"waiting for the user's approval, or when none started.",
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			selected := 0
 			for _, active := range []bool{
@@ -451,6 +454,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 				waitSelectorGone != "",
 				waitURL != "",
 				waitLoad,
+				waitDownload,
 				waitStableMS > 0,
 				waitMS > 0,
 			} {
@@ -460,7 +464,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			}
 			if selected != 1 {
 				return usageError{errors.New(
-					"choose exactly one of --text, --text-gone, --selector, --selector-gone, --url, --load, --dom-stable, or --ms",
+					"choose exactly one of --text, --text-gone, --selector, --selector-gone, --url, --load, --download, --dom-stable, or --ms",
 				)}
 			}
 			if timeoutMS < 1 || timeoutMS > maxBrowserWaitMillis {
@@ -489,6 +493,8 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 				args["url"] = waitURL
 			case waitLoad:
 				args["load"] = true
+			case waitDownload:
+				args["download"] = true
 			case waitStableMS > 0:
 				args["stableMs"] = waitStableMS
 			default:
@@ -503,10 +509,24 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	waitCmd.Flags().StringVar(&waitSelectorGone, "selector-gone", "", "wait until this CSS selector no longer exists")
 	waitCmd.Flags().StringVar(&waitURL, "url", "", "wait until the current URL contains this value")
 	waitCmd.Flags().BoolVar(&waitLoad, "load", false, "wait until the current page finishes loading")
+	waitCmd.Flags().BoolVar(&waitDownload, "download", false, "wait until the download the last action started is saved, and print its path")
 	waitCmd.Flags().IntVar(&waitStableMS, "dom-stable", 0, "wait until the DOM has not mutated for this many milliseconds")
 	waitCmd.Flags().IntVar(&waitMS, "ms", 0, "wait for a fixed number of milliseconds")
 	waitCmd.Flags().IntVar(&timeoutMS, "timeout", 10_000, "condition timeout in milliseconds")
 	cmd.AddCommand(waitCmd)
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "downloads",
+		Short: "List the files this session's browser downloaded",
+		Long: "List this session's downloads: id, file, full path, size and status, with the reason when a\n" +
+			"download failed or is waiting for the user's approval. Only this session's own downloads\n" +
+			"are shown. Files are saved by themselves into the project's download folder; file types that\n" +
+			"can run code, and tabs that download too much, wait for the user.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return ctx.runBrowserAction(cmd, "downloads", nil, jsonOutput)
+		},
+	})
 
 	var screenshotBase64, screenshotAnnotate bool
 	screenshot := &cobra.Command{
@@ -715,7 +735,65 @@ func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, arg
 	return writeBrowserResult(cmd, action, resp.Result)
 }
 
+// writeBrowserDownloads prints downloads as plain lines: status, file, size and
+// where the file is (or why it is not saved). File names come from the page, so
+// the block is marked untrusted. Only paths and file names are shown: the
+// download URL itself never reaches the CLI.
+func writeBrowserDownloads(cmd *cobra.Command, items []any, empty string) error {
+	var lines []string
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		status, _ := item["status"].(string)
+		file, _ := item["file"].(string)
+		location, _ := item["path"].(string)
+		reason, _ := item["reason"].(string)
+		host, _ := item["host"].(string)
+		line := fmt.Sprintf("[%s] %s (%d bytes)", status, file, numberInt(item["size"]))
+		if host != "" {
+			line += " from " + host
+		}
+		if location != "" {
+			line += " -> " + location
+		}
+		if reason != "" {
+			line += "\n    " + reason
+		}
+		if id, _ := item["id"].(string); id != "" {
+			line += "\n    id: " + id
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), empty)
+		return err
+	}
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), browserUntrustedText(strings.Join(lines, "\n")))
+	return err
+}
+
 func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any) error {
+	if action == "downloads" {
+		items, _ := result["downloads"].([]any)
+		return writeBrowserDownloads(cmd, items, "No downloads in this session.")
+	}
+	if action == "wait" {
+		if download, ok := result["download"].(map[string]any); ok {
+			return writeBrowserDownloads(cmd, []any{download}, "No download.")
+		}
+	}
+	// An action that started a download says so, and a page that is itself a
+	// download (open <file url>) shows the download instead of an empty page.
+	if items, _ := result["downloads"].([]any); len(items) > 0 && action != "downloads" {
+		if err := writeBrowserDownloads(cmd, items, ""); err != nil {
+			return err
+		}
+		if currentURL, _ := result["url"].(string); currentURL == "" && (action == "open" || action == "tab-new") {
+			return nil
+		}
+	}
 	if action == "act" {
 		return writeBrowserActResult(cmd, result)
 	}
