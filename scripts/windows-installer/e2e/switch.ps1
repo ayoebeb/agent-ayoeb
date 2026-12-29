@@ -240,6 +240,39 @@ try {
 		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after A'
 	}
 
+	# A GitHub release file comes back as raw bytes (application/octet-stream), also sha256.txt. The script must read it
+	# as text. A local server stands in for GitHub; the switch stops right after the download and the sha256 check
+	# (a session that is still busy), so nothing changes.
+	Step 'A2: a sha256.txt that arrives as bytes is read, and a wrong one is refused' {
+		$served = Join-Path $OutDir 'release-served'
+		$null = New-Item -ItemType Directory -Force $served
+		Copy-Item $NextInstaller (Join-Path $served "Ayo-Setup-$NextVersion.exe")
+		$hash = (Get-FileHash $NextInstaller).Hash.ToLowerInvariant()
+		$port = 18765
+		$srv = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', (Join-Path $PSScriptRoot 'release-server.ps1'), $served, $port -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $OutDir 'serve.out.log') -RedirectStandardError (Join-Path $OutDir 'serve.err.log')
+		try {
+			$null = Wait-Until { (Invoke-WebRequest -Uri "http://127.0.0.1:$port/sha256.txt" -UseBasicParsing -TimeoutSec 3 -SkipHttpErrorCheck).StatusCode -in 200, 404 } 40 'the local release server'
+			$ct = (Invoke-WebRequest -Uri "http://127.0.0.1:$port/Ayo-Setup-$NextVersion.exe" -Method Head -UseBasicParsing).Headers['Content-Type']
+			Assert ("$ct" -match 'octet-stream') "the server answers like a GitHub release file (Content-Type $ct)"
+			$common = @('-Version', $NextVersion, '-ReleaseBaseUrl', "http://127.0.0.1:$port", '-Yes', '-Wait', '-NoNotice', '-TestFault', 'BusySession', '-WaitIdleMinutes', '0.05')
+			# 1. The right sha256.txt (with a byte order mark and Windows line endings, as a hand-made one can have).
+			[IO.File]::WriteAllBytes((Join-Path $served 'sha256.txt'), [byte[]]((0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes("$hash  Ayo-Setup-$NextVersion.exe`r`n")))
+			$r = Invoke-Switch $common
+			$res = Get-LastResult
+			Assert ($r.Code -eq 3 -and $res.text -match 'midden in een beurt') "the download and the sha256 check passed; the switch then stopped for the busy session ($($res.text))"
+			Assert ($null -ne (Get-ChildItem $InstallerHome -Recurse -Filter "Ayo-Setup-$NextVersion.exe" -ErrorAction SilentlyContinue | Select-Object -First 1)) 'the installer was downloaded'
+			# 2. A sha256.txt with another hash is refused before anything changes.
+			Set-Content (Join-Path $served 'sha256.txt') ("0" * 64 + "  Ayo-Setup-$NextVersion.exe")
+			$r = Invoke-Switch $common
+			$res = Get-LastResult
+			Assert ($r.Code -eq 3 -and $res.text -match 'sha256 klopt niet') "a wrong sha256.txt is refused ($($res.text))"
+		} finally {
+			if ($srv -and -not $srv.HasExited) { Stop-Process -Id $srv.Id -Force }
+		}
+		Assert ((Get-Health).pid -eq $ctx.DailyDaemonPid) 'the daily daemon was never touched'
+		Assert ((Get-InstalledVersion) -eq '0.15.3') 'nothing was installed'
+		Assert-DailyRunning $ctx.Sessions $ctx.PtyPids $ctx.TaskXml $ctx.PathBefore 'after A2'
+	}
 	Step 'B: a refused permission changes nothing' {
 		$r = Invoke-Switch @('-Version', $NextVersion, '-InstallerPath', $NextInstaller, '-Sha256', (Get-FileHash $NextInstaller).Hash, '-Yes', '-Wait', '-NoNotice', '-TestFault', 'RefusePermission')
 		Assert ($r.Code -eq 2) "exit code 2 (was $($r.Code))"

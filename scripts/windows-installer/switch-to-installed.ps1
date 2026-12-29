@@ -175,6 +175,15 @@ function Resolve-ReleaseVersion {
 	return ([string]$latest.tag_name).TrimStart('v')
 }
 
+# A GitHub release file comes back as raw bytes (Content-Type application/octet-stream), not as text: .Content is a
+# byte[] then, which -split cannot read. Decode it (UTF-8, with or without a byte order mark); text passes through.
+function ConvertTo-ChecksumText($Content) {
+	if ($Content -is [byte[]]) {
+		$text = [Text.Encoding]::UTF8.GetString($Content)
+	} else { $text = [string]$Content }
+	return $text.TrimStart([char]0xFEFF)
+}
+
 function Get-InstallerFile([string]$Ver, [switch]$DryRun) {
 	$name = "Ayo-Setup-$Ver.exe"
 	$base = if ($ReleaseBaseUrl) { $ReleaseBaseUrl.TrimEnd('/') } else { "https://github.com/$Repo/releases/download/v$Ver" }
@@ -187,8 +196,8 @@ function Get-InstallerFile([string]$Ver, [switch]$DryRun) {
 		Write-Step "Installatieprogramma downloaden: $base/$name"
 		Invoke-WebRequest -Uri "$base/$name" -OutFile $path -TimeoutSec 600 -UseBasicParsing
 		if (-not $expected) {
-			$sumText = (Invoke-WebRequest -Uri "$base/sha256.txt" -TimeoutSec 60 -UseBasicParsing).Content
-			$line = @(($sumText -split "`n") | Where-Object { $_ -match [regex]::Escape($name) } | Select-Object -First 1)
+			$sumText = ConvertTo-ChecksumText (Invoke-WebRequest -Uri "$base/sha256.txt" -TimeoutSec 60 -UseBasicParsing).Content
+			$line = @(($sumText -split "\r?\n") | Where-Object { $_ -match [regex]::Escape($name) } | Select-Object -First 1)
 			if ($line.Count -eq 0 -or $line[0] -notmatch '^([0-9a-fA-F]{64})\s') { throw "sha256.txt van de release noemt $name niet." }
 			$expected = $Matches[1]
 		}

@@ -194,6 +194,8 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
+          # The patch notes are the files added since the previous release, so the history is needed.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -201,6 +203,39 @@ jobs:
         with:
           name: ayo-windows-release
           path: dist-release
+      - name: Write the release text from the patch-note files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # The patch notes are files in frontend/release-notes/, added in the same pull request as the
+          # change. Their text is only ever read as a file: it never reaches a shell command or the
+          # release command line. A problem here gives a warning and the standard sentence, never a failed release.
+          previous="$(gh release list --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+          added=""
+          if [ -n "$previous" ]; then
+            last_sha="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq .target_commitish || true)"
+            if [ -n "$last_sha" ] && git cat-file -e "$last_sha^{commit}" 2>/dev/null; then
+              added="$(git diff --name-only --diff-filter=A "$last_sha" "$SHA" -- frontend/release-notes || true)"
+            else
+              echo "::warning title=Patch notes::The commit of $previous is not in the history; the standard sentence is used."
+            fi
+          fi
+          printf '%s\n' "$added" | node frontend/makers/release-notes.ts build release-notes.md || {
+            echo "::warning title=Patch notes::The patch-note script failed; the standard sentence is used."
+            printf '%s\n' "Kleine verbeteringen en reparaties." > release-notes.md
+          }
+          # The commit and the run belong in this summary, not in the text the owner reads.
+          {
+            echo "### Release v$VERSION"
+            echo "Built from commit \`$SHA\` by workflow run $GITHUB_RUN_ID."
+            echo
+            echo "Release text:"
+            echo
+            sed 's/^/    /' release-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Check the files before publishing
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -226,7 +261,7 @@ jobs:
           gh release create "$tag" \
             "dist-release/Ayo-Setup-$VERSION.exe" dist-release/latest.yml dist-release/sha256.txt \
             --draft --target "$SHA" --title "Ayo $VERSION" \
-            --notes "Ayo $VERSION, built from commit $SHA by workflow run $GITHUB_RUN_ID. Unsigned: Windows SmartScreen may ask once. Installed copies offer this as an update; going back means installing an older release by hand."
+            --notes-file release-notes.md
           gh release edit "$tag" --draft=false --latest
       - name: Keep the newest releases, remove older ones
         env:
