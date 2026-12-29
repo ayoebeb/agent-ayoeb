@@ -98,7 +98,14 @@ async function heldHarness(page: Page, platform: (typeof PLATFORMS)[number] = PL
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessions[0].id}`);
 	await expectShowing(page, sessions[0]);
-	await page.waitForTimeout(1_000);
+	// Open every session once, before any throttling or streaming, so the lazily
+	// loaded modules and each first render are done. What the specs then time is
+	// the hold, not a cold dev server. This replaces a fixed 1 s wait that only
+	// hoped that loading had finished.
+	for (const session of [sessions[1], sessions[2], sessions[0]]) {
+		await page.getByRole("button", { name: `Open ${session.title}`, exact: true }).click();
+		await expectShowing(page, session);
+	}
 
 	let streaming: ReturnType<typeof setInterval> | undefined;
 	return {
@@ -171,13 +178,19 @@ async function recordShown(page: Page) {
 }
 
 type SwitchFrame = { at: number; route: string; inert: boolean; log: string };
+type LongTask = { at: number; duration: number };
 
 /** Records, from the next frame on, each change in route, held state and shown session. */
-async function recordSwitch(page: Page): Promise<() => Promise<SwitchFrame[]>> {
+async function recordSwitch(page: Page): Promise<() => Promise<{ frames: SwitchFrame[]; longTasks: LongTask[] }>> {
 	await page.evaluate((titles) => {
-		const state = window as unknown as { __switchFrames: SwitchFrame[]; __switchStop: boolean };
+		const state = window as unknown as { __switchFrames: SwitchFrame[]; __switchStop: boolean; __switchTasks: LongTask[] };
 		const started = performance.now();
 		state.__switchFrames = [];
+		state.__switchTasks = [];
+		// Main-thread tasks over 50 ms, to tell a slow render from a hold that never ends.
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) state.__switchTasks.push({ at: Math.round(entry.startTime - started), duration: Math.round(entry.duration) });
+		}).observe({ type: "longtask", buffered: false });
 		state.__switchStop = false;
 		let last = "";
 		const tick = () => {
@@ -196,9 +209,9 @@ async function recordSwitch(page: Page): Promise<() => Promise<SwitchFrame[]>> {
 		requestAnimationFrame(tick);
 	}, sessions.map((session) => session.title));
 	return () => page.evaluate(() => {
-		const state = window as unknown as { __switchFrames: SwitchFrame[]; __switchStop: boolean };
+		const state = window as unknown as { __switchFrames: SwitchFrame[]; __switchStop: boolean; __switchTasks: LongTask[] };
 		state.__switchStop = true;
-		return state.__switchFrames;
+		return { frames: state.__switchFrames, longTasks: state.__switchTasks };
 	});
 }
 
@@ -223,20 +236,28 @@ test("renderer: streaming replies keep updating through rapid session switches @
 			const timeline = await recordSwitch(page);
 			await page.getByRole("button", { name: `Open ${session.title}`, exact: true }).click();
 			await expectShowing(page, session);
-			const frames = await timeline();
+			const { frames, longTasks } = await timeline();
 			// A streaming session on screen must not stall the switch: every
 			// streamed update restarts the destination's background render, so
 			// the hold gives way after a bounded time. Routing before the hold
 			// and the destination's own render are a throttled dev build's speed,
 			// not the hold's, so only the hold itself is bounded: its 500 ms limit
-			// plus one forced render, which CI measured at about 1.6 s here. A
-			// stalled hold, the failure this guards, lasted over 15 s.
+			// plus one forced render. That render is the one thing that scales with
+			// the machine (1.6 s on a quiet CI runner, over 3 s on a busy one), so
+			// the bound is 5 s or the limit plus three times the longest main-thread
+			// task during the hold, whichever is larger: never tighter than 5 s. A
+			// stalled hold, the failure this guards, restarts that render again and
+			// again and lasted over 15 s.
 			const heldFrom = frames.find((frame) => frame.inert)?.at;
 			const heldUntil = heldFrom === undefined ? undefined : frames.find((frame) => frame.at > heldFrom && !frame.inert)?.at;
 			const fetches = harness.requests.slice(firstRequest)
 				.map((entry) => `${entry.sessionId === session.id ? "dest" : "other"} ${entry.sent - clicked}->${entry.answered === undefined ? "pending" : entry.answered - clicked}`);
 			const report = `frames (ms since click | route | inert | log): ${frames.map((frame) => `${frame.at} ${frame.route} ${frame.inert ? "inert" : "-"} ${frame.log}`).join("; ")}; conversation fetches: ${fetches.join(", ")}`;
-			if (heldFrom !== undefined) expect((heldUntil ?? Infinity) - heldFrom, `the hold outlasted its limit; ${report}`).toBeLessThan(5_000);
+			if (heldFrom !== undefined) {
+				const longest = Math.max(0, ...longTasks.filter((task) => task.at >= heldFrom && task.at <= (heldUntil ?? Infinity)).map((task) => task.duration));
+				const bound = Math.max(5_000, 500 + 3 * longest);
+				expect((heldUntil ?? Infinity) - heldFrom, `the hold outlasted its limit (longest task ${longest} ms); ${report}`).toBeLessThan(bound);
+			}
 			// Once the destination shows, the previous session never comes back.
 			const shownAt = frames.find((frame) => frame.log === session.title)?.at ?? Infinity;
 			expect(frames.filter((frame) => frame.at > shownAt && frame.log === previous.title), report).toEqual([]);

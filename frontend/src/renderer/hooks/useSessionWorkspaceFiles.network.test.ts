@@ -20,7 +20,9 @@ it("stops missing workspace requests by session and allows explicit recovery", a
 			: JSON.stringify({ error: "not_found", code, message: "Missing workspace" }));
 	});
 	const previousBase = getApiBaseUrl();
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	// retryDelay 0: the policy under test still retries a server failure, but
+	// without waiting out the default backoff.
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
 	try {
 		await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
 		const address = daemon.address();
