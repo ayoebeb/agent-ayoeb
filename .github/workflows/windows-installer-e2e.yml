@@ -2,70 +2,164 @@
 name: Windows installer e2e
 
 # Installs, updates and uninstalls Ayo for real on a throwaway GitHub Windows runner,
-# with a ~/.ao filled with invented data, and prints PASS or FAIL for each of six steps.
+# with a ~/.ao filled with invented data, and prints PASS or FAIL for each of seven steps.
 # It never runs on the owner's computer: the installers share the real app's install
 # identity. The script refuses to run anywhere but GitHub Actions.
 #
-# Runs on a pull request only when the installer, the main process or the daemon change,
-# so it is a check before merge. Nothing is published and no secret is used.
+# Who starts it: CI (.github/workflows/ci.yml) calls this workflow from the `installer` job,
+# and only when scripts/ci-lanes.mjs picks the `installer` or `switch` lane:
+#   - on a pull request that is ready for review (never a draft), once per head, and only when
+#     a file changed that can break installing, updating, the daemon start or the switch;
+#   - on a push to main when such a file changed and no PR run proved it;
+#   - in the weekly CI run, in full.
+# Because the release workflow starts only after a green CI run on main, a commit whose
+# installer files changed is never released without this test having passed.
+# It can also be started by hand (Run workflow). Nothing is published and no secret is used.
 #
-#   build   three installers of this very commit, in parallel:
-#             legacy  stamped 0.15.3 with the previous maker's product name (stand-in for the old app)
-#             base    0.16.1  the Ayo build that is installed over it
-#             next    0.16.2  the higher version the updater installs from a local fake release feed
-#   e2e     scripts/windows-installer/e2e/run.ps1 (steps 1 to 6). Logs and, on a failure,
-#           a screenshot of the window and the state of ~/.ao are uploaded.
-#   switch  scripts/windows-installer/e2e/switch.ps1: the switch script (daily run -> installed app) against a
-#           simulated daily run with invented data, on its own runner, in parallel with e2e: a wrong
-#           sha256, a refused permission, a forced failure that goes back by itself, success, and -SwitchBack.
+#   plan    which release is the "old version" (the latest published one) and the version
+#           stamped on the build of this commit (one patch higher, so the updater offers it).
+#   legacy  a stand-in for the old app: stamped 0.15.3 with the previous maker's product name.
+#           Only its identity matters, so it is built once and cached (see the key below);
+#           most runs restore it and build nothing.
+#   build   ONE installer of this very commit, stamped with the higher version.
+#   e2e     scripts/windows-installer/e2e/run.ps1 (steps 1 to 7). The old version is the latest
+#           published installer, downloaded and checked against its sha256.txt: the update
+#           that runs is the real one (published release -> this commit). Logs and, on a
+#           failure, a screenshot of the window and the state of ~/.ao are uploaded.
+#   switch  scripts/windows-installer/e2e/switch.ps1: the switch script (daily run -> installed
+#           app) against a simulated daily run with invented data, on its own runner. It needs
+#           no build of this commit: the switch installs whichever installer it is given, and
+#           here that is the latest published one.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "frontend/src/main.ts"
-      - "frontend/src/main/**"
-      - "frontend/src/shared/daemon-*.ts"
-      - "frontend/forge.config.ts"
-      - "frontend/makers/**"
-      - "frontend/assets/windows/**"
-      - "frontend/package.json"
-      - "frontend/scripts/build-daemon.mjs"
-      - "backend/cmd/**"
-      - "backend/internal/daemon/**"
-      - "backend/internal/httpd/**"
-      - "backend/go.mod"
-      - "backend/go.sum"
-      - "scripts/windows-installer/**"
-      - "scripts/daily-ao/**"
-      - ".github/workflows/windows-installer-e2e.yml"
+  workflow_call:
+    inputs:
+      e2e:
+        description: Run the install, update and uninstall steps
+        type: boolean
+        default: true
+      switch:
+        description: Run the switch script scenarios
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      e2e:
+        description: Run the install, update and uninstall steps
+        type: boolean
+        default: true
+      switch:
+        description: Run the switch script scenarios
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: windows-installer-e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+env:
+  # Bump this number to throw away the cached old-app stand-in (for example when the command
+  # line flags that run.ps1 gives the old build's `ao` change).
+  LEGACY_STANDIN_REVISION: "1"
 
 jobs:
-  build:
-    name: Build ${{ matrix.name }} (${{ matrix.version }})
+  plan:
+    name: Pick the old version and the new version
+    if: ${{ inputs.e2e || inputs.switch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base_version: ${{ steps.pick.outputs.base_version }}
+      next_version: ${{ steps.pick.outputs.next_version }}
+    steps:
+      - name: Read the published releases
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isDraft,isPrerelease --jq '.[] | select((.isDraft or .isPrerelease) | not) | .tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+          if [ -z "$tag" ]; then
+            echo "::error::There is no published release to update from. The update step needs one."
+            exit 1
+          fi
+          base="${tag#v}"
+          IFS=. read -r major minor patch <<< "$base"
+          next="$major.$minor.$((patch + 1))"
+          echo "base_version=$base" >> "$GITHUB_OUTPUT"
+          echo "next_version=$next" >> "$GITHUB_OUTPUT"
+          echo "Old version: $base (published). This commit is stamped $next." >> "$GITHUB_STEP_SUMMARY"
+
+  legacy:
+    name: Old-app stand-in (0.15.3)
+    if: ${{ inputs.e2e || inputs.switch }}
     runs-on: windows-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - name: legacy
-            version: "0.15.3"
-            product: "Orchestrator.inc"
-          - name: base
-            version: "0.16.1"
-            product: ""
-          - name: next
-            version: "0.16.2"
-            product: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only the files that decide the cache key; the rest is fetched when the stand-in is built.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/windows-installer-e2e.yml
+            frontend/forge.config.ts
+            frontend/makers/maker-nsis.ts
+            frontend/assets/windows
+          sparse-checkout-cone-mode: false
+      - name: Restore the stand-in
+        id: standin
+        uses: actions/cache@v4
+        with:
+          path: frontend/handover/legacy.exe
+          key: e2e-legacy-${{ runner.os }}-${{ env.LEGACY_STANDIN_REVISION }}-${{ hashFiles('.github/workflows/windows-installer-e2e.yml', 'frontend/forge.config.ts', 'frontend/makers/maker-nsis.ts', 'frontend/assets/windows/**') }}
+      - name: Fetch the rest of the repository
+        if: steps.standin.outputs.cache-hit != 'true'
+        run: git sparse-checkout disable
+      - uses: actions/setup-node@v4
+        if: steps.standin.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+      - uses: actions/setup-go@v5
+        if: steps.standin.outputs.cache-hit != 'true'
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install dependencies
+        if: steps.standin.outputs.cache-hit != 'true'
+        run: |
+          npm ci --prefix frontend
+          npm ci --prefix packages/product-ui
+      - name: Build the stand-in (stamped 0.15.3, the previous product name)
+        if: steps.standin.outputs.cache-hit != 'true'
+        working-directory: frontend
+        env:
+          AO_RELEASE_REPO: ${{ github.repository }}
+          AO_E2E_LEGACY_PRODUCT: Orchestrator.inc
+        run: |
+          set -euo pipefail
+          npm pkg set version="0.15.3"
+          npm run make
+          mkdir -p handover
+          cp "out/make/Ayo-Setup-0.15.3.exe" handover/legacy.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-installer-legacy
+          path: frontend/handover/legacy.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  build:
+    name: Build the installer of this commit
+    if: ${{ inputs.e2e }}
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: frontend
@@ -85,69 +179,101 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      # The NSIS tools and the Windows resource editor that electron-builder downloads on every
+      # build, and the Electron zip that npm ci downloads.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-downloads-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: electron-downloads-${{ runner.os }}-
       - run: npm ci
       - name: Install product UI dependencies
         run: npm ci
         working-directory: packages/product-ui
       - name: Stamp the version
         env:
-          VERSION: ${{ matrix.version }}
+          VERSION: ${{ needs.plan.outputs.next_version }}
         run: npm pkg set version="$VERSION"
       - name: Build the installer
         env:
           AO_RELEASE_REPO: ${{ github.repository }}
-          # Only the legacy build: the previous maker's product name, so the upgrade runs over it.
-          AO_E2E_LEGACY_PRODUCT: ${{ matrix.product }}
         run: npm run make
       - name: Hand over the installer
         env:
-          VERSION: ${{ matrix.version }}
+          VERSION: ${{ needs.plan.outputs.next_version }}
         run: |
           set -euo pipefail
           ls -l out/make
           mkdir -p handover
-          cp "out/make/Ayo-Setup-$VERSION.exe" "handover/${{ matrix.name }}.exe"
+          cp "out/make/Ayo-Setup-$VERSION.exe" handover/next.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: e2e-installer-${{ matrix.name }}
-          path: frontend/handover/${{ matrix.name }}.exe
+          name: e2e-installer-next
+          path: frontend/handover/next.exe
           retention-days: 1
           if-no-files-found: error
 
   e2e:
     name: Install, update and uninstall on a clean runner
-    needs: build
+    if: ${{ inputs.e2e }}
+    needs: [plan, legacy, build]
     runs-on: windows-latest
     # Hard cap for the whole test run.
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The test needs its own scripts, the daily-run helpers the scripts reuse and the feed writer.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            scripts/windows-installer
+            scripts/daily-ao
+            frontend/makers/release-feed.ts
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache: false
       - name: Build the stand-in agent
-        shell: pwsh
         run: |
           # A shipped daemon has no test agent; the test runs aider with this stand-in program.
-          New-Item -ItemType Directory -Force "$HOME/e2e-stub-bin" | Out-Null
-          go build -o "$HOME/e2e-stub-bin/aider.exe" ./scripts/windows-installer/e2e/stub-agent.go
+          # It is plain standard-library Go, built outside the module with the Go the runner
+          # already has, so no toolchain is downloaded.
+          mkdir -p "$HOME/e2e-stub-bin" "$RUNNER_TEMP/stub"
+          cp scripts/windows-installer/e2e/stub-agent.go "$RUNNER_TEMP/stub/main.go"
+          cd "$RUNNER_TEMP/stub"
+          GOTOOLCHAIN=local go build -o "$HOME/e2e-stub-bin/aider.exe" main.go
       - uses: actions/download-artifact@v4
         with:
           pattern: e2e-installer-*
           path: installers
-      - name: Run the six steps
+      - name: Download the latest published installer (the old version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_VERSION: ${{ needs.plan.outputs.base_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p installers/base
+          gh release download "v$BASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir installers/base \
+            --pattern "Ayo-Setup-$BASE_VERSION.exe" --pattern sha256.txt
+          (cd installers/base && sha256sum -c sha256.txt)
+          mv "installers/base/Ayo-Setup-$BASE_VERSION.exe" installers/base/base.exe
+      - name: Run the seven steps
         shell: pwsh
+        env:
+          BASE_VERSION: ${{ needs.plan.outputs.base_version }}
+          NEXT_VERSION: ${{ needs.plan.outputs.next_version }}
         run: |
           ./scripts/windows-installer/e2e/run.ps1 `
             -LegacyInstaller "$PWD/installers/e2e-installer-legacy/legacy.exe" `
-            -BaseInstaller "$PWD/installers/e2e-installer-base/base.exe" `
+            -BaseInstaller "$PWD/installers/base/base.exe" `
             -NextInstaller "$PWD/installers/e2e-installer-next/next.exe" `
+            -BaseVersion $env:BASE_VERSION `
+            -NextVersion $env:NEXT_VERSION `
             -OutDir "$PWD/e2e-out"
       - name: Upload logs and screenshots
         if: ${{ always() }}
@@ -160,36 +286,56 @@ jobs:
 
   switch:
     name: Switch script on a clean runner
-    needs: build
+    if: ${{ inputs.switch }}
+    needs: [plan, legacy]
     runs-on: windows-latest
     # Hard cap for the whole test run.
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache: false
+          sparse-checkout: |
+            scripts/windows-installer
+            scripts/daily-ao
+            frontend/makers/release-feed.ts
+          sparse-checkout-cone-mode: false
       - name: Build the stand-in agent
-        shell: pwsh
         run: |
-          # A shipped daemon has no test agent; the test runs aider with this stand-in program.
-          New-Item -ItemType Directory -Force "$HOME/e2e-stub-bin" | Out-Null
-          go build -o "$HOME/e2e-stub-bin/aider.exe" ./scripts/windows-installer/e2e/stub-agent.go
+          # See the e2e job: standard-library Go, the runner's own Go, no toolchain download.
+          mkdir -p "$HOME/e2e-stub-bin" "$RUNNER_TEMP/stub"
+          cp scripts/windows-installer/e2e/stub-agent.go "$RUNNER_TEMP/stub/main.go"
+          cd "$RUNNER_TEMP/stub"
+          GOTOOLCHAIN=local go build -o "$HOME/e2e-stub-bin/aider.exe" main.go
       - uses: actions/download-artifact@v4
         with:
-          pattern: e2e-installer-*
-          path: installers
+          name: e2e-installer-legacy
+          path: installers/e2e-installer-legacy
+      - name: Download the latest published installer (what the switch installs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_VERSION: ${{ needs.plan.outputs.base_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p installers/published
+          gh release download "v$BASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir installers/published \
+            --pattern "Ayo-Setup-$BASE_VERSION.exe" --pattern sha256.txt
+          (cd installers/published && sha256sum -c sha256.txt)
+          mv "installers/published/Ayo-Setup-$BASE_VERSION.exe" installers/published/published.exe
       - name: Run the switch scenarios
         shell: pwsh
         # Leaves time to upload the logs when a scenario hangs.
         timeout-minutes: 24
+        env:
+          PUBLISHED_VERSION: ${{ needs.plan.outputs.base_version }}
         run: |
           ./scripts/windows-installer/e2e/switch.ps1 `
             -LegacyInstaller "$PWD/installers/e2e-installer-legacy/legacy.exe" `
-            -NextInstaller "$PWD/installers/e2e-installer-next/next.exe" `
+            -NextInstaller "$PWD/installers/published/published.exe" `
+            -NextVersion $env:PUBLISHED_VERSION `
             -OutDir "$PWD/switch-out"
       - name: Upload logs
         if: ${{ always() }}

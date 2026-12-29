@@ -21,29 +21,24 @@ function job(name: string): string {
 }
 
 describe("when the end-to-end workflow runs", () => {
-	it("on a pull request that touches the installer, the main process or the daemon", () => {
+	const ci = read(".github/workflows/ci.yml");
+
+	it("only when CI calls it for a lane that scripts/ci-lanes.mjs picked, or by hand", () => {
 		const on = yaml.slice(yaml.indexOf("\non:"), yaml.indexOf("\npermissions:"));
-		expect(on).toMatch(/pull_request:/);
-		expect(on).not.toMatch(/pull_request_target|push:|schedule:/);
-		for (const needle of [
-			"frontend/src/main.ts",
-			"frontend/src/main/**",
-			"frontend/forge.config.ts",
-			"frontend/makers/**",
-			"frontend/assets/windows/**",
-			"backend/cmd/**",
-			"backend/internal/daemon/**",
-			"scripts/windows-installer/**",
-		]) {
-			expect(on).toContain(`"${needle}"`);
-		}
-		// Not the renderer: a change there cannot affect install, update or the daemon.
-		expect(on).not.toContain("frontend/src/renderer");
+		expect(on).toMatch(/workflow_call:/);
+		expect(on).toMatch(/workflow_dispatch:/);
+		// Not on its own pull_request trigger: that started it on draft pushes and again on
+		// ready_for_review. The lane rules decide, once per head, never for a draft.
+		expect(on).not.toMatch(/pull_request|push:|schedule:/);
+		expect(ci).toMatch(/uses: \.\/\.github\/workflows\/windows-installer-e2e\.yml/);
+		expect(ci).toContain("contains(fromJSON(needs.changes.outputs.lanes), 'installer')");
+		expect(ci).toContain("contains(fromJSON(needs.changes.outputs.lanes), 'switch')");
+		expect(ci).toMatch(/needs: \[changes, go, cli-e2e, frontend, installer, mobile\]/);
 	});
 
 	it("with no write permission and no secret, on a runner it throws away", () => {
 		expect(yaml).toMatch(/^permissions:\n\s+contents: read\s*$/m);
-		expect(yaml).not.toMatch(/contents:\s*write|id-token|packages:\s*write|\bsecrets\./);
+		expect(yaml).not.toMatch(/contents:\s*write|id-token|packages:\s*write|\bsecrets\.|pull_request_target/);
 		expect(job("e2e")).toContain("runs-on: windows-latest");
 	});
 
@@ -59,14 +54,51 @@ describe("when the end-to-end workflow runs", () => {
 });
 
 describe("what it builds", () => {
-	it("an old build stamped 0.15.3 with the previous product name, Ayo 0.16.1, and a higher 0.16.2", () => {
+	it("one installer of this commit, higher than the latest published release", () => {
 		const build = job("build");
-		expect(build).toContain('version: "0.15.3"');
-		expect(build).toContain('product: "Orchestrator.inc"');
-		expect(build).toContain('version: "0.16.1"');
-		expect(build).toContain('version: "0.16.2"');
-		expect(build).toContain("AO_E2E_LEGACY_PRODUCT: ${{ matrix.product }}");
+		expect(build).not.toContain("matrix");
+		expect(build).toContain("needs.plan.outputs.next_version");
+		expect(build).toContain("name: e2e-installer-next");
 		expect(read("frontend/forge.config.ts")).toContain("process.env.AO_E2E_LEGACY_PRODUCT?.trim() || WINDOWS_DISPLAY_NAME");
+		const plan = job("plan");
+		expect(plan).toContain("gh release list");
+		expect(plan).toContain("next=\"$major.$minor.$((patch + 1))\"");
+	});
+
+	it("the old app stand-in is stamped 0.15.3 with the previous product name and is cached, not rebuilt each run", () => {
+		const legacy = job("legacy");
+		expect(legacy).toContain('npm pkg set version="0.15.3"');
+		expect(legacy).toContain("AO_E2E_LEGACY_PRODUCT: Orchestrator.inc");
+		expect(legacy).toContain("uses: actions/cache@v4");
+		expect(legacy).toContain("steps.standin.outputs.cache-hit != 'true'");
+		// The key covers what makes the stand-in what it is.
+		for (const needle of ["windows-installer-e2e.yml", "frontend/forge.config.ts", "frontend/makers/maker-nsis.ts", "frontend/assets/windows/**", "LEGACY_STANDIN_REVISION"]) {
+			expect(legacy).toContain(needle);
+		}
+	});
+
+	it("the old version of the update is the latest published installer, checked against its sha256.txt", () => {
+		for (const name of ["e2e", "switch"]) {
+			const text = job(name);
+			expect(text).toContain("gh release download");
+			expect(text).toContain("sha256sum -c sha256.txt");
+		}
+		expect(job("e2e")).toContain("-BaseInstaller");
+		expect(job("e2e")).toContain("-NextVersion");
+	});
+
+	it("the switch test needs no build of this commit", () => {
+		expect(job("switch")).toMatch(/needs: \[plan, legacy\]/);
+		expect(job("switch")).not.toMatch(/needs:.*build/);
+	});
+
+	it("both test jobs fetch only the files they read and use the Go the runner has", () => {
+		for (const name of ["e2e", "switch"]) {
+			const text = job(name);
+			expect(text).toContain("sparse-checkout:");
+			expect(text).toContain("GOTOOLCHAIN=local");
+			expect(text).not.toContain("actions/setup-go");
+		}
 	});
 });
 
@@ -82,7 +114,7 @@ describe("the script", () => {
 		expect(script).toMatch(/GITHUB_ACTIONS -ne 'true' -and -not \$ThrowawayMachine/);
 	});
 
-	it("has the six steps, each printing PASS or FAIL", () => {
+	it("has the seven steps, each printing PASS or FAIL", () => {
 		for (const step of [
 			"1 install the old build, fill ~/.ao, upgrade in place",
 			"2 start Ayo on the invented data",
@@ -90,6 +122,7 @@ describe("the script", () => {
 			"4 a real update through the updater, installed on the click",
 			"5 --daemon-only without a window, then a normal start, then minimized",
 			"6 uninstall removes the program and leaves ~/.ao whole",
+			"7 the installer of this commit over the old build, started on the same data",
 		]) {
 			expect(script).toContain(`Step '${step}'`);
 		}
