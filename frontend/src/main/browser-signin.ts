@@ -998,11 +998,14 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		grant.used = true;
 		entry.busy = true;
 		ctx.busy = true;
+		// This call hears the result itself: it is not kept for a later call.
+		entry.waiters = (entry.waiters ?? 0) + 1;
 		try {
 			const result = await enterCodeIntoPage(entry, code).catch(() => ({ outcome: "needs_browser" as const, reason: "failed" }));
 			return await finishCode(entry, result);
 		} finally {
 			ctx.busy = false;
+			entry.waiters = Math.max(0, (entry.waiters ?? 1) - 1);
 		}
 	}
 
@@ -1227,9 +1230,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		return wait(entry, input);
 	}
 
-	/** An answer from Ayo's own window. The caller has already checked the sender. */
 	/**
-	 * An answer from Ayo's own window. Says whether it was taken: false only when it came
+	 * An answer from Ayo's own window. The caller has already checked the sender. Says whether it was taken: false only when it came
 	 * too soon after the card appeared or Ayo's window is not in front, so the card can ask
 	 * the owner to try again. Every other no-op (a card that is gone, one that is busy) is
 	 * not something the owner can fix and counts as taken.

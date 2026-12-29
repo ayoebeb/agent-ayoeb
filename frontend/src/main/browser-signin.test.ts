@@ -598,6 +598,16 @@ describe("the sign-in code from email", () => {
 		expect(page.typedFor("code")).toEqual([CODE]);
 	});
 
+	it("the agent's own enter-code result is not replayed to a later call", async () => {
+		const signIn = build();
+		const { tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+	});
+
 	it("an owner who typed the code between two polls is heard once by the next call", async () => {
 		const signIn = build();
 		const { page, tab } = await reachCodeStep(signIn);
