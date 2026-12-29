@@ -1,22 +1,81 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const FRONTEND = /^(frontend\/(?!native\/)|packages\/(product-ui|shared)\/)/;
+// Release-note files and frontend/docs are text nobody executes: they start no frontend lane.
+const FRONTEND = /^(frontend\/(?!native\/|release-notes\/|docs\/)|packages\/(product-ui|shared)\/)/;
+// What the Playwright renderer smoke and the real-Electron boundary read: product code and
+// the e2e specs, not the vitest unit tests or their setup (those run in the vitest jobs).
+const UNIT_TEST = /\.test\.(ts|tsx|mjs)$/;
+const FRONTEND_RUNTIME = { test: path => FRONTEND.test(path) && !UNIT_TEST.test(path) && !/^frontend\/src\/renderer\/test\//.test(path) };
+const GO_TEST = /_test\.go$/;
+
+// The Windows installer end-to-end test installs, updates and uninstalls the app for real
+// (about 25 runner minutes), so it starts only on paths that can break installing, updating,
+// starting the daemon or the way the window and the daemon outlive each other. Not here, on
+// purpose: the renderer, the other main-process files (browser panels, tray menus, window
+// chrome, settings, IPC, the macOS updater), the API handlers under backend/internal/httpd/
+// controllers, go.sum, package-lock.json and every unit test. They are covered by the vitest,
+// Go and boundary lanes, and by the weekly run, which runs the installer test in full.
+const INSTALLER_SCRIPTS = /^scripts\/windows-installer\/(?!(switch-to-installed|check-switch)\.ps1$|e2e\/(switch\.ps1|daily-sim\/))/;
+const SWITCH_SCRIPTS = /^scripts\/windows-installer\/(switch-to-installed|check-switch)\.ps1$|^scripts\/windows-installer\/e2e\/(switch\.ps1|stub-agent\.go|daily-sim\/)|^scripts\/daily-ao\//;
+const INSTALLER_BUILD_SCRIPTS = /^frontend\/scripts\/(build-(daemon|acp-runtime(-helpers)?|tmux|browser-extension|phone-app)|acp-runtime-versions|tmux-version|go-version|ensure-browser-runtime|prepare-(agent-browser|cloudflared)|phone-app-inputs)\.mjs$/;
+const INSTALLER = [
+  /^frontend\/(src\/main\.ts|forge\.config\.ts|package\.json)$/,
+  /^frontend\/src\/(main\/(daemon-[\w-]+|auto-updater|release-updates|update-[\w-]+|daily-update|feature-builds|process-start|desktop-quit|quit-confirm|tray-lifecycle)|shared\/daemon-[\w-]+)\.ts$/,
+  /^frontend\/makers\/(maker-nsis|update-feed|release-feed)\.ts$/,
+  /^frontend\/assets\/windows\//,
+  INSTALLER_BUILD_SCRIPTS,
+  /^backend\/cmd\/ao\/(?!.*_test\.go$)/,
+  /^backend\/internal\/(daemon|mobilepwa)\/(?!.*_test\.go$)/,
+  /^backend\/internal\/httpd\/(router|server|lan_listener)\.go$/,
+  /^backend\/go\.mod$/,
+  INSTALLER_SCRIPTS,
+];
+// The switch script test uses the old-app stand-in and a released installer; it needs the
+// switch script, the daily scripts it reuses, and its own test.
+const SWITCH = [SWITCH_SCRIPTS];
 
 export const LANES = {
   go: [/^backend\//, /^pricing\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],
-  'cli-e2e': [/^backend\//, /^test\/cli\//],
+  // The Go e2e suite (build tag e2e) lives in backend/internal/cli; other Go tests are the go lane's.
+  'cli-e2e': [/^backend\/(?!.*_test\.go$)/, /^backend\/internal\/cli\/.*_test\.go$/, /^test\/cli\//],
   frontend: [FRONTEND],
-  boundary: [FRONTEND, /^backend\/internal\/httpd\//],
+  renderer: [FRONTEND_RUNTIME],
+  boundary: [FRONTEND_RUNTIME, /^backend\/internal\/httpd\/(?!.*_test\.go$)/],
+  installer: INSTALLER,
+  switch: SWITCH,
   'product-ui': [/^packages\/product-ui\//],
   mobile: [/^packages\/(mobile|shared)\//],
   'mac-native': [/^frontend\/native\//, /^frontend\/scripts\/build-(mac|update|wake|dictation)/, /^frontend\/assets\/(icon\.icns$|dmg\/)/],
   config: [/^\.github\//, /^scripts\//],
 };
 
-export const FRONTEND_WORKFLOW_LANES = ['frontend', 'boundary', 'product-ui', 'mac-native'];
+export const FRONTEND_WORKFLOW_LANES = ['frontend', 'renderer', 'boundary', 'product-ui', 'mac-native'];
+
+// The lanes that run the Windows installer jobs. They run on their own paths, on a manual
+// ci:installer label, and in every full or weekly run; not on every push to main.
+const WINDOWS_E2E_LANES = ['installer', 'switch'];
 
 const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
+// On a PR only these set up or route every lane. Any other workflow file starts the lanes it
+// implements (WORKFLOW_LANES below) and the vitest files that read workflow files.
+const ROUTER = /^(\.github\/actions\/|\.github\/workflows\/ci\.yml$|scripts\/ci-lanes\.mjs$)/;
+const WORKFLOW_LANES = {
+  'go.yml': ['go'],
+  'cli-e2e.yml': ['cli-e2e'],
+  'frontend.yml': ['frontend', 'renderer', 'boundary', 'product-ui'],
+  'mobile.yml': ['mobile'],
+  'windows-installer-e2e.yml': WINDOWS_E2E_LANES,
+};
+// Vitest files (relative to frontend/) that read workflow files and what they pin.
+const WORKFLOW_TESTS = [
+  'release-workflows.test.ts',
+  'makers/release-feed.test.ts',
+  'makers/update-feed.test.ts',
+  'makers/windows-installer-e2e-workflow.test.ts',
+  'makers/windows-installer-workflow.test.ts',
+];
+const WORKFLOW_FILE = /^\.github\/(workflows|actions)\//;
 const ALL_VITEST = /^(frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
 const FILE_LIMIT = 3000;
 
@@ -33,6 +92,8 @@ const FILE_LIMIT = 3000;
 const INDEPENDENT_PATHS = [
   /^(README|AGENTS|CLAUDE|CONTEXT|CONTRIBUTING|DESIGN)\.md$/,
   /^docs\/.+\.md$/,
+  // Patch notes and release docs are text only the release workflow reads.
+  /^frontend\/(release-notes|docs)\//,
   /^scripts\//,
   /^\.github\/(?!workflows\/|actions\/)/,
   /^packages\/mobile\//,
@@ -68,7 +129,10 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
   }
   const known = files ?? [];
   const paths = known.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
-  const hit = lane => paths.some(path => LANES[lane].some(rule => rule.test(path)));
+  const hit = lane =>
+    paths.some(path => LANES[lane].some(rule => rule.test(path))) ||
+    (lane === 'frontend' && paths.some(path => WORKFLOW_FILE.test(path))) ||
+    paths.some(path => WORKFLOW_LANES[/^\.github\/workflows\/([^/]+)$/.exec(path)?.[1]]?.includes(lane));
   const independentPush =
     event === 'push' &&
     baselineGreen &&
@@ -76,7 +140,7 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
     known.length < FILE_LIMIT &&
     paths.every(path => INDEPENDENT_PATHS.some(rule => rule.test(path))) &&
     !paths.some(path => EVERY_LANE.test(path)) &&
-    Object.keys(LANES).every(lane => INDEPENDENT_LANES.includes(lane) || !hit(lane));
+    Object.keys(LANES).every(lane => INDEPENDENT_LANES.includes(lane) || WINDOWS_E2E_LANES.includes(lane) || !hit(lane));
   const windowsOnly =
     event === 'push' &&
     !independentPush &&
@@ -86,31 +150,46 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
     !paths.some(path => EVERY_LANE.test(path)) &&
     !labels.includes('ci:full');
   const full = (event !== 'pull_request' && !independentPush && !windowsOnly) || labels.includes('ci:full');
-  const every = full || known.length >= FILE_LIMIT || paths.some(path => EVERY_LANE.test(path));
-  // Each native macOS job bills ten minutes for every one it runs. On a push to
-  // main they run only when macOS paths change, when a workflow or the lane rules
-  // change (nothing else tests those on macOS), or when the changed files are
-  // unknown. The weekly schedule and manual runs always run them.
+  const every = full || known.length >= FILE_LIMIT || paths.some(path => (event === 'pull_request' ? ROUTER : EVERY_LANE).test(path));
+  // Weekly and manual runs, and a push whose files are unknown, run the installer jobs too.
+  const unknownPush = event === 'push' && (known.length === 0 || known.length >= FILE_LIMIT);
+  const windowsE2e = lane =>
+    (event !== 'push' && event !== 'pull_request') ||
+    unknownPush ||
+    labels.includes('ci:full') ||
+    labels.includes('ci:installer') ||
+    hit(lane);
+  // Each native macOS job bills ten minutes for every one it runs, and the owner uses Windows
+  // and iPhone only. They run when macOS paths change (on a PR or a push), on the weekly
+  // schedule and manual runs, when the changed files of a push are unknown, and when a PR
+  // carries the ci:macos or ci:full label. A change to a workflow file or the lane rules does
+  // not start them: the weekly run covers that.
   const nativeAlways =
-    event === 'pull_request'
-      ? labels.includes('ci:full')
-      : event !== 'push' || known.length === 0 || known.length >= FILE_LIMIT || paths.some(path => EVERY_LANE.test(path));
+    event === 'pull_request' ? labels.includes('ci:full') : event !== 'push' || known.length === 0 || known.length >= FILE_LIMIT;
   const macos = nativeAlways || labels.includes('ci:macos') || hit('mac-native');
   if (windowsOnly) {
     // The PR already ran every Linux lane. What a PR never runs are the Windows jobs
-    // of these two lanes, and macOS keeps its own rule.
-    const lanes = ['go', 'cli-e2e', ...(macos ? ['mac-native'] : [])];
+    // of these two lanes, so they run when the push touched what the lane reads (a
+    // frontend-only merge cannot change them), and macOS keeps its own rule.
+    const lanes = [...['go', 'cli-e2e'].filter(hit), ...(macos ? ['mac-native'] : [])];
     return { lanes, full: false, macos, vitest: '', windowsOnly: true };
   }
-  const lanes = Object.keys(LANES).filter(lane => (lane === 'mac-native' ? macos : every || hit(lane)));
+  const lanes = Object.keys(LANES).filter(lane => {
+    if (lane === 'mac-native') return macos;
+    // A push that is independent of every heavy lane was proven by its PR run, installer jobs included.
+    if (WINDOWS_E2E_LANES.includes(lane)) return !independentPush && windowsE2e(lane);
+    return every || hit(lane);
+  });
   return { lanes, full, macos, vitest: vitestTarget(lanes, every || paths.some(path => ALL_VITEST.test(path)), known) };
 }
 
 function vitestTarget(lanes, all, files) {
   if (!lanes.includes('frontend')) return '';
   const related = files
-    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/'))
+    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/') && FRONTEND.test(file.filename))
     .map(file => file.filename.slice('frontend/'.length));
+  // A workflow file is read by a few vitest files; name them so the whole suite is not needed.
+  if (files.some(file => WORKFLOW_FILE.test(file.filename))) related.push(...WORKFLOW_TESTS);
   if (all || related.length === 0 || related.some(path => /\s/.test(path))) return 'all';
   return related.join(' ');
 }
@@ -119,6 +198,8 @@ export function outputs(pick) {
   return [
     `lanes=${JSON.stringify(pick.lanes)}`,
     `frontend=${pick.lanes.some(lane => FRONTEND_WORKFLOW_LANES.includes(lane))}`,
+    `installer=${pick.lanes.includes('installer')}`,
+    `switch=${pick.lanes.includes('switch')}`,
     `full=${pick.full}`,
     `windows_only=${pick.windowsOnly === true}`,
     `macos=${pick.macos}`,
@@ -177,7 +258,7 @@ export function readPush(repo, before, sha, api = gh) {
 
 // The job each lane's work shows up as in a run. A draft run ends green too, but
 // starts none of these jobs, so a lane only counts as run when its job succeeded.
-const LANE_JOBS = { go: 'go', 'cli-e2e': 'cli-e2e', frontend: 'frontend', boundary: 'frontend', 'product-ui': 'frontend', mobile: 'mobile', config: 'config' };
+const LANE_JOBS = { go: 'go', 'cli-e2e': 'cli-e2e', frontend: 'frontend', renderer: 'frontend', boundary: 'frontend', 'product-ui': 'frontend', mobile: 'mobile', config: 'config', installer: 'installer', switch: 'installer' };
 
 // Whether the jobs of a PR run show that every lane the PR's files called for ran
 // and passed. No lane called for (nothing to see in the jobs) proves nothing, so a
