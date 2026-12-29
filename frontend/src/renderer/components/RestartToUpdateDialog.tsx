@@ -232,9 +232,13 @@ function RestartToUpdateDialogBody() {
 						</div>
 					)}
 					{/* On failure the main process turns off install-on-quit, so hide
-					    this line rather than contradict the error above. */}
+					    this line rather than contradict the error above. The installed Windows
+					    app never installs on quit; then the line says nothing installs until
+					    the owner clicks. */}
 					{failureDetail === null && (
-						<p className="text-xs leading-4 text-settings-muted">{t("update.restart.installsOnQuit")}</p>
+						<p className="text-xs leading-4 text-settings-muted">
+							{t(status.installsOnQuit === false ? "update.restart.installsOnClick" : "update.restart.installsOnQuit")}
+						</p>
 					)}
 				</div>
 

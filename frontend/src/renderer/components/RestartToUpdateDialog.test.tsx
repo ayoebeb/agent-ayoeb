@@ -299,6 +299,13 @@ it("shows an inline failure and retries by relaunching AO", async () => {
 	expect(updInstall).toHaveBeenCalledTimes(1);
 });
 
+it("does not promise an install on quit when the installed app never does that", async () => {
+	useUiStore.setState({ updateInstallPromptOpen: true });
+	renderDialog({ state: "downloaded", version: "1.2.3", releaseNotes: "Safer updates", installsOnQuit: false });
+	await screen.findByText("Safer updates");
+	expect(screen.queryByText(/installs on its own the next time you quit/)).toBeNull();
+	expect(screen.getByText("Nothing installs until you click Restart & install.")).toBeVisible();
+});
 it("hides the install-on-quit line once preparation fails", async () => {
 	const install = deferredInstall();
 	useUiStore.setState({ updateInstallPromptOpen: true });

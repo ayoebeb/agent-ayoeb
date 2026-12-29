@@ -199,6 +199,18 @@ it("shows a rewritten error status in the person's language (#5755)", async () =
 	}
 });
 
+it("says nothing installs until the owner clicks when quitting does not install", async () => {
+	updGetStatus.mockResolvedValue({ state: "idle", installsOnQuit: false } satisfies UpdateStatus);
+	renderUpdates();
+	expect(await screen.findByText("Downloads updates in the background. Nothing installs until you click Restart & install.")).toBeVisible();
+	expect(screen.queryByText(/They install when you quit the app/)).toBeNull();
+});
+
+it("keeps the install-on-quit help when quitting installs", async () => {
+	updGetStatus.mockResolvedValue({ state: "idle" } satisfies UpdateStatus);
+	renderUpdates();
+	expect(await screen.findByText("Downloads updates in the background. They install when you quit the app.")).toBeVisible();
+});
 it.each(["downloaded", "error"] as const)("shows updating feedback immediately until the update reaches %s", async (state) => {
 	let emit: (status: UpdateStatus) => void = () => undefined;
 	updOnStatus.mockImplementation((listener: typeof emit) => {

@@ -128,3 +128,31 @@ describe("the build bakes the owner's own update feed", () => {
 		expect(build).toMatch(/retention-days:\s*1\b/);
 	});
 });
+
+describe("the release text", () => {
+	it("comes from the patch-note files, read as a file and never put on a command line", () => {
+		const release = job("release");
+		expect(release).toContain("release-notes.ts build release-notes.md");
+		expect(release).toMatch(/gh release create[\s\S]*--notes-file release-notes\.md/);
+		// No inline text for the release body: nothing a note says can reach a shell.
+		expect(release).not.toMatch(/--notes\b(?!-)/);
+		expect(release).not.toMatch(/--body\b/);
+		expect(release).toMatch(/fetch-depth: 0/);
+	});
+
+	it("looks only at files added since the previous published release", () => {
+		const release = job("release");
+		expect(release).toMatch(/git diff --name-only --diff-filter=A "\$last_sha" "\$SHA" -- frontend\/release-notes/);
+		expect(release).toContain("select(.isDraft | not)");
+	});
+
+	it("never fails the release because of a note, and keeps the commit and run out of the text", () => {
+		const release = job("release");
+		expect(release).toMatch(/release-notes\.ts build release-notes\.md \|\| \{/);
+		expect(release).toContain("Kleine verbeteringen en reparaties.");
+		const create = release.slice(release.indexOf("gh release create"));
+		expect(create.slice(0, create.indexOf("gh release edit"))).not.toMatch(/\$SHA\b.*notes|built from commit/i);
+		expect(release).toMatch(/GITHUB_STEP_SUMMARY/);
+		expect(release).toMatch(/Built from commit .*\$SHA.* by workflow run \$GITHUB_RUN_ID/);
+	});
+});
