@@ -8,6 +8,7 @@ import { hasChat, isUsagePrompt } from "../lib/limit-prompts";
 import { useNav } from "../lib/nav";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useAnswering, type Answer } from "../lib/answering";
+import { useSendFailure } from "../lib/undo-send";
 import { pasteImages, usePhotos } from "../lib/use-photos";
 import { ago } from "../lib/time";
 import { Icon } from "./Icon";
@@ -44,6 +45,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const question = isStandQuestion(item) && item.options.length === 0;
 	const primary = primaryOption(item);
 	const quiet = standItemKey(item);
+	const failure = useSendFailure(quiet);
 
 	const closeSheet = () => {
 		setSheet(undefined);
@@ -97,6 +99,14 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 				</button>
 			) : null}
 			{link.kind === "pc-only" ? <p className="pwa-small" style={{ marginTop: 10 }}>{PC_ONLY_NOTE}</p> : null}
+
+			{failure ? (
+				<p className="pwa-fail" role="alert">
+					<span>Versturen is niet gelukt: {failure.label}.</span>
+					<button onClick={failure.retry} type="button">Opnieuw</button>
+					<button aria-label="Sluit deze melding" onClick={failure.dismiss} type="button"><Icon name="close" small /></button>
+				</p>
+			) : null}
 
 			{others ? null : (
 				<div className="pwa-ops">

@@ -19,7 +19,7 @@
 	--ok: #6fdd95;
 	--wa: #ff9d5c;
 	--re: #ff8478;
-	--bar: #2f3236e6;
+	--bar: #2f3236;
 	--strip: #1b1c1d;
 	--toast: #eceff1;
 	--toast-ink: #14171a;
@@ -44,7 +44,7 @@
 		--ok: #177a3c;
 		--wa: #b34a08;
 		--re: #b3261a;
-		--bar: #fffffff0;
+		--bar: #ffffff;
 		--toast: #1d2023;
 		--toast-ink: #fff;
 		--toast-ac: #8fd0ff;
@@ -259,9 +259,8 @@ button:disabled {
 	content: "";
 	position: absolute;
 	inset: 0;
-	background: color-mix(in srgb, var(--bg) 88%, transparent);
-	backdrop-filter: blur(18px) saturate(1.5);
-	-webkit-backdrop-filter: blur(18px) saturate(1.5);
+	/* Dicht, niet doorzichtig: tekst die eronder schuift mag nooit door de titel heen lezen, ook niet zonder blur. */
+	background: var(--bg);
 	border-bottom: 1px solid var(--ln);
 	border-radius: inherit;
 	border-bottom-left-radius: 0;
@@ -271,6 +270,7 @@ button:disabled {
 }
 
 .pwa-hd[data-on]::before,
+.pwa-hd:has(.pwa-hd-who)::before,
 .pwa-in .pwa-hd::before {
 	opacity: 1;
 }
@@ -503,6 +503,9 @@ button.pwa-li[data-pressed] {
 }
 
 .pwa-work {
+	display: inline-block;
+	vertical-align: -4px;
+	box-sizing: border-box;
 	width: 18px;
 	height: 18px;
 	flex: none;
@@ -862,7 +865,7 @@ button.pwa-li[data-pressed] {
 	position: absolute;
 	left: 20px;
 	right: 20px;
-	bottom: calc(var(--sb) + 68px);
+	top: calc(var(--st) + 8px);
 	z-index: 30;
 	display: flex;
 	align-items: center;
@@ -885,6 +888,40 @@ button.pwa-li[data-pressed] {
 	flex: 1;
 	font-size: 0.94rem;
 	line-height: 1.25;
+}
+
+.pwa-ts-x {
+	flex: none;
+	width: 44px;
+	padding: 0 !important;
+	display: grid;
+	place-items: center;
+	opacity: 0.7;
+}
+
+.pwa-fail {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 12px 0 0;
+	padding: 6px 4px 6px 12px;
+	border-radius: 14px;
+	background: var(--bg);
+	box-shadow: inset 0 0 0 1.5px var(--re);
+	font-size: 0.92rem;
+	line-height: 1.3;
+}
+
+.pwa-fail span {
+	flex: 1;
+}
+
+.pwa-fail button {
+	min-height: 44px;
+	min-width: 44px;
+	padding: 0 8px;
+	font-weight: 700;
+	color: var(--ac);
 }
 
 .pwa-ts button {
@@ -1381,7 +1418,20 @@ html[data-kb] .pwa-sb {
 }
 
 .pwa-msg-err {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	padding: 4px 10px 0 79px;
+	font-size: 0.9rem;
+	line-height: 1.3;
 	color: var(--re);
+}
+
+.pwa-msg-err .pwa-more {
+	flex: none;
+	margin-left: auto;
+	padding: 0 8px;
 }
 
 /* ------------------------------------------------------------------ bestanden, pdf en foto's */

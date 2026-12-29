@@ -119,6 +119,13 @@ export function Chats() {
 	);
 }
 
+/** Wat er onder de naam staat als er geen laatste bericht is: "geen berichten" alleen als het antwoord leeg terugkwam. */
+function emptyLine(last: { data: unknown; isError: boolean }): string {
+	if (last.data === null) return "Nog geen berichten";
+	if (last.isError) return "Het laatste bericht kon niet worden geladen";
+	return "\u00a0";
+}
+
 function ChatRow({ row, run, needsYou, searching }: { row: Row; run: AutopilotRun | undefined; needsYou: boolean; searching: boolean }) {
 	const nav = useNav();
 	const seen = useSeen();
@@ -137,7 +144,7 @@ function ChatRow({ row, run, needsYou, searching }: { row: Row; run: AutopilotRu
 				{run ? (
 					<small style={{ color: "var(--ok)" }}>{runBadge(run)}</small>
 				) : null}
-				<small>{preview || (row.worker ? row.project : "Nog geen berichten")}</small>
+				<small>{preview || (row.worker ? row.project : emptyLine(last))}</small>
 			</span>
 			{tone === "working" && !needsYou ? <Spinner /> : needsYou ? <i className="pwa-dot" data-w title="Wacht op jou" /> : fresh ? <i className="pwa-dot" data-new title="Nieuw" /> : null}
 		</button>

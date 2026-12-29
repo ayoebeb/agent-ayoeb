@@ -82,7 +82,7 @@ describe("een antwoord ongedaan maken", () => {
 	it("laat zien dat versturen mislukte, en probeert het op verzoek meteen opnieuw", async () => {
 		const send = vi.fn().mockRejectedValueOnce(new Error("weg")).mockResolvedValue(undefined);
 		hold("a", send);
-		await vi.advanceTimersByTimeAsync(5001);
+		await vi.advanceTimersByTimeAsync(5001 + 300);
 		const toast = toastNow();
 		expect(toast?.tone).toBe("error");
 		expect(toast?.text).toMatch(/niet gelukt/);

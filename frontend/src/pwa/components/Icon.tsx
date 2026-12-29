@@ -4,6 +4,7 @@ const PATHS = {
 	chats: <path d="M4 5.5h16v11H11l-5 4v-4H4z" />,
 	projects: <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />,
 	plus: <path d="M12 5v14M5 12h14" />,
+	close: <path d="M6 6l12 12M18 6 6 18" />,
 	back: <path d="m15 5-7 7 7 7" />,
 	go: <path d="m9 5 7 7-7 7" />,
 	down: <path d="m6 9 6 6 6-6" />,
