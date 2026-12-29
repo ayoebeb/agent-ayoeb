@@ -4629,5 +4629,6 @@
 	"browser.signIn.previewOpen": "Открыть страницу «{{title}}» в браузере",
 	"browser.signIn.notifyCodeTitle": "Агенту нужен код для входа",
 	"settings.browserPasswords.codeEmail": "Всегда разрешено читать код для входа из почты",
-	"settings.browserPasswords.codeEmailRemove": "Больше не разрешать {{host}} в {{project}}"
+	"settings.browserPasswords.codeEmailRemove": "Больше не разрешать {{host}} в {{project}}",
+	"browser.signIn.notAccepted": "Щёлкните в окне Ayo и повторите."
 }

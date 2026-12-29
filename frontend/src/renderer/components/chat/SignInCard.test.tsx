@@ -1,8 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserSignInCard } from "../../../shared/browser-signin";
-import { SignInCard, SignedInLine } from "./SignInCard";
+import type { BrowserSignInNotice } from "../../../shared/browser-signin";
+import { groupNotices, SignInCard, SignedInGroup } from "./SignInCard";
 
 const PASSWORD = "made-up-Passw0rd!";
 
@@ -297,22 +298,61 @@ describe("SignInCard for the sign-in code from email", () => {
 	});
 });
 
-describe("SignedInLine", () => {
-	it("says what Ayo did for each kind of step", () => {
-		const { rerender } = render(<SignedInLine host="login.example.test" kind="details_sent" onDismiss={vi.fn()} />);
-		expect(screen.getByRole("status")).toHaveTextContent("Sign-in details sent to login.example.test");
-		rerender(<SignedInLine host="login.example.test" kind="code_entered" onDismiss={vi.fn()} />);
-		expect(screen.getByRole("status")).toHaveTextContent("Code entered on login.example.test");
+const notice = (kind: BrowserSignInNotice["kind"], extra: Partial<BrowserSignInNotice> = {}): BrowserSignInNotice => ({
+	id: `n-${kind}-${Math.random()}`,
+	sessionId: "s1",
+	host: "login.example.test",
+	at: 1,
+	kind,
+	...extra,
+});
+
+describe("SignInCard when the answer is not taken", () => {
+	it("keeps the card usable, shows a short line, and keeps no password for a retry", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+		render(<SignInCard card={card()} onAnswer={onAnswer} />);
+		await user.type(screen.getByPlaceholderText("Account name"), "ann");
+		await user.type(screen.getByPlaceholderText("Password"), PASSWORD);
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Click in the Ayo window and try again.");
+		expect(screen.getByPlaceholderText("Password")).toHaveValue("");
+		expect(screen.getByPlaceholderText("Password")).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Not now" })).toBeEnabled();
+		await user.type(screen.getByPlaceholderText("Password"), PASSWORD);
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(onAnswer).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+	});
+
+	it("says it for a code permission too", async () => {
+		const user = userEvent.setup();
+		render(<SignInCard card={card({ kind: "code", code: { phase: "ask", canAlways: false } })} onAnswer={vi.fn().mockResolvedValue(false)} />);
+		await user.click(screen.getByRole("button", { name: "Allow once" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Click in the Ayo window and try again.");
+		expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
+	});
+});
+
+describe("SignedInGroup", () => {
+	it("says what Ayo did on one site, in order, with one Dismiss", async () => {
+		const user = userEvent.setup();
+		const onDismiss = vi.fn();
+		render(<SignedInGroup notices={[notice("details_sent"), notice("code_entered")]} onOpen={vi.fn()} onDismiss={onDismiss} />);
+		const status = screen.getByRole("status");
+		expect(status).toHaveTextContent("Sign-in details sent to login.example.test");
+		expect(status).toHaveTextContent("Code entered on login.example.test");
+		expect(screen.getAllByRole("button", { name: "Dismiss" })).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(onDismiss).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows a small page card that opens the Browser panel", async () => {
 		const user = userEvent.setup();
 		const onOpen = vi.fn();
 		render(
-			<SignedInLine
-				host="login.example.test"
-				kind="code_entered"
-				preview={{ title: "Welcome home", image: "data:image/jpeg;base64,AAAA" }}
+			<SignedInGroup
+				notices={[notice("details_sent"), notice("code_entered", { preview: { title: "Welcome home", image: "data:image/jpeg;base64,AAAA" } })]}
 				onOpen={onOpen}
 				onDismiss={vi.fn()}
 			/>,
@@ -323,18 +363,17 @@ describe("SignedInLine", () => {
 	});
 
 	it("shows no page card when there is no picture", () => {
-		render(<SignedInLine host="login.example.test" kind="code_entered" onOpen={vi.fn()} onDismiss={vi.fn()} />);
+		render(<SignedInGroup notices={[notice("code_entered")]} onOpen={vi.fn()} onDismiss={vi.fn()} />);
 		expect(screen.queryByTestId("sign-in-preview")).not.toBeInTheDocument();
 	});
-});
 
-describe("SignedInLine, signed in", () => {
-	it("is one small status line that can be dismissed", async () => {
-		const user = userEvent.setup();
-		const onDismiss = vi.fn();
-		render(<SignedInLine host="login.example.test" onDismiss={onDismiss} />);
+	it("is one small status line when Ayo signed in on its own", () => {
+		render(<SignedInGroup notices={[notice("signed_in")]} onDismiss={vi.fn()} />);
 		expect(screen.getByRole("status")).toHaveTextContent("Signed in to login.example.test");
-		await user.click(screen.getByRole("button", { name: "Dismiss" }));
-		expect(onDismiss).toHaveBeenCalled();
+	});
+
+	it("groups notices by site", () => {
+		const groups = groupNotices([notice("details_sent"), notice("signed_in", { host: "other.example.test" }), notice("code_entered")]);
+		expect(groups.map((group) => group.map((item) => item.kind))).toEqual([["details_sent", "code_entered"], ["signed_in"]]);
 	});
 });

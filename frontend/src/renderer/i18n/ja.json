@@ -4399,5 +4399,6 @@
 	"browser.signIn.previewOpen": "ページ「{{title}}」をブラウザで開く",
 	"browser.signIn.notifyCodeTitle": "エージェントがサインインコードを必要としています",
 	"settings.browserPasswords.codeEmail": "メールからサインインコードを読み取ることを常に許可",
-	"settings.browserPasswords.codeEmailRemove": "{{project}} での {{host}} の許可を取り消す"
+	"settings.browserPasswords.codeEmailRemove": "{{project}} での {{host}} の許可を取り消す",
+	"browser.signIn.notAccepted": "Ayo のウィンドウをクリックして、もう一度お試しください。"
 }

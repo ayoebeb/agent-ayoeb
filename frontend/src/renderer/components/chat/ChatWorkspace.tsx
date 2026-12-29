@@ -197,7 +197,7 @@ import { landingOffset, useLandingFlash, useTurnNavigation } from "./turn-naviga
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
-import { SignInCard, SignedInLine } from "./SignInCard";
+import { groupNotices, SignInCard, SignedInGroup } from "./SignInCard";
 import { useBrowserSignIn } from "../../hooks/useBrowserSignIn";
 import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchBanner } from "./ChatStatusBanners";
@@ -1770,14 +1770,15 @@ function ChatWorkspaceContent({
 		() =>
 			signInSession.card || signInSession.notices.length > 0 ? (
 				<div className="flex flex-col gap-1.5">
-					{signInSession.notices.map((notice) => (
-						<SignedInLine
-							key={notice.id}
-							host={notice.host}
-							kind={notice.kind}
-							preview={notice.preview}
+					{groupNotices(signInSession.notices).map((group) => (
+						<SignedInGroup
+							key={group[0]?.host}
+							notices={group}
 							onOpen={openBrowserPanel}
-							onDismiss={() => signInSession.dismissNotice(notice.id)}
+							onDismiss={() => {
+								const first = group[0];
+								if (first) signInSession.dismissNotice(first.id);
+							}}
 						/>
 					))}
 					{signInSession.card ? <SignInCard key={signInSession.card.id} card={signInSession.card} onAnswer={signInSession.answer} /> : null}

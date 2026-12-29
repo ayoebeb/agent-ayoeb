@@ -82,6 +82,9 @@ export type BrowserSignInNotice = {
 	preview?: { title: string; image: string };
 };
 
+/** What the owner's window hears after an answer. `accepted` is false only when it should try again. */
+export type BrowserSignInAnswerResult = { accepted: boolean; state: BrowserSignInState };
+
 export type BrowserSignInState = {
 	cards: BrowserSignInCard[];
 	notices: BrowserSignInNotice[];

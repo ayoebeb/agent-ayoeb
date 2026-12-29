@@ -1227,3 +1227,55 @@ describe("what a real page does", () => {
 		await next.result;
 	});
 });
+
+describe("answers and the lines left in the chat", () => {
+	const ann = { action: "submit", account: "ann", password: SECRET, save: false, auto: false } as const;
+
+	it("says an answer was not taken when it came too soon or Ayo was not in front, and takes it later", async () => {
+		const signIn = build();
+		const page = loginPage();
+		const result = signIn.request({ sessionId: "s1", tab: makeTab(page), waitMs: 5_000 });
+		const card = await waitForCard();
+		expect(await signIn.answer({ id: card.id, ...ann })).toBe(false);
+		expect(page.typed).toEqual([]);
+		clock += 1_000;
+		present = false;
+		expect(await signIn.answer({ id: card.id, ...ann })).toBe(false);
+		present = true;
+		expect(await signIn.answer({ id: card.id, ...ann })).toBe(true);
+		expect(await result).toEqual({ outcome: "signed_in" });
+		// A card that is gone is not something the owner can fix.
+		expect(await signIn.answer({ id: card.id, ...ann })).toBe(true);
+	});
+
+	it("always takes a decline", async () => {
+		const signIn = build();
+		const result = signIn.request({ sessionId: "s1", tab: makeTab(loginPage()), waitMs: 5_000 });
+		const card = await waitForCard();
+		present = false;
+		expect(await signIn.answer({ id: card.id, action: "decline" })).toBe(true);
+		expect(await result).toEqual({ outcome: "declined" });
+	});
+
+	it("keeps only the latest sign-in per site, and one dismiss clears the group", async () => {
+		const signIn = build();
+		for (const round of [1, 2]) {
+			const { page, tab } = await reachCodeStep(signIn, { sessionId: "s1" });
+			const { card, ask } = await askForCode(signIn, tab);
+			await signIn.answer({ id: card.id, action: "code-allow" });
+			await ask;
+			expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+			void page;
+			// Two lines for this sign-in, however many came before.
+			expect(latestState()?.notices.map((notice) => notice.kind), `round ${round}`).toEqual(["details_sent", "code_entered"]);
+			clock += 60_000;
+		}
+		// Another site keeps its own lines.
+		await reachCodeStep(signIn, { sessionId: "s1", url: "https://other.example.test/signin" });
+		const hosts = latestState()?.notices.map((notice) => notice.host);
+		expect(hosts).toEqual(["login.example.test", "login.example.test", "other.example.test"]);
+		const first = latestState()!.notices[0]!;
+		signIn.dismissNotice(first.id);
+		expect(latestState()?.notices.map((notice) => notice.host) ?? []).toEqual(["other.example.test"]);
+	});
+});

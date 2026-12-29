@@ -4399,5 +4399,6 @@
 	"browser.signIn.previewOpen": "브라우저에서 '{{title}}' 페이지 열기",
 	"browser.signIn.notifyCodeTitle": "에이전트에 로그인 코드가 필요합니다",
 	"settings.browserPasswords.codeEmail": "이메일에서 로그인 코드 읽기를 항상 허용",
-	"settings.browserPasswords.codeEmailRemove": "{{project}}에서 {{host}} 허용 중지"
+	"settings.browserPasswords.codeEmailRemove": "{{project}}에서 {{host}} 허용 중지",
+	"browser.signIn.notAccepted": "Ayo 창을 클릭한 뒤 다시 시도하세요."
 }

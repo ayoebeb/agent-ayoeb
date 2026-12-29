@@ -64,7 +64,7 @@ describe("registerBrowserSignInIpc", () => {
 		const handlers = new Map<string, (event: never, input?: unknown) => unknown>();
 		const signIn = {
 			state: vi.fn(() => ({ cards: [], notices: [] })),
-			answer: vi.fn(async () => undefined),
+			answer: vi.fn(async () => true),
 			dismissNotice: vi.fn(),
 			forgetProject: vi.fn(),
 		} as unknown as BrowserSignIn;
@@ -113,6 +113,15 @@ describe("registerBrowserSignInIpc", () => {
 		const { handlers, signIn } = setup();
 		const result = await handlers.get("browser:signin:answer")!(event(), { id: "c1", action: "submit", account: "ann", password: "made-up", save: true });
 		expect(signIn.answer).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(result)).not.toContain("made-up");
+		expect(result).toMatchObject({ accepted: true });
+	});
+
+	it("tells the card when the main process did not take the answer", async () => {
+		const { handlers, signIn } = setup();
+		vi.mocked(signIn.answer).mockResolvedValueOnce(false);
+		const result = await handlers.get("browser:signin:answer")!(event(), { id: "c1", action: "submit", account: "ann", password: "made-up", save: true });
+		expect(result).toMatchObject({ accepted: false });
 		expect(JSON.stringify(result)).not.toContain("made-up");
 	});
 

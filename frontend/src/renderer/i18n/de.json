@@ -4399,5 +4399,6 @@
 	"browser.signIn.previewOpen": "Seite „{{title}}“ im Browser öffnen",
 	"browser.signIn.notifyCodeTitle": "Ein Agent braucht einen Anmeldecode",
 	"settings.browserPasswords.codeEmail": "Immer erlaubt, den Anmeldecode aus der E-Mail zu lesen",
-	"settings.browserPasswords.codeEmailRemove": "{{host}} in {{project}} nicht mehr erlauben"
+	"settings.browserPasswords.codeEmailRemove": "{{host}} in {{project}} nicht mehr erlauben",
+	"browser.signIn.notAccepted": "Klicke ins Ayo-Fenster und versuche es erneut."
 }

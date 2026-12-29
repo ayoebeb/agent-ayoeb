@@ -29,7 +29,8 @@ export type BrowserSignInSession = {
 	card?: BrowserSignInCard;
 	notices: BrowserSignInNotice[];
 	/** Sends the owner's answer. The caller clears its own copy of a password straight after. */
-	answer: (answer: BrowserSignInAnswer) => Promise<void>;
+	/** Resolves to false when the answer was not taken and the owner should try again. */
+	answer: (answer: BrowserSignInAnswer) => Promise<boolean>;
 	dismissNotice: (id: string) => void;
 };
 
@@ -52,7 +53,8 @@ export function useBrowserSignIn(sessionId: string | undefined, openPanel?: () =
 
 	const answer = useCallback(
 		async (input: BrowserSignInAnswer) => {
-			await bridge?.answer(input);
+			const result = await bridge?.answer(input);
+			return result?.accepted !== false;
 		},
 		[bridge],
 	);

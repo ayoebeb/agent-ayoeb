@@ -86,6 +86,7 @@ import type { BrowserTrustedCertificate } from "./shared/browser-certificate";
 import type {
 	BrowserSavedLoginChange,
 	BrowserSignInAnswer,
+	BrowserSignInAnswerResult,
 	BrowserSignInState,
 	BrowserSignInStorageStatus,
 } from "./shared/browser-signin";
@@ -489,7 +490,7 @@ const api = {
 		signIn: {
 			state: () => ipcRenderer.invoke("browser:signin:state") as Promise<BrowserSignInState>,
 			answer: (input: BrowserSignInAnswer) =>
-				ipcRenderer.invoke("browser:signin:answer", input) as Promise<BrowserSignInState>,
+				ipcRenderer.invoke("browser:signin:answer", input) as Promise<BrowserSignInAnswerResult>,
 			dismissNotice: (id: string) => ipcRenderer.invoke("browser:signin:dismissNotice", id) as Promise<void>,
 			listLogins: () => ipcRenderer.invoke("browser:signin:logins:list") as Promise<BrowserSignInStorageStatus>,
 			updateLogin: (input: BrowserSavedLoginChange) =>

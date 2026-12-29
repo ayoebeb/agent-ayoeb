@@ -99,9 +99,10 @@ export function registerBrowserSignInIpc(deps: BrowserSignInIpcDeps): void {
 	handle("browser:signin:state", () => deps.signIn.state());
 	handle("browser:signin:answer", async (_event, input) => {
 		const answer = parseSignInAnswer(input);
-		if (answer) await deps.signIn.answer(answer);
+		// false only when the answer came too soon or Ayo was not in front: the card asks to try again.
+		const accepted = answer ? (await deps.signIn.answer(answer)) !== false : true;
 		// The answer, and the password in it, is gone once the call returns.
-		return deps.signIn.state();
+		return { accepted, state: deps.signIn.state() };
 	});
 	handle("browser:signin:dismissNotice", (_event, id) => {
 		if (typeof id === "string" && ID.test(id)) deps.signIn.dismissNotice(id);

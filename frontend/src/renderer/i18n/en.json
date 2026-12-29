@@ -4380,5 +4380,6 @@
 	"browser.signIn.previewOpen": "Open the page “{{title}}” in the browser",
 	"browser.signIn.notifyCodeTitle": "An agent needs a sign-in code",
 	"settings.browserPasswords.codeEmail": "Always allowed to read the sign-in code from email",
-	"settings.browserPasswords.codeEmailRemove": "Stop allowing {{host}} in {{project}}"
+	"settings.browserPasswords.codeEmailRemove": "Stop allowing {{host}} in {{project}}",
+	"browser.signIn.notAccepted": "Click in the Ayo window and try again."
 }

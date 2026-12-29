@@ -4381,5 +4381,6 @@
 	"browser.signIn.previewOpen": "在浏览器中打开页面“{{title}}”",
 	"browser.signIn.notifyCodeTitle": "有代理需要登录验证码",
 	"settings.browserPasswords.codeEmail": "始终允许从邮箱读取登录验证码",
-	"settings.browserPasswords.codeEmailRemove": "不再允许 {{project}} 中的 {{host}}"
+	"settings.browserPasswords.codeEmailRemove": "不再允许 {{project}} 中的 {{host}}",
+	"browser.signIn.notAccepted": "请点击 Ayo 窗口后重试。"
 }

@@ -433,7 +433,10 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		kind: BrowserSignInState["notices"][number]["kind"] = "signed_in",
 		preview?: { title: string; image: string },
 	): void => {
-		notices = [...notices, { id: randomUUID(), sessionId, host, at: now(), kind, ...(preview ? { preview } : {}) }].slice(-MAX_NOTICES);
+		// Only the latest sign-in per site is kept: a new one replaces the lines and the page card
+		// of the earlier one. The code line belongs to the sign-in that is still going on.
+		const kept = kind === "code_entered" ? notices : notices.filter((notice) => !(notice.sessionId === sessionId && notice.host === host));
+		notices = [...kept, { id: randomUUID(), sessionId, host, at: now(), kind, ...(preview ? { preview } : {}) }].slice(-MAX_NOTICES);
 	};
 
 	/** A small picture of the page, only when nothing on it holds a password or a code. */
@@ -1225,7 +1228,32 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	}
 
 	/** An answer from Ayo's own window. The caller has already checked the sender. */
-	async function answer(input: BrowserSignInAnswer): Promise<void> {
+	/**
+	 * An answer from Ayo's own window. Says whether it was taken: false only when it came
+	 * too soon after the card appeared or Ayo's window is not in front, so the card can ask
+	 * the owner to try again. Every other no-op (a card that is gone, one that is busy) is
+	 * not something the owner can fix and counts as taken.
+	 */
+	async function answer(input: BrowserSignInAnswer): Promise<boolean> {
+		const id = typeof input?.id === "string" ? input.id : undefined;
+		const code = id ? codeEntries.get(id) : undefined;
+		const typed = id ? pending.get(id) : undefined;
+		const card =
+			code && !code.finished && !code.busy
+				? code.card
+				: typed && !typed.finished && !typed.busy && (typed.card.kind === "password" || typed.card.kind === "saved")
+					? typed.card
+					: undefined;
+		if (card && input.action !== "decline") {
+			const tooSoon = now() - card.createdAt < MIN_ANSWER_AGE_MS;
+			const away = deps.ownerPresent ? !deps.ownerPresent() : false;
+			if (tooSoon || away) return false;
+		}
+		await applyAnswer(input);
+		return true;
+	}
+
+	async function applyAnswer(input: BrowserSignInAnswer): Promise<void> {
 		const codeEntry = typeof input?.id === "string" ? codeEntries.get(input.id) : undefined;
 		if (codeEntry) {
 			await answerCode(codeEntry, input);
@@ -1288,7 +1316,9 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return state;
 		},
 		dismissNotice(id: string): void {
-			notices = notices.filter((notice) => notice.id !== id);
+			// One dismiss removes the whole group of lines and the page card of that site.
+			const target = notices.find((notice) => notice.id === id);
+			notices = target ? notices.filter((notice) => !(notice.sessionId === target.sessionId && notice.host === target.host)) : notices;
 			publish();
 		},
 		/** The project was deleted: no card or permission for it may live on. */

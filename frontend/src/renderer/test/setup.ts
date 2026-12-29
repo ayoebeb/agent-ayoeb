@@ -343,7 +343,7 @@ if (typeof window !== "undefined") {
 			captureScreenshot: async () => undefined,
 			signIn: {
 				state: async () => ({ cards: [], notices: [] }),
-				answer: async () => ({ cards: [], notices: [] }),
+				answer: async () => ({ accepted: true, state: { cards: [], notices: [] } }),
 				dismissNotice: async () => undefined,
 				listLogins: async () => ({ protected: false, logins: [], codePermissions: [] }),
 				updateLogin: async () => ({ protected: false, logins: [], codePermissions: [] }),

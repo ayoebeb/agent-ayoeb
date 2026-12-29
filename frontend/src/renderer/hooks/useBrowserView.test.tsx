@@ -158,7 +158,7 @@ function setupBridge() {
 		captureScreenshot: vi.fn(async () => undefined),
 		signIn: {
 			state: vi.fn(async () => ({ cards: [], notices: [] })),
-			answer: vi.fn(async () => ({ cards: [], notices: [] })),
+			answer: vi.fn(async () => ({ accepted: true, state: { cards: [], notices: [] } })),
 			dismissNotice: vi.fn(async () => undefined),
 			listLogins: vi.fn(async () => ({ protected: false, logins: [], codePermissions: [] })),
 			updateLogin: vi.fn(async () => ({ protected: false, logins: [], codePermissions: [] })),

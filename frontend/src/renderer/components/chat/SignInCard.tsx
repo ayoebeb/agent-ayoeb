@@ -10,7 +10,8 @@ import { Pressable } from "../ui/pressable";
 
 type Props = {
 	card: BrowserSignInCard;
-	onAnswer: (answer: BrowserSignInAnswer) => Promise<void>;
+	/** Resolves to false when the answer was not taken (too soon, or Ayo not in front). */
+	onAnswer: (answer: BrowserSignInAnswer) => Promise<boolean | void>;
 };
 
 /**
@@ -36,6 +37,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const [loginId, setLoginId] = useState(card.accounts[0]?.id ?? "");
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
+	const [refused, setRefused] = useState(false);
 
 	// A card that comes back after a wrong password, or that turns from a password into a
 	// code question, starts empty and answerable again.
@@ -71,8 +73,11 @@ export function SignInCard({ card, onAnswer }: Props) {
 	async function send(answer: BrowserSignInAnswer) {
 		setBusy(true);
 		setFailed(false);
+		setRefused(false);
 		try {
-			await onAnswer(answer);
+			const accepted = await onAnswer(answer);
+			// Nothing typed is kept for a retry: the owner clicks in Ayo and types it again.
+			setRefused(accepted === false);
 			// The answer is done: the card is gone, or the main process left it open (an answer
 			// that came too soon, or Ayo not in front), and it must stay answerable.
 			setBusy(false);
@@ -113,6 +118,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 
 	const error =
 		failed ? t("browser.signIn.sendFailed")
+		: refused ? t("browser.signIn.notAccepted")
 		: card.error === "wrong_password" ? t("browser.signIn.wrongPassword")
 		: card.error === "wrong_code" ? t("browser.signIn.wrongCode")
 		: undefined;
@@ -394,33 +400,39 @@ function CheckRow({
 }
 
 /**
- * One quiet line in the chat about what Ayo did for the agent: signed in, sent
- * the sign-in details, or entered the code. A small page card can follow; it
- * opens the Browser panel. The picture is made only when no field held a
+ * What Ayo did for the agent on one site, as quiet lines in the chat: sent the
+ * sign-in details, entered the code, signed in. Only the latest sign-in per site
+ * is shown, with one Dismiss for the whole group. A small page card can follow;
+ * it opens the Browser panel. The picture is made only when no field held a
  * password or a code.
  */
-export function SignedInLine({
-	host,
-	kind = "signed_in",
-	preview,
+export function SignedInGroup({
+	notices,
 	onOpen,
 	onDismiss,
 }: {
-	host: string;
-	kind?: BrowserSignInNotice["kind"];
-	preview?: BrowserSignInNotice["preview"];
+	notices: BrowserSignInNotice[];
 	onOpen?: () => void;
 	onDismiss: () => void;
 }) {
 	const { t } = useTranslation();
-	const text =
-		kind === "details_sent" ? t("browser.signIn.detailsSent", { host })
-		: kind === "code_entered" ? t("browser.signIn.codeEntered", { host })
-		: t("browser.signIn.signedIn", { host });
+	const last = notices[notices.length - 1];
+	if (!last) return null;
+	const preview = [...notices].reverse().find((notice) => notice.preview)?.preview;
+	const line = (notice: BrowserSignInNotice): string =>
+		notice.kind === "details_sent" ? t("browser.signIn.detailsSent", { host: notice.host })
+		: notice.kind === "code_entered" ? t("browser.signIn.codeEntered", { host: notice.host })
+		: t("browser.signIn.signedIn", { host: notice.host });
 	return (
 		<div role="status" className="flex flex-col gap-1 px-2 text-xs text-muted-foreground" data-testid="sign-in-notice">
-			<div className="flex items-center justify-between gap-2">
-				<span className="min-w-0 truncate">{text}</span>
+			<div className="flex items-start justify-between gap-2">
+				<div className="flex min-w-0 flex-col">
+					{notices.map((notice) => (
+						<span key={notice.id} className="min-w-0 truncate">
+							{line(notice)}
+						</span>
+					))}
+				</div>
 				<Button type="button" variant="quiet" size="xs" onClick={onDismiss} aria-label={t("browser.signIn.dismiss")}>
 					{t("browser.signIn.dismiss")}
 				</Button>
@@ -430,13 +442,20 @@ export function SignedInLine({
 					type="button"
 					data-testid="sign-in-preview"
 					className="flex w-full max-w-[22rem] items-center gap-2 rounded-md border border-border bg-surface p-1.5 text-left hover:bg-muted"
-					aria-label={t("browser.signIn.previewOpen", { title: preview.title || host })}
+					aria-label={t("browser.signIn.previewOpen", { title: preview.title || last.host })}
 					onClick={onOpen}
 				>
 					<img src={preview.image} alt="" className="h-12 w-20 shrink-0 rounded-sm object-cover object-top" draggable={false} />
-					<span className="min-w-0 truncate text-foreground">{preview.title || host}</span>
+					<span className="min-w-0 truncate text-foreground">{preview.title || last.host}</span>
 				</Pressable>
 			) : null}
 		</div>
 	);
+}
+
+/** Groups the notices of one session by site, oldest first, keeping the order lines came in. */
+export function groupNotices(notices: BrowserSignInNotice[]): BrowserSignInNotice[][] {
+	const groups = new Map<string, BrowserSignInNotice[]>();
+	for (const notice of notices) groups.set(notice.host, [...(groups.get(notice.host) ?? []), notice]);
+	return [...groups.values()];
 }

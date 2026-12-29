@@ -4519,5 +4519,6 @@
 	"browser.signIn.previewOpen": "Ouvrir la page « {{title}} » dans le navigateur",
 	"browser.signIn.notifyCodeTitle": "Un agent a besoin d'un code de connexion",
 	"settings.browserPasswords.codeEmail": "Toujours autorisé à lire le code de connexion dans l'e-mail",
-	"settings.browserPasswords.codeEmailRemove": "Ne plus autoriser {{host}} dans {{project}}"
+	"settings.browserPasswords.codeEmailRemove": "Ne plus autoriser {{host}} dans {{project}}",
+	"browser.signIn.notAccepted": "Cliquez dans la fenêtre d’Ayo et réessayez."
 }
