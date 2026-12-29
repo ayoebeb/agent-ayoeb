@@ -106,8 +106,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 
 			{failure ? (
 				<p className="pwa-fail" role="alert">
-					<span>Versturen is niet gelukt: {failure.label}.</span>
-					<button onClick={failure.retry} type="button">Opnieuw</button>
+					<span>{failure.reason ?? `Versturen is niet gelukt: ${failure.label}.`}</span>
+					{failure.reason ? null : <button onClick={failure.retry} type="button">Opnieuw</button>}
 					<button aria-label="Sluit deze melding" onClick={failure.dismiss} type="button"><Icon name="close" small /></button>
 				</p>
 			) : null}

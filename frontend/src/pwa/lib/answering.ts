@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { standItemKey, type StandItem } from "../../renderer/lib/stand-model";
+import { standItemKey, type StandData, type StandItem } from "../../renderer/lib/stand-model";
 import type { PreparedImage } from "./images";
 import { standPath } from "./queries";
 import { NOT_REACHABLE, useReach } from "./reach";
 import { useAppSession } from "./session-context";
 import { showToast } from "./toast";
-import { holdSend } from "./undo-send";
+import { holdSend, NotSent } from "./undo-send";
 
 export type Answer = { kind: "option"; option: number } | { kind: "done" } | { kind: "text"; text: string };
 
@@ -28,13 +28,24 @@ export function useAnswering() {
 			}
 			const attachments = photos.map(({ mimeType, data }) => ({ mimeType, data }));
 			const photoText = photos.length === 0 ? "" : photos.length === 1 ? "1 foto" : `${photos.length} foto's`;
+			const key = standItemKey(item);
+			const post = async () => {
+				await api.post(standPath(item, "answer"), { ...answer, ...(attachments.length ? { attachments } : {}), revision: item.revision }, attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
+				done?.();
+				await refresh();
+			};
 			holdSend({
-				key: standItemKey(item),
+				key,
 				label: [label, photoText].filter(Boolean).join(" met "),
-				send: async () => {
-					await api.post(standPath(item, "answer"), { ...answer, ...(attachments.length ? { attachments } : {}), revision: item.revision }, attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
-					done?.();
-					await refresh();
+				send: post,
+				// "Opnieuw": eerst de Stand opnieuw ophalen. Is de vraag intussen veranderd of afgehandeld, dan gaat dit antwoord
+				// niet meer weg (het zou op een oude vraag slaan) en zegt een melding het.
+				resend: async () => {
+					await queryClient.refetchQueries({ queryKey: ["stand"] });
+					const now = queryClient.getQueryData<StandData>(["stand"])?.items.find((entry) => standItemKey(entry) === key);
+					if (!now) throw new NotSent("Deze vraag is al afgehandeld, dus je antwoord is niet verstuurd.");
+					if (now.revision !== item.revision) throw new NotSent("De vraag is veranderd. Je antwoord is niet verstuurd: lees de nieuwe vraag en antwoord opnieuw.");
+					await post();
 				},
 			});
 			return true;

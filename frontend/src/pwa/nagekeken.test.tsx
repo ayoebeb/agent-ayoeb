@@ -129,10 +129,13 @@ describe("je eigen antwoord gaat niet verloren", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
 		const sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
 		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Wacht even");
+		await userEvent.upload(within(sheet).getByLabelText("Foto toevoegen"), new File(["a"], "een.png", { type: "image/png" }));
+		await waitFor(() => expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1));
 		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
 		expect(await screen.findByText("Je pc is niet bereikbaar. Er is niets verstuurd.")).toBeInTheDocument();
 		expect(screen.getByRole("dialog", { name: "Jouw antwoord" })).toBeInTheDocument();
 		expect(within(screen.getByRole("dialog", { name: "Jouw antwoord" })).getByLabelText("Jouw antwoord")).toHaveValue("Wacht even");
+		expect(within(screen.getByRole("dialog", { name: "Jouw antwoord" })).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1);
 		expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(false);
 	}, 20000);
 });
@@ -153,4 +156,48 @@ describe("Ongedaan maken blijft staan", () => {
 		expect(await screen.findByText("Voor later bewaard")).toBeInTheDocument();
 		expect(calls.some((call) => call.path.endsWith("/q1/answer"))).toBe(false);
 	}, 20000);
+});
+
+describe("een mislukt antwoord dat je niet mag missen", () => {
+	it("zegt het ook als je het antwoord vanuit een chat gaf", async () => {
+		signedIn();
+		fakePc({ ...baseRoutes, [ANSWER]: () => errorReply(500, "BOOM", "kapot") });
+		renderApp();
+		const bar = await screen.findByRole("navigation", { name: "Hoofdmenu" }, SLOW);
+		await userEvent.click(within(bar).getByRole("button", { name: /Chats/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /Kassa/ }, SLOW));
+		const chat = await screen.findByRole("dialog", { name: "Kassa" }, SLOW);
+		const group = await within(chat).findByRole("group", { name: "Snelle antwoorden" }, SLOW);
+		await userEvent.click(within(group).getByRole("button", { name: "Mollie" }));
+		// Na 5 seconden gaat het weg, mislukt, en dan staat er een melding terwijl je nog in de chat zit.
+		expect(await screen.findByText("Versturen is niet gelukt: Mollie", {}, { timeout: 9000 })).toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Kassa" })).toBeInTheDocument();
+	}, 20000);
+
+	it("probeert het bij Opnieuw niet op een veranderde vraag, en zegt dat de vraag veranderd is", async () => {
+		signedIn();
+		let revision = "r1";
+		const calls = fakePc({ ...baseRoutes, "GET /api/v1/stand": () => ({ items: [standItem({ projectId: "kas", projectName: "Kassa", sessionId: "kas-orch", id: "q1", revision, title: "Welke provider?", options: [{ label: "Mollie", recommended: true }] })], auto: [] }), [ANSWER]: () => errorReply(409, "STALE", "oud") });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }, SLOW));
+		const alert = await screen.findByRole("alert", {}, { timeout: 9000 });
+		expect(calls.filter((call) => call.path.endsWith("/answer"))).toHaveLength(1);
+		// Intussen is de vraag veranderd op je pc.
+		revision = "r2";
+		await userEvent.click(within(alert).getByRole("button", { name: "Opnieuw" }));
+		expect((await screen.findAllByText(/De vraag is veranderd/, {}, SLOW)).length).toBeGreaterThan(0);
+		expect(calls.filter((call) => call.path.endsWith("/answer"))).toHaveLength(1);
+	}, 25000);
+
+	it("stuurt bij Opnieuw wel als de vraag nog dezelfde is", async () => {
+		signedIn();
+		let fail = true;
+		const calls = fakePc({ ...baseRoutes, [ANSWER]: () => (fail ? errorReply(500, "BOOM", "kapot") : {}) });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }, SLOW));
+		const alert = await screen.findByRole("alert", {}, { timeout: 9000 });
+		fail = false;
+		await userEvent.click(within(alert).getByRole("button", { name: "Opnieuw" }));
+		await waitFor(() => expect(calls.filter((call) => call.path.endsWith("/answer"))).toHaveLength(2), SLOW);
+	}, 25000);
 });

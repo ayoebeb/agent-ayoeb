@@ -14,12 +14,17 @@ type Held = {
 	key: string;
 	label: string;
 	send: () => Promise<unknown>;
+	/** Bij "Opnieuw": eerst kijken of de vraag nog dezelfde is. Zonder dit gaat `send` gewoon opnieuw. */
+	resend?: () => Promise<unknown>;
 	state: "held" | "sending" | "done";
 	timer: number | undefined;
 	toast: number;
 };
 
-export type SendFailure = { label: string; retry: () => void; dismiss: () => void };
+export type SendFailure = { label: string; retry: () => void; dismiss: () => void; reason?: string };
+
+/** Het antwoord is bewust niet verstuurd (bijvoorbeeld omdat de vraag intussen veranderd is). De tekst is voor de eigenaar. */
+export class NotSent extends Error {}
 
 let held: Held | undefined;
 const failures = new Map<string, SendFailure>();
@@ -71,13 +76,15 @@ async function commit(entry: Held): Promise<void> {
 	try {
 		await entry.send();
 		entry.state = "done";
-	} catch {
+	} catch (failure) {
 		entry.state = "done";
-		const retry = () => holdSend({ key: entry.key, label: entry.label, send: entry.send, now: true });
-		failures.set(entry.key, { label: entry.label, retry, dismiss: () => clearFailure(entry.key) });
+		// Opnieuw proberen kijkt eerst of de vraag nog dezelfde is. Is hij veranderd, dan is dit antwoord niet meer goed.
+		const retry = () => holdSend({ key: entry.key, label: entry.label, send: entry.resend ?? entry.send, resend: entry.resend, now: true });
+		const reason = failure instanceof NotSent ? failure.message : undefined;
+		failures.set(entry.key, { label: entry.label, retry, dismiss: () => clearFailure(entry.key), reason });
 		// De kaart komt terug en zegt het ook zelf, maar of je die ziet weten we niet (je kunt in een chat zitten
 		// of op een andere tab): daarom zegt altijd een melding het, die je kunt sluiten.
-		showToast(`Versturen is niet gelukt: ${entry.label}`, { tone: "error", action: { label: "Opnieuw", run: retry } });
+		showToast(reason ?? `Versturen is niet gelukt: ${entry.label}`, { tone: "error", action: reason ? undefined : { label: "Opnieuw", run: retry } });
 	} finally {
 		hiding.delete(entry.key);
 		publish();
@@ -88,13 +95,13 @@ async function commit(entry: Held): Promise<void> {
  * Houdt een antwoord 5 seconden vast en laat een melding met "Ongedaan" zien.
  * `now` stuurt het meteen (voor "Opnieuw" na een mislukte poging).
  */
-export function holdSend({ key, label, send, now = false }: { key: string; label: string; send: () => Promise<unknown>; now?: boolean }): void {
+export function holdSend({ key, label, send, resend, now = false }: { key: string; label: string; send: () => Promise<unknown>; resend?: () => Promise<unknown>; now?: boolean }): void {
 	// Een volgend antwoord duwt het vorige eerst de deur uit.
 	if (held) void commit(held);
 	failures.delete(key);
 	hiding.add(key);
 	publish();
-	const entry: Held = { key, label, send, state: "held", timer: undefined, toast: 0 };
+	const entry: Held = { key, label, send, resend, state: "held", timer: undefined, toast: 0 };
 	if (now) {
 		void commit(entry);
 		return;
