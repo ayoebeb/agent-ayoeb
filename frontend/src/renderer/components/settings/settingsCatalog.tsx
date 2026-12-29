@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
+import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
@@ -73,6 +74,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 			<>
 				<BrowserProfilesSection titleHidden={titleHidden} />
 				<BrowserDownloadsSection />
+				<BrowserPasswordsSection />
 				<BrowserChromeSection />
 			</>
 		),

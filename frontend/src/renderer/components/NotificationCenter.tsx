@@ -26,6 +26,7 @@ import {
 	useNotificationsQuery,
 } from "../hooks/useNotificationsQuery";
 import { useAppMenuAvailable, useSessionMenuAction } from "../hooks/useAppMenuCommand";
+import { useBrowserSignInNotifications } from "../hooks/useBrowserSignIn";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -201,6 +202,16 @@ export function NotificationRuntime() {
 	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
 	const routeRef = useRef(params);
 	routeRef.current = params;
+	// An agent waits at a login page: tell the owner like any other question,
+	// unless that session is the one on screen.
+	const { t: signInText } = useTranslation();
+	useBrowserSignInNotifications(
+		(sessionId) => routeRef.current.sessionId === sessionId && !routeRef.current.hostId,
+		(host, kind) => ({
+			title: signInText(kind === "code" ? "browser.signIn.notifyCodeTitle" : "browser.signIn.notifyTitle"),
+			body: signInText("browser.signIn.notifyBody", { host }),
+		}),
+	);
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 

@@ -994,6 +994,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				failure.code = apiErrorCode(error);
 				throw failure;
 			}
+			// A removed project loses its "sign in by itself" permissions at once.
+			void aoBridge.browser?.signIn?.forgetProject(projectId);
 			updateWorkspaces((current) => current.filter((item) => item.id !== projectId));
 			if (isLastWorkspace) {
               void navigate({ to: "/" });
