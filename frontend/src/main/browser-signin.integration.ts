@@ -41,8 +41,8 @@ const qrPayload = (base: string, n: number) => `made-up-qr-payload|${base}|${n}`
 const QR_SCALE = 7;
 const QR_QUIET = 4;
 const QR_SIDE = (29 + 2 * QR_QUIET) * QR_SCALE;
-const qrRows = (base: string, n: number): string[] => {
-	const matrix = encodeQr(qrPayload(base, n), { version: 3 });
+const qrRows = (base: string, n: number, version = 3): string[] => {
+	const matrix = encodeQr(qrPayload(base, n), { version });
 	return Array.from({ length: matrix.modules }, (_, row) =>
 		Array.from({ length: matrix.modules }, (_, col) => (matrix.isDark(row, col) ? "1" : "0")).join(""),
 	);
@@ -56,22 +56,33 @@ const qrSvg = (rows: string[]) => {
 };
 
 /** A page that shows the code in one of the ways a real page does. */
-function qrPage(kind: "canvas" | "logo" | "blue" | "orange" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
+function qrPage(kind: "canvas" | "logo" | "blue" | "orange" | "tight" | "dense" | "dark" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
+	// Colours and margins of real pages: a brand colour, a margin of one module, a dense code, light on dark.
+	const look = {
+		blue: { fg: "#0057B8", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE },
+		orange: { fg: "#FF6200", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE },
+		tight: { fg: "#000", bg: "#fff", quiet: 1, scale: QR_SCALE },
+		dense: { fg: "#000", bg: "#fff", quiet: 2, scale: 5 },
+		dark: { fg: "#f2f2f2", bg: "#14181f", quiet: 3, scale: QR_SCALE },
+	}[kind as "blue"] ?? { fg: "#000", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE };
 	const drawing = `
-		const S=${QR_SCALE},Q=${QR_QUIET};let last=-1;
+		const S=${look.scale},Q=${look.quiet};let last=-1;
 		function paint(j){const c=document.getElementById('c');if(!c)return;const n=j.rows.length,side=(n+2*Q)*S;c.width=side;c.height=side;const x=c.getContext('2d');
-			x.fillStyle='#fff';x.fillRect(0,0,side,side);x.fillStyle='${kind === "blue" ? "#0057B8" : kind === "orange" ? "#E8830C" : "#000"}';
+			x.fillStyle='${look.bg}';x.fillRect(0,0,side,side);x.fillStyle='${look.fg}';
 			j.rows.forEach((r,y)=>[...r].forEach((v,i)=>{if(v==='1')x.fillRect((i+Q)*S,(y+Q)*S,S,S)}));
 			${kind === "logo" ? "x.fillStyle='#8a2be2';x.fillRect(side/2-18,side/2-18,36,36);x.fillStyle='#fff';x.fillRect(side/2-8,side/2-8,16,16);" : ""}}`;
 	const head = `<!doctype html><title>Phone login</title><body style="margin:8px;font:16px sans-serif"><h1>Log in with your phone</h1>`;
 	const poll = (extra: string) => `<script>${drawing}
-		async function tick(){const j=await (await fetch('/qr-modules')).json();${extra}}
+		async function tick(){const j=await (await fetch('/qr-modules${kind === "dense" ? "?v=8" : ""}')).json();${extra}}
 		tick();setInterval(tick,300);</script>`;
 	switch (kind) {
 		case "canvas":
 		case "logo":
 		case "blue":
 		case "orange":
+		case "tight":
+		case "dense":
+		case "dark":
 			return `${head}<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
 		case "img":
 			return `${head}<img id="q" width="${QR_SIDE}" height="${QR_SIDE}" src="/qr.svg?n=1"><script>
@@ -211,13 +222,13 @@ async function startFixture(): Promise<Fixture> {
 			send(200, { "content-type": "text/plain" }, "ok");
 			return;
 		}
-		const qrKind = /^\/qr-(canvas|logo|blue|orange|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
+		const qrKind = /^\/qr-(canvas|logo|blue|orange|tight|dense|dark|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
 		if (qrKind) {
 			send(200, html, qrPage(qrKind as Parameters<typeof qrPage>[0], frameOtherBase, url.searchParams.get("mode") ?? ""));
 			return;
 		}
 		if (url.pathname === "/qr-modules") {
-			const rows = qrRows(ownBase, qr.n);
+			const rows = qrRows(ownBase, qr.n, url.searchParams.get("v") === "8" ? 8 : 3);
 			send(200, { "content-type": "application/json" }, JSON.stringify({ n: qr.n, expired: qr.expired, scanned: qr.scanned, done: qr.done, rows, svg: qrSvg(rows) }));
 			return;
 		}
@@ -752,7 +763,7 @@ async function run(): Promise<void> {
 
 		// The same code on a canvas, in an image, in an inline svg and with a logo in the middle. The
 		// view is hidden (never shown) for some and explicitly hidden after having been shown for the others.
-		const pageKinds = ["canvas", "img", "svg", "logo", "blue", "orange"] as const;
+		const pageKinds = ["canvas", "img", "svg", "logo", "blue", "orange", "tight", "dense", "dark"] as const;
 		for (const [index, kind] of pageKinds.entries()) {
 			await fetch(`${main.base}/qr-reset`);
 			clockSkew += 61_000;
