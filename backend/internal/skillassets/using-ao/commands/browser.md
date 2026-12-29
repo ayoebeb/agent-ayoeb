@@ -122,6 +122,7 @@ ao browser get <property> [ref] [--json]
 ao browser wait (--text <text> | --text-gone <text> | --selector <css> | --selector-gone <css> | --url <substring> | --load | --dom-stable <milliseconds> | --ms <milliseconds>) [--timeout <milliseconds>] [--json]
 ao browser wait --download [--timeout <milliseconds>] [--json]
 ao browser downloads [--json]
+ao browser sign-in [--user-ref <ref> --password-ref <ref> --submit-ref <ref>] [--timeout <seconds>] [--json]
 ao browser screenshot [path] [--annotate] [--json]
 ao browser screenshot --base64 --json
 ao browser network start [--duration <seconds>] [--json]
@@ -228,6 +229,38 @@ mark-of-the-web on it.
   carry the host of the download, never its full URL or query.
 - In Chrome mode (`ao browser target chrome|brave`) both commands fail with a
   clear message: downloads are only handled in the Ayo Browser panel.
+
+### Signing in
+
+On a login page, run `ao browser sign-in`. **Never ask the user for a password
+in the chat, never type one with `fill` or `type`, and never read one from a
+page, a file or an environment variable.** The command finds the fields itself
+(pass `--user-ref`, `--password-ref`, `--submit-ref` with snapshot refs only
+when it cannot), shows the user a sign-in card in this session's chat and
+waits for them. The user types the password into the card, Ayo fills it in and
+signs in; you never see it. With a saved login the card is one button, and in a
+project where the user allowed it Ayo signs in without a card.
+
+It prints one word and exits with an error unless it is `signed_in`:
+
+- `signed_in`: you are signed in. Take a fresh `snapshot`.
+- `declined`: the user said not now. Do not ask again unless they say so.
+- `wrong_password`: the password was not accepted. Ayo never retries by itself and
+  neither should you: tell the user and wait for them.
+- `needs_code`: the site asks for a one-time code (or the code was wrong). Run
+  `sign-in` again; the user gets a code card. The code is never saved.
+- `needs_browser`: a passkey, a captcha or an unusual page. The card tells the
+  user to finish in the browser panel; take a `snapshot` after they say they are done.
+- `timeout`: the user did not answer.
+
+While a card is open and until the page has navigated after sign-in, the tab is
+protected: `snapshot`, `get`, `act`, `screenshot`, `console`, `errors`, network
+capture, `wait --text` and raw CDP are refused on it (error `BROWSER_TAB_SEALED`),
+because a password field must never be readable. `open`, `tabs` and the tab
+commands still work. Only the Ayo Browser panel supports this; in Chrome mode the
+command fails, because that is the user's own browser with their own logins.
+Only the user, with a real click in Ayo's window, can answer a card or change
+what is saved. No `ao` command can.
 
 Network capture is optional and disabled by default. Use it only when the user
 explicitly asks to inspect requests, or when diagnosing loading, API, CORS,

@@ -156,6 +156,17 @@ function setupBridge() {
 		historySuggestions: vi.fn(async () => []),
 		historyFavicon: vi.fn(async () => undefined),
 		captureScreenshot: vi.fn(async () => undefined),
+		signIn: {
+			state: vi.fn(async () => ({ cards: [], notices: [] })),
+			answer: vi.fn(async () => ({ cards: [], notices: [] })),
+			dismissNotice: vi.fn(async () => undefined),
+			listLogins: vi.fn(async () => ({ protected: false, logins: [] })),
+			updateLogin: vi.fn(async () => ({ protected: false, logins: [] })),
+			removeLogin: vi.fn(async () => ({ protected: false, logins: [] })),
+			forgetProject: vi.fn(async () => undefined),
+			onChanged: vi.fn(() => () => { /* no-op test subscription */ }),
+			onOpenPanel: vi.fn(() => () => { /* no-op test subscription */ }),
+		},
 		downloads: {
 			list: vi.fn(async () => ({ downloads: [] })),
 			action: vi.fn(async () => ({ downloads: [] })),

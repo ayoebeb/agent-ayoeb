@@ -67,6 +67,8 @@ import type { BrowserCertificateError, BrowserTrustedCertificate } from "../shar
 import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
 import type { ActCandidate } from "./browser-act-matcher";
 import { BrowserScreencast } from "./browser-screencast";
+import { BrowserSignInError, type BrowserSignIn } from "./browser-signin";
+import { signInContentsFrom } from "./browser-signin-electron";
 import type {
 	BrowserLiveSink,
 	BrowserLiveState,
@@ -521,6 +523,8 @@ export type BrowserViewHostOptions = {
   browserDownloadManager?: BrowserDownloadManager;
   // Where each project saves its downloads. Only the shell window changes it.
   browserDownloadSettings?: BrowserDownloadSettings;
+  // The sign-in card: `ao browser sign-in` asks the owner and types the password.
+  browserSignIn?: BrowserSignIn;
   // The project a session belongs to, so its downloads go to that project's folder.
   // null: the session has no project. undefined: it could not be found out.
   resolveSessionProject?: (
@@ -660,6 +664,13 @@ type BrowserEntry = {
   // certificate" instead of a blank page.
   certificateFailure?: BrowserCertificateError;
   networkCapture?: BrowserNetworkCapture;
+  // A sign-in card is open on this tab, or a typed credential may still be in
+  // its page: no agent command, CDP call or live frame may read the page until
+  // it has navigated (see assertSealedAction and the CDP bridge).
+  credentialSeal?: boolean;
+  // Set only while Ayo's own sign-in runs a native step (focus a field, press
+  // Submit) on the sealed tab.
+  credentialSealBypass?: boolean;
   favicon?: string;
   // URL of the favicon currently applied to `favicon` (fetch succeeded).
   faviconSourceUrl?: string;
@@ -2610,6 +2621,11 @@ export function createBrowserViewHost(
       closeTarget: (targetId) => {
         closeTab(session, targetId);
       },
+      // The CDP bridge refuses to read a tab that holds a typed credential.
+      isSealed: (targetId) => {
+        const sealed = session.tabs.get(targetId);
+        return sealed?.credentialSeal === true && sealed.credentialSealBypass !== true;
+      },
     };
   }
 
@@ -3130,6 +3146,8 @@ export function createBrowserViewHost(
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
     void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    // A card for a closed browser has nobody to answer to.
+    options.browserSignIn?.closeSession(session.sessionId);
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
     releaseLoopbackClaim(session);
@@ -4317,6 +4335,8 @@ export function createBrowserViewHost(
 			entry.view.webContents.debugger!,
 			(frame) => {
 				if (session.live !== live || live.screencast !== cast || live.tabId !== entry.tabId) return;
+				// A page that holds a typed credential is never streamed: a "show password" click would put it in a frame.
+				if (entry.credentialSeal) return;
 				live.sink.frame(frame);
 				emitLiveState(session);
 			},
@@ -4551,6 +4571,8 @@ export function createBrowserViewHost(
           await openTab(session, undefined, true);
         }
         const entry = activeEntry(session);
+        // A tab that holds a typed credential answers navigation and nothing that reads it.
+        if (entry.credentialSeal && !entry.credentialSealBypass) assertSealedAction(action, args);
         const runNative = async (
           nativeAction: string,
           nativeArgs: Record<string, unknown> = {},
@@ -4639,6 +4661,60 @@ export function createBrowserViewHost(
           );
         };
         switch (action) {
+          case "sign-in": {
+            const signIn = options.browserSignIn;
+            if (!signIn) {
+              throw browserError(
+                "BROWSER_SIGNIN_UNAVAILABLE",
+                "Signing in from a card is not available here.",
+              );
+            }
+            if (entry.agentTab !== undefined) {
+              return { outcome: "needs_browser", reason: "unsupported_page" };
+            }
+            const refs = signInRefs(args);
+            const waitMs = numberArg(args.waitMs, 1_000, 50_000) || 50_000;
+            // Ayo's own native steps (focus a field, press Submit) on the sealed tab.
+            const nativeStep = async (nativeAction: string, ref: string) => {
+              entry.credentialSealBypass = true;
+              try {
+                await runNative(nativeAction, { ref });
+              } finally {
+                entry.credentialSealBypass = false;
+              }
+            };
+            try {
+              return await signIn.request({
+                sessionId,
+                tab: {
+                  tabId: entry.tabId,
+                  contents: signInContentsFrom(
+                    entry.view.webContents as unknown as WebContents,
+                  ),
+                  seal: () => {
+                    entry.credentialSeal = true;
+                    session.snapshotDeltaBaseline = undefined;
+                  },
+                  unseal: () => {
+                    entry.credentialSeal = false;
+                    entry.credentialSealBypass = false;
+                  },
+                },
+                ...(refs ? { refs } : {}),
+                hooks: {
+                  focusRef: (ref) => nativeStep("focus", ref),
+                  clickRef: (ref) => nativeStep("click", ref),
+                },
+                waitMs,
+                signal,
+              });
+            } catch (error) {
+              if (error instanceof BrowserSignInError) {
+                throw browserError(error.code, error.message);
+              }
+              throw error;
+            }
+          }
           case "open": {
             const url = stringArg(
               args,
@@ -4646,6 +4722,11 @@ export function createBrowserViewHost(
               "URL_REQUIRED",
               "url is required",
             );
+            if (entry.credentialSeal) {
+              // The page may not be read, so no automation step: just navigate it away.
+              const navState = await navigateEntry(entry, normalizeAgentBrowserURL(url));
+              return { ...agentNavState(navState), target: agentActionTarget(entry) };
+            }
             const result = await runNative(action, {
               url: normalizeAgentBrowserURL(url),
             });
@@ -5178,6 +5259,7 @@ export function createBrowserViewHost(
   // the download manager is told when it began.
   const READ_ONLY_ACTIONS = new Set([
     "downloads",
+    "sign-in",
     "tabs",
     "get",
     "snapshot",
@@ -5383,6 +5465,59 @@ export function createBrowserViewHost(
       }, 0);
     },
   };
+}
+
+// What an agent may still do on a tab that holds a typed credential: look at the
+// tab list, change tabs and navigate. Nothing that reads the page (snapshot,
+// get, act, screenshot, console, errors, network, frame, wait for text) runs.
+const SEALED_ALLOWED_ACTIONS = new Set([
+  "tabs",
+  "tab-new",
+  "tab-select",
+  "tab-close",
+  "open",
+  "downloads",
+  "sign-in",
+  "devtools-close",
+  "target",
+  "unhighlight",
+]);
+const SEALED_WAIT_KEYS = new Set(["ms", "load", "url", "timeoutMs", "download"]);
+
+export function assertSealedAction(
+  action: string,
+  args: Record<string, unknown>,
+): void {
+  if (action === "wait") {
+    // Waiting for time, a load or an address shows nothing of the page.
+    if (Object.keys(args).every((key) => SEALED_WAIT_KEYS.has(key))) return;
+  } else if (SEALED_ALLOWED_ACTIONS.has(action)) {
+    return;
+  }
+  throw browserError(
+    "BROWSER_TAB_SEALED",
+    "This tab is protected while a sign-in is in progress. Open another tab, or navigate this one with `ao browser open`, to continue.",
+  );
+}
+
+// `--user-ref`, `--password-ref` and `--submit-ref`: snapshot refs such as e12.
+function signInRefs(
+  args: Record<string, unknown>,
+): { user?: string; password?: string; submit?: string } | undefined {
+  const refs: { user?: string; password?: string; submit?: string } = {};
+  for (const [key, field] of [
+    ["userRef", "user"],
+    ["passwordRef", "password"],
+    ["submitRef", "submit"],
+  ] as const) {
+    const value = args[key];
+    if (value === undefined || value === "") continue;
+    if (typeof value !== "string" || !/^@?e\d{1,6}$/.test(value.trim())) {
+      throw browserError("INVALID_ARGUMENT", `${key} must be a snapshot ref such as e12`);
+    }
+    refs[field] = value.trim();
+  }
+  return Object.keys(refs).length ? refs : undefined;
 }
 
 function withDefaultScheme(raw: string): string {

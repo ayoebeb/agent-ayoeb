@@ -197,6 +197,8 @@ import { landingOffset, useLandingFlash, useTurnNavigation } from "./turn-naviga
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { SignInCard, SignedInLine } from "./SignInCard";
+import { useBrowserSignIn } from "../../hooks/useBrowserSignIn";
 import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchBanner } from "./ChatStatusBanners";
 import type { AgentBlock } from "../../lib/session-import";
@@ -1756,6 +1758,26 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[busy, onDecide, stablePendingApproval],
 	);
+	// A login page in this session's own Browser panel asks the owner to sign in
+	// here, in Ayo's window. Only sessions of this computer have such a panel.
+	const openBrowserPanel = useCallback(() => {
+		const { setInspectorView, setInspectorOpen } = useUiStore.getState();
+		setInspectorView(uiSessionId, "browser");
+		setInspectorOpen(uiSessionId, true);
+	}, [uiSessionId]);
+	const signInSession = useBrowserSignIn(activeRemoteHostId ? undefined : snapshot.sessionId, openBrowserPanel);
+	const composerSignIn = useMemo(
+		() =>
+			signInSession.card || signInSession.notices.length > 0 ? (
+				<div className="flex flex-col gap-1.5">
+					{signInSession.notices.map((notice) => (
+						<SignedInLine key={notice.id} host={notice.host} onDismiss={() => signInSession.dismissNotice(notice.id)} />
+					))}
+					{signInSession.card ? <SignInCard key={signInSession.card.id} card={signInSession.card} onAnswer={signInSession.answer} /> : null}
+				</div>
+			) : undefined,
+		[signInSession],
+	);
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput ? (
@@ -2211,6 +2233,7 @@ function ChatWorkspaceContent({
 										queuedDock={composerQueuedDock}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										signIn={composerSignIn}
 										onSend={handleComposerSend}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}

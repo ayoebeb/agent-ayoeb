@@ -92,6 +92,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao browser console":        {},
 	"ao browser dblclick":       {},
 	"ao browser downloads":      {},
+	"ao browser sign-in":        {},
 	"ao browser devtools":       {},
 	"ao browser devtools close": {},
 	"ao browser devtools open":  {},

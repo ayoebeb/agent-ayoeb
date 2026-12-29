@@ -250,6 +250,17 @@ export const aoBridge: AoBridge =
 			captureScreenshot: async () => {
 				throw new Error("Desktop app is required to take a browser screenshot.");
 			},
+			signIn: {
+				state: async () => ({ cards: [], notices: [] }),
+				answer: async () => ({ cards: [], notices: [] }),
+				dismissNotice: async () => undefined,
+				listLogins: async () => ({ protected: false, logins: [] }),
+				updateLogin: async () => ({ protected: false, logins: [] }),
+				removeLogin: async () => ({ protected: false, logins: [] }),
+				forgetProject: async () => undefined,
+				onChanged: () => () => { /* preview has no sign-in cards */ },
+				onOpenPanel: () => () => { /* preview has no Browser panel to open */ },
+			},
 			downloads: {
 				list: async () => ({ downloads: [] }),
 				action: async () => ({ downloads: [] }),

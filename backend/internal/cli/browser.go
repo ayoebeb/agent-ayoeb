@@ -528,6 +528,39 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 
+	var signInUserRef, signInPasswordRef, signInSubmitRef string
+	var signInTimeoutSeconds int
+	signIn := &cobra.Command{
+		Use:   "sign-in",
+		Short: "Sign in on the login page the browser shows, with the owner's approval",
+		Long: "Use this on a login page. It finds the sign-in fields itself, shows the owner a sign-in card in\n" +
+			"this session's chat and waits for them. The owner types the password into that card; Ayo fills it\n" +
+			"in and signs in. You never see the password and must never ask for one in the chat or type one.\n\n" +
+			"It prints one word: signed_in, declined, wrong_password, needs_code, needs_browser or timeout.\n" +
+			"Anything but signed_in exits with an error. It never retries by itself: after wrong_password\n" +
+			"do not ask again unless the owner says so. The page is protected from reading while the card is\n" +
+			"open and until it has navigated after sign-in.\n\n" +
+			"Use --user-ref, --password-ref and --submit-ref (snapshot refs) only when the fields are not found.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if signInTimeoutSeconds < 10 || signInTimeoutSeconds > 900 {
+				return usageError{errors.New("--timeout must be between 10 and 900 seconds")}
+			}
+			actionArgs := map[string]any{}
+			for key, value := range map[string]string{"userRef": signInUserRef, "passwordRef": signInPasswordRef, "submitRef": signInSubmitRef} {
+				if value != "" {
+					actionArgs[key] = value
+				}
+			}
+			return ctx.runBrowserSignIn(cmd, actionArgs, time.Duration(signInTimeoutSeconds)*time.Second, jsonOutput)
+		},
+	}
+	signIn.Flags().StringVar(&signInUserRef, "user-ref", "", "snapshot ref of the account/email field, when it is not found by itself")
+	signIn.Flags().StringVar(&signInPasswordRef, "password-ref", "", "snapshot ref of the password field, when it is not found by itself")
+	signIn.Flags().StringVar(&signInSubmitRef, "submit-ref", "", "snapshot ref of the submit button, when Enter does not submit")
+	signIn.Flags().IntVar(&signInTimeoutSeconds, "timeout", 300, "how long to wait for the owner, in seconds")
+	cmd.AddCommand(signIn)
+
 	var screenshotBase64, screenshotAnnotate bool
 	screenshot := &cobra.Command{
 		Use:   "screenshot [path]",
@@ -733,6 +766,65 @@ func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, arg
 		return writeJSON(cmd.OutOrStdout(), resp)
 	}
 	return writeBrowserResult(cmd, action, resp.Result)
+}
+
+// browserSignInOutcomes are the only results an agent gets from `sign-in`.
+var browserSignInOutcomes = map[string]string{
+	"signed_in":      "Signed in.",
+	"declined":       "The owner declined. Do not ask again unless they say so.",
+	"wrong_password": "The password was not accepted. Do not try again; tell the owner.",
+	"needs_code":     "The site wants a one-time code. Run sign-in again to ask the owner for it.",
+	"needs_browser":  "The owner has to finish signing in in the browser.",
+	"timeout":        "The owner did not answer in time.",
+}
+
+// runBrowserSignIn asks the desktop app to run the sign-in card and waits for
+// the owner. The desktop app answers within about a minute, so a card that is
+// still open is asked about again, up to the overall timeout. The request only
+// ever carries snapshot refs; the response only ever carries an outcome.
+func (c *commandContext) runBrowserSignIn(cmd *cobra.Command, args map[string]any, overall time.Duration, jsonOutput bool) error {
+	deadline := time.Now().Add(overall)
+	outcome, reason := "", ""
+	for outcome == "" {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			outcome = "timeout"
+			break
+		}
+		wait := 50 * time.Second
+		if remaining < wait {
+			wait = remaining
+		}
+		args["waitMs"] = int(wait / time.Millisecond)
+		resp, err := c.browserAction(cmd.Context(), "sign-in", args)
+		if err != nil {
+			return err
+		}
+		if pending, _ := resp.Result["pending"].(bool); pending {
+			continue
+		}
+		got, _ := resp.Result["outcome"].(string)
+		if _, known := browserSignInOutcomes[got]; !known {
+			return fmt.Errorf("the desktop app returned an unknown sign-in result")
+		}
+		outcome = got
+		reason, _ = resp.Result["reason"].(string)
+	}
+	if jsonOutput {
+		payload := map[string]any{"outcome": outcome}
+		if reason != "" {
+			payload["reason"] = reason
+		}
+		if err := writeJSON(cmd.OutOrStdout(), payload); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s\n", outcome, browserSignInOutcomes[outcome]); err != nil {
+		return err
+	}
+	if outcome != "signed_in" {
+		return fmt.Errorf("sign-in did not complete: %s", outcome)
+	}
+	return nil
 }
 
 // writeBrowserDownloads prints downloads as plain lines: status, file, size and

@@ -22,6 +22,10 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "downloads": {},
+	// "sign-in" carries only snapshot refs and returns only an outcome. The password
+	// is typed by the owner into a card in Ayo's own window and goes from there to
+	// the desktop app's main process; no daemon route can answer, open or change a card.
+	"sign-in": {},
 }
 
 type sessionReader interface {
@@ -115,6 +119,15 @@ func (s *Service) Execute(
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
+		// The sign-in card fills the Ayo Browser panel only. Chrome mode uses the
+		// owner's own browser and their own saved logins.
+		if action == "sign-in" {
+			return browserruntime.Result{}, action, apierr.Invalid(
+				"BROWSER_SIGNIN_PANEL_ONLY",
+				"Sign-in cards are only available in the Ayo Browser panel. This session drives your own Chrome, which has your own saved logins; switch the session to the panel with `ao browser target panel`.",
+				nil,
+			)
+		}
 		// Files are saved by the Ayo Browser panel into the project's folder.
 		// The user's own Chrome saves where Chrome does, and AO cannot see it.
 		if action == "downloads" || (action == "wait" && args["download"] == true) {

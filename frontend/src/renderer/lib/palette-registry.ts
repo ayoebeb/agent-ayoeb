@@ -110,6 +110,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "browser-profile-sharing", section: "browserProfiles", label: "settings.browserProfiles.sharing.label", keywords: ["share", "cookies", "other machine"] },
 	{ id: "browser-other-machines", section: "browserProfiles", label: "settings.browserProfiles.machines.title", keywords: ["copy profile", "remote host", "linked machine"] },
 	{ id: "downloads", section: "browserProfiles", label: "settings.downloads", keywords: ["download history"] },
+	{ id: "browser-passwords", section: "browserProfiles", label: "settings.browserPasswords", keywords: ["sign in", "login", "saved password", "account"] },
 	{ id: "updates", section: "updates", label: "settings.updates", keywords: [] },
 	{ id: "auto-updates", section: "updates", label: "settings.updates.automatic", keywords: ["auto update"] },
 	{ id: "updates-channel", section: "updates", label: "settings.updates.channel", keywords: ["nightly", "beta", "stable", "release channel"] },
