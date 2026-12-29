@@ -86,24 +86,24 @@ export const runForSession = (runs: readonly AutopilotRun[] | undefined, session
 export function runBadge(run: AutopilotRun): string {
 	switch (run.state) {
 		case "running":
-			return `Autonomous on · ${run.iteration + 1} of ${run.maxIterations}`;
+			return `Autopilot aan · ronde ${run.iteration + 1} van ${run.maxIterations}`;
 		case "parked":
-			return "Autonomous parked · needs you";
+			return "Autopilot wacht op jou";
 		case "paused_usage_limit":
-			return "Autonomous paused";
+			return "Autopilot gepauzeerd";
 		default:
-			return "Autonomous";
+			return "Autopilot";
 	}
 }
 
 const REASONS: Record<string, string> = {
-	max_iterations: "It used all its iterations.",
-	stuck: "Nothing changed for three iterations in a row.",
-	needs_input: "A session is waiting on a prompt Autonomous cannot answer.",
-	emergency_stop: "You stopped it.",
-	user: "You ended it.",
-	session_ended: "The session ended.",
-	goal_done: "The task was declared done.",
+	max_iterations: "Alle rondes zijn gebruikt.",
+	stuck: "Drie rondes lang veranderde er niets.",
+	needs_input: "Een agent wacht op iets wat Autopilot niet kan beantwoorden.",
+	emergency_stop: "Je hebt hem gestopt.",
+	user: "Je hebt hem beëindigd.",
+	session_ended: "De sessie is afgelopen.",
+	goal_done: "De taak is als klaar gemeld.",
 };
 
 /** One sentence on where the run stands, as the desktop words it. */
@@ -111,32 +111,32 @@ export function stateText(run: AutopilotRun): string {
 	const reason = run.endReason ? (REASONS[run.endReason] ?? "") : "";
 	switch (run.state) {
 		case "running":
-			return `Running: iteration ${run.iteration + 1} of ${run.maxIterations}`;
+			return `Bezig: ronde ${run.iteration + 1} van ${run.maxIterations}`;
 		case "paused_usage_limit":
-			return "Paused on the usage limit. It continues after the reset.";
+			return "Gepauzeerd door de gebruikslimiet. Hij gaat door zodra de limiet weer vol is.";
 		case "parked":
-			return `Parked. It waits for you. ${reason}`.trim();
+			return `Hij wacht op jou. ${reason}`.trim();
 		case "done":
-			return "Finished: the task was declared done and every check passed.";
+			return "Klaar: de taak is af en alle controles zijn gelukt.";
 		default:
-			return `Stopped. ${reason}`.trim();
+			return `Gestopt. ${reason}`.trim();
 	}
 }
 
 /** The log line's kind, in the desktop's words. */
 export const EVENT_LABEL: Record<AutopilotEvent["kind"], string> = {
-	started: "Started",
-	iteration: "Iteration",
-	decision: "Decision",
-	parked: "Parked",
-	gate_failed: "Check failed",
-	done: "Done",
-	stopped: "Stopped",
-	run_parked: "Run parked",
-	paused: "Paused",
-	resumed: "Resumed",
-	permission_denied: "Permission denied",
-	wait_diverted: "Would have waited",
+	started: "Gestart",
+	iteration: "Ronde",
+	decision: "Keuze",
+	parked: "Wacht op jou",
+	gate_failed: "Controle mislukt",
+	done: "Klaar",
+	stopped: "Gestopt",
+	run_parked: "Wacht op jou",
+	paused: "Gepauzeerd",
+	resumed: "Hervat",
+	permission_denied: "Toestemming geweigerd",
+	wait_diverted: "Had gewacht",
 };
 
 /**

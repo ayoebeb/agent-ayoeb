@@ -1,28 +1,26 @@
-import { Icon } from "./Icon";
+import type { Tab } from "../lib/nav";
+import { Icon, type IconName } from "./Icon";
 
-export type Tab = "stand" | "chats" | "workers";
-
-const TABS: { id: Tab; label: string }[] = [
-	{ id: "stand", label: "Stand" },
-	{ id: "chats", label: "Chats" },
-	{ id: "workers", label: "Workers" },
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+	{ id: "voorjou", label: "Voor jou", icon: "now" },
+	{ id: "chats", label: "Chats", icon: "chats" },
+	{ id: "projecten", label: "Projecten", icon: "projects" },
 ];
 
-/** The three bottom tabs: an icon over a label, each cell at least 48px tall and a third of the width. */
-export function TabBar({ active, onSelect, standBadge = 0 }: { active: Tab; onSelect: (tab: Tab) => void; standBadge?: number }) {
+/** De drie tabbladen als een zwevende balk onderaan: een pictogram boven een naam, elk minstens 54 hoog. */
+export function TabBar({ active, onSelect, waiting }: { active: Tab; onSelect: (tab: Tab) => void; waiting: number }) {
 	return (
-		<nav aria-label="Main" className="pwa-tabbar">
-			{TABS.map((tab) => (
-				<button aria-current={active === tab.id ? "page" : undefined} className="pwa-tab" key={tab.id} onClick={() => onSelect(tab.id)} type="button">
-					<span className="pwa-tab-icon">
-						<Icon name={tab.id} size={26} />
-						{tab.id === "stand" && standBadge > 0 ? <span aria-hidden="true" className="pwa-badge">{standBadge}</span> : null}
-					</span>
-					<span>{tab.label}</span>
-					{/* The count is spoken after the name: "Stand, 3 waiting". (An aria-label on a plain span is ignored.) */}
-					{tab.id === "stand" && standBadge > 0 ? <span className="pwa-visually-hidden">, {standBadge} waiting</span> : null}
-				</button>
-			))}
-		</nav>
+		<>
+			<div aria-hidden="true" className="pwa-fade" />
+			<nav aria-label="Hoofdmenu" className="pwa-tb">
+				{TABS.map((tab) => (
+					<button aria-current={active === tab.id ? "page" : undefined} key={tab.id} onClick={() => onSelect(tab.id)} type="button">
+						<Icon name={tab.icon} />
+						{tab.label}
+						{tab.id === "voorjou" && waiting > 0 ? <em aria-label={`${waiting} wachten op jou`}>{waiting}</em> : null}
+					</button>
+				))}
+			</nav>
+		</>
 	);
 }

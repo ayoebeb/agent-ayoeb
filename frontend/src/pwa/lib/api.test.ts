@@ -62,7 +62,7 @@ describe("createApi", () => {
 		const api = createApi("x", { baseUrl: "http://pc", fetch: (async () => Promise.reject(new TypeError("Load failed"))) as unknown as typeof fetch });
 		const failure = (await api.get("/api/v1/stand").catch((error: unknown) => error)) as ApiError;
 		expect(failure.isOffline).toBe(true);
-		expect(describeError(failure)).toContain("Cannot reach your PC");
+		expect(describeError(failure)).toContain("Je pc is niet bereikbaar");
 	});
 });
 
@@ -134,9 +134,9 @@ describe("getBlob", () => {
 
 describe("describeError", () => {
 	it("never shows a status code for the known cases", () => {
-		expect(describeError(new ApiError(401, undefined, "x"))).toMatch(/password/);
-		expect(describeError(new ApiError(429, undefined, "x"))).toMatch(/Wait a minute/);
+		expect(describeError(new ApiError(401, undefined, "x"))).toMatch(/wachtwoord/);
+		expect(describeError(new ApiError(429, undefined, "x"))).toMatch(/Wacht een minuut/);
 		expect(describeError(new ApiError(500, undefined, "boom"))).toBe("boom");
-		expect(describeError("odd")).toBe("Something went wrong");
+		expect(describeError("odd")).toBe("Er ging iets mis");
 	});
 });

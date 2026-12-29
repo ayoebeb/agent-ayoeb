@@ -24,7 +24,7 @@ export function FileImage({ file, alt, onOpenFile }: { file: FileRef; alt: strin
 			</button>
 		);
 	}
-	if (!url) return <span className="pwa-inline-note">{loaded.isPending ? "Loading picture…" : alt || "Picture"}</span>;
+	if (!url) return <span className="pwa-inline-note">{loaded.isPending ? "Foto laden…" : alt || "Foto"}</span>;
 	return (
 		<>
 			<button aria-label={`Open ${alt || "picture"} full screen`} className="pwa-inline-image" onClick={() => setOpen(true)} type="button">

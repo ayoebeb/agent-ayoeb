@@ -46,10 +46,10 @@ describe("password storage", () => {
 describe("ago", () => {
 	const now = Date.parse("2026-12-22T12:00:00Z");
 	it("is short", () => {
-		expect(ago("2026-12-22T11:59:50Z", now)).toBe("now");
-		expect(ago("2026-12-22T11:55:00Z", now)).toBe("5m");
-		expect(ago("2026-12-22T09:00:00Z", now)).toBe("3h");
-		expect(ago("2026-12-19T12:00:00Z", now)).toBe("3d");
+		expect(ago("2026-12-22T11:59:50Z", now)).toBe("nu");
+		expect(ago("2026-12-22T11:55:00Z", now)).toBe("5 min");
+		expect(ago("2026-12-22T09:00:00Z", now)).toBe("3 u");
+		expect(ago("2026-12-19T12:00:00Z", now)).toBe("3 d");
 		expect(ago(undefined, now)).toBe("");
 		expect(ago("nonsense", now)).toBe("");
 	});

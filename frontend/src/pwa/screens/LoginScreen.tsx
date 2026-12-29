@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createApi, describeError } from "../lib/api";
 
-/** Asks for the Connect Mobile password once; a correct one is kept on the phone. */
+/** Vraagt één keer om het wachtwoord van "Verbinden met je telefoon" op je pc; een goed wachtwoord blijft op de telefoon. */
 export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: string) => void; notice?: string }) {
 	const [password, setPassword] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -14,7 +14,7 @@ export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: str
 		setBusy(true);
 		setError(undefined);
 		try {
-			// Any call that needs the password proves it before it is kept.
+			// Elk verzoek dat het wachtwoord nodig heeft bewijst het, voordat het wordt bewaard.
 			await createApi(typed).get("/api/v1/orchestrators");
 			onSignedIn(typed);
 		} catch (failure) {
@@ -27,10 +27,10 @@ export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: str
 	return (
 		<main className="pwa-login">
 			<h1>Ayo</h1>
-			<p className="pwa-login-lead">Enter the connection password from Connect Mobile on your PC. You only do this once on this phone.</p>
-			{notice ? <p className="pwa-note" role="status">{notice}</p> : null}
+			<p className="pwa-mu">Vul het wachtwoord in dat je ziet bij Verbinden met je telefoon op je pc. Dat hoef je op deze telefoon maar één keer te doen.</p>
+			{notice ? <p role="status">{notice}</p> : null}
 			<form onSubmit={(event) => void submit(event)}>
-				<label htmlFor="pwa-password">Connection password</label>
+				<label htmlFor="pwa-password">Wachtwoord</label>
 				<input
 					autoCapitalize="off"
 					autoComplete="current-password"
@@ -42,12 +42,12 @@ export function LoginScreen({ onSignedIn, notice }: { onSignedIn: (password: str
 					type="password"
 					value={password}
 				/>
-				{error ? <p className="pwa-error" role="alert">{error}</p> : null}
-				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={busy || !password.trim()} type="submit">
-					{busy ? "Checking…" : "Connect"}
+				{error ? <p className="pwa-msg-err" role="alert">{error}</p> : null}
+				<button className="pwa-bt" data-p disabled={busy || !password.trim()} type="submit">
+					{busy ? "Even controleren…" : "Verbinden"}
 				</button>
 			</form>
-			<p className="pwa-hint">Your password stays on this phone.</p>
+			<p className="pwa-small">Je wachtwoord blijft op deze telefoon.</p>
 		</main>
 	);
 }

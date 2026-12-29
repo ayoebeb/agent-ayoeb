@@ -56,7 +56,7 @@ describe("openLocalPage", () => {
 			throw new ApiError(409, "NOTHING_RUNNING", "Nothing is running on that port on your PC.");
 		};
 		const outcome = await openLocalPage({ post } as never, page, () => tab as unknown as Window);
-		expect(outcome).toEqual({ kind: "failed", message: "Nothing is running on port 3000 on your PC." });
+		expect(outcome).toEqual({ kind: "failed", message: "Er draait niets op poort 3000 op je pc." });
 		expect(tab.close).toHaveBeenCalled();
 		expect(tab.location.replace).not.toHaveBeenCalled();
 	});
@@ -70,12 +70,12 @@ describe("openLocalPage", () => {
 
 describe("describeShareError", () => {
 	it.each([
-		[new ApiError(409, "NOTHING_RUNNING", "x"), "Nothing is running on port 3000 on your PC."],
-		[new ApiError(503, "TAILSCALE_UNAVAILABLE", "x"), "Tailscale is not available on your PC. Turn it on there and try again."],
-		[new ApiError(403, "PORT_REFUSED", "x"), "This address belongs to Ayo itself and cannot be opened here."],
-		[new ApiError(400, "INVALID_PORT", "x"), "That is not a valid address."],
-		[new ApiError(404, "ROUTE_NOT_FOUND", "x"), "Update Ayo on your PC to open this page on your phone."],
-		[new ApiError(0, undefined, "x"), "Cannot reach your PC. Is Ayo running and Connect Mobile on?"],
+		[new ApiError(409, "NOTHING_RUNNING", "x"), "Er draait niets op poort 3000 op je pc."],
+		[new ApiError(503, "TAILSCALE_UNAVAILABLE", "x"), "Tailscale is niet beschikbaar op je pc. Zet het daar aan en probeer het opnieuw."],
+		[new ApiError(403, "PORT_REFUSED", "x"), "Dit adres hoort bij Ayo zelf en kan hier niet worden geopend."],
+		[new ApiError(400, "INVALID_PORT", "x"), "Dit is geen geldig adres."],
+		[new ApiError(404, "ROUTE_NOT_FOUND", "x"), "Werk Ayo op je pc bij om deze pagina op je telefoon te openen."],
+		[new ApiError(0, undefined, "x"), "Je pc is niet bereikbaar. Staat Ayo aan, en staat Verbinden met je telefoon aan?"],
 		[new ApiError(500, "SHARE_FAILED", "Could not share this page."), "Could not share this page."],
 	])("%#", (error, message) => {
 		expect(describeShareError(error, 3000)).toBe(message);

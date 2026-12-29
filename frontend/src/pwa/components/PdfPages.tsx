@@ -40,7 +40,7 @@ export default function PdfPages({ blob, onError }: { blob: Blob; onError: (mess
 				docRef.current = doc;
 				setPages(doc.numPages);
 			} catch {
-				if (!cancelled) onErrorRef.current("This PDF could not be read. Use Open / Save to look at it in another app.");
+				if (!cancelled) onErrorRef.current("Deze pdf kan niet worden gelezen. Open hem met Delen in een andere app.");
 			}
 		})();
 		return () => {
@@ -52,7 +52,7 @@ export default function PdfPages({ blob, onError }: { blob: Blob; onError: (mess
 
 	return (
 		<div className="pwa-pdf" ref={host}>
-			{pages === undefined ? <p className="pwa-muted pwa-pad">Opening PDF…</p> : null}
+			{pages === undefined ? <p className="pwa-muted pwa-pad">Pdf openen…</p> : null}
 			{Array.from({ length: pages ?? 0 }, (_, index) => (
 				<PdfPage docRef={docRef} index={index + 1} key={index} />
 			))}
@@ -105,7 +105,7 @@ function PdfPage({ docRef, index }: { docRef: { current: import("pdfjs-dist").PD
 	}, [near, docRef, index]);
 
 	return (
-		<div aria-label={`Page ${index}`} className="pwa-pdf-page" ref={box} role="img" style={{ aspectRatio: `1 / ${ratio}` }}>
+		<div aria-label={`Pagina ${index}`} className="pwa-pdf-page" ref={box} role="img" style={{ aspectRatio: `1 / ${ratio}` }}>
 			<canvas ref={canvas} />
 		</div>
 	);

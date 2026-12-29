@@ -1,49 +1,48 @@
 import type { FormEventHandler, ReactNode, RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useBackToClose } from "../lib/back";
 import { usePanel } from "../lib/panel";
 
 /**
- * A card over a dimmed screen. It slides up, follows a finger pulling it down
- * (with speed, and a rubber band when pulled up), and slides away on Close, on
- * a tap outside and on the phone's back gesture. Content gets `close` to leave
- * the same way from its own buttons.
+ * Een blad van onder over een gedimd scherm. Het schuift omhoog, volgt je vinger als je het naar beneden
+ * trekt (met je snelheid, en met een elastiekje als je het omhoog trekt) en gaat weg met Sluiten,
+ * met een tik ernaast en met het terug-gebaar. De inhoud krijgt `close` om op dezelfde manier weg te gaan.
  */
 export function Sheet({
 	label,
-	className = "",
 	as = "div",
-	history = false,
 	onClose,
 	onSubmit,
 	children,
 }: {
 	label: string;
-	className?: string;
-	/** A sheet that is a form submits like one. */
+	/** Een blad met een formulier verstuurt als een formulier. */
 	as?: "div" | "form";
-	/** Whether the phone's back gesture closes it. Sheets whose screen already does this say no. */
-	history?: boolean;
 	onClose: () => void;
 	onSubmit?: FormEventHandler<HTMLElement>;
 	children: ReactNode | ((close: () => void) => ReactNode);
 }) {
 	const panel = usePanel({ kind: "sheet", onClose });
-	useBackToClose(history, panel.closeFromHistory);
+	useBackToClose(true, panel.closeFromHistory);
 	const Panel = as;
-	return (
-		<div className="pwa-sheet-backdrop" onClick={panel.close} role="presentation">
-			<div aria-hidden="true" className="pwa-sheet-dim" ref={panel.scrimRef as RefObject<HTMLDivElement>} />
+	// Bladen komen in één laag boven alles (de tabbalk en de schermen), niet in de kaart waar ze uit komen.
+	const layer = typeof document === "undefined" ? null : document.getElementById("pwa-layer");
+	const sheet = (
+		<div className="pwa-shw" onClick={panel.close} role="presentation">
+			<div aria-hidden="true" className="pwa-bd" ref={panel.scrimRef as RefObject<HTMLDivElement>} />
 			<Panel
 				aria-label={label}
 				aria-modal="true"
-				className={`pwa-sheet ${className}`.trim()}
+				className="pwa-sh"
 				onClick={(event: { stopPropagation: () => void }) => event.stopPropagation()}
 				onSubmit={onSubmit as FormEventHandler<HTMLDivElement> & FormEventHandler<HTMLFormElement>}
 				ref={panel.panelRef as RefObject<HTMLDivElement & HTMLFormElement>}
 				role="dialog"
 			>
-				{typeof children === "function" ? children(panel.close) : children}
+				<div aria-hidden="true" className="pwa-gb" data-grab />
+				<div className="pwa-sb">{typeof children === "function" ? children(panel.close) : children}</div>
 			</Panel>
 		</div>
 	);
+	return layer ? createPortal(sheet, layer) : sheet;
 }

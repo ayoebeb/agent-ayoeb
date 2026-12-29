@@ -94,7 +94,7 @@ function sharablePort(url: URL): number | undefined {
 }
 
 /** The short, plain note for a link that cannot open on the phone. */
-export const PC_ONLY_NOTE = "This address runs on your PC only. Open it there.";
+export const PC_ONLY_NOTE = "Dit adres werkt alleen op je pc. Open het daar.";
 
 /** True when a tap on the link does something (the reason to draw it as a link). */
 export function isClickable(target: LinkTarget): boolean {
