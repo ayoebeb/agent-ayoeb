@@ -4417,6 +4417,7 @@
 	"browser.signIn.qrPhone": "電話番号",
 	"browser.signIn.qrPhoneLine": "スマートフォンの電話番号を入力してください。ページに入力するだけで、保存されません。",
 	"browser.signIn.qrGetCode": "コードを取得",
+	"browser.signIn.qrWorking": "ページからコードを取得しています…",
 	"browser.signIn.qrShowQr": "代わりに QR コードを表示",
 	"browser.signIn.qrCodeLine": "スマートフォンでアプリを開き、電話番号でリンクを選んで、このコードを入力してください。",
 	"browser.signIn.qrCodeLabel": "スマートフォン用のコード",

@@ -41,6 +41,8 @@ class QrFrame implements SignInFrame {
 	/** Holds the answer of the phone-number field step until `release()` is called. */
 	stall?: { promise: Promise<void>; release: () => void };
 	pressed: string[] = [];
+	/** The page went on in place (to the chats) after the code was typed on the phone: no login control is left. */
+	wentOn = false;
 	constructor(
 		readonly page: QrPage,
 		public url: string,
@@ -77,6 +79,7 @@ class QrFrame implements SignInFrame {
 			return "pressed";
 		}
 		if (code === WA.readCode) return this.codeShown ? this.pairing : null;
+		if (code === WA.loginScreen) return this.wentOn ? "no" : "yes";
 		if (code === WA.back) {
 			this.onPhonePage = false;
 			this.codeShown = false;
@@ -645,6 +648,43 @@ describe("the code route (WhatsApp)", () => {
 		expect(page.typed).toEqual([]);
 		expect(page.top.pressed).toEqual([]);
 		expect(page.top.holds).toBe(false);
+		signIn.dispose();
+	});
+
+	it("ends the card as signed_in when the page went on in place after the code was typed on the phone", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		page.top.dropsCodeOnStart = true;
+		const { result } = await open(signIn, page);
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		await until(() => (card()?.qr?.route === "code" ? card()!.qr : undefined), "the code");
+		// The page replaces the code with the chats on the same address: no navigation, no login control left.
+		page.top.pairing = null;
+		page.top.wentOn = true;
+		expect(await result).toEqual({ outcome: "signed_in" });
+		expect(cards()).toHaveLength(0);
+		signIn.dispose();
+	});
+
+	it("shows a working state while the phone route runs, and takes no second number", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		let release = () => undefined as void;
+		page.top.stall = { promise: new Promise<void>((resolve) => (release = resolve)), release: () => release() };
+		const { result } = await open(signIn, page);
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		expect(card()!.qr?.phoneWorking).toBe(true);
+		await answer(signIn, { id, action: "qr-phone", phone: "+31 6 11111111" });
+		page.top.stall.release();
+		await until(() => (card()?.qr?.route === "code" ? card()!.qr : undefined), "the code");
+		expect(card()!.qr?.phoneWorking).toBeUndefined();
+		expect(page.typed).toEqual([PHONE]);
+		await answer(signIn, { id, action: "decline" });
+		await result;
 		signIn.dispose();
 	});
 

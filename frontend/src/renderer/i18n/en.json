@@ -4398,6 +4398,7 @@
 	"browser.signIn.qrPhone": "Phone number",
 	"browser.signIn.qrPhoneLine": "Type the number of your phone. It is only typed into the page and is not saved.",
 	"browser.signIn.qrGetCode": "Get code",
+	"browser.signIn.qrWorking": "Getting your code from the page…",
 	"browser.signIn.qrShowQr": "Show the QR code instead",
 	"browser.signIn.qrCodeLine": "On your phone, open the app, choose to link with a phone number and type this code.",
 	"browser.signIn.qrCodeLabel": "Code for your phone",

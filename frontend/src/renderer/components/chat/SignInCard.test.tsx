@@ -441,6 +441,15 @@ describe("SignInCard for signing in with a QR code", () => {
 		expect(document.body.innerHTML).not.toContain("+31 6 1234 5678");
 	});
 
+	it("shows that the phone route is working and takes no second number", () => {
+		render(<SignInCard card={qrCard({ route: "phone", codeRoute: true, image: undefined, phoneWorking: true })} onAnswer={vi.fn()} />);
+		expect(screen.getByPlaceholderText("Phone number")).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();
+		expect(screen.getByRole("status")).toHaveTextContent("Getting your code from the page…");
+		// "Not now" stays possible.
+		expect(screen.getByRole("button", { name: "Not now" })).toBeEnabled();
+	});
+
 	it("does not send an empty phone number", () => {
 		render(<SignInCard card={qrCard({ route: "phone", codeRoute: true, image: undefined })} onAnswer={vi.fn()} />);
 		expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();

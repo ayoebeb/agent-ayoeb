@@ -4537,6 +4537,7 @@
 	"browser.signIn.qrPhone": "Numéro de téléphone",
 	"browser.signIn.qrPhoneLine": "Saisissez le numéro de votre téléphone. Il est seulement saisi dans la page et n’est pas enregistré.",
 	"browser.signIn.qrGetCode": "Obtenir le code",
+	"browser.signIn.qrWorking": "Récupération du code sur la page…",
 	"browser.signIn.qrShowQr": "Afficher plutôt le code QR",
 	"browser.signIn.qrCodeLine": "Sur votre téléphone, ouvrez l’appli, choisissez d’associer avec un numéro de téléphone et saisissez ce code.",
 	"browser.signIn.qrCodeLabel": "Code pour votre téléphone",

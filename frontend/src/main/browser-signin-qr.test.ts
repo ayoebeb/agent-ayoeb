@@ -96,10 +96,11 @@ describe("reading a code the page shows", () => {
 
 	it("decodes new pictures only a few times in a window, so an animated page cannot keep the process busy", () => {
 		let allowed = 3;
-		const budget = { allow: () => allowed-- > 0 };
+		const budget = { allow: () => allowed-- > 0, refusals: 0 };
 		const cache: QrDecodeCache = new Map();
 		const results = Array.from({ length: 6 }, (_, i) => readQr(candidate(`animated-${i}`), cache, budget));
 		expect(results.filter(Boolean)).toHaveLength(3);
+		expect(budget.refusals).toBe(3);
 		// What was skipped is not cached as "no code": it is looked at again when the budget allows.
 		expect(cache.size).toBe(3);
 		allowed = 1;

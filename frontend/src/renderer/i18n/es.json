@@ -4537,6 +4537,7 @@
 	"browser.signIn.qrPhone": "Número de teléfono",
 	"browser.signIn.qrPhoneLine": "Escribe el número de tu teléfono. Solo se escribe en la página y no se guarda.",
 	"browser.signIn.qrGetCode": "Obtener código",
+	"browser.signIn.qrWorking": "Obteniendo el código de la página…",
 	"browser.signIn.qrShowQr": "Mostrar el código QR",
 	"browser.signIn.qrCodeLine": "En tu teléfono, abre la app, elige vincular con un número de teléfono y escribe este código.",
 	"browser.signIn.qrCodeLabel": "Código para tu teléfono",

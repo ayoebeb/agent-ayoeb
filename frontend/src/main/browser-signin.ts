@@ -1177,7 +1177,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		origin: string,
 		cache?: QrDecodeCache,
 		budget?: DecodeBudget,
-	): Promise<{ reading: QrReading | null; token?: string; failed: boolean }> => {
+	): Promise<{ reading: QrReading | null; token?: string; failed: boolean; skipped: boolean }> => {
+		const refusedBefore = budget?.refusals ?? 0;
 		let failed = false;
 		let token: string | undefined;
 		let current: QrReading | null = null;
@@ -1204,7 +1205,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				else current = current ?? reading;
 			}
 		}
-		return { reading: current ?? expired, ...(token ? { token } : {}), failed };
+		// A picture the decode budget would not look at: the page was not seen without a code, it was not fully looked at.
+		return { reading: current ?? expired, ...(token ? { token } : {}), failed, skipped: (budget?.refusals ?? 0) > refusedBefore };
 	};
 
 	/** Runs a script of the site's adapter in the top frame, but only while the page is still the one the card shows. */
@@ -1277,6 +1279,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const decodeBudget = (): DecodeBudget => {
 		const stamps: number[] = [];
 		return {
+			refusals: 0,
 			allow: () => {
 				const t = now();
 				while (stamps.length > 0 && t - stamps[0]! > QR_DECODE_WINDOW_MS) stamps.shift();
@@ -1360,6 +1363,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const t = now();
 		const qr = entry.card.qr;
 		if (!qr) return;
+		// Pictures were left unread to save work and nothing else was read: this is not "no code", look again next time.
+		if (page.skipped && !page.reading && !page.token) return;
 		if (checked.failed && page.failed && checked.found.length === 0 && !page.reading) {
 			// The page does not answer: a picture is never kept on the card for long without a look at the page.
 			if (t - watch.lastOkAt > QR_STALE_MS && qr.image) {
@@ -1433,12 +1438,24 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return;
 		}
 		// On the phone-number or code route (or after one failed) the code is gone from the page because the
-		// owner chose another way, so "nothing readable" does not mean the sign-in worked. Only a move of the
-		// page after that route started counts. Otherwise the card stays and says that this did not work.
+		// owner chose another way, so "nothing readable" alone does not mean the sign-in worked.
+		// - The page moved on after the route started: as on the scan route.
+		// - A code was shown and the page no longer has any login control (the owner typed the code on the
+		//   phone and the page went on to the chats, in place): signed in, after the normal settle time.
+		// - Anything else (no code ever shown, or the login screen is still there): the card stays and says
+		//   that this did not work.
 		if ((route !== "scan" || qr.routeError) && !watch.navigated) {
-			watch.goneSince = undefined;
-			if (route === "code") setQr(entry, { route: "phone", routeError: "failed", status: "ready", image: undefined, pairingCode: undefined, pageCode: undefined, canRefresh: false, passwordAvailable });
-			return;
+			let wentOn = false;
+			if (route === "code" && watch.adapter && !qr.routeError) {
+				const login = await runAdapter(entry, watch.adapter.scripts.loginScreen);
+				if (entry.finished || entry.card.kind !== "qr" || entry.busy) return;
+				wentOn = login === "no" && !tab.contents.isLoading();
+			}
+			if (!wentOn) {
+				watch.goneSince = undefined;
+				if (route === "code") setQr(entry, { route: "phone", routeError: "failed", status: "ready", image: undefined, pairingCode: undefined, pageCode: undefined, canRefresh: false, passwordAvailable });
+				return;
+			}
 		}
 		if (tab.contents.isLoading()) watch.goneSince = t;
 		else watch.goneSince = watch.goneSince ?? t;
@@ -1491,6 +1508,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		if (!watch || !adapter) return;
 		entry.busy = true;
 		watch.phoneRunning = true;
+		setQr(entry, { phoneWorking: true, routeError: undefined });
 		// Pressing the page's own button may move or redraw the page: only a move after this counts as the page moving on.
 		watch.navigated = false;
 		let typed = false;
@@ -1541,6 +1559,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			// The number is gone from the page, whatever happened.
 			if (typed) await scrub(entry.tab).catch(() => undefined);
 			watch.phoneRunning = false;
+			if (!entry.finished) setQr(entry, { phoneWorking: undefined });
 			entry.busy = false;
 		}
 	};

@@ -4417,6 +4417,7 @@
 	"browser.signIn.qrPhone": "Telefonnummer",
 	"browser.signIn.qrPhoneLine": "Gib die Nummer deines Handys ein. Sie wird nur in die Seite getippt und nicht gespeichert.",
 	"browser.signIn.qrGetCode": "Code abrufen",
+	"browser.signIn.qrWorking": "Der Code wird von der Seite geholt …",
 	"browser.signIn.qrShowQr": "Stattdessen den QR-Code zeigen",
 	"browser.signIn.qrCodeLine": "Öffne auf deinem Handy die App, wähle die Verknüpfung per Telefonnummer und gib diesen Code ein.",
 	"browser.signIn.qrCodeLabel": "Code für dein Handy",

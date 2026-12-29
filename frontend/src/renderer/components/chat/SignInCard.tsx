@@ -90,11 +90,13 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const qrPhone = isQr && qr?.route === "phone";
 	const qrCode = isQr && qr?.route === "code";
 	const qrScan = isQr && !qrPhone && !qrCode;
+	// The phone route is working in the page: no second number, and the card says so.
+	const phoneWorking = qrPhone && qr?.phoneWorking === true;
 	const codeAsk = wantsCode && codePhase === "ask";
 	const codeWaiting = wantsCode && codePhase === "waiting";
 	const codeField = wantsCode && codePhase === "self";
 	const canSubmit =
-		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : qrPhone ? phone.trim() !== "" : false);
+		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : qrPhone ? phone.trim() !== "" && !phoneWorking : false);
 
 	async function send(answer: BrowserSignInAnswer) {
 		setBusy(true);
@@ -294,12 +296,12 @@ export function SignInCard({ card, onAnswer }: Props) {
 								placeholder={t("browser.signIn.qrPhone")}
 								autoComplete="off"
 								spellCheck={false}
-								disabled={busy}
+								disabled={busy || phoneWorking}
 							/>
-							{busy ? (
+							{busy || phoneWorking ? (
 								<p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
 									<Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-									{t("browser.signIn.qrRefreshing")}
+									{phoneWorking ? t("browser.signIn.qrWorking") : t("browser.signIn.qrRefreshing")}
 								</p>
 							) : null}
 						</div>

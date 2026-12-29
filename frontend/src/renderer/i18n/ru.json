@@ -4647,6 +4647,7 @@
 	"browser.signIn.qrPhone": "Номер телефона",
 	"browser.signIn.qrPhoneLine": "Введите номер своего телефона. Он вводится только на странице и не сохраняется.",
 	"browser.signIn.qrGetCode": "Получить код",
+	"browser.signIn.qrWorking": "Получаем код со страницы…",
 	"browser.signIn.qrShowQr": "Показать QR-код",
 	"browser.signIn.qrCodeLine": "На телефоне откройте приложение, выберите привязку по номеру телефона и введите этот код.",
 	"browser.signIn.qrCodeLabel": "Код для телефона",

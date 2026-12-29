@@ -40,6 +40,12 @@ export type CodeRouteAdapter = {
 		readCode: string;
 		/** Presses the page's own "log in with QR code" control. "pressed" or "none". */
 		back: string;
+		/**
+		 * "yes" while the page still shows a login screen: the "log in with phone number" control, the
+		 * phone number field or the "log in with QR code" control. "no" when none of them is there any
+		 * more, as when the page went on to the chats after the code was typed on the phone.
+		 */
+		loginScreen: string;
 	};
 };
 
@@ -101,6 +107,11 @@ const WHATSAPP: CodeRouteAdapter = {
   return null;
 })()`,
 		back: `(() => { ${CONTROLS} const el = find(${JSON.stringify(QR_WORDS)}); if (!el) return 'none'; el.click(); return 'pressed'; })()`,
+		loginScreen: `(() => { ${CONTROLS}
+  if (find(${JSON.stringify(PHONE_WORDS)}) || find(${JSON.stringify(QR_WORDS)})) return 'yes';
+  const field = Array.from(document.querySelectorAll('input')).find((el) => visible(el) && ['text', 'tel', 'number', ''].includes((el.getAttribute('type') || '').toLowerCase()));
+  return field ? 'yes' : 'no';
+})()`,
 	},
 };
 

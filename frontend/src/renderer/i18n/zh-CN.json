@@ -4399,6 +4399,7 @@
 	"browser.signIn.qrPhone": "手机号码",
 	"browser.signIn.qrPhoneLine": "请输入你手机的号码。它只会输入到页面中,不会被保存。",
 	"browser.signIn.qrGetCode": "获取代码",
+	"browser.signIn.qrWorking": "正在从页面获取代码…",
 	"browser.signIn.qrShowQr": "改为显示二维码",
 	"browser.signIn.qrCodeLine": "在手机上打开应用,选择用手机号码关联,然后输入此代码。",
 	"browser.signIn.qrCodeLabel": "手机用代码",

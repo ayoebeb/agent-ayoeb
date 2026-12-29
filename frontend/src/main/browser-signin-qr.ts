@@ -136,14 +136,24 @@ export const QR_SCAN_SCRIPT = `(async () => {
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const luma = new Uint8Array(w * h);
     for (let i = 0, j = 0; j < luma.length; i += 4, j += 1) luma[j] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000;
-    // A code is nearly all black and white; a photo, a logo or a gradient is not. This keeps a few big
-    // pictures on a login page from crowding out the real code, and costs the main process nothing.
-    let extreme = 0;
-    let dark = 0;
+    // Two clusters, dark and light, around the picture's own mean: a code in any colour is, a photo or a
+    // gradient is not. This only decides the order (code-like pictures first), nothing is dropped for it.
+    let sum = 0;
+    for (let i = 0; i < luma.length; i += 1) sum += luma[i];
+    const mean = sum / luma.length;
+    let darkSum = 0, darkN = 0, lightSum = 0, lightN = 0;
     for (let i = 0; i < luma.length; i += 1) {
-      if (luma[i] < 70) { dark += 1; extreme += 1; } else if (luma[i] > 185) extreme += 1;
+      if (luma[i] < mean) { darkSum += luma[i]; darkN += 1; } else { lightSum += luma[i]; lightN += 1; }
     }
-    const codeLike = extreme / luma.length >= 0.7 && dark / luma.length >= 0.12 && dark / luma.length <= 0.8;
+    let codeLike = false;
+    if (darkN > 0 && lightN > 0) {
+      const darkMean = darkSum / darkN, lightMean = lightSum / lightN;
+      let near = 0;
+      for (let i = 0; i < luma.length; i += 1) {
+        if (Math.abs(luma[i] - (luma[i] < mean ? darkMean : lightMean)) <= 45) near += 1;
+      }
+      codeLike = lightMean - darkMean >= 60 && near / luma.length >= 0.8 && darkN / luma.length >= 0.1 && darkN / luma.length <= 0.8;
+    }
     return { w, h, luma: b64(luma), codeLike };
   };
   const svgToImage = async (el, side) => {
@@ -189,14 +199,17 @@ export const QR_SCAN_SCRIPT = `(async () => {
         const image = await svgToImage(el, side);
         if (image) picture = draw(image, side, side);
       }
-      if (!picture || !picture.codeLike) continue;
-      if (candidates.length >= ${MAX_CANDIDATES}) break;
+      if (!picture) continue;
       const s = state(el);
-      candidates.push({ kind: tag, w: picture.w, h: picture.h, luma: picture.luma, covered: s.isCovered, faded: s.faded, refresh: Boolean(refreshControl(el, s.covering)) });
+      candidates.push({ kind: tag, w: picture.w, h: picture.h, luma: picture.luma, covered: s.isCovered, faded: s.faded, refresh: Boolean(refreshControl(el, s.covering)), codeLike: picture.codeLike });
     } catch (error) {
       // A picture of another origin (the canvas is tainted) or one that does not decode: not read.
     }
   }
+  // Code-like pictures first (largest first within each group), and no more than the main process looks at.
+  candidates.sort((a, b) => Number(b.codeLike) - Number(a.codeLike));
+  candidates.length = Math.min(candidates.length, ${MAX_CANDIDATES});
+  for (const item of candidates) delete item.codeLike;
   let token = null;
   if (candidates.length === 0) {
     for (const el of document.querySelectorAll('div, span, p, strong, b, h1, h2, h3, code')) {
@@ -362,14 +375,17 @@ export function decodeQrPixels(luma: Uint8Array, w: number, h: number): QrDecode
 	return { hash: createHash("sha256").update(text).digest("hex").slice(0, 16), image };
 }
 
-export type DecodeBudget = { allow(): boolean };
+export type DecodeBudget = { allow(): boolean; /** How often a decode was refused: the page is not "without a code" then, it was not looked at. */ refusals: number };
 
 export function readQr(candidate: QrCandidate, cache?: QrDecodeCache, budget?: DecodeBudget): QrReading | null {
 	const key = cache ? `${candidate.w}x${candidate.h}:${createHash("sha1").update(candidate.luma).digest("hex")}` : "";
 	let decoded: QrDecoded | null | undefined = cache?.get(key);
 	if (decoded === undefined) {
 		// A page that redraws all the time must not keep this process busy: new pictures are decoded a few times a second at most.
-		if (budget && !budget.allow()) return null;
+		if (budget && !budget.allow()) {
+			budget.refusals += 1;
+			return null;
+		}
 		decoded = decodeQrPixels(candidate.luma, candidate.w, candidate.h);
 		if (cache) {
 			// A page that rotates its code for ten minutes would otherwise fill the cache.

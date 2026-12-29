@@ -56,11 +56,11 @@ const qrSvg = (rows: string[]) => {
 };
 
 /** A page that shows the code in one of the ways a real page does. */
-function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
+function qrPage(kind: "canvas" | "logo" | "blue" | "orange" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
 	const drawing = `
 		const S=${QR_SCALE},Q=${QR_QUIET};let last=-1;
 		function paint(j){const c=document.getElementById('c');if(!c)return;const n=j.rows.length,side=(n+2*Q)*S;c.width=side;c.height=side;const x=c.getContext('2d');
-			x.fillStyle='#fff';x.fillRect(0,0,side,side);x.fillStyle='#000';
+			x.fillStyle='#fff';x.fillRect(0,0,side,side);x.fillStyle='${kind === "blue" ? "#0057B8" : kind === "orange" ? "#E8830C" : "#000"}';
 			j.rows.forEach((r,y)=>[...r].forEach((v,i)=>{if(v==='1')x.fillRect((i+Q)*S,(y+Q)*S,S,S)}));
 			${kind === "logo" ? "x.fillStyle='#8a2be2';x.fillRect(side/2-18,side/2-18,36,36);x.fillStyle='#fff';x.fillRect(side/2-8,side/2-8,16,16);" : ""}}`;
 	const head = `<!doctype html><title>Phone login</title><body style="margin:8px;font:16px sans-serif"><h1>Log in with your phone</h1>`;
@@ -70,6 +70,8 @@ function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | 
 	switch (kind) {
 		case "canvas":
 		case "logo":
+		case "blue":
+		case "orange":
 			return `${head}<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
 		case "img":
 			return `${head}<img id="q" width="${QR_SIDE}" height="${QR_SIDE}" src="/qr.svg?n=1"><script>
@@ -116,7 +118,9 @@ function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | 
 				window.__nexts=0;
 				document.getElementById('next').onclick=()=>{window.__nexts+=1;document.getElementById('two').style.display='none';
 					${mode === "code" ? "const t=document.getElementById('three');t.style.display='block';t.setAttribute('data-link-code','ABCD1234');t.textContent='ABCD-1234';" : ""}};
-				async function tick(){const j=await (await fetch('/qr-modules')).json();if(j.n!==last){last=j.n;paint(j);}}
+				async function tick(){const j=await (await fetch('/qr-modules')).json();
+					if(j.done){document.body.innerHTML='<h1>Chats</h1><p>Your messages</p>';return;}
+					if(j.n!==last){last=j.n;paint(j);}}
 				tick();setInterval(tick,300);</script>`;
 		case "frame":
 			return `${head}<iframe src="/qr-canvas" width="${QR_SIDE + 40}" height="${QR_SIDE + 40}" style="border:0"></iframe>`;
@@ -207,7 +211,7 @@ async function startFixture(): Promise<Fixture> {
 			send(200, { "content-type": "text/plain" }, "ok");
 			return;
 		}
-		const qrKind = /^\/qr-(canvas|logo|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
+		const qrKind = /^\/qr-(canvas|logo|blue|orange|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
 		if (qrKind) {
 			send(200, html, qrPage(qrKind as Parameters<typeof qrPage>[0], frameOtherBase, url.searchParams.get("mode") ?? ""));
 			return;
@@ -748,7 +752,7 @@ async function run(): Promise<void> {
 
 		// The same code on a canvas, in an image, in an inline svg and with a logo in the middle. The
 		// view is hidden (never shown) for some and explicitly hidden after having been shown for the others.
-		const pageKinds = ["canvas", "img", "svg", "logo"] as const;
+		const pageKinds = ["canvas", "img", "svg", "logo", "blue", "orange"] as const;
 		for (const [index, kind] of pageKinds.entries()) {
 			await fetch(`${main.base}/qr-reset`);
 			clockSkew += 61_000;
@@ -922,8 +926,13 @@ async function run(): Promise<void> {
 			assert.equal(withCode.qr!.pairingCode, "ABCD-1234");
 			assert.equal(await phoneField(), "", "the number is gone from the page's field");
 			assert.equal(dumpOf(published).includes("98765432"), false, "the number is in no state");
-			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
-			pass("QR code, phone route shows the 8-character code");
+			// After the code was typed on the phone the page goes on to the chats in place, with no navigation.
+			const urlBefore = contentsOf("session-a").getURL();
+			await fetch(`${main.base}/qr-finish`);
+			assert.deepEqual(await running, { outcome: "signed_in" });
+			assert.equal(contentsOf("session-a").getURL(), urlBefore, "the page changed in place");
+			assert.equal(card("session-a"), undefined, "the card is gone by itself");
+			pass("QR code, phone route shows the 8-character code, then signs in by itself");
 		}
 		{
 			// "Not now" is taken while the phone route is still working, and nothing is pressed after it.

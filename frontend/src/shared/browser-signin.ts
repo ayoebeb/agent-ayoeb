@@ -59,6 +59,8 @@ export type BrowserSignInQr = {
 	codeRoute: boolean;
 	/** The 8-character code the page shows. Only while route is code. */
 	pairingCode?: string;
+	/** The phone-number route is working in the page (up to about 25 s): the card shows that and takes no second number. */
+	phoneWorking?: boolean;
 	/** Why the phone route did not work: the page changed or refused. The owner can open the browser. */
 	routeError?: "failed";
 };
