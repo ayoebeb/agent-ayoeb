@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { jobsProveLanes, LANES, outputs, pickLanes, provenMergedPr, readPush, readSchedule } from './ci-lanes.mjs';
+import { jobsProveLanes, LANE_JOBS, LANES, outputs, pickLanes, provenMergedPr, readPush, readSchedule } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -259,7 +259,7 @@ test('a proven PR does not change PR runs', () => {
 test('jobs prove a PR run only when the lane jobs of its files succeeded', () => {
   assert.equal(jobsProveLanes(['go', 'cli-e2e'], jobs('go / backend-core (0)', 'cli-e2e / native (ubuntu-latest)')), true);
   assert.equal(jobsProveLanes(['frontend', 'boundary'], jobs('frontend / vitest', 'changes')), true);
-  assert.equal(jobsProveLanes(['config'], jobs('config')), true);
+  assert.equal(jobsProveLanes(['config'], jobs('ci-ok: Test CI scripts')), true);
 });
 
 test('a draft run (green, no lane jobs) proves nothing', () => {
@@ -381,6 +381,7 @@ test('the installer test starts only on paths that can break installing, updatin
     'frontend/scripts/build-daemon.mjs',
     'backend/cmd/ao/main.go',
     'backend/internal/daemon/daemon.go',
+    'backend/internal/agentlaunch/env.go',
     'backend/internal/httpd/server.go',
     'backend/go.mod',
     'scripts/windows-installer/e2e/run.ps1',
@@ -588,4 +589,56 @@ test('ci.yml starts the installer jobs from the lane picks and the installer wor
   assert.match(ci, /contains\(fromJSON\(needs\.changes\.outputs\.lanes\), 'installer'\)/);
   assert.match(ci, /contains\(fromJSON\(needs\.changes\.outputs\.lanes\), 'switch'\)/);
   assert.doesNotMatch(ci, /pull_request_target/);
+});
+
+// ---- proving a PR run from the job names of ci.yml ----
+
+test('every lane maps to a job or step that ci.yml really has', () => {
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const jobIds = [...ci.matchAll(/^  ([a-z0-9-]+):\s*$/gm)].map(match => match[1]);
+  for (const [lane, name] of Object.entries(LANE_JOBS)) {
+    if (name.includes(': ')) {
+      const [job, step] = name.split(': ');
+      assert.ok(jobIds.includes(job), `lane ${lane}: ci.yml has no job ${job}`);
+      assert.ok(ci.includes(`- name: ${step}`), `lane ${lane}: ci.yml has no step ${step}`);
+    } else {
+      assert.ok(jobIds.includes(name), `lane ${lane}: ci.yml has no job ${name}`);
+    }
+  }
+  for (const lane of Object.keys(LANES)) {
+    if (lane !== 'mac-native') assert.ok(LANE_JOBS[lane], `lane ${lane} has no job to prove it`);
+  }
+});
+
+test('a real PR run proves the config lane only when the CI script tests ran', () => {
+  const real = [
+    ['changes', 'success'],
+    ['go / backend-core (0)', 'success'],
+    ['ci-ok', 'success'],
+    ['ci-ok: Test CI scripts', 'success'],
+  ].map(([name, conclusion]) => ({ name, conclusion }));
+  assert.equal(jobsProveLanes(['config'], real), true);
+  assert.equal(jobsProveLanes(['go', 'config'], real), true);
+  // a draft run: ci-ok is green but the step was skipped
+  const draft = [['changes', 'success'], ['ci-ok', 'success'], ['ci-ok: Test CI scripts', 'skipped']].map(([name, conclusion]) => ({ name, conclusion }));
+  assert.equal(jobsProveLanes(['config'], draft), false);
+  assert.equal(jobsProveLanes(['config'], draft.slice(0, 2)), false);
+  assert.equal(jobsProveLanes(['config'], real.map(job => (job.name === 'ci-ok: Test CI scripts' ? { ...job, conclusion: 'failure' } : job))), false);
+});
+
+test('a merged PR that only touched .github or scripts can be proven, so main runs only what its files need', () => {
+  const files = [{ status: 'modified', filename: 'scripts/ci-sharding.test.mjs' }];
+  const api = fakeGh(prRoutes({ 'runs/7/jobs': 'changes\tsuccess\nci-ok\tsuccess\nci-ok: Test CI scripts\tsuccess\n' }));
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, api), true);
+  const draftApi = fakeGh(prRoutes({ 'runs/7/jobs': 'changes\tsuccess\nci-ok\tsuccess\n' }));
+  assert.equal(provenMergedPr('o/r', BEFORE, SHA, files, draftApi), false);
+});
+
+test('readPush asks the jobs API for the CI script test step as well as the jobs', () => {
+  const seen = [];
+  provenMergedPr('o/r', BEFORE, SHA, files, (...args) => {
+    seen.push(args.join(' '));
+    return fakeGh(prRoutes())(...args);
+  });
+  assert.ok(seen.some(call => call.includes('Test CI scripts')));
 });

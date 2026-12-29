@@ -28,7 +28,9 @@ const INSTALLER = [
   /^frontend\/assets\/windows\//,
   INSTALLER_BUILD_SCRIPTS,
   /^backend\/cmd\/ao\/(?!.*_test\.go$)/,
-  /^backend\/internal\/daemon\/(?!.*_test\.go$)/,
+  // agentlaunch decides how the daemon starts an agent process (executable, environment, login
+  // shell); step 3 of the test starts a session through it. It changes rarely, so it is worth the run.
+  /^backend\/internal\/(daemon|agentlaunch)\/(?!.*_test\.go$)/,
   /^backend\/internal\/httpd\/(router|server|lan_listener)\.go$/,
   /^backend\/go\.mod$/,
   INSTALLER_SCRIPTS,
@@ -262,9 +264,13 @@ export function readPush(repo, before, sha, api = gh) {
   }
 }
 
+const CONFIG_STEP = 'ci-ok: Test CI scripts';
 // The job each lane's work shows up as in a run. A draft run ends green too, but
 // starts none of these jobs, so a lane only counts as run when its job succeeded.
-const LANE_JOBS = { go: 'go', 'cli-e2e': 'cli-e2e', frontend: 'frontend', renderer: 'frontend', boundary: 'frontend', 'product-ui': 'frontend', mobile: 'mobile', config: 'config', installer: 'installer', switch: 'installer' };
+// The names are the jobs of ci.yml as the jobs API lists them: a called workflow's jobs read
+// "<caller> / <job>". The config lane has no job of its own: its tests are a step of ci-ok, listed
+// below as "ci-ok: Test CI scripts" (a draft run's ci-ok skips that step, so it proves nothing).
+export const LANE_JOBS = { go: 'go', 'cli-e2e': 'cli-e2e', frontend: 'frontend', renderer: 'frontend', boundary: 'frontend', 'product-ui': 'frontend', mobile: 'mobile', config: CONFIG_STEP, installer: 'installer', switch: 'installer' };
 
 // Whether the jobs of a PR run show that every lane the PR's files called for ran
 // and passed. No lane called for (nothing to see in the jobs) proves nothing, so a
@@ -293,7 +299,7 @@ export function provenMergedPr(repo, before, sha, files, api = gh) {
     return runs
       .filter(run => run.conclusion === 'success')
       .some(run => {
-        const jobs = api('api', '--paginate', `repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`, '--jq', '.jobs[] | [.name, .conclusion // ""] | @tsv')
+        const jobs = api('api', '--paginate', `repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`, '--jq', '.jobs[] | ([.name, .conclusion // ""] | @tsv), (.name as $job | .steps[]? | select(.name == "Test CI scripts") | ["\($job): \(.name)", .conclusion // ""] | @tsv)')
           .split('\n')
           .filter(Boolean)
           .map(line => {

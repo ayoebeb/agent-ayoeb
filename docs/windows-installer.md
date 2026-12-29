@@ -241,7 +241,7 @@ refuses to run outside GitHub Actions. When it runs:
 - on a pull request that is ready for review, never a draft, once per head commit, and only when a file changed that can
   break installing, updating, starting the daemon or the switch (`INSTALLER` and `SWITCH` in `scripts/ci-lanes.mjs`:
   `frontend/src/main.ts`, `forge.config.ts`, the update and daemon files of `frontend/src/main`, `makers/maker-nsis.ts`,
-  `assets/windows`, the build scripts that make the packaged daemon, `backend/cmd/ao`, `backend/internal/daemon`,
+  `assets/windows`, the build scripts that make the packaged daemon, `backend/cmd/ao`, `backend/internal/daemon`, `backend/internal/agentlaunch`,
   the httpd server wiring, `backend/go.mod`, `scripts/windows-installer`, `scripts/daily-ao`);
 - on a push to main when such a file changed and no PR run proved it, so a commit whose installer files changed is never
   released without a green installer test (the release workflow starts only after a green CI run on main);
