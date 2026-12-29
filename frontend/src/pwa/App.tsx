@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { standWaitingCount } from "../renderer/lib/stand-model";
+import { AppBanner } from "./components/AppBanner";
 import { FileViewer } from "./components/FileViewer";
 import { MarkdownPrimer, preloadMarkdown } from "./components/MessageText";
 import { LocalPageReady } from "./components/LocalPageReady";
@@ -14,6 +15,7 @@ import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
 import { useStandBoard } from "./lib/autopilot";
 import { SessionContext, useAppSession } from "./lib/session-context";
+import { clearView, readView, writeView } from "./lib/view-state";
 import { TabActiveContext } from "./lib/tab-active";
 import { ChatView } from "./screens/ChatView";
 import { ChatsScreen } from "./screens/ChatsScreen";
@@ -30,6 +32,7 @@ export function App() {
 	const signOut = useCallback(
 		(message?: string) => {
 			forgetPassword();
+			clearView();
 			queryClient.clear();
 			setPassword("");
 			setNotice(message);
@@ -71,8 +74,10 @@ export function App() {
 type Overlay = { id: number } & ({ kind: "chat"; sessionId: string; title?: string } | { kind: "file"; file: FileRef; title?: string });
 
 function Shell() {
-	const [tab, setTab] = useState<Tab>("stand");
-	const [overlays, setOverlays] = useState<Overlay[]>([]);
+	// Where you were when the phone last slept: the tab and the chat that was open.
+	const [saved] = useState(() => readView());
+	const [tab, setTab] = useState<Tab>(saved.tab);
+	const [overlays, setOverlays] = useState<Overlay[]>(() => (saved.chat ? [{ id: 0, kind: "chat", sessionId: saved.chat.sessionId, title: saved.chat.title }] : []));
 	const [notice, setNotice] = useState<string>();
 	const [readyPage, setReadyPage] = useState<string>();
 	const { api } = useAppSession();
@@ -81,7 +86,7 @@ function Shell() {
 	const waiting = data ? standWaitingCount(data) : 0;
 	const queryClient = useQueryClient();
 	// A tab is built the first time it is shown, and kept from then on.
-	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["stand"]));
+	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["stand", saved.tab]));
 	if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
 
 	// The reader of messages is fetched before the first chat, and the screen follows the keyboard.
@@ -98,6 +103,14 @@ function Shell() {
 		const keys = tab === "stand" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["last-message"]] : [["workers"]];
 		for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
 	}, [tab, queryClient]);
+
+	// The tab, and the chat on top, are kept on this phone so a page iOS threw away comes back to the same place.
+	const topChat = [...overlays].reverse().find((overlay) => overlay.kind === "chat");
+	const topChatId = topChat?.kind === "chat" ? topChat.sessionId : undefined;
+	const topChatTitle = topChat?.kind === "chat" ? topChat.title : undefined;
+	useEffect(() => {
+		writeView({ tab, chat: topChatId ? { sessionId: topChatId, title: topChatTitle } : undefined });
+	}, [tab, topChatId, topChatTitle]);
 
 	const push = useCallback((overlay: DistributiveOmit<Overlay, "id">) => setOverlays((current) => [...current, { ...overlay, id: nextId.current++ } as Overlay]), []);
 	const close = useCallback((id: number) => setOverlays((current) => current.filter((overlay) => overlay.id !== id)), []);
@@ -155,6 +168,7 @@ function Shell() {
 					<TabPanel active={tab === "chats"} visited={visited.has("chats")}><ChatsScreen onOpen={openChat} /></TabPanel>
 					<TabPanel active={tab === "workers"} visited={visited.has("workers")}><WorkersScreen onOpenChat={openChat} /></TabPanel>
 				</main>
+				<AppBanner />
 				<TabBar active={tab} onSelect={setTab} standBadge={waiting} />
 				{overlays.map((overlay) =>
 					overlay.kind === "chat" ? (

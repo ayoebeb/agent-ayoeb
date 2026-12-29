@@ -297,6 +297,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err := s.supersede(ctx, live); err != nil {
 		return err
 	}
+	if err := s.closeResetPrompts(ctx, now); err != nil && ctx.Err() == nil {
+		s.log.Warn("close reset usage-limit prompts", "err", err)
+	}
 	if !enabled {
 		return nil
 	}

@@ -1,4 +1,4 @@
-import type { AttachmentInput } from "./api";
+import { PlainError, type AttachmentInput } from "./api";
 
 /** A photo ready to send: what the daemon takes, and a small picture to show. */
 export type PreparedImage = AttachmentInput & { name: string; previewUrl: string };
@@ -13,7 +13,7 @@ export function readAsDataUrl(blob: Blob): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => resolve(String(reader.result ?? ""));
-		reader.onerror = () => reject(reader.error ?? new Error("Could not read the photo"));
+		reader.onerror = () => reject(new PlainError("Could not read the photo"));
 		reader.readAsDataURL(blob);
 	});
 }

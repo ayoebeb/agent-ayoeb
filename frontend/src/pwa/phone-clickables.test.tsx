@@ -68,7 +68,8 @@ describe("messages are formatted, never raw HTML", () => {
 		);
 		const chat = await openChat();
 
-		expect((await within(chat).findByText("Done")).tagName).toBe("STRONG");
+		// The reader of messages is loaded on first use: give a busy machine time.
+		expect((await within(chat).findByText("Done", {}, { timeout: 5_000 })).tagName).toBe("STRONG");
 		expect(within(chat).getByRole("heading", { name: "Next" })).toBeInTheDocument();
 		expect(within(chat).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["one", "two"]);
 		expect(within(chat).getByText("const x = 1;").closest("pre")).toHaveClass("pwa-pre");
@@ -408,10 +409,12 @@ describe("the file viewer", () => {
 		const gone = await open("gone.txt", () => errorReply(404, "ARTIFACT_FILE_NOT_FOUND", "not found"));
 		expect(await within(gone.viewer).findByRole("alert")).toHaveTextContent(/gone/i);
 		cleanup();
+		window.localStorage.removeItem("ao.pwa.view"); // a new start, not a return to the chat that was open
 
 		const big = await open("huge.mov", () => new Response("x", { status: 200, headers: { "Content-Length": String(200 * 1024 * 1024) } }));
 		expect(await within(big.viewer).findByRole("alert")).toHaveTextContent(/too big/i);
 		cleanup();
+		window.localStorage.removeItem("ao.pwa.view");
 
 		fakePc(routes(assistant("[open it](ao://sessions/mer/mer-orch/artifacts/off.txt)")));
 		const chat = await openChat();
@@ -445,20 +448,20 @@ describe("Stand cards", () => {
 		await userEvent.click(await screen.findByRole("button", { name: /Web card/ }));
 		let card = await screen.findByRole("dialog", { name: "Web card" });
 		expect(within(card).getByRole("link", { name: "Open link" })).toHaveAttribute("href", "https://claude.ai/public/artifacts/xyz");
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Local card/ }));
 		card = await screen.findByRole("dialog", { name: "Local card" });
 		expect(within(card).getByRole("button", { name: "Open page" })).toBeInTheDocument();
 		expect(within(card).queryByText(/runs on your PC only/i)).toBeNull();
 		expect(within(card).queryByRole("link", { name: "Open link" })).toBeNull();
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Bad card/ }));
 		card = await screen.findByRole("dialog", { name: "Bad card" });
 		expect(within(card).queryByRole("link", { name: "Open link" })).toBeNull();
 		expect(within(card).queryByRole("button", { name: /Open (chat|file)/ })).toBeNull();
-		await userEvent.click(within(card).getByRole("button", { name: /Back/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Close" }));
 
 		await userEvent.click(await screen.findByRole("button", { name: /Chat card/ }));
 		card = await screen.findByRole("dialog", { name: "Chat card" });

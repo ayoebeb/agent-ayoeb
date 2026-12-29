@@ -1,10 +1,11 @@
 import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import { attachmentName, IMAGE_ATTACHMENT_PATH, stagedAttachmentParts } from "../../renderer/components/chat/messageAttachments";
 import { AutopilotCard, AutopilotChip, AutopilotStartSheet } from "../components/Autopilot";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { FileImage } from "../components/FileImage";
 import { Icon, Spinner } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
-import { ApiError, describeError, type ConversationMessage } from "../lib/api";
+import { ApiError, describeError, describeSendFailure, type ConversationMessage } from "../lib/api";
 import { isOpenRun, useAutopilotView } from "../lib/autopilot";
 import { useBackToClose } from "../lib/back";
 import { fitHeight, useChatScroll } from "../lib/chat-scroll";
@@ -12,6 +13,7 @@ import type { FileRef } from "../lib/files";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { usePanel } from "../lib/panel";
 import { useConversation, useSendMessage, useSessionTitle } from "../lib/queries";
+import { chatDraftKey, useDraft } from "../lib/drafts";
 import { pickFile, type Picked } from "../lib/upload";
 import { useWorkspaceLookup } from "../lib/use-file";
 
@@ -33,7 +35,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 	const send = useSendMessage(sessionId);
 	const lookup = useWorkspaceLookup(sessionId);
 	const scope = useMemo(() => ({ sessionId, lookup }), [sessionId, lookup]);
-	const [draft, setDraft] = useState("");
+	// What is typed is kept per chat as it is typed: Back, a swipe, closing the app or switching chats keep it. It goes once the message arrived.
+	const { text: draft, change: setDraft, park: parkDraft, finish: finishDraft, restore: restoreDraft } = useDraft(chatDraftKey(sessionId));
 	const [picked, setPicked] = useState<Picked[]>([]);
 	const [pickError, setPickError] = useState<string>();
 	const [sent, setSent] = useState<string[]>([]);
@@ -104,22 +107,23 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 		}
 	}
 
-	async function submit(event: FormEvent) {
-		event.preventDefault();
+	async function submit(event?: FormEvent) {
+		event?.preventDefault();
 		const text = draft.trim();
 		if ((!text && picked.length === 0) || send.isPending) return;
 		const attachments = picked;
 		const shown = text || attachments.map((entry) => entry.name).join(", ");
-		setDraft("");
+		parkDraft();
 		setPicked([]);
 		setSent((current) => [...current, shown]);
 		scroll.stick();
 		try {
 			await send.mutateAsync({ text, attachments });
+			finishDraft(text);
 		} catch {
 			// The error shows below; the text and files go back into the box so nothing is lost.
 			setSent((current) => current.filter((entry) => entry !== shown));
-			setDraft(text);
+			restoreDraft(text);
 			setPicked(attachments);
 		}
 	}
@@ -140,7 +144,13 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 			<LinkScopeContext.Provider value={scope}>
 				<div aria-live={hidden > 0 ? "off" : "polite"} className="pwa-messages" ref={scroll.scrollerRef} role="log">
 					<div className="pwa-messages-inner" ref={scroll.contentRef}>
-						{conversation.isError ? <p className="pwa-error" role="alert">{conversation.error instanceof ApiError && conversation.error.status === 404 ? "This chat is gone." : describeError(conversation.error)}</p> : null}
+						{conversation.isError ? (
+							conversation.error instanceof ApiError && conversation.error.status === 404 ? (
+								<p className="pwa-error" role="alert">This chat is gone.</p>
+							) : (
+								<ErrorNotice error={conversation.error} onRetry={() => void conversation.refetch()} retrying={conversation.isFetching} />
+							)
+						) : null}
 						{conversation.isPending ? <p className="pwa-muted pwa-pad">Loading…</p> : null}
 						{shown.map((message) => (
 							<Bubble fresh={openedAt.current !== null && message.sequence > openedAt.current} key={message.id} message={message} sessionId={sessionId} />
@@ -154,8 +164,15 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 					</div>
 				</div>
 			</LinkScopeContext.Provider>
-			{send.isError ? <p className="pwa-error pwa-pad" role="alert">{describeError(send.error)}</p> : null}
-			{pickError ? <p className="pwa-error pwa-pad" role="alert">{pickError}</p> : null}
+			{send.isError ? (
+				<div className="pwa-notice" role="alert">
+					<p>{describeSendFailure(send.error)}</p>
+					<button className="pwa-button pwa-button-secondary" disabled={send.isPending} onClick={() => void submit()} type="button">
+						Try again
+					</button>
+				</div>
+			) : null}
+			{pickError ? <p className="pwa-notice" role="alert">{pickError}</p> : null}
 			{picked.length > 0 ? (
 				<ul aria-label="Attached" className="pwa-picked">
 					{picked.map((entry) => (
@@ -185,8 +202,8 @@ export function ChatView({ sessionId, title, onClose }: { sessionId: string; tit
 				</button>
 				<textarea aria-label="Message" onChange={(event) => setDraft(event.target.value)} placeholder="Message" ref={box} rows={1} value={draft} />
 				{/* A press on Send must not take the focus from the box: the keyboard stays up for the next message. */}
-				<button aria-label="Send" className="pwa-send" disabled={(!draft.trim() && picked.length === 0) || send.isPending} onMouseDown={(event) => event.preventDefault()} type="submit">
-					<Icon name="up" size={24} />
+				<button aria-busy={send.isPending} aria-label="Send" className="pwa-send" disabled={(!draft.trim() && picked.length === 0) || send.isPending} onMouseDown={(event) => event.preventDefault()} type="submit">
+					{send.isPending ? <Spinner /> : <Icon name="up" size={24} />}
 				</button>
 			</form>
 			{starting ? <AutopilotStartSheet onClose={() => setStarting(false)} onStarted={() => { setStartTask(""); setStarting(false); }} onTask={setStartTask} sessionId={sessionId} task={startTask} /> : null}

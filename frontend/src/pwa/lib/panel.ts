@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useDialogFocus } from "./dialog-focus";
 import { dragIntent, sheetOffset, shouldDismiss, VelocityTracker, type DragIntent } from "./gesture";
 import { Motion, place, prefersReducedMotion, runFade, runSpring, SPRING_FLICK, SPRING_SHEET, SPRING_SMOOTH, type SpringConfig, type Target } from "./motion";
 
@@ -239,6 +240,8 @@ export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => vo
 			surface.removeEventListener("touchcancel", onEnd);
 		};
 	}, [finishClose, kind, rest, targets]);
+
+	useDialogFocus(panelRef, close);
 
 	return { panelRef, scrimRef, grabRef, close, closeFromHistory };
 }

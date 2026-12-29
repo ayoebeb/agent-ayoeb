@@ -1,3 +1,5 @@
+import { PlainError } from "./api";
+import { newId } from "./uuid";
 import { dataUrlToBase64, prepareImage, readAsDataUrl } from "./images";
 import { formatBytes } from "./files";
 import type { Outgoing } from "./queries";
@@ -9,7 +11,7 @@ export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export type Picked = Outgoing & { id: string; name: string; previewUrl?: string; size: number };
 
 /** Why a file did not go in the box, in plain words. */
-export class TooBigError extends Error {
+export class TooBigError extends PlainError {
 	constructor(name: string, size: number) {
 		super(`${name} is too big to send from the phone (${formatBytes(size)}). The most is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
 		this.name = "TooBigError";
@@ -18,7 +20,7 @@ export class TooBigError extends Error {
 
 /** Photos are shrunk (reusing the photo code of the Stand reply); every other file goes as it is. */
 export async function pickFile(file: File): Promise<Picked> {
-	const id = crypto.randomUUID();
+	const id = newId();
 	if (/^image\/(png|jpe?g|gif|webp|bmp)$/i.test(file.type)) {
 		const image = await prepareImage(file);
 		const size = Math.ceil((image.data.length * 3) / 4);

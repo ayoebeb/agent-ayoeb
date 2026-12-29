@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import { isStandQuestion, type StandItem } from "../../renderer/lib/stand-model";
+import { isStandQuestion, standItemKey, type StandItem } from "../../renderer/lib/stand-model";
 import { Icon } from "../components/Icon";
 import { MessageText } from "../components/MessageText";
 import { Sheet } from "../components/Sheet";
 import { describeError } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { replyDraftKey, useDraft } from "../lib/drafts";
 import { prepareImage, type PreparedImage } from "../lib/images";
 import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
@@ -19,20 +20,22 @@ type Pending = { label: string; run?: () => void; option?: number };
  * `confirmOption` opens the sheet already on that question (the big button on
  * the Stand card goes straight to it).
  */
-export function StandDetail({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
+export function StandDetail({ item, onClose, confirmOption, onSent }: { item: StandItem; onClose: () => void; confirmOption?: number; onSent?: () => void }) {
 	return (
 		<Sheet className="pwa-stand-sheet" history label={item.title} onClose={onClose}>
-			{(close) => <StandBody confirmOption={confirmOption} item={item} onClose={close} />}
+			{(close) => <StandBody confirmOption={confirmOption} item={item} onClose={close} onSent={onSent} />}
 		</Sheet>
 	);
 }
 
-function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose: () => void; confirmOption?: number }) {
+function StandBody({ item, onClose, confirmOption, onSent }: { item: StandItem; onClose: () => void; confirmOption?: number; onSent?: () => void }) {
 	const { answer, keep, dismiss } = useStandAction();
 	const waitsOnOthers = item.group === "others";
-	const [text, setText] = useState("");
+	// A half-typed reply is kept per item as it is typed: closing the card in any way keeps it, sending it clears it.
+	const { text, change: setText, clear: clearReply } = useDraft(replyDraftKey(standItemKey(item)));
+	const [restored] = useState(() => text.length > 0);
 	const [images, setImages] = useState<PreparedImage[]>([]);
-	const [replying, setReplying] = useState(() => !waitsOnOthers && item.options.length === 0 && isStandQuestion(item));
+	const [replying, setReplying] = useState(() => !waitsOnOthers && (restored || (item.options.length === 0 && isStandQuestion(item))));
 	const [pending, setPending] = useState<Pending | undefined>(() => {
 		const option = confirmOption === undefined ? undefined : item.options[confirmOption];
 		if (!option || !item.confirm) return undefined;
@@ -47,12 +50,22 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 	// The card's link: a web address opens outside the app; a chat or a file opens in it; the PC's own addresses explain themselves.
 	const link = classifyLink(item.link);
 
-	function settle<T>(request: Promise<T>) {
+	/** `sent`: the request is an answer, so the Stand says "Sent" once the sheet has gone. */
+	function settle<T>(request: Promise<T>, sent = false) {
 		setError(undefined);
 		setPending(undefined);
-		request.then(onClose, (failure: unknown) => setError(describeError(failure)));
+		request.then(
+			() => {
+				if (sent) {
+					clearReply();
+					onSent?.();
+				}
+				onClose();
+			},
+			(failure: unknown) => setError(describeError(failure)),
+		);
 	}
-	const sendOption = (index: number) => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } }));
+	const sendOption = (index: number) => settle(answer.mutateAsync({ item, answer: { kind: "option", option: index } }), true);
 	// An item that asks for a second step shows it before anything is sent.
 	function send(label: string, run: () => void) {
 		if (item.confirm) setPending({ label, run });
@@ -73,7 +86,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 		const reply = text.trim();
 		if (!reply && images.length === 0) return;
 		send("your reply", () =>
-			settle(answer.mutateAsync({ item, answer: { kind: "text", text: reply || "(photo)" }, attachments: images.map(({ mimeType, data }) => ({ mimeType, data })) })),
+			settle(answer.mutateAsync({ item, answer: { kind: "text", text: reply || "(photo)" }, attachments: images.map(({ mimeType, data }) => ({ mimeType, data })) }), true),
 		);
 	};
 
@@ -91,7 +104,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 		<>
 				<div className="pwa-sheet-top">
 					<div aria-hidden="true" className="pwa-grab" data-grab />
-					<button aria-label="Back" className="pwa-sheet-close" onClick={onClose} type="button">
+					<button aria-label="Close" className="pwa-sheet-close" onClick={onClose} type="button">
 						<Icon name="close" size={22} />
 					</button>
 				</div>
@@ -139,7 +152,7 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 					{!waitsOnOthers && replying ? (
 						<section className="pwa-reply">
 							<label className="pwa-visually-hidden" htmlFor="pwa-reply">Reply</label>
-							<textarea autoFocus={!isStandQuestion(item) ? true : undefined} id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
+							<textarea autoFocus={!isStandQuestion(item) && !restored ? true : undefined} id="pwa-reply" onChange={(event) => setText(event.target.value)} placeholder="Write your answer" rows={4} value={text} />
 							{images.length > 0 ? (
 								<ul aria-label="Photos" className="pwa-photos">
 									{images.map((image, index) => (
@@ -214,13 +227,14 @@ function StandBody({ item, onClose, confirmOption }: { item: StandItem; onClose:
 							<div className="pwa-row pwa-row-even">
 								{!waitsOnOthers ? (
 									<>
-										<button aria-pressed={replying} className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => setReplying(!replying)} type="button">
+										<button aria-pressed={replying} className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => setReplying(!replying)} type="button">
 											Reply
 										</button>
-										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
+										<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => settle(keep.mutateAsync(item))} type="button">
 											Later
 										</button>
-										<button className="pwa-button pwa-button-quiet" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } })))} type="button">
+										{/* Done is final and often not asked twice: it sits apart and looks different (an outline), so a thumb aiming at Later does not send it. */}
+											<button className="pwa-button pwa-button-outline" disabled={busy} onClick={() => send("Done", () => settle(answer.mutateAsync({ item, answer: { kind: "done" } }), true))} type="button">
 											Done
 										</button>
 									</>

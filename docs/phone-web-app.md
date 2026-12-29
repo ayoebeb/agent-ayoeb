@@ -38,6 +38,25 @@ API need HTTPS, and the app falls back where it can. For a proxy, forward the `H
 header (or send `X-Forwarded-Host`): the daemon accepts the app's own origin on
 authenticated requests only when it matches the host the request arrived on.
 
+## The installed app on an iPhone
+
+- **Status bar.** The page runs under a translucent status bar (`black-translucent`). iOS
+  always draws the clock and battery white, so a strip as tall as the safe area covers the
+  top of every screen, sheet and dialog in a dark graphite, in the light theme too. Nothing
+  sits under the clock. The page-height correction stays: iOS can still report a window one
+  status bar too short.
+- **Where you were.** The tab and the open chat (id and title only, no messages) are kept on
+  the phone for six hours, so a page iOS threw away while the phone slept comes back to the same place.
+- **Messages.** The logic is `useAppNotice` (`lib/app-notices.ts`): the phone has no
+  connection, or a new version is ready (Reload or Later, never an automatic reload).
+  `AppBanner` only draws it, so a new design can reuse the hook.
+- **Service worker.** Only the app's own files, never anything below `/api/`; no chat
+  content or other private data is stored.
+- **Files from the daemon.** Text files are sent gzip-compressed to a client that asks, with
+  `Vary: Accept-Encoding`. Every response carries the content security policy,
+  `nosniff`, `no-referrer`, `DENY` framing, a Permissions-Policy that turns off camera,
+  microphone, location and payment, and `Cross-Origin-Resource-Policy: same-origin`.
+
 ## Not included
 
 - Push notifications.

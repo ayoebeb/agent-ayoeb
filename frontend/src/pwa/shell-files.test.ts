@@ -27,6 +27,9 @@ describe("the installable shell", () => {
 			icons: { src: string; sizes: string }[];
 		};
 		expect(manifest.name).toBe("Ayo");
+		// A stable identity, so a later change of start_url does not make iOS and Chrome see a second app.
+		expect((manifest as unknown as { id: string }).id).toBe("./");
+		expect((manifest as unknown as { lang: string }).lang).toBe("en");
 		expect(manifest.display).toBe("standalone");
 		// Relative, so it works at /m/ on a LAN address and behind a reverse proxy.
 		expect(manifest.start_url.startsWith("/")).toBe(false);
