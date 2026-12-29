@@ -237,6 +237,7 @@ export const ChatComposer = memo(function ChatComposer({
 	addMenuItems,
 	approval,
 	elicitation,
+	signIn,
 	skills = [],
 	filePaths = [],
 	filePathsTruncated,
@@ -311,6 +312,8 @@ export const ChatComposer = memo(function ChatComposer({
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
 	elicitation?: ReactNode;
+	/** A sign-in card for a login page in the Browser panel, docked above the composer. */
+	signIn?: ReactNode;
 	/** A send is in flight. */
 	busy?: boolean;
 	/** The agent is mid-turn, so this message is held until the turn ends. */
@@ -2069,6 +2072,7 @@ export const ChatComposer = memo(function ChatComposer({
 	) : null;
 	const queueEnters = useDockEntrance(queuedDock ? "queue" : null);
 	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
+	const signInEnters = useDockEntrance(signIn ? "sign-in" : null);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
 	const withQueueStack = (form: ReactElement) =>
 		(
@@ -2080,6 +2084,15 @@ export const ChatComposer = memo(function ChatComposer({
 				>
 					{queuedDockWithSteer}
 				</div>
+				) : null}
+				{signIn ? (
+					<div
+						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", signInEnters && "queue-dock-enter")}
+						data-testid="sign-in-composer-dock"
+						data-dock-quiet={signInEnters ? undefined : ""}
+					>
+						{signIn}
+					</div>
 				) : null}
 				{elicitation ? (
 					<div

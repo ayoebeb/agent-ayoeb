@@ -184,6 +184,9 @@ import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { createBrowserDownloadSettings } from "./main/browser-download-settings";
+import { createBrowserLoginStore } from "./main/browser-login-store";
+import { createBrowserSignIn } from "./main/browser-signin";
+import { registerBrowserSignInIpc } from "./main/browser-signin-ipc";
 import { lookupSessionProject } from "./main/session-project";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
@@ -1199,6 +1202,7 @@ async function createWindowInternal(): Promise<void> {
 			settings: browserDownloadSettings,
 		}),
 		browserDownloadSettings,
+		browserSignIn,
 		resolveSessionProject: (sessionId) =>
 			daemonStatus.state === "ready" && daemonStatus.port
 				? lookupSessionProject(daemonStatus.port, sessionId, (url, init) => fetch(url, init))
@@ -3183,6 +3187,41 @@ ipcMain.handle("theme:persist-terminal",(_event, scheme: unknown) => {
 	if (scheme === "light" || scheme === "dark") {
 		persistTerminalThemeHint(scheme);
 	}
+});
+
+// The sign-in card: saved logins (encrypted by the system's protected storage,
+// under the desktop data dir) and the coordinator `ao browser sign-in` asks.
+// Registered once here, not per window; only the shell window may call it.
+const browserLoginStore = createBrowserLoginStore({
+	filePath: path.join(desktopDataDir, "browser-logins.json"),
+	cipher: () => protectedStorageAvailable() ? {
+		encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
+		decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
+	} : null,
+});
+const browserSignIn = createBrowserSignIn({
+	store: browserLoginStore,
+	lookupProject: async (sessionId) =>
+		daemonStatus.state === "ready" && daemonStatus.port
+			? (await lookupSessionProject(daemonStatus.port, sessionId, (url, init) => fetch(url, init))) ?? undefined
+			: undefined,
+	publish: (state) => {
+		const shell = getShellWebContents();
+		if (shell && !shell.isDestroyed()) shell.send("browser:signin:changed", state);
+	},
+	openBrowserPanel: (sessionId) => {
+		const shell = getShellWebContents();
+		if (shell && !shell.isDestroyed()) shell.send("browser:signin:openPanel", sessionId);
+	},
+	// Only a real answer from someone at the computer: Ayo's window must have focus.
+	ownerPresent: () => mainWindow?.isFocused() === true,
+});
+registerBrowserSignInIpc({
+	ipcMain,
+	getShell: getShellWebContents,
+	rendererOrigin: new URL(rendererUrl()).origin,
+	signIn: browserSignIn,
+	store: browserLoginStore,
 });
 
 // Renderer calls this when focus lands on real shell UI (not the titlebar menu), so menu:action's panel fallback below doesn't go stale.

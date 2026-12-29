@@ -83,6 +83,13 @@ import type {
 	BrowserDownloadsState,
 } from "./shared/browser-downloads";
 import type { BrowserTrustedCertificate } from "./shared/browser-certificate";
+import type {
+	BrowserSavedLoginChange,
+	BrowserSignInAnswer,
+	BrowserSignInAnswerResult,
+	BrowserSignInState,
+	BrowserSignInStorageStatus,
+} from "./shared/browser-signin";
 
 if (typeof document !== "undefined") {
 	const markNativeBrowserComposition = () => {
@@ -478,6 +485,36 @@ const api = {
 		stopFindInPage: (input: BrowserFindStopInput) =>
 			ipcRenderer.invoke("browser:find:stop", input) as Promise<BrowserFindState>,
 		captureScreenshot: (viewId: string) => ipcRenderer.invoke("browser:captureScreenshot", viewId) as Promise<void>,
+		// The sign-in card and the saved logins list. Only Ayo's own window may call
+		// these; a password goes out in `answer` and never comes back.
+		signIn: {
+			state: () => ipcRenderer.invoke("browser:signin:state") as Promise<BrowserSignInState>,
+			answer: (input: BrowserSignInAnswer) =>
+				ipcRenderer.invoke("browser:signin:answer", input) as Promise<BrowserSignInAnswerResult>,
+			dismissNotice: (id: string) => ipcRenderer.invoke("browser:signin:dismissNotice", id) as Promise<void>,
+			listLogins: () => ipcRenderer.invoke("browser:signin:logins:list") as Promise<BrowserSignInStorageStatus>,
+			updateLogin: (input: BrowserSavedLoginChange) =>
+				ipcRenderer.invoke("browser:signin:logins:update", input) as Promise<BrowserSignInStorageStatus>,
+			removeCodePermission: (input: { origin: string; projectId: string }) =>
+				ipcRenderer.invoke("browser:signin:codePermissions:remove", input) as Promise<BrowserSignInStorageStatus>,
+			removeLogin: (id: string) =>
+				ipcRenderer.invoke("browser:signin:logins:remove", id) as Promise<BrowserSignInStorageStatus>,
+			forgetProject: (projectId: string) => ipcRenderer.invoke("browser:signin:forgetProject", projectId) as Promise<void>,
+			onChanged: (listener: (state: BrowserSignInState) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserSignInState) => listener(state);
+				ipcRenderer.on("browser:signin:changed", wrapped);
+				return () => {
+					ipcRenderer.off("browser:signin:changed", wrapped);
+				};
+			},
+			onOpenPanel: (listener: (sessionId: string) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
+				ipcRenderer.on("browser:signin:openPanel", wrapped);
+				return () => {
+					ipcRenderer.off("browser:signin:openPanel", wrapped);
+				};
+			},
+		},
 		downloads: {
 			list: () => ipcRenderer.invoke("browser:downloads:list") as Promise<BrowserDownloadsState>,
 			action: (input: BrowserDownloadActionInput) =>

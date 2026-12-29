@@ -341,6 +341,18 @@ if (typeof window !== "undefined") {
 				viewId, tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true,
 			}),
 			captureScreenshot: async () => undefined,
+			signIn: {
+				state: async () => ({ cards: [], notices: [] }),
+				answer: async () => ({ accepted: true, state: { cards: [], notices: [] } }),
+				dismissNotice: async () => undefined,
+				listLogins: async () => ({ protected: false, logins: [], codePermissions: [] }),
+				updateLogin: async () => ({ protected: false, logins: [], codePermissions: [] }),
+				removeCodePermission: async () => ({ protected: false, logins: [], codePermissions: [] }),
+				removeLogin: async () => ({ protected: false, logins: [], codePermissions: [] }),
+				forgetProject: async () => undefined,
+				onChanged: () => () => { /* no-op test subscription */ },
+				onOpenPanel: () => () => { /* no-op test subscription */ },
+			},
 			downloads: {
 				list: async () => ({ downloads: [] }),
 				action: async () => ({ downloads: [] }),

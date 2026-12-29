@@ -648,3 +648,90 @@ async function waitFor(assertion: () => void): Promise<void> {
 		}
 	}
 }
+
+describe("sealed target (a sign-in is in progress)", () => {
+	async function setup(sealed: { value: boolean }) {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [{ id: "t1", url: "https://login.example.test/", title: "Login", debugger: debug }];
+		const bridge = new AgentBrowserCDPBridge({
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+			isSealed: () => sealed.value,
+		});
+		const socket = await connect(await bridge.start());
+		const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+		const sessionId = (attached.result as { sessionId: string }).sessionId;
+		return { debug, bridge, socket, sessionId };
+	}
+
+	it("refuses every command that could read the page, allows navigation", async () => {
+		const sealed = { value: true };
+		const { debug, bridge, socket, sessionId } = await setup(sealed);
+		try {
+			let id = 10;
+			for (const method of [
+				"Runtime.evaluate",
+				"Runtime.callFunctionOn",
+				"DOM.getDocument",
+				"DOM.getOuterHTML",
+				"Accessibility.getFullAXTree",
+				"Page.captureScreenshot",
+				"Page.startScreencast",
+				"Network.enable",
+				"Network.getResponseBody",
+				"Log.enable",
+				"Input.insertText",
+				"Input.dispatchKeyEvent",
+				"DOMSnapshot.captureSnapshot",
+				"Debugger.enable",
+				"Page.addScriptToEvaluateOnNewDocument",
+			]) {
+				const response = await rpc(socket, (id += 1), method, {}, sessionId);
+				expect(response.error?.message, method).toContain("protected while a sign-in is in progress");
+			}
+			expect(debug.sendCommand).not.toHaveBeenCalled();
+			const navigated = await rpc(socket, 99, "Page.navigate", { url: "https://login.example.test/home" }, sessionId);
+			expect(navigated.error).toBeUndefined();
+			expect(debug.sendCommand).toHaveBeenCalledWith("Page.navigate", { url: "https://login.example.test/home" });
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("shows no page events while sealed, only navigation events, and everything once unsealed", async () => {
+		const sealed = { value: true };
+		const { debug, bridge, socket, sessionId } = await setup(sealed);
+		const seen: string[] = [];
+		socket.on("message", (data: Buffer) => {
+			const message = JSON.parse(data.toString()) as CDPEvent;
+			if (message.method) seen.push(message.method);
+		});
+		try {
+			for (const method of [
+				"Runtime.consoleAPICalled",
+				"Runtime.exceptionThrown",
+				"Network.requestWillBeSent",
+				"Network.responseReceived",
+				"Log.entryAdded",
+				"Page.screencastFrame",
+				"DOM.documentUpdated",
+				"Page.frameNavigated",
+			]) {
+				debug.emit("message", {}, method, { secret: "made-up-Passw0rd!" });
+			}
+			await waitFor(() => expect(seen).toContain("Page.frameNavigated"));
+			expect(seen).toEqual(["Page.frameNavigated"]);
+			sealed.value = false;
+			debug.emit("message", {}, "Runtime.consoleAPICalled", {});
+			await waitFor(() => expect(seen).toContain("Runtime.consoleAPICalled"));
+			const evaluated = await rpc(socket, 50, "Runtime.evaluate", { expression: "1" }, sessionId);
+			expect(evaluated.error).toBeUndefined();
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+});

@@ -24,6 +24,12 @@ export type AgentBrowserTargetProvider = {
 	createTarget(url: string): Promise<AgentBrowserTarget>;
 	activateTarget(targetId: string): Promise<void> | void;
 	closeTarget(targetId: string): Promise<void> | void;
+	/**
+	 * A tab that holds a typed credential (the sign-in card): until the page has
+	 * moved on it answers navigation and lifecycle calls only, and shows no page
+	 * events, so no CDP client can read the credential back.
+	 */
+	isSealed?(targetId: string): boolean;
 };
 
 type CDPRequest = {
@@ -396,6 +402,7 @@ export class AgentBrowserCDPBridge {
 		if (!attached) throw new Error("Unknown or expired target session");
 		const target = this.requireTarget(attached.targetId);
 		assertSafeTargetMethod(request.method, request.params);
+		if (this.targets.isSealed?.(target.id)) assertSealedTargetMethod(request.method);
 		if (SWALLOWED_TARGET_METHODS.has(request.method)) return {};
 		const physical = this.physical.get(target.id);
 		if (physical) await this.wake(physical);
@@ -433,6 +440,9 @@ export class AgentBrowserCDPBridge {
 			const chromiumSessionId = optionalString(args[3]);
 			const detachedSessionId = optionalString(params.sessionId);
 			if (method === "Target.detachedFromTarget" && detachedSessionId) physical.runtimeSessions.delete(detachedSessionId);
+			// A sealed tab shows its clients no page content: no DOM, Runtime, Network,
+			// Console, screencast or script events until it has navigated.
+			if (this.targets.isSealed?.(physical.targetId) && !SEALED_EVENT_ALLOWED.some((prefix) => method.startsWith(prefix))) return;
 			for (const client of physical.clients.values()) {
 				const eventSessionId = client.protocolSessionId
 					? chromiumSessionId && client.chromiumChildSessionIds.has(chromiumSessionId)
@@ -540,6 +550,46 @@ function assertSafeTargetMethod(method: string, params: Record<string, unknown> 
 	) {
 		throw new Error(`CDP method is not permitted by Orchestrator: ${method}`);
 	}
+}
+
+// While a tab is sealed (a credential was typed into it) a client may still
+// navigate and watch the page load, nothing else. Everything that can read the
+// page (Runtime, DOM, Accessibility, Network, Page screenshots and screencast,
+// Debugger, Input, Console, Log, Fetch, DOMSnapshot...) is refused, so even raw
+// CDP cannot read a password field back, whether it shows dots or plain text.
+const SEALED_COMMANDS_ALLOWED = new Set([
+	"Page.enable",
+	"Page.disable",
+	"Page.navigate",
+	"Page.reload",
+	"Page.stopLoading",
+	"Page.getFrameTree",
+	"Page.getNavigationHistory",
+	"Page.navigateToHistoryEntry",
+	"Page.setLifecycleEventsEnabled",
+	"Page.bringToFront",
+	"Page.handleJavaScriptDialog",
+	"Runtime.disable",
+	"Network.disable",
+	"DOM.disable",
+	"Log.disable",
+	"Debugger.disable",
+]);
+const SEALED_COMMAND_PREFIXES_ALLOWED = ["Target.", "Inspector."];
+export const SEALED_EVENT_ALLOWED = [
+	"Page.frame",
+	"Page.lifecycleEvent",
+	"Page.loadEventFired",
+	"Page.domContentEventFired",
+	"Page.navigatedWithinDocument",
+	"Page.javascriptDialog",
+	"Target.",
+	"Inspector.",
+];
+
+export function assertSealedTargetMethod(method: string): void {
+	if (SEALED_COMMANDS_ALLOWED.has(method) || SEALED_COMMAND_PREFIXES_ALLOWED.some((prefix) => method.startsWith(prefix))) return;
+	throw new Error(`This tab is protected while a sign-in is in progress: ${method} is not permitted until the page has navigated`);
 }
 
 function safeNavigationURL(raw: string): string {
