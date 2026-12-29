@@ -77,9 +77,10 @@ Also follow **PR hygiene** in [AGENTS.md](AGENTS.md): branch from `main`, one is
 `.github/workflows/ci.yml` runs on every PR. Its `changes` job reads the PR's
 files and starts only the lanes those files can affect; the rules live in
 `scripts/ci-lanes.mjs`. `ci-ok` passes when every lane that started passes, so
-it is the one check to watch. A change to a workflow or to the lane rules starts
-every Linux lane, and a push to `main` runs every lane in full, apart from the
-two cases below. A newer push to `main` cancels the run for the one before it,
+it is the one check to watch. A change to `ci.yml`, a composite action or the lane
+rules starts every Linux lane; a change to another workflow starts the lanes that
+workflow implements and the vitest files that read workflow files. A push to
+`main` runs every Linux lane in full, apart from the two cases below. A newer push to `main` cancels the run for the one before it,
 so a batch of quick merges only finishes the last run.
 
 A push whose files are all docs, root Markdown, `scripts/`, non-workflow files
@@ -89,14 +90,29 @@ green. Any other path, even one no lane rule matches, runs everything.
 
 A push that is the merge of one PR whose head commit had a real green CI run
 (its lane jobs ran; a draft run also ends green but starts none, so it never
-counts) runs only the two Windows jobs a PR never runs: Go `windows-workspace`
-and CLI E2E native on `windows-latest`. A workflow or lane-rule change, no PR,
+counts) runs only the two Windows jobs a PR never runs, and only for the lane its
+files touch: Go `windows-workspace` and CLI E2E native on `windows-latest`. A workflow or lane-rule change, no PR,
 several commits in the push, or any failed lookup runs everything.
 
-A push starts the native macOS jobs only when macOS paths change, when a workflow
-or the lane rules change, or when its changed files cannot be read. A weekly run
-(Monday) runs every lane in full, with macOS, unless `main` has not moved since the
-last green weekly run.
+A PR or a push starts the native macOS jobs only when macOS paths change (or a
+maintainer adds `ci:macos`), or, for a push, when its changed files cannot be read.
+A workflow change or a lane-rule change does not start them. A weekly run (Monday)
+runs every lane in full, with macOS and the Windows installer jobs, unless `main`
+has not moved since the last green weekly run.
+
+The Windows installer jobs (`installer` and `switch` lanes: build, install, update
+and uninstall on a clean runner, and the switch script) start on a ready PR only
+when a file changed that can break installing, updating, the daemon start or the
+switch; a draft never starts them. See `docs/windows-installer.md`. Add the
+`ci:installer` label to run them for any other PR. A push to `main` runs them when
+such a file changed and no PR run proved it, and the release workflow starts only
+after a green run, so such a commit is never released untested.
+
+A PR that changes only docs, release notes (`frontend/release-notes/`) or
+`frontend/docs/` starts no lane. A PR that changes only unit tests
+(`*.test.ts`, `*.test.tsx`, `*.test.mjs`) starts typecheck and the related vitest
+files, not the Playwright renderer smoke or the Electron boundary job; Go tests
+start the Go lane, and the CLI E2E lane only for `backend/internal/cli/` tests.
 
 On a PR, vitest runs the tests related to the changed frontend files plus the
 files listed in `frontend/scripts/ci-vitest-always-run.txt`. Add a test to that

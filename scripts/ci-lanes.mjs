@@ -18,7 +18,7 @@ const GO_TEST = /_test\.go$/;
 // Go and boundary lanes, and by the weekly run, which runs the installer test in full.
 const INSTALLER_SCRIPTS = /^scripts\/windows-installer\/(?!(switch-to-installed|check-switch)\.ps1$|e2e\/(switch\.ps1|daily-sim\/))/;
 const SWITCH_SCRIPTS = /^scripts\/windows-installer\/(switch-to-installed|check-switch)\.ps1$|^scripts\/windows-installer\/e2e\/(switch\.ps1|stub-agent\.go|daily-sim\/)|^scripts\/daily-ao\//;
-const INSTALLER_BUILD_SCRIPTS = /^frontend\/scripts\/(build-(daemon|acp-runtime(-helpers)?|tmux|browser-extension|phone-app)|acp-runtime-versions|tmux-version|go-version|ensure-browser-runtime|prepare-(agent-browser|cloudflared)|phone-app-inputs)\.mjs$/;
+const INSTALLER_BUILD_SCRIPTS = /^frontend\/scripts\/(build-(daemon|acp-runtime(-helpers)?|tmux|browser-extension)|acp-runtime-versions|tmux-version|go-version|ensure-browser-runtime|prepare-(agent-browser|cloudflared))\.mjs$/;
 const INSTALLER = [
   /^frontend\/(src\/main\.ts|forge\.config\.ts|package\.json)$/,
   /^frontend\/src\/(main\/(daemon-[\w-]+|auto-updater|release-updates|update-[\w-]+|daily-update|feature-builds|process-start|desktop-quit|quit-confirm|tray-lifecycle)|shared\/daemon-[\w-]+)\.ts$/,
@@ -26,7 +26,7 @@ const INSTALLER = [
   /^frontend\/assets\/windows\//,
   INSTALLER_BUILD_SCRIPTS,
   /^backend\/cmd\/ao\/(?!.*_test\.go$)/,
-  /^backend\/internal\/(daemon|mobilepwa)\/(?!.*_test\.go$)/,
+  /^backend\/internal\/daemon\/(?!.*_test\.go$)/,
   /^backend\/internal\/httpd\/(router|server|lan_listener)\.go$/,
   /^backend\/go\.mod$/,
   INSTALLER_SCRIPTS,
