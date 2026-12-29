@@ -52,8 +52,8 @@ function openWaitingTab(open: (url: string, target: string) => Window | null): W
 		const tab = open("about:blank", "_blank");
 		if (!tab) return null;
 		try {
-			tab.document.title = "Opening";
-			tab.document.body.textContent = "Opening the page from your PC…";
+			tab.document.title = "Even openen";
+			tab.document.body.textContent = "De pagina van je pc wordt geopend…";
 		} catch {
 			// A tab that cannot be written to is still a tab.
 		}
@@ -86,18 +86,18 @@ export function describeShareError(error: unknown, port: number): string {
 	if (error instanceof ApiError) {
 		switch (error.code) {
 			case "NOTHING_RUNNING":
-				return `Nothing is running on port ${port} on your PC.`;
+				return `Er draait niets op poort ${port} op je pc.`;
 			case "TAILSCALE_UNAVAILABLE":
-				return "Tailscale is not available on your PC. Turn it on there and try again.";
+				return "Tailscale is niet beschikbaar op je pc. Zet het daar aan en probeer het opnieuw.";
 			case "PORT_REFUSED":
-				return "This address belongs to Ayo itself and cannot be opened here.";
+				return "Dit adres hoort bij Ayo zelf en kan hier niet worden geopend.";
 			case "INVALID_PORT":
-				return "That is not a valid address.";
+				return "Dit is geen geldig adres.";
 			case "PHONE_ONLY":
-				return "Open this page from the phone app.";
+				return "Open deze pagina vanuit de app op je telefoon.";
 		}
 		// An older Ayo on the PC has no such route.
-		if (error.status === 404 || error.status === 405 || error.status === 501) return "Update Ayo on your PC to open this page on your phone.";
+		if (error.status === 404 || error.status === 405 || error.status === 501) return "Werk Ayo op je pc bij om deze pagina op je telefoon te openen.";
 	}
 	return describeError(error);
 }

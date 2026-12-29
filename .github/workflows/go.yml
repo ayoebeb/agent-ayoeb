@@ -159,10 +159,13 @@ jobs:
       - name: Test Goose readiness and inventory
         run: go test -race -count=1 -timeout=10m -run '^Test(FindInstalledBinary|WarmReadinessAndFindInstalled|PresslyGoose|Refresh|Probe|ReadinessCoordinator)' ./internal/service/agent
 
+  # Lint and the generated-code drift check share a runner: each is short, they both want the
+  # Go build cache, and a runner of their own cost more in setup than the drift check takes.
   lint:
+    name: lint and codegen drift
     if: inputs.linux
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -206,37 +209,32 @@ jobs:
           # Blocking on the full ruleset: the tree is clean at zero findings, so
           # any new issue fails CI rather than being grandfathered.
 
-  codegen-drift:
-    if: inputs.linux
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
       # A warm build cache spares rebuilding the pinned sqlc on every run.
-      - uses: ./.github/actions/setup-go-cached
-        with:
-          name: codegen-drift
-
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: "24"
 
       - name: Regenerate storage queries with pinned sqlc
+        if: ${{ !cancelled() }}
         run: npm run sqlc
 
       - name: Check for generated storage drift
+        if: ${{ !cancelled() }}
         run: |
           git diff --exit-code -- backend/internal/storage/sqlite/gen
           test -z "$(git ls-files --others --exclude-standard -- backend/internal/storage/sqlite/gen)"
 
       - name: Install dependencies
+        if: ${{ !cancelled() }}
         run: npm ci
 
       - name: Regenerate API spec and TS types
+        if: ${{ !cancelled() }}
         run: npm run api
 
       # openapi.yaml drift is already caught by TestBuild_MatchesEmbedded in
       # the backend-core job (go test -race). Only schema.ts needs checking here.
       - name: Check for schema.ts drift
+        if: ${{ !cancelled() }}
         run: git diff --exit-code -- frontend/src/api/schema.ts

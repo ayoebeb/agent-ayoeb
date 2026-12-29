@@ -145,8 +145,8 @@ describe("the stylesheet", () => {
 		expect(body).toMatch(/position:\s*fixed/);
 		expect(body).toMatch(/overflow:\s*hidden/);
 		// The scrolling lists keep their own overflow.
-		expect(/\.pwa-scroll \{([^}]*)\}/.exec(css)?.[1]).toMatch(/overflow-y:\s*auto/);
-		expect(/\.pwa-messages \{([^}]*)\}/.exec(css)?.[1] ?? "overflow-y: auto").toMatch(/overflow-y:\s*(auto|scroll)/);
+		expect(/\.pwa-sc \{([^}]*)\}/.exec(css)?.[1]).toMatch(/overflow-y:\s*auto/);
+		expect(/\.pwa-chat-log \{([^}]*)\}/.exec(css)?.[1] ?? "").toMatch(/overflow-y:\s*(auto|scroll)/);
 	});
 
 	const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "pwa.css"), "utf8");
@@ -154,12 +154,14 @@ describe("the stylesheet", () => {
 	it("takes the corrected height in every full-height screen: app, overlays, sheets and sign-in", () => {
 		// No full-height rule uses 100dvh by itself: each reads --pwa-vh (or the keyboard's own height) first.
 		const bare = [...css.matchAll(/[^\n]*\b\d+dvh[^\n]*/g)].map((match) => match[0]!.trim()).filter((line) => !/var\(--pwa-(vh|vv-height), 100dvh\)/.test(line));
-		expect(bare).toEqual(["max-height: 46dvh;"]);
-		for (const selector of [".pwa-app", ".pwa-overlay", ".pwa-sheet-backdrop"]) {
+		expect(bare).toEqual([]);
+		for (const selector of [".pwa-app"]) {
 			const block = new RegExp(`${selector.replace(".", "\\.")} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
 			expect(block, selector).toMatch(/height:\s*var\(--pwa-vh/);
 		}
 		expect(/html,\s*body,\s*#root \{([^}]*)\}/.exec(css)?.[1]).toMatch(/height:\s*var\(--pwa-vh, 100%\)/);
+		// With the keyboard up, pages and sheets take the visible height, not the full one.
+		expect(/html\[data-kb\] \.pwa-pg \{([^}]*)\}/.exec(css)?.[1]).toMatch(/height:\s*var\(--pwa-vv-height/);
 	});
 });
 

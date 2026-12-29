@@ -1,79 +1,27 @@
 import { useState } from "react";
 import { describeError } from "../lib/api";
-import {
-	EVENT_LABEL,
-	isOpenRun,
-	runBadge,
-	stateText,
-	useAutopilotActions,
-	type AutopilotEvent,
-	type AutopilotView,
-} from "../lib/autopilot";
+import { EVENT_LABEL, isOpenRun, runBadge, stateText, useAutopilotActions, type AutopilotEvent, type AutopilotView } from "../lib/autopilot";
 import { useNow } from "../lib/queries";
 import { ago } from "../lib/time";
 import { Icon, Spinner } from "./Icon";
 import { Sheet } from "./Sheet";
 
-/** The short word on the chip in a chat's top bar. The full state is its accessible name. */
-function chipWord(view: AutopilotView | undefined): string {
+/** De regel boven de berichten van een chat met Autopilot: één tik opent het blad. */
+export function AutopilotStrip({ view, onOpen }: { view: AutopilotView | undefined; onOpen: () => void }) {
 	const run = view?.run;
-	if (!run || !isOpenRun(run)) return "Autonomous";
-	if (run.state === "parked") return "Parked";
-	if (run.state === "paused_usage_limit") return "Paused";
-	return "Autonomous";
-}
-
-/** The Autonomous chip of a chat: it starts a run, or (while one is open) shows its card. */
-export function AutopilotChip({ view, onPress }: { view: AutopilotView | undefined; onPress: () => void }) {
-	const run = view?.run;
-	const open = isOpenRun(run);
+	if (!run || !isOpenRun(run)) return null;
 	return (
-		<button aria-label={run && open ? runBadge(run) : "Autonomous"} className="pwa-mode" data-state={open ? run?.state : undefined} onClick={onPress} type="button">
-			<Icon name="bolt" size={18} />
-			{chipWord(view)}
+		<button className="pwa-run" data-state={run.state} onClick={onOpen} type="button">
+			{run.state === "running" ? <Spinner /> : <i aria-hidden="true" className="pwa-dot" data-w={run.state === "parked" || undefined} />}
+			<span className="pwa-run-title">{runBadge(run)}</span>
+			<Icon name="go" small />
 		</button>
-	);
-}
-
-/** Starts an Autonomous run: one task, and what it never does. The text is sent as typed, and stays when the start fails. */
-export function AutopilotStartSheet({ sessionId, task, onTask, onClose, onStarted }: { sessionId: string; task: string; onTask: (task: string) => void; onClose: () => void; onStarted: () => void }) {
-	const { start } = useAutopilotActions(sessionId);
-	const ready = task.trim().length > 0 && !start.isPending;
-	return (
-		<Sheet
-			as="form"
-			history
-			label="Autonomous"
-			onClose={onClose}
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (!ready) return;
-				start.mutate(task, { onSuccess: onStarted });
-			}}
-		>
-			<>
-				<div aria-hidden="true" className="pwa-grab" data-grab />
-				<h2>Autonomous</h2>
-				<p className="pwa-muted">Give this chat one task. It keeps working on it, without asking you anything, until it is done and checked.</p>
-				<div className="pwa-field">
-					<label htmlFor="pwa-autopilot-task">Task</label>
-					<textarea id="pwa-autopilot-task" onChange={(event) => onTask(event.target.value)} placeholder="Make the importer twice as fast and keep the tests green" rows={4} value={task} />
-				</div>
-				<p className="pwa-muted pwa-limits">It never spends money, weakens CI, pushes to main without review, deletes outside its workspace, uses admin rights, messages other people or changes credentials. Anything that needs one is parked for you.</p>
-				{start.isError ? <p className="pwa-error" role="alert">{describeError(start.error)}</p> : null}
-				<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!ready} type="submit">
-					<Icon name="bolt" size={22} />
-					{start.isPending ? "Starting…" : "Start Autonomous"}
-				</button>
-				<p className="pwa-hint">You can stop it at any time from this chat.</p>
-			</>
-		</Sheet>
 	);
 }
 
 function Fact({ label, children }: { label: string; children: string }) {
 	return (
-		<div className="pwa-fact">
+		<div>
 			<dt>{label}</dt>
 			<dd>{children}</dd>
 		</div>
@@ -88,8 +36,8 @@ function EventLine({ event, now }: { event: AutopilotEvent; now: number }) {
 				{event.summary ? ` · ${event.summary}` : ""}
 			</span>
 			<small>
-				{event.kind === "decision" && event.basedOn.length > 0 ? "Based on your past choices. " : ""}
-				{event.kind === "decision" && event.confidence === "low" ? "Low confidence: it took the safest option that can be undone. " : ""}
+				{event.kind === "decision" && event.basedOn.length > 0 ? "Gebaseerd op je eerdere keuzes. " : ""}
+				{event.kind === "decision" && event.confidence === "low" ? "Niet zeker: het koos de veiligste keuze die terug kan. " : ""}
 				{ago(event.createdAt, now)}
 			</small>
 		</li>
@@ -97,78 +45,80 @@ function EventLine({ event, now }: { event: AutopilotEvent; now: number }) {
 }
 
 /**
- * What Autonomous reports for a chat, with the desktop's words: the state, the
- * task, "Done when" and "Still open", the items parked for the person, the log
- * and the return report. Stop asks once. While a run is open the
- * card is one line, so the chat keeps the screen; a parked run opens by itself.
+ * Het Autopilot-blad van een chat. Zonder lopende ronde: één taak en wat het nooit doet. Met een ronde:
+ * de stand, de taak, "Klaar als", wat op jou wacht, wat het zelf besloot (met Ongedaan maken) en het logboek.
+ * Stoppen vraagt één keer. De tekst van de taak blijft bij een mislukte start.
  */
-export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: { view: AutopilotView; sessionId: string; expanded: boolean; onToggle: () => void; onStart: () => void }) {
+export function AutopilotSheet({ sessionId, view, task, onTask, onClose }: { sessionId: string; view: AutopilotView | undefined; task: string; onTask: (task: string) => void; onClose: () => void }) {
 	const actions = useAutopilotActions(sessionId);
 	const now = useNow();
 	const [confirmStop, setConfirmStop] = useState(false);
-	const run = view.run;
-	if (!run) return null;
+	const run = view?.run;
 	const open = isOpenRun(run);
-	const report = view.report;
-	const parked = report?.parked ?? view.parked;
+
+	if (!run || !open) {
+		const ready = task.trim().length > 0 && !actions.start.isPending;
+		return (
+			<Sheet
+				as="form"
+				label="Autopilot"
+				onClose={onClose}
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (ready) actions.start.mutate(task, { onSuccess: () => { onTask(""); onClose(); } });
+				}}
+			>
+				{(close) => (
+					<>
+						<h2>Autopilot</h2>
+						<p className="pwa-mu">Geef deze chat één taak. Hij werkt door zonder je iets te vragen, tot het klaar en gecontroleerd is.</p>
+						<label htmlFor="pwa-ap-task">Taak</label>
+						<textarea id="pwa-ap-task" onChange={(event) => onTask(event.target.value)} placeholder="Maak de import twee keer zo snel en laat de tests groen" rows={4} value={task} />
+						<p className="pwa-small">Hij geeft nooit geld uit, verzwakt geen controles, zet niets zonder review live, wist niets buiten zijn werkmap, gebruikt geen beheerdersrechten, stuurt niemand berichten en wijzigt geen wachtwoorden. Wat dat nodig heeft, wacht op jou.</p>
+						{actions.start.isError ? <p className="pwa-error" role="alert">{describeError(actions.start.error)}</p> : null}
+						<div className="pwa-ops">
+							<button className="pwa-bt" data-p disabled={!ready} type="submit">
+								<Icon name="bolt" />
+								{actions.start.isPending ? "Bezig…" : "Start Autopilot"}
+							</button>
+							<button className="pwa-bt" onClick={close} type="button">Sluiten</button>
+						</div>
+					</>
+				)}
+			</Sheet>
+		);
+	}
+
+	const report = view?.report;
+	const parked = report?.parked ?? view?.parked ?? [];
 	const decisions = report?.decisions ?? [];
 	const merged = report?.mergedPrs ?? [];
 	const gaps = report?.gaps ?? [];
+	const events = view?.events ?? [];
 	const error = [actions.stop, actions.resume, actions.resolveItem, actions.undoDecision].map((mutation) => mutation.error).find(Boolean);
 	const busy = actions.stop.isPending || actions.resume.isPending || actions.resolveItem.isPending || actions.undoDecision.isPending;
-	const title = open ? runBadge(run) : run.state === "done" ? "Autonomous finished" : "Autonomous stopped";
 
 	return (
-		<section aria-label="Autonomous" className="pwa-run" data-state={run.state}>
-			<div className="pwa-run-head">
-				<button aria-expanded={expanded} className="pwa-run-title" onClick={onToggle} type="button">
-					{run.state === "running" ? <Spinner /> : <i aria-hidden="true" className="pwa-dot" data-tone={run.state === "parked" ? "needs" : undefined} />}
-					<span>{title}</span>
-					<span className="pwa-run-chev" data-open={expanded}><Icon name="down" size={20} /></span>
-				</button>
-				{open ? (
-					<button aria-label="Stop Autonomous" className="pwa-button pwa-button-stop" disabled={actions.stop.isPending || confirmStop} onClick={() => setConfirmStop(true)} type="button">
-						<Icon filled name="stop" size={16} />
-						Stop
-					</button>
-				) : (
-					<button className="pwa-button pwa-button-secondary" onClick={onStart} type="button">
-						Start Autonomous
-					</button>
-				)}
-			</div>
-			{confirmStop ? (
-				<div aria-label="Confirm" className="pwa-confirm" role="alertdialog">
-					<p className="pwa-confirm-title">Stop Autonomous?</p>
-					<p className="pwa-muted">Stopping it ends the run and interrupts the current turn.</p>
-					<div className="pwa-row">
-						<button className="pwa-button pwa-button-secondary" onClick={() => setConfirmStop(false)} type="button">
-							Cancel
-						</button>
-						<button className="pwa-button pwa-button-primary" onClick={() => { setConfirmStop(false); actions.stop.mutate(); }} type="button">
-							Stop
-						</button>
-					</div>
-				</div>
-			) : null}
-			{error ? <p className="pwa-error" role="alert">Autonomous: {describeError(error)}</p> : null}
-			{expanded ? (
-				<div className="pwa-run-body">
-					<p className="pwa-muted" data-testid="autopilot-state">{stateText(run)}</p>
+		<Sheet label="Autopilot" onClose={onClose}>
+			{(close) => (
+				<>
+					<h2>{runBadge(run)}</h2>
+					<p className="pwa-mu" data-testid="autopilot-state">{stateText(run)}</p>
+					{error ? <p className="pwa-error" role="alert">Autopilot: {describeError(error)}</p> : null}
 					{parked.length > 0 ? (
-						<section aria-label="Waiting for you">
-							<h3 className="pwa-group">Waiting for you <span className="pwa-chip-count">{parked.filter((item) => !item.resolvedAt).length}</span></h3>
-							<ul className="pwa-parked">
+						<section aria-label="Wacht op jou">
+							<h2 className="pwa-h2" style={{ padding: 0 }}>Wacht op jou</h2>
+							<ul className="pwa-log">
 								{parked.map((item) => (
 									<li data-testid="autopilot-parked-item" key={item.id}>
-										<p className="pwa-parked-title">{item.summary}</p>
-										{item.detail ? <p className="pwa-muted">{item.detail}</p> : null}
+										<span>
+											{item.summary}
+											{item.detail ? <small>{item.detail}</small> : null}
+										</span>
 										{item.resolvedAt ? (
-											<span className="pwa-muted">Handled</span>
+											<small>Afgehandeld</small>
 										) : (
-											<button className="pwa-button pwa-button-secondary" disabled={busy} onClick={() => actions.resolveItem.mutate(item.id)} type="button">
-												Mark handled
-											</button>
+											<button className="pwa-bt pwa-bt-s" disabled={busy} onClick={() => actions.resolveItem.mutate(item.id)} type="button">Afgehandeld</button>
 										)}
 									</li>
 								))}
@@ -176,86 +126,75 @@ export function AutopilotCard({ view, sessionId, expanded, onToggle, onStart }: 
 						</section>
 					) : null}
 					{run.state === "parked" ? (
-						<button className="pwa-button pwa-button-primary pwa-button-big" disabled={actions.resume.isPending} onClick={() => actions.resume.mutate()} type="button">
-							Continue
-						</button>
+						<button className="pwa-bt" data-p disabled={actions.resume.isPending} onClick={() => actions.resume.mutate()} type="button">Ga door</button>
 					) : null}
 					<dl className="pwa-facts">
-						<Fact label="Task">{run.task}</Fact>
-						<Fact label="Done when">{run.criteria.trim() || "Not written yet. The agent writes it in its first turn."}</Fact>
-						{open && run.lastGap.trim() ? <Fact label="Still open">{run.lastGap}</Fact> : null}
+						<Fact label="Taak">{run.task}</Fact>
+						<Fact label="Klaar als">{run.criteria.trim() || "Nog niet opgeschreven. De agent doet dat in zijn eerste ronde."}</Fact>
+						{run.lastGap.trim() ? <Fact label="Nog open">{run.lastGap}</Fact> : null}
 					</dl>
-					{run.permissionsAllowed + run.permissionsDenied > 0 ? (
-						<p className="pwa-muted">Permission requests: {run.permissionsAllowed} allowed, {run.permissionsDenied} denied</p>
-					) : null}
-					{view.warnings.map((warning) => (
-						<p className="pwa-muted" key={warning}>{warning}</p>
+					{run.permissionsAllowed + run.permissionsDenied > 0 ? <p className="pwa-small">Toestemmingen: {run.permissionsAllowed} gegeven, {run.permissionsDenied} geweigerd</p> : null}
+					{(view?.warnings ?? []).map((warning) => (
+						<p className="pwa-small" key={warning}>{warning}</p>
 					))}
-
-					{decisions.length + merged.length + gaps.length > 0 ? (
-						<section aria-label="What Autonomous did">
-							<h3 className="pwa-group">What Autonomous did</h3>
-							{merged.length > 0 ? (
-								<>
-								<h3 className="pwa-group">Merged pull requests</h3>
-								<ul className="pwa-log">
-									{merged.map((pr) => (
-										<li key={pr.url}>
-											<span>{pr.title || pr.url}</span>
-										</li>
-									))}
-								</ul>
-								</>
-							) : null}
-							{decisions.length > 0 ? (
-								<>
-								<h3 className="pwa-group">Decisions it took instead of asking you</h3>
-								<ul className="pwa-log" data-testid="autopilot-decisions">
-									{decisions.map((decision) => (
-										<li key={decision.id}>
-											<span>
-												{decision.summary}
-												{decision.basedOn.length > 0 ? <small>Based on your past choices</small> : null}
-											</span>
-											{decision.resolvedAt ? (
-												<span className="pwa-muted">Undone</span>
-											) : (
-												<button className="pwa-button pwa-button-secondary pwa-button-small" disabled={busy} onClick={() => actions.undoDecision.mutate(decision.id)} type="button">
-													Undo
-												</button>
-											)}
-										</li>
-									))}
-								</ul>
-								</>
-							) : null}
-							{gaps.length > 0 ? (
-								<>
-									<h3 className="pwa-group">Not closed</h3>
-									<ul className="pwa-log">
-										{gaps.map((gap) => (
-											<li key={gap}>
-												<span>{gap}</span>
-											</li>
-										))}
-									</ul>
-								</>
-							) : null}
-						</section>
+					{merged.length > 0 ? (
+						<>
+							<h2 className="pwa-h2" style={{ padding: 0 }}>Samengevoegd</h2>
+							<ul className="pwa-log">{merged.map((pr) => <li key={pr.url}><span>{pr.title || pr.url}</span></li>)}</ul>
+						</>
 					) : null}
-
-					{view.events.length > 0 ? (
-						<section aria-label="Log">
-							<h3 className="pwa-group">Log</h3>
-							<ul className="pwa-log">
-								{view.events.slice(0, 6).map((event) => (
-									<EventLine event={event} key={event.id} now={now} />
+					{decisions.length > 0 ? (
+						<>
+							<h2 className="pwa-h2" style={{ padding: 0 }}>Besloten zonder jou te vragen</h2>
+							<ul className="pwa-log" data-testid="autopilot-decisions">
+								{decisions.map((decision) => (
+									<li key={decision.id}>
+										<span>
+											{decision.summary}
+											{decision.basedOn.length > 0 ? <small>Gebaseerd op je eerdere keuzes</small> : null}
+										</span>
+										{decision.resolvedAt ? (
+											<small>Teruggedraaid</small>
+										) : (
+											<button className="pwa-bt pwa-bt-s" disabled={busy} onClick={() => actions.undoDecision.mutate(decision.id)} type="button">Ongedaan maken</button>
+										)}
+									</li>
 								))}
 							</ul>
-						</section>
+						</>
 					) : null}
-				</div>
-			) : null}
-		</section>
+					{gaps.length > 0 ? (
+						<>
+							<h2 className="pwa-h2" style={{ padding: 0 }}>Niet dichtgekomen</h2>
+							<ul className="pwa-log">{gaps.map((gap) => <li key={gap}><span>{gap}</span></li>)}</ul>
+						</>
+					) : null}
+					{events.length > 0 ? (
+						<>
+							<h2 className="pwa-h2" style={{ padding: 0 }}>Logboek</h2>
+							<ul className="pwa-log">{events.slice(0, 6).map((event) => <EventLine event={event} key={event.id} now={now} />)}</ul>
+						</>
+					) : null}
+					{confirmStop ? (
+						<div aria-label="Zeker weten" role="alertdialog">
+							<p><b>Autopilot stoppen?</b></p>
+							<p className="pwa-mu">Dit beëindigt de ronde en onderbreekt de beurt die nu loopt.</p>
+							<div className="pwa-ops">
+								<button className="pwa-bt" data-r onClick={() => { setConfirmStop(false); actions.stop.mutate(undefined, { onSuccess: close }); }} type="button">Ja, stop</button>
+								<button className="pwa-bt" onClick={() => setConfirmStop(false)} type="button">Nee, terug</button>
+							</div>
+						</div>
+					) : (
+						<div className="pwa-ops">
+							<button aria-label="Stop Autopilot" className="pwa-bt" data-r disabled={actions.stop.isPending} onClick={() => setConfirmStop(true)} type="button">
+								<Icon name="stop" />
+								Stop Autopilot
+							</button>
+							<button className="pwa-bt" onClick={close} type="button">Sluiten</button>
+						</div>
+					)}
+				</>
+			)}
+		</Sheet>
 	);
 }

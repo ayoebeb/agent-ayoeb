@@ -93,7 +93,7 @@ async function fromWorkspace(api: Api, sessionId: string, path: string, line: nu
  * the same way. Failures are `ApiError`s: use `describeFileError` to show them.
  */
 export async function loadFile(api: Api, ref: FileRef, maxBytes = MAX_FILE_BYTES): Promise<LoadedFile> {
-	if (unsafePath(ref.path)) throw new ApiError(404, "FILE_NOT_FOUND", "File not found");
+	if (unsafePath(ref.path)) throw new ApiError(404, "FILE_NOT_FOUND", "Bestand niet gevonden");
 	if (ref.source === "artifact") return fromArtifacts(api, ref.sessionId, ref.path, maxBytes);
 	try {
 		return await fromWorkspace(api, ref.sessionId, ref.path, ref.line, maxBytes);
@@ -107,10 +107,10 @@ export async function loadFile(api: Api, ref: FileRef, maxBytes = MAX_FILE_BYTES
 /** Plain words for a file that did not open: gone, too big, or the PC not reachable. */
 export function describeFileError(error: unknown): string {
 	if (error instanceof ApiError) {
-		if (error.isOffline) return "Cannot reach your PC. Is Ayo running and Connect Mobile on?";
-		if (error.status === 413 || error.code === "FILE_TOO_LARGE" || error.code === "WORKSPACE_FILE_TOO_LARGE") return "This file is too big to open on the phone.";
-		if (error.status === 404 || error.status === 410) return "This file is gone. It may have been moved or deleted on your PC.";
-		if (error.code === "UNSUPPORTED_WORKSPACE_BLOB") return "The PC cannot send this kind of file to the phone.";
+		if (error.isOffline) return "Je pc is niet bereikbaar. Staat Ayo aan, en staat Verbinden met je telefoon aan?";
+		if (error.status === 413 || error.code === "FILE_TOO_LARGE" || error.code === "WORKSPACE_FILE_TOO_LARGE") return "Dit bestand is te groot om op je telefoon te openen.";
+		if (error.status === 404 || error.status === 410) return "Dit bestand is weg. Het is misschien verplaatst of verwijderd op je pc.";
+		if (error.code === "UNSUPPORTED_WORKSPACE_BLOB") return "Je pc kan dit soort bestand niet naar je telefoon sturen.";
 	}
 	return describeError(error);
 }

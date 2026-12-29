@@ -15,7 +15,7 @@ function lengthOf(doc: Document, css: string): string {
 	const height = probe.offsetHeight;
 	probe.remove();
 	// An engine that does not know the unit leaves the height at 0.
-	return height > 0 ? pt(height) : "not supported";
+	return height > 0 ? pt(height) : "niet ondersteund";
 }
 
 /** A safe-area inset as the engine resolves it. */
@@ -28,10 +28,10 @@ function insetOf(win: Env, side: "top" | "right" | "bottom" | "left"): string {
 	return value ? `${parseFloat(value) || 0} pt` : "n/a";
 }
 
-/** "26.1" from an iPhone's user agent, or "unknown". Only the version is read, never the whole string. */
+/** "26.1" from an iPhone's user agent, or "onbekend". Only the version is read, never the whole string. */
 export function iosVersion(userAgent: string): string {
 	const match = /OS (\d+)[_.](\d+)(?:[_.](\d+))?/.exec(userAgent);
-	return match ? [match[1], match[2], match[3]].filter((part) => part !== undefined).join(".") : "unknown";
+	return match ? [match[1], match[2], match[3]].filter((part) => part !== undefined).join(".") : "onbekend";
 }
 
 export function collectScreenDetails(win: Env = window as Env): Detail[] {
@@ -39,24 +39,24 @@ export function collectScreenDetails(win: Env = window as Env): Detail[] {
 	const root = win.document.documentElement;
 	const installed = win.navigator.standalone === true || win.matchMedia?.("(display-mode: standalone)").matches === true;
 	return [
-		{ label: "Opened as", value: installed ? "installed app" : "browser tab" },
-		{ label: "iOS version", value: iosVersion(win.navigator.userAgent) },
-		{ label: "Inner height", value: pt(win.innerHeight) },
-		{ label: "Inner width", value: pt(win.innerWidth) },
-		{ label: "Visual viewport height", value: pt(viewport?.height) },
-		{ label: "Visual viewport top", value: pt(viewport?.offsetTop) },
-		{ label: "Visual viewport scale", value: viewport?.scale === undefined ? "n/a" : String(viewport.scale) },
+		{ label: "Geopend als", value: installed ? "app op het beginscherm" : "tabblad in de browser" },
+		{ label: "iOS-versie", value: iosVersion(win.navigator.userAgent) },
+		{ label: "Hoogte van de pagina", value: pt(win.innerHeight) },
+		{ label: "Breedte van de pagina", value: pt(win.innerWidth) },
+		{ label: "Hoogte van het zichtbare deel", value: pt(viewport?.height) },
+		{ label: "Bovenkant van het zichtbare deel", value: pt(viewport?.offsetTop) },
+		{ label: "Zoom van het zichtbare deel", value: viewport?.scale === undefined ? "n/a" : String(viewport.scale) },
 		{ label: "100vh", value: lengthOf(win.document, "100vh") },
 		{ label: "100dvh", value: lengthOf(win.document, "100dvh") },
 		{ label: "100lvh", value: lengthOf(win.document, "100lvh") },
 		{ label: "100svh", value: lengthOf(win.document, "100svh") },
-		{ label: "Screen height", value: pt(win.screen.height) },
-		{ label: "Screen width", value: pt(win.screen.width) },
-		{ label: "Safe area top", value: insetOf(win, "top") },
-		{ label: "Safe area bottom", value: insetOf(win, "bottom") },
-		{ label: "Safe area left", value: insetOf(win, "left") },
-		{ label: "Safe area right", value: insetOf(win, "right") },
-		{ label: "Keyboard flag", value: root.hasAttribute("data-kb") ? "on" : "off" },
-		{ label: "Height correction", value: root.style.getPropertyValue("--pwa-vh") || "none" },
+		{ label: "Hoogte van het scherm", value: pt(win.screen.height) },
+		{ label: "Breedte van het scherm", value: pt(win.screen.width) },
+		{ label: "Veilig gebied boven", value: insetOf(win, "top") },
+		{ label: "Veilig gebied onder", value: insetOf(win, "bottom") },
+		{ label: "Veilig gebied links", value: insetOf(win, "left") },
+		{ label: "Veilig gebied rechts", value: insetOf(win, "right") },
+		{ label: "Toetsenbord", value: root.hasAttribute("data-kb") ? "aan" : "uit" },
+		{ label: "Hoogtecorrectie", value: root.style.getPropertyValue("--pwa-vh") || "geen" },
 	];
 }

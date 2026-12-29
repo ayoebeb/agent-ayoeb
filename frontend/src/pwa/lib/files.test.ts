@@ -38,11 +38,11 @@ describe("viewKindFor", () => {
 
 describe("describeFileError", () => {
 	it("says gone, too big and not reachable in plain words", () => {
-		expect(describeFileError(new ApiError(404, "ARTIFACT_FILE_NOT_FOUND", "x"))).toMatch(/gone/i);
-		expect(describeFileError(new ApiError(413, "FILE_TOO_LARGE", "x"))).toMatch(/too big/i);
-		expect(describeFileError(new ApiError(0, undefined, "x"))).toMatch(/cannot reach your pc/i);
+		expect(describeFileError(new ApiError(404, "ARTIFACT_FILE_NOT_FOUND", "x"))).toMatch(/is weg/i);
+		expect(describeFileError(new ApiError(413, "FILE_TOO_LARGE", "x"))).toMatch(/te groot/i);
+		expect(describeFileError(new ApiError(0, undefined, "x"))).toMatch(/niet bereikbaar/i);
 		// A script error is technical: the person gets a plain sentence, not "boom".
-		expect(describeFileError(new Error("boom"))).toBe("Something went wrong");
+		expect(describeFileError(new Error("boom"))).toBe("Er ging iets mis");
 	});
 });
 

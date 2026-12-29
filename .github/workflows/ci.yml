@@ -79,27 +79,38 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.lanes), 'mobile')
     uses: ./.github/workflows/mobile.yml
 
-  config:
+  # The Windows installer jobs (build, install/update/uninstall, switch script). See
+  # .github/workflows/windows-installer-e2e.yml for what each does and scripts/ci-lanes.mjs
+  # for when the lanes start: ready-for-review PRs that touch installer files, pushes to main
+  # that touch them, and the weekly run. Never a draft.
+  installer:
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.lanes), 'config')
+    if: contains(fromJSON(needs.changes.outputs.lanes), 'installer') || contains(fromJSON(needs.changes.outputs.lanes), 'switch')
+    uses: ./.github/workflows/windows-installer-e2e.yml
+    with:
+      e2e: ${{ contains(fromJSON(needs.changes.outputs.lanes), 'installer') }}
+      switch: ${{ contains(fromJSON(needs.changes.outputs.lanes), 'switch') }}
+
+  ci-ok:
+    if: always()
+    needs: [changes, go, cli-e2e, frontend, installer, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # The tests of the CI scripts take seconds, so they run here instead of on a runner of
+      # their own (a job bills at least a minute). A failure here fails ci-ok.
       - uses: actions/checkout@v4
+        if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.lanes), 'config')
 
       - uses: actions/setup-node@v4
+        if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.lanes), 'config')
         with:
           node-version: 24
 
       - name: Test CI scripts
+        if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.lanes), 'config')
         run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs
 
-  ci-ok:
-    if: always()
-    needs: [changes, go, cli-e2e, frontend, mobile, config]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
       - name: Check lane results
         env:
           NEEDS: ${{ toJSON(needs) }}

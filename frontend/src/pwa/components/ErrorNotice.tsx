@@ -1,12 +1,12 @@
 import { describeError } from "../lib/api";
 
-/** What went wrong, in words, with the one thing to do next: try again. */
+/** Wat er misging, in woorden, met het ene wat je kunt doen: opnieuw proberen. */
 export function ErrorNotice({ error, onRetry, retrying = false }: { error: unknown; onRetry: () => void; retrying?: boolean }) {
 	return (
-		<div className="pwa-error pwa-error-retry" role="alert">
+		<div className="pwa-error" role="alert">
 			<p>{describeError(error)}</p>
-			<button className="pwa-button pwa-button-secondary" disabled={retrying} onClick={onRetry} type="button">
-				{retrying ? "Trying…" : "Try again"}
+			<button className="pwa-bt" disabled={retrying} onClick={onRetry} type="button">
+				{retrying ? "Even proberen…" : "Probeer opnieuw"}
 			</button>
 		</div>
 	);

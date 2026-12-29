@@ -1,0 +1,162 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { baseRoutes, cleanPhone, signedIn } from "./test-app";
+import { fakePc, renderApp, standItem } from "./test-pc";
+
+cleanPhone();
+
+const ANSWER = "POST /api/v1/stand/projects/kas/items/q1/answer";
+const item = (over: Record<string, unknown> = {}) => standItem({ projectId: "kas", projectName: "Kassa", sessionId: "kas-orch", id: "q1", title: "Welke provider?", options: [{ label: "Mollie", recommended: true }, { label: "Stripe", recommended: false }], ...over });
+const stand = (items: unknown[], auto: unknown[] = []) => ({ ...baseRoutes, "GET /api/v1/stand": { items, auto } });
+const posts = (calls: ReturnType<typeof fakePc>, path: string) => calls.filter((call) => call.method === "POST" && call.path === path.replace("POST ", ""));
+
+describe("Voor jou", () => {
+	it("toont per ding dat wacht een volle kaart met de vraag, de uitleg en de knoppen, en de rest eronder", async () => {
+		signedIn();
+		fakePc(stand([item({ detail: "Mollie is goedkoper." }), item({ id: "q2", title: "Logo vervangen?", options: [] })]));
+		renderApp();
+
+		expect(await screen.findByRole("heading", { name: "Welke provider?" })).toBeInTheDocument();
+		expect(screen.getByText("Mollie is goedkoper.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Mollie" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Stripe" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Zelf typen" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Naar de chat" })).toBeInTheDocument();
+		// De tweede staat onder "Daarna", niet als tweede volle kaart.
+		expect(screen.getByText("Daarna")).toBeInTheDocument();
+		expect(screen.getAllByRole("heading", { name: /Welke provider|Logo vervangen/ })).toHaveLength(1);
+	});
+
+	it("verstuurt een keuze pas na 5 seconden, één keer, en de kaart is er dan al niet meer", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), [ANSWER]: { item: item() } });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }));
+		expect(screen.queryByRole("heading", { name: "Welke provider?" })).toBeNull();
+		expect(screen.getByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		expect(posts(calls, ANSWER)).toHaveLength(0);
+		await waitFor(() => expect(posts(calls, ANSWER)).toHaveLength(1), { timeout: 6000 });
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(posts(calls, ANSWER)).toHaveLength(1);
+		expect(posts(calls, ANSWER)[0]?.body).toMatchObject({ kind: "option", option: 0, revision: "r1" });
+	});
+
+	it("haalt een antwoord terug met Ongedaan maken: er gaat niets weg en de kaart komt terug", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), [ANSWER]: { item: item() } });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Stripe" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Ongedaan maken" }));
+
+		expect(await screen.findByRole("heading", { name: "Welke provider?" })).toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 5600));
+		expect(posts(calls, ANSWER)).toHaveLength(0);
+	});
+
+	it("stuurt het eerste antwoord meteen als er een tweede volgt", async () => {
+		signedIn();
+		const second = item({ id: "q2", title: "Tweede vraag" });
+		const calls = fakePc({ ...stand([item(), second]), [ANSWER]: {}, "POST /api/v1/stand/projects/kas/items/q2/answer": {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }));
+
+		await waitFor(() => expect(posts(calls, ANSWER)).toHaveLength(1));
+		expect(posts(calls, "POST /api/v1/stand/projects/kas/items/q2/answer")).toHaveLength(0);
+	});
+
+	it("stuurt meteen als de app naar de achtergrond gaat", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), [ANSWER]: {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }));
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		document.dispatchEvent(new Event("visibilitychange"));
+		await waitFor(() => expect(posts(calls, ANSWER)).toHaveLength(1));
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+	});
+
+	it("vraagt eerst 'Weet je het zeker?' bij wat moeilijk terug te draaien is", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item({ confirm: true, options: [{ label: "Ja, haal weg", recommended: true }, { label: "Laten", recommended: false }] })]), [ANSWER]: {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Ja, haal weg" }));
+
+		const sheet = await screen.findByRole("dialog", { name: "Weet je het zeker?" });
+		await userEvent.click(within(sheet).getByRole("button", { name: "Nee, terug" }));
+		expect(posts(calls, ANSWER)).toHaveLength(0);
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Weet je het zeker?" })).toBeNull());
+
+		await userEvent.click(screen.getByRole("button", { name: "Ja, haal weg" }));
+		const again = await screen.findByRole("dialog", { name: "Weet je het zeker?" });
+		await userEvent.click(within(again).getByRole("button", { name: "Ja, haal weg" }));
+		expect(await screen.findByText("Verstuurd: Ja, haal weg")).toBeInTheDocument();
+	});
+
+	it("laat je met eigen woorden antwoorden, met foto's, en onthoudt wat je typte", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), [ANSWER]: {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }));
+		let sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Nog niet, wacht op de bank");
+		await userEvent.upload(within(sheet).getByLabelText("Foto toevoegen"), [new File(["a"], "een.png", { type: "image/png" }), new File(["b"], "twee.png", { type: "image/png" })]);
+		await waitFor(() => expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(2));
+		// Eén foto weghalen kan.
+		await userEvent.click(within(sheet).getByRole("button", { name: "Foto 1 verwijderen" }));
+		expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1);
+
+		// Sluiten zonder te versturen: de tekst staat er nog als je terugkomt.
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(screen.getByRole("button", { name: "Zelf typen" }));
+		sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		expect(within(sheet).getByLabelText("Jouw antwoord")).toHaveValue("Nog niet, wacht op de bank");
+
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		expect(await screen.findByText(/Verstuurd: Nog niet, wacht op de bank met 1 foto/)).toBeInTheDocument();
+		await waitFor(() => expect(posts(calls, ANSWER)).toHaveLength(1), { timeout: 6500 });
+		const body = posts(calls, ANSWER)[0]!.body as { kind: string; text: string; attachments?: unknown[] };
+		expect(body).toMatchObject({ kind: "text", text: "Nog niet, wacht op de bank" });
+		expect(body.attachments).toHaveLength(1);
+	});
+
+	it("zet een kaart op Later, en die staat dan onder Later", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), "POST /api/v1/stand/projects/kas/items/q1/keep": {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Later" }));
+		await waitFor(() => expect(posts(calls, "POST /api/v1/stand/projects/kas/items/q1/keep")).toHaveLength(1));
+		expect(calls.find((call) => call.path.endsWith("/keep"))?.body).toMatchObject({ revision: "r1" });
+	});
+
+	it("zegt dat er niets verstuurd is als je pc niet bereikbaar is", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([item()]), [ANSWER]: {} });
+		renderApp();
+		await screen.findByRole("button", { name: "Mollie" });
+		vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+		window.dispatchEvent(new Event("offline"));
+		await userEvent.click(screen.getByRole("button", { name: "Mollie" }));
+		expect(await screen.findByText(/Je pc is niet bereikbaar. Er is niets verstuurd/)).toBeInTheDocument();
+		expect(posts(calls, ANSWER)).toHaveLength(0);
+		vi.restoreAllMocks();
+	});
+
+	it("laat een bericht zonder vraag afvinken met Gedaan en een commando kopiëren", async () => {
+		signedIn();
+		fakePc(stand([item({ id: "i1", title: "Draai de migratie", category: "do", options: [], command: "npm run klaar", detail: "" })]));
+		renderApp();
+		expect(await screen.findByRole("button", { name: "Gedaan" })).toBeInTheDocument();
+		expect(screen.getByText("npm run klaar")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Kopieer opdracht" })).toBeInTheDocument();
+	});
+
+	it("toont een lege staat als niets wacht", async () => {
+		signedIn();
+		fakePc(stand([]));
+		renderApp();
+		expect(await screen.findByText(/Niets wacht op jou/i)).toBeInTheDocument();
+	});
+});

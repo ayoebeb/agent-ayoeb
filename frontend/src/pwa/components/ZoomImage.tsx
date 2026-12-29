@@ -38,7 +38,7 @@ export function ZoomImage({ src, alt }: { src: string; alt: string }) {
 	};
 
 	return (
-		<div className="pwa-zoom" onPointerCancel={up} onPointerDown={down} onPointerMove={move} onPointerUp={up}>
+		<div className="pwa-zoom" data-no-swipe={view.scale > 1.01 || undefined} onPointerCancel={up} onPointerDown={down} onPointerMove={move} onPointerUp={up}>
 			<img alt={alt} draggable={false} src={src} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
 		</div>
 	);

@@ -13,7 +13,7 @@ export type Picked = Outgoing & { id: string; name: string; previewUrl?: string;
 /** Why a file did not go in the box, in plain words. */
 export class TooBigError extends PlainError {
 	constructor(name: string, size: number) {
-		super(`${name} is too big to send from the phone (${formatBytes(size)}). The most is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
+		super(`${name} is te groot om vanaf je telefoon te sturen (${formatBytes(size)}). Het maximum is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
 		this.name = "TooBigError";
 	}
 }
@@ -27,7 +27,7 @@ export async function pickFile(file: File): Promise<Picked> {
 		if (size > MAX_UPLOAD_BYTES) throw new TooBigError(image.name, size);
 		return { kind: "image", id, name: image.name, previewUrl: image.previewUrl, size, image: { mimeType: image.mimeType, data: image.data } };
 	}
-	if (file.size > MAX_UPLOAD_BYTES) throw new TooBigError(file.name || "This file", file.size);
+	if (file.size > MAX_UPLOAD_BYTES) throw new TooBigError(file.name || "Dit bestand", file.size);
 	const data = dataUrlToBase64(await readAsDataUrl(file));
-	return { kind: "file", id, name: file.name || "file", size: file.size, file: { mimeType: file.type || "application/octet-stream", data } };
+	return { kind: "file", id, name: file.name || "bestand", size: file.size, file: { mimeType: file.type || "application/octet-stream", data } };
 }

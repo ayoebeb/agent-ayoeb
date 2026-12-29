@@ -1,73 +1,78 @@
-import { useState, type FormEvent, type RefObject } from "react";
-import { NEW_TASK_DRAFT_KEY, useDraft } from "../lib/drafts";
-import { Icon } from "../components/Icon";
+import { useRef, useState } from "react";
+import { Mark } from "../components/Mark";
+import { PhotoPicker, Thumbs } from "../components/Photos";
+import { Sheet } from "../components/Sheet";
 import { describeError } from "../lib/api";
-import { useBackToClose } from "../lib/back";
-import { usePanel } from "../lib/panel";
+import { NEW_TASK_DRAFT_KEY, useDraft } from "../lib/drafts";
 import { useProjects, useStartTask } from "../lib/queries";
+import { NOT_REACHABLE, useReach } from "../lib/reach";
+import { showToast } from "../lib/toast";
+import { pasteImages, usePhotos } from "../lib/use-photos";
 
-/** Pick a project from a short list, write the task, start it. */
-export function NewTaskSheet({ onClose }: { onClose: () => void }) {
-	const panel = usePanel({ kind: "rise", onClose });
-	useBackToClose(true, panel.closeFromHistory);
+/** Kies een project, schrijf wat er moet gebeuren (met foto's als je wilt) en start. Ayo kiest zelf de agents. */
+export function NewTaskSheet({ onClose, projectId }: { onClose: () => void; projectId?: string }) {
 	const projects = useProjects();
 	const start = useStartTask();
+	const { online } = useReach();
 	const choices = (projects.data ?? []).filter((project) => project.kind !== "scratch" && !project.folderMissing);
-	const [projectId, setProjectId] = useState("");
-	// The task text is kept as it is typed (Cancel, swipe down and the back gesture keep it); starting the task clears it.
-	const { text: brief, change: setBrief, clear: clearBrief } = useDraft(NEW_TASK_DRAFT_KEY);
-	const selected = projectId || choices[0]?.id || "";
+	const [picked, setPicked] = useState(projectId ?? "");
+	const selected = choices.find((project) => project.id === picked) ?? choices[0];
+	// Wat je schrijft blijft bewaard (Annuleren, naar beneden vegen en het terug-gebaar), tot de taak is gestart.
+	const draft = useDraft(NEW_TASK_DRAFT_KEY);
+	const photos = usePhotos();
+	const box = useRef<HTMLTextAreaElement>(null);
+	const [error, setError] = useState<string>();
 
-	async function submit(event: FormEvent) {
-		event.preventDefault();
-		const task = brief.trim();
-		if (!selected || !task || start.isPending) return;
+	async function submit(close: () => void) {
+		const brief = draft.text.trim();
+		if (!brief) return box.current?.focus();
+		if (!selected || start.isPending) return;
+		if (!online) return showToast(NOT_REACHABLE, { tone: "error" });
+		setError(undefined);
 		try {
-			await start.mutateAsync({ projectId: selected, brief: task });
-			clearBrief();
-			panel.close();
-		} catch {
-			// The error shows below, and the task text stays in the box.
+			await start.mutateAsync({ projectId: selected.id, brief, attachments: photos.photos.map(({ mimeType, data }) => ({ mimeType, data })) });
+			draft.clear();
+			photos.clear();
+			close();
+			showToast(`Taak gestart bij ${selected.name}`);
+		} catch (failure) {
+			setError(describeError(failure));
 		}
 	}
 
 	return (
-		<div aria-label="New task" aria-modal="true" className="pwa-overlay pwa-rise" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
-			<header className="pwa-nav" ref={panel.grabRef as RefObject<HTMLElement>}>
-				<button className="pwa-back" onClick={panel.close} type="button">
-					Cancel
-				</button>
-				<span className="pwa-nav-title">New task</span>
-				<span />
-			</header>
-			<form className="pwa-form" onSubmit={(event) => void submit(event)}>
-				<div className="pwa-form-scroll">
-					<fieldset className="pwa-field">
-						<legend>Project</legend>
-						{projects.isSuccess && choices.length === 0 ? <p className="pwa-muted">There is no project on this PC yet.</p> : null}
-						<div aria-label="Project" className="pwa-choice-list" role="radiogroup">
-							{choices.map((project) => (
-								<label className="pwa-choice" key={project.id}>
-									<input checked={selected === project.id} name="pwa-task-project" onChange={() => setProjectId(project.id)} type="radio" value={project.id} />
-									<span>{project.name}</span>
-									<Icon name="check" size={22} />
-								</label>
-							))}
-						</div>
-					</fieldset>
-					<div className="pwa-field">
-						<label htmlFor="pwa-task-brief">Task</label>
-						<textarea id="pwa-task-brief" onChange={(event) => setBrief(event.target.value)} placeholder="What should the worker do?" rows={7} value={brief} />
+		<Sheet
+			as="form"
+			label="Nieuwe taak"
+			onClose={onClose}
+			onSubmit={(event) => event.preventDefault()}
+		>
+			{(close) => (
+				<>
+					<h2>Nieuwe taak</h2>
+					<p className="pwa-card-d">Schrijf wat er moet gebeuren. Ayo kiest zelf de agents.</p>
+					<p className="pwa-lb" id="pwa-task-project">Project</p>
+					{projects.isSuccess && choices.length === 0 ? <p className="pwa-card-d">Er staat nog geen project op je pc.</p> : null}
+					<div aria-labelledby="pwa-task-project" className="pwa-pk" role="group">
+						{choices.map((project) => (
+							<button aria-pressed={selected?.id === project.id} key={project.id} onClick={() => setPicked(project.id)} type="button">
+								<Mark id={project.id} name={project.name} small />
+								{project.name}
+							</button>
+						))}
 					</div>
-					{start.isError ? <p className="pwa-error" role="alert">{describeError(start.error)}</p> : null}
-				</div>
-				<div className="pwa-dock">
-					<button className="pwa-button pwa-button-primary pwa-button-big" disabled={!selected || !brief.trim() || start.isPending} type="submit">
-						{start.isPending ? "Starting…" : "Start"}
-					</button>
-					<p className="pwa-hint">The worker starts on your PC.</p>
-				</div>
-			</form>
-		</div>
+					<label htmlFor="pwa-task">Taak</label>
+					<textarea id="pwa-task" onChange={(event) => draft.change(event.target.value)} onPaste={(event) => pasteImages(event, photos.add)} placeholder="Bijvoorbeeld: maak de zoekbalk sneller" ref={box} value={draft.text} />
+					<Thumbs items={photos.photos} onRemove={photos.remove} />
+					<PhotoPicker onFiles={(files) => void photos.add(files)} />
+					{photos.error || error ? <p className="pwa-msg-err" role="alert">{photos.error || error}</p> : null}
+					<div className="pwa-ops">
+						<button className="pwa-bt" data-p disabled={!selected || start.isPending} onClick={() => void submit(close)} type="button">
+							{start.isPending ? "Even starten…" : "Start taak"}
+						</button>
+					</div>
+				</>
+			)}
+		</Sheet>
 	);
 }

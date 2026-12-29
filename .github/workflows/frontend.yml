@@ -123,6 +123,7 @@ jobs:
           ! hdiutil info | grep -q ao-dmg-check
 
   typecheck:
+    name: typecheck and product UI
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -174,6 +175,16 @@ jobs:
 
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
+
+      # The product UI package's own checks. This job already installed its dependencies, and a
+      # separate runner for them cost more in setup than the checks take.
+      - name: Verify product UI package
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'product-ui') }}
+        working-directory: packages/product-ui
+        run: |
+          npm run typecheck
+          npm test
+          npm pack --dry-run
 
   vitest:
     if: contains(fromJSON(inputs.lanes), 'frontend')
@@ -232,8 +243,12 @@ jobs:
             npx vitest related --run --passWithNoTests --shard=${{ matrix.shard }}/2 "${related[@]}" "${always[@]}"
           fi
 
+  # The Electron boundary checks (lane boundary) and the browser integrations (lane frontend) share
+  # one runner: both need the frontend install with its Electron binary, and each is under a
+  # minute of work.
   boundary:
-    if: contains(fromJSON(inputs.lanes), 'boundary')
+    name: boundary and browser integration
+    if: contains(fromJSON(inputs.lanes), 'boundary') || contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -261,11 +276,13 @@ jobs:
           done
 
       - uses: actions/setup-go@v5
+        if: contains(fromJSON(inputs.lanes), 'boundary')
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Verify terminal origin boundary in real Electron
+        if: contains(fromJSON(inputs.lanes), 'boundary')
         working-directory: backend
         run: |
           # Keep lazy-download output out of the executable-path capture.
@@ -273,11 +290,13 @@ jobs:
           AO_MUX_ELECTRON="$(node -p "require('../frontend/node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestMuxOriginElectron$' ./internal/httpd
 
       - name: Verify daemon browser boundary in real Electron
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'boundary') }}
         working-directory: backend
         run: |
           AO_BOUNDARY_ELECTRON="$(node -p "require('../frontend/node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestBrowserBoundaryElectron$' ./internal/httpd
 
       - name: Verify mobile control boundary in real Electron
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'boundary') }}
         working-directory: backend
         run: |
           # Install first so lazy-download output cannot become part of the executable path.
@@ -286,67 +305,17 @@ jobs:
           test -x "$electron_binary"
           AO_MOBILE_CONTROL_ELECTRON="$electron_binary" xvfb-run -a go test -count=1 -run '^TestMobileControlOriginElectron$' ./internal/httpd
 
-  postcondition:
-    if: contains(fromJSON(inputs.lanes), 'frontend')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        run: |
-          for attempt in 1 2 3; do
-            if npm ci; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            echo "npm ci failed; retrying Electron dependency download ($attempt/3)"
-          done
-
       - name: Prepare pinned agent-browser runtime
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'frontend') }}
         run: npm run browser-runtime:prepare -- --quiet
 
       - name: Run guarded-navigation browser integration
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'frontend') }}
         run: npm run test:browser-postcondition-integration
 
       - name: Run browser download integration
+        if: ${{ !cancelled() && contains(fromJSON(inputs.lanes), 'frontend') }}
         run: npm run test:browser-download-integration
-
-  product-ui:
-    if: contains(fromJSON(inputs.lanes), 'product-ui')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: packages/product-ui
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: packages/product-ui/package-lock.json
-
-      - name: Install product UI dependencies
-        run: npm ci
-
-      - name: Verify product UI package
-        run: |
-          npm run typecheck
-          npm test
-          npm pack --dry-run
 
   renderer-smoke:
     # RENDERER smoke (issue #2483, renderer slice) — the Playwright specs that run
@@ -356,7 +325,8 @@ jobs:
     # exercised by the packaged-app pod gate (#2697), not here.
     # playwright.config starts `dev:web` itself (webServer); the pinned container
     # provides Chromium and its system dependencies without a live apt install.
-    if: contains(fromJSON(inputs.lanes), 'frontend')
+    # Its own lane: a change to unit tests only does not start it.
+    if: contains(fromJSON(inputs.lanes), 'renderer')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Two runners, half the spec files each: the suite is bound by the single

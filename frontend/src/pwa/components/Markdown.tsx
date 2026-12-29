@@ -106,7 +106,7 @@ const COMPONENTS: Components = {
 		return <pre className="pwa-pre">{isValidElement(only) ? only : children}</pre>;
 	},
 	table: ({ children }) => (
-		<div className="pwa-table-scroll" role="region" tabIndex={0} aria-label="Table">
+		<div className="pwa-table-scroll" role="region" tabIndex={0} aria-label="Tabel">
 			<table>{children}</table>
 		</div>
 	),

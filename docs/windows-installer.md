@@ -234,12 +234,27 @@ or rebuild the installer from the same commit before switching back to the insta
 
 ## Automated test on a throwaway runner
 
-`.github/workflows/windows-installer-e2e.yml` runs on a pull request that changes the installer, the main
-process or the daemon (`frontend/src/main*`, `forge.config.ts`, `makers`, `assets/windows`, the daemon sources,
-`scripts/windows-installer`). It never runs on the owner's computer: `scripts/windows-installer/e2e/run.ps1` refuses
-to run outside GitHub Actions. Three installers of the commit are built in parallel (an old stand-in stamped 0.15.3 with the previous
-maker's product name, Ayo 0.16.1, and 0.16.2), then one Windows runner, within 30 minutes, with a `~/.ao` filled with
-invented projects, sessions and sentinel files:
+`.github/workflows/windows-installer-e2e.yml` is called by the `installer` job of CI (`ci.yml`) when
+`scripts/ci-lanes.mjs` picks its lane. It never runs on the owner's computer: `scripts/windows-installer/e2e/run.ps1`
+refuses to run outside GitHub Actions. When it runs:
+
+- on a pull request that is ready for review, never a draft, once per head commit, and only when a file changed that can
+  break installing, updating, starting the daemon or the switch (`INSTALLER` and `SWITCH` in `scripts/ci-lanes.mjs`:
+  `frontend/src/main.ts`, `forge.config.ts`, the update and daemon files of `frontend/src/main`, `makers/maker-nsis.ts`,
+  `assets/windows`, the build scripts that make the packaged daemon, `backend/cmd/ao`, `backend/internal/daemon`, `backend/internal/agentlaunch`,
+  the httpd server wiring, `backend/go.mod`, `scripts/windows-installer`, `scripts/daily-ao`);
+- on a push to main when such a file changed and no PR run proved it, so a commit whose installer files changed is never
+  released without a green installer test (the release workflow starts only after a green CI run on main);
+- every week, in full, in the weekly CI run; and by hand (Run workflow), or with the `ci:installer` label on a PR.
+
+The install, update and uninstall test and the switch script test are separate lanes: a change to only the switch script, the
+daily scripts or their own test starts only the switch test, which needs no build of the commit.
+
+One installer of the commit is built (stamped one patch above the latest published release, so the updater offers it). The
+old version of the update is the latest published installer itself, checked against its `sha256.txt`, so the update that runs
+is the real one: published release to this commit. The old-app stand-in (stamped 0.15.3 with the previous maker's product
+name) is built once and cached; bump `LEGACY_STANDIN_REVISION` in the workflow to throw the cache away. Then one Windows
+runner, within 30 minutes, with a `~/.ao` filled with invented projects, sessions and sentinel files:
 
 1. install the old build, then Ayo over it: same folder, not nested, Start menu link;
 2. start Ayo: window stays up, daemon on port 3001 from `~/.ao/app-bin`, invented data visible, `/m/` served;
@@ -247,7 +262,9 @@ invented projects, sessions and sentinel files:
 4. real update through the updater against a local fake release feed: it asks first, installs only on the click, the
    session keeps running, the daemon ends on the new build;
 5. `--daemon-only` without a window, then a normal start that finds the same session still running, then `--start-minimized`;
-6. uninstall: program gone, `~/.ao` unchanged (file list and SHA-256 of every file).
+6. uninstall: program gone, `~/.ao` unchanged (file list and SHA-256 of every file);
+7. the installer of this commit over the old stand-in on the same `~/.ao`, then start it (step 1 used the released installer, so
+   this is what tests a change to the installer itself).
 
 What the runs found and fixed (all visible in the history of PR 111):
 

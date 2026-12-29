@@ -12,15 +12,26 @@ import { Motion, place, prefersReducedMotion, runFade, runSpring, SPRING_FLICK, 
  */
 export type PanelKind = "push" | "rise" | "sheet" | "fade";
 
+/** The page underneath moves this far (as a share of the width) while a page slides over it, like iOS. */
+const PARALLAX = 0.28;
+/** The scrim behind a pushed page is this dark while the page covers the one underneath. */
+const PUSH_DIM = 0.38;
+/** A swipe that starts this close to the left edge belongs to iOS's own back gesture. */
+export const EDGE_PX = 20;
+
 /** The top of a sheet takes a pull down even when its content could scroll: the grab handle and the title around it. */
 const HANDLE_ZONE = 44;
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 
-function targetsFor(kind: PanelKind, panel: HTMLElement, scrim: HTMLElement | null, size: number): Target[] {
+function targetsFor(kind: PanelKind, panel: HTMLElement, scrim: HTMLElement | null, size: number, under: HTMLElement | null = null): Target[] {
 	switch (kind) {
-		case "push":
-			return [{ el: panel, frame: (value) => ({ transform: `translate3d(${value}px, 0, 0)` }) }];
+		case "push": {
+			const targets: Target[] = [{ el: panel, frame: (value) => ({ transform: `translate3d(${value}px, 0, 0)` }) }];
+			if (scrim) targets.push({ el: scrim, frame: (value) => ({ opacity: String(PUSH_DIM * clamp01(1 - value / size)) }) });
+			if (under) targets.push({ el: under, frame: (value) => ({ transform: `translate3d(${-(1 - clamp01(value / size)) * size * PARALLAX}px, 0, 0)` }) });
+			return targets;
+		}
 		case "rise":
 			return [{ el: panel, frame: (value) => ({ transform: `translate3d(0, ${value}px, 0)` }) }];
 		case "sheet": {
@@ -60,6 +71,16 @@ function scrollTopUnder(target: Element, panel: HTMLElement): number {
 	return 0;
 }
 
+/** Of er onder de vinger iets zijwaarts scrolt dat nog naar links terug kan (een tabel, een rij chips): dan is de veeg voor dat ding. */
+function scrolledSideways(target: Element, panel: HTMLElement): boolean {
+	for (let el: Element | null = target; el; el = el.parentElement) {
+		const overflow = getComputedStyle(el).overflowX;
+		if ((overflow === "auto" || overflow === "scroll") && el.scrollWidth > el.clientWidth + 1 && el.scrollLeft > 0) return true;
+		if (el === panel) break;
+	}
+	return false;
+}
+
 export type PanelHandle = {
 	/** The moving element. */
 	panelRef: React.RefObject<HTMLElement | null>;
@@ -77,18 +98,20 @@ export type PanelHandle = {
  * Arrival, leaving, and the drag-down of a sheet. Everything it moves can be
  * grabbed and reversed at any moment, and starts from where it is on the screen.
  */
-export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => void }): PanelHandle {
+export function usePanel({ kind, onClose, under }: { kind: PanelKind; onClose: () => void; under?: () => HTMLElement | null }): PanelHandle {
 	const panelRef = useRef<HTMLElement>(null);
 	const scrimRef = useRef<HTMLElement>(null);
 	const grabRef = useRef<HTMLElement>(null);
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
+	const underRef = useRef(under);
+	underRef.current = under;
 
 	const live = useRef({ motion: undefined as Motion | undefined, fade: undefined as { stop: () => void } | undefined, size: 1, leaving: false, committed: false, closed: false });
 
 	const targets = useCallback((): Target[] => {
 		const panel = panelRef.current;
-		return panel ? targetsFor(kind, panel, scrimRef.current, live.current.size) : [];
+		return panel ? targetsFor(kind, panel, scrimRef.current, live.current.size, underRef.current?.() ?? null) : [];
 	}, [kind]);
 
 	const finishClose = useCallback(() => {
@@ -99,7 +122,7 @@ export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => vo
 
 	const rest = useCallback(() => {
 		live.current.motion = undefined;
-		clearStyles(panelRef.current, scrimRef.current);
+		clearStyles(panelRef.current, scrimRef.current, underRef.current?.() ?? null);
 	}, []);
 
 	useLayoutEffect(() => {
@@ -117,7 +140,7 @@ export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => vo
 			const stops = fades.map((el) => runFade(el, 0, 1, 160, () => clearStyles(el)));
 			return () => {
 				stops.forEach((stop) => stop.stop());
-				clearStyles(panel, scrimRef.current);
+				clearStyles(panel, scrimRef.current, underRef.current?.() ?? null);
 			};
 		}
 		place(moving, state.size);
@@ -126,7 +149,7 @@ export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => vo
 			state.motion?.stop();
 			state.motion = undefined;
 			state.fade?.stop();
-			clearStyles(panel, scrimRef.current);
+			clearStyles(panel, scrimRef.current, underRef.current?.() ?? null);
 		};
 	}, [kind, rest, targets]);
 
@@ -238,6 +261,93 @@ export function usePanel({ kind, onClose }: { kind: PanelKind; onClose: () => vo
 			surface.removeEventListener("touchmove", onMove);
 			surface.removeEventListener("touchend", onEnd);
 			surface.removeEventListener("touchcancel", onEnd);
+		};
+	}, [finishClose, kind, rest, targets]);
+
+	// Terugvegen: een pagina die van rechts kwam, veeg je overal vanaf terug (behalve de rand: die is van iOS).
+	useEffect(() => {
+		if (kind !== "push") return;
+		const panel = panelRef.current;
+		if (!panel) return;
+		const state = live.current;
+		const tracker = new VelocityTracker();
+		let start: { x: number; y: number } | undefined;
+		let dragging = false;
+		let ignored = false;
+		let base = 0;
+		let from = 0;
+		let offset = 0;
+
+		const onStart = (event: TouchEvent) => {
+			const touch = event.touches[0];
+			const target = event.target instanceof Element ? event.target : undefined;
+			start = undefined;
+			dragging = false;
+			ignored = false;
+			if (!touch || event.touches.length !== 1 || !target || state.committed || state.closed) return;
+			// Tekst schrijven, een ingezoomde foto en iOS's eigen randgebaar horen niet bij ons.
+			if (touch.clientX < EDGE_PX || target.closest("input, textarea, select, [data-no-swipe]") || scrolledSideways(target, panel)) return;
+			start = { x: touch.clientX, y: touch.clientY };
+			tracker.reset();
+			tracker.push(event.timeStamp, touch.clientX);
+		};
+
+		const onMove = (event: TouchEvent) => {
+			const touch = event.touches[0];
+			if (!start || !touch || ignored) return;
+			const dx = touch.clientX - start.x;
+			const dy = touch.clientY - start.y;
+			if (!dragging) {
+				if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+					// Verticaal scrollen: dat is van de pagina.
+					ignored = true;
+					return;
+				}
+				if (dx < 8 || dx < Math.abs(dy) * 1.3) return;
+				dragging = true;
+				const held = state.motion?.stop() ?? { value: 0, velocity: 0 };
+				state.motion = undefined;
+				state.leaving = false;
+				window.getSelection?.()?.removeAllRanges();
+				panel.style.willChange = "transform";
+				base = held.value;
+				from = touch.clientX;
+				offset = base;
+			}
+			if (event.cancelable) event.preventDefault();
+			tracker.push(event.timeStamp, touch.clientX);
+			offset = Math.max(0, base + (touch.clientX - from));
+			place(targets(), offset);
+		};
+
+		const onEnd = (event: TouchEvent) => {
+			if (!dragging) {
+				start = undefined;
+				return;
+			}
+			dragging = false;
+			start = undefined;
+			const velocity = event.type === "touchcancel" ? 0 : tracker.velocity(event.timeStamp);
+			if (shouldDismiss({ offset, velocity, size: state.size })) {
+				state.leaving = true;
+				state.committed = true;
+				panel.style.pointerEvents = "none";
+				state.motion = runSpring(targets(), offset, state.size, velocity, SPRING_SHEET, finishClose);
+			} else {
+				const config: SpringConfig = Math.abs(velocity) > 300 ? SPRING_FLICK : SPRING_SHEET;
+				state.motion = runSpring(targets(), offset, 0, velocity, config, rest);
+			}
+		};
+
+		panel.addEventListener("touchstart", onStart, { passive: true });
+		panel.addEventListener("touchmove", onMove, { passive: false });
+		panel.addEventListener("touchend", onEnd);
+		panel.addEventListener("touchcancel", onEnd);
+		return () => {
+			panel.removeEventListener("touchstart", onStart);
+			panel.removeEventListener("touchmove", onMove);
+			panel.removeEventListener("touchend", onEnd);
+			panel.removeEventListener("touchcancel", onEnd);
 		};
 	}, [finishClose, kind, rest, targets]);
 
