@@ -43,8 +43,18 @@ jobs:
 
       - name: Install Cue test shells
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh fish
+          # The runner image usually has fresh enough package lists, so install first.
+          # Only when that fails, refresh the lists with a time limit (one retry: an
+          # apt-get update once took 199 s) and install again. If the shells still
+          # cannot be installed this step fails; the shell tests are never skipped.
+          install_shells() { sudo apt-get install -y --no-install-recommends zsh fish; }
+          if ! install_shells; then
+            for attempt in 1 2; do
+              sudo timeout 60 apt-get update && break
+              echo "apt-get update attempt $attempt failed or timed out"
+            done
+            install_shells || { echo "::error::could not install zsh and fish for the Cue shell tests"; exit 1; }
+          fi
 
       - name: Test
         env:
