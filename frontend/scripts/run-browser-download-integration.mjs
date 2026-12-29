@@ -51,7 +51,7 @@ try {
 	await build({
 		configFile: false,
 		logLevel: "error",
-		ssr: { noExternal: ["ws"] },
+		ssr: { noExternal: ["ws", "jsqr"] },
 		build: {
 			emptyOutDir: true,
 			outDir: bundleDirectory,
