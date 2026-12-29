@@ -103,7 +103,8 @@ test('a push that changes a path nobody listed as independent runs every lane in
 test('a push that only changes files no heavy lane reads runs only the lanes it touches, without macOS', () => {
   const none = { lanes: [], full: false, macos: false, vitest: '' };
   assert.deepEqual(pickLanes(push(['README.md', 'docs/ci.md', 'AGENTS.md', 'CONTRIBUTING.md'])), none);
-  assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'])), { ...none, lanes: ['config'] });
+  assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'])), { ...none, lanes: ['switch', 'config'] });
+  assert.deepEqual(pickLanes(push(['scripts/daily-ao/update.ps1'], { provenPr: true })), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['.github/ISSUE_TEMPLATE/config.yml'])), { ...none, lanes: ['config'] });
   assert.deepEqual(pickLanes(push(['packages/mobile/a.ts', 'README.md'])), { ...none, lanes: ['mobile'] });
   assert.deepEqual(pickLanes(push(['scripts/a.mjs', 'packages/mobile/a.ts'])), { ...none, lanes: ['mobile', 'config'] });
@@ -466,9 +467,20 @@ test('a merge whose PR run proved the installer jobs does not run them again, an
   const pick = pickLanes(push(['frontend/src/main/auto-updater.ts'], { provenPr: true }));
   assert.equal(pick.windowsOnly, true);
   assert.ok(!pick.lanes.includes('installer'));
-  const scripts = pickLanes(push(['scripts/windows-installer/e2e/run.ps1']));
+  // a script-only merge is independent too, and its proven PR run covers the installer jobs
+  const scripts = pickLanes(push(['scripts/windows-installer/e2e/run.ps1'], { provenPr: true }));
   assert.deepEqual(scripts.lanes, ['config']);
   assert.equal(scripts.full, false);
+});
+
+test('a push that is not a proven PR merge still runs the installer jobs its files hit, even when the rest is independent', () => {
+  for (const extra of [{}, { provenPr: false }]) {
+    const run = pickLanes(push(['scripts/windows-installer/e2e/run.ps1'], extra));
+    assert.deepEqual(run.lanes, ['installer', 'config']);
+    assert.equal(run.full, false);
+    assert.deepEqual(pickLanes(push(['scripts/daily-ao/daily-ao-common.ps1', 'README.md'], extra)).lanes, ['switch', 'config']);
+  }
+  assert.deepEqual(pickLanes(push(['scripts/windows-installer/switch-to-installed.ps1'], { provenPr: true })).lanes, ['config']);
 });
 
 test('a proven PR run needs the installer job when its files called for it', () => {
@@ -499,13 +511,24 @@ test('nothing but macOS paths, labels and the weekly run starts a macOS job', ()
 
 // ---- docs, release notes and tests ----
 
-test('a PR that changes only docs or release notes starts no lane', () => {
-  assert.deepEqual(pickLanes(pr(['frontend/release-notes/nieuwe-knop.md'])).lanes, []);
+test('a PR that changes only docs starts no lane', () => {
   assert.deepEqual(pickLanes(pr(['frontend/docs/desktop-release.md', 'docs/windows-installer.md', 'README.md'])).lanes, []);
   // the merge of such a PR is independent too, so it does not start a full run
-  for (const path of ['frontend/release-notes/nieuwe-knop.md', 'frontend/docs/desktop-release.md']) {
-    assert.deepEqual(pickLanes(push([path])), { lanes: [], full: false, macos: false, vitest: '' }, path);
+  assert.deepEqual(pickLanes(push(['frontend/docs/desktop-release.md'])), { lanes: [], full: false, macos: false, vitest: '' });
+});
+
+test('a PR that changes only a release note runs only the vitest file that reads the notes', () => {
+  const pick = pickLanes(pr(['frontend/release-notes/nieuwe-knop.md']));
+  assert.deepEqual(pick.lanes, ['frontend']);
+  assert.equal(pick.vitest, 'makers/release-notes.test.ts');
+  assert.deepEqual(pickLanes(pr(['frontend/release-notes/a.md', 'frontend/release-notes/b.md'])).vitest, 'makers/release-notes.test.ts');
+});
+
+test('the three real-Electron httpd tests start the boundary lane when they change', () => {
+  for (const name of ['browser_boundary', 'mobile_origin', 'terminal_mux_origin']) {
+    assert.deepEqual(pickLanes(pr([`backend/internal/httpd/${name}_test.go`])).lanes, ['go', 'boundary'], name);
   }
+  assert.deepEqual(pickLanes(pr(['backend/internal/httpd/router_test.go'])).lanes, ['go']);
 });
 
 test('a PR that changes only frontend unit tests runs typecheck and the related vitest files, not the renderer smoke or the Electron boundary', () => {

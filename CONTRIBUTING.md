@@ -108,8 +108,9 @@ switch; a draft never starts them. See `docs/windows-installer.md`. Add the
 such a file changed and no PR run proved it, and the release workflow starts only
 after a green run, so such a commit is never released untested.
 
-A PR that changes only docs, release notes (`frontend/release-notes/`) or
-`frontend/docs/` starts no lane. A PR that changes only unit tests
+A PR that changes only docs or `frontend/docs/` starts no lane. A PR that changes
+only a release note (`frontend/release-notes/`) runs typecheck and the one vitest file
+that reads the notes. A PR that changes only unit tests
 (`*.test.ts`, `*.test.tsx`, `*.test.mjs`) starts typecheck and the related vitest
 files, not the Playwright renderer smoke or the Electron boundary job; Go tests
 start the Go lane, and the CLI E2E lane only for `backend/internal/cli/` tests.

@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-// Release-note files and frontend/docs are text nobody executes: they start no frontend lane.
-const FRONTEND = /^(frontend\/(?!native\/|release-notes\/|docs\/)|packages\/(product-ui|shared)\/)/;
+// frontend/docs is text nobody executes: it starts no frontend lane. Release notes do start it,
+// but only for the one vitest file that reads them (see vitestTarget), not the renderer smoke.
+const FRONTEND = /^(frontend\/(?!native\/|docs\/)|packages\/(product-ui|shared)\/)/;
+const NOTE = /^frontend\/release-notes\//;
 // What the Playwright renderer smoke and the real-Electron boundary read: product code and
 // the e2e specs, not the vitest unit tests or their setup (those run in the vitest jobs).
 const UNIT_TEST = /\.test\.(ts|tsx|mjs)$/;
-const FRONTEND_RUNTIME = { test: path => FRONTEND.test(path) && !UNIT_TEST.test(path) && !/^frontend\/src\/renderer\/test\//.test(path) };
+const FRONTEND_RUNTIME = { test: path => FRONTEND.test(path) && !NOTE.test(path) && !UNIT_TEST.test(path) && !/^frontend\/src\/renderer\/test\//.test(path) };
 const GO_TEST = /_test\.go$/;
 
 // The Windows installer end-to-end test installs, updates and uninstalls the app for real
@@ -41,7 +43,8 @@ export const LANES = {
   'cli-e2e': [/^backend\/(?!.*_test\.go$)/, /^backend\/internal\/cli\/.*_test\.go$/, /^test\/cli\//],
   frontend: [FRONTEND],
   renderer: [FRONTEND_RUNTIME],
-  boundary: [FRONTEND_RUNTIME, /^backend\/internal\/httpd\/(?!.*_test\.go$)/],
+  // The three real-Electron tests are skipped in the go lane without AO_*_ELECTRON; only this lane runs them.
+  boundary: [FRONTEND_RUNTIME, /^backend\/internal\/httpd\/(?!.*_test\.go$)/, /^backend\/internal\/httpd\/(browser_boundary|mobile_origin|terminal_mux_origin)_test\.go$/],
   installer: INSTALLER,
   switch: SWITCH,
   'product-ui': [/^packages\/product-ui\//],
@@ -92,8 +95,8 @@ const FILE_LIMIT = 3000;
 const INDEPENDENT_PATHS = [
   /^(README|AGENTS|CLAUDE|CONTEXT|CONTRIBUTING|DESIGN)\.md$/,
   /^docs\/.+\.md$/,
-  // Patch notes and release docs are text only the release workflow reads.
-  /^frontend\/(release-notes|docs)\//,
+  // Release docs are text only the release workflow reads.
+  /^frontend\/docs\//,
   /^scripts\//,
   /^\.github\/(?!workflows\/|actions\/)/,
   /^packages\/mobile\//,
@@ -176,8 +179,9 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
   }
   const lanes = Object.keys(LANES).filter(lane => {
     if (lane === 'mac-native') return macos;
-    // A push that is independent of every heavy lane was proven by its PR run, installer jobs included.
-    if (WINDOWS_E2E_LANES.includes(lane)) return !independentPush && windowsE2e(lane);
+    // Only a push whose PR run is proven to have run these jobs skips them; a direct push or a
+    // merge whose PR run was red, cancelled or never ran them runs the lanes its files hit.
+    if (WINDOWS_E2E_LANES.includes(lane)) return !(independentPush && provenPr) && windowsE2e(lane);
     return every || hit(lane);
   });
   return { lanes, full, macos, vitest: vitestTarget(lanes, every || paths.some(path => ALL_VITEST.test(path)), known) };
@@ -186,10 +190,12 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
 function vitestTarget(lanes, all, files) {
   if (!lanes.includes('frontend')) return '';
   const related = files
-    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/') && FRONTEND.test(file.filename))
+    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/') && FRONTEND.test(file.filename) && !NOTE.test(file.filename))
     .map(file => file.filename.slice('frontend/'.length));
   // A workflow file is read by a few vitest files; name them so the whole suite is not needed.
   if (files.some(file => WORKFLOW_FILE.test(file.filename))) related.push(...WORKFLOW_TESTS);
+  // makers/release-notes.test.ts reads every note file, which vitest related cannot see.
+  if (files.some(file => NOTE.test(file.filename))) related.push('makers/release-notes.test.ts');
   if (all || related.length === 0 || related.some(path => /\s/.test(path))) return 'all';
   return related.join(' ');
 }
