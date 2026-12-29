@@ -41,8 +41,10 @@ if (args[0] === 'list' || args.includes('-list')) {
 }
 `);
   chmodSync(fakeGo, 0o755);
+  // The workflow step runs in backend/ (working-directory), where ../.github resolves.
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
     encoding: 'utf8',
+    cwd: fileURLToPath(new URL('../backend/', import.meta.url)),
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CAPTURE: capture, INVENTORY: inventory },
   });
   const calls = readFileSync(capture, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -71,6 +73,21 @@ test('three core shards execute every non-dedicated package exactly once', t => 
     ran.push(...calls[0].filter(arg => arg.startsWith('example/')));
   }
   assert.deepEqual([...ran].sort(), [...core].sort());
+});
+
+test('weighted and unweighted packages each land in exactly one core shard', t => {
+  const block = job(go, 'backend-core');
+  // Names that go-package-weights.txt lists, plus ones it has never seen: a new package must still run once.
+  const listed = ['internal/httpd/controllers', 'e2e', 'internal/cli', 'internal/service/shellterm'].map(name => `example/backend/${name}`);
+  const unlisted = Array.from({ length: 5 }, (_, i) => `example/backend/internal/brandnew${i}`);
+  const ran = [];
+  for (const shard of [0, 1, 2]) {
+    const script = runStep(block, 'Test').replaceAll('${{ matrix.shard }}', String(shard));
+    const { result, calls } = execute(t, script, [...listed, ...unlisted, ...DEDICATED].join('\n') + '\n');
+    assert.equal(result.status, 0, result.stderr);
+    ran.push(...calls[0].filter(arg => arg.startsWith('example/')));
+  }
+  assert.deepEqual([...ran].sort(), [...listed, ...unlisted].sort());
 });
 
 test('an empty core selection fails rather than falsely passes', t => {
