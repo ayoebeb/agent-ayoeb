@@ -59,7 +59,7 @@ jobs:
           packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
           # Weighted, not round-robin: a few packages take a minute and most take
           # a second, so alternating by position left one shard twice as long.
-          selected=$(printf '%s\n' "$packages" | ../.github/scripts/go-shard.sh ${{ matrix.shard }} 3)
+          selected=$(printf '%s\n' "$packages" | "$(git rev-parse --show-toplevel)/.github/scripts/go-shard.sh" ${{ matrix.shard }} 3)
           test -n "$selected"
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 
