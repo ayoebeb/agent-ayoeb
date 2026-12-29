@@ -1,5 +1,5 @@
 ---
 kind: Opgelost
 ---
-**De balk onderaan zit weer helemaal onderaan.**
-**Een bericht dat niet verstuurd kon worden, of een half getypte reactie, blijft staan.**
+**iPhone-app: de balk staat weer helemaal onderaan.**
+**iPhone-app: je tekst blijft bewaard.** Ook als versturen mislukt of je halverwege stopt.
