@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 )
 
@@ -15,7 +16,7 @@ import (
 var stableExecutable atomic.Pointer[string]
 
 // Executable returns the ao that sessions, hooks and terminals should run:
-// the link UseStableExecutable keeps, or else this process's executable.
+// the link or copy UseStableExecutable keeps, or else this process's executable.
 func Executable() (string, error) {
 	if link := stableExecutable.Load(); link != nil {
 		return *link, nil
@@ -26,12 +27,23 @@ func Executable() (string, error) {
 // UseStableExecutable makes Executable return <dataDir>/runtime/ao-current/ao
 // when this daemon runs from an AppImage (the desktop sets AO_APPIMAGE), and
 // points that link at the current mount. Every start moves it, so sessions
-// started before a restart keep reaching the running app's ao. Anywhere else
-// Executable returns this process's own path.
+// started before a restart keep reaching the running app's ao. The installed
+// Windows app, whose daemon runs from a per-build folder, gets the same through
+// a copy refreshed at every start (see stablecopy.go). Anywhere else Executable
+// returns this process's own path.
 func UseStableExecutable(dataDir string, getenv func(string) string) error {
 	if getenv("AO_APPIMAGE") == "" {
 		stableExecutable.Store(nil)
-		return nil
+		if runtime.GOOS != "windows" {
+			return nil
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		// A copy that cannot be made leaves sessions on the build folder, as before.
+		_, err = useStableCopy(dataDir, exe)
+		return err
 	}
 	exe, err := os.Executable()
 	if err != nil {
