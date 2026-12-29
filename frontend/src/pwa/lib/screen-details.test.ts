@@ -18,7 +18,7 @@ describe("screen details", () => {
 
 	it("lists every value the owner needs for one screenshot", () => {
 		const labels = collectScreenDetails().map((detail) => detail.label);
-		for (const label of ["Geopend als", "iOS-versie", "Hoogte van de pagina", "Hoogte van het zichtbare deel", "Bovenkant van het zichtbare deel", "100vh", "100dvh", "100lvh", "Hoogte van het scherm", "Veilig gebied boven", "Veilig gebied onder", "Toetsenbord"]) {
+		for (const label of ["Geopend als", "iOS-versie", "Hoogte van de pagina", "Hoogte van het zichtbare deel", "Bovenkant van het zichtbare deel", "100vh", "100dvh", "100lvh", "Hoogte van het scherm", "Veilig gebied boven", "Veilig gebied onder", "Toetsenbord", "Onderkant van de app"]) {
 			expect(labels).toContain(label);
 		}
 	});
@@ -33,6 +33,19 @@ describe("screen details", () => {
 		document.documentElement.style.setProperty("--pwa-vh", "932px");
 		expect(value("Toetsenbord")).toBe("aan");
 		expect(value("Hoogtecorrectie")).toBe("932px");
+	});
+
+	it("says where the app ends against its window: it fits, or by how much it hangs below", () => {
+		const app = document.createElement("div");
+		app.id = "pwa-app";
+		document.body.append(app);
+		vi.stubGlobal("innerHeight", 873);
+		app.getBoundingClientRect = () => ({ bottom: 873 }) as DOMRect;
+		expect(value("Onderkant van de app")).toBe("873 pt, venster 873 pt: past in het venster");
+		app.getBoundingClientRect = () => ({ bottom: 932 }) as DOMRect;
+		expect(value("Onderkant van de app")).toBe("932 pt, venster 873 pt: 59 pt onder het venster");
+		app.remove();
+		expect(value("Onderkant van de app")).toBe("n/a");
 	});
 
 	it("holds no address or machine name", () => {

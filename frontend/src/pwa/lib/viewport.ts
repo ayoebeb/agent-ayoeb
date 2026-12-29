@@ -6,6 +6,14 @@
 // to the real height. Where the height is right it sets nothing, so the CSS keeps
 // its own 100dvh and nothing moves.
 //
+// The other state looks the same in the numbers but is the opposite: the installed app
+// runs in a window that starts BELOW the clock (the status bar is not part of the page).
+// innerHeight is then also the screen minus a status bar, but it is the true height of
+// the window, and safe-area-inset-top is 0. Correcting it would make the page a status
+// bar taller than its window and push the tab bar and every button below the screen.
+// So the height is corrected only when the page really is drawn behind the clock: the
+// top inset is a status bar high AND about equal to the gap.
+//
 // A page one status bar taller than its window could scroll by that much, and iOS
 // also scrolls the page itself when a field gets focus. A page left scrolled puts
 // the tab bar a status bar too high and cuts off the header, so in the installed
@@ -17,6 +25,8 @@ import { textFieldFocused } from "./keyboard";
 export const STATUS_BAR_MAX_PX = 80;
 /** A smaller gap is rounding, not a status bar. */
 export const STATUS_BAR_MIN_PX = 20;
+/** How far the gap and the top inset may differ and still be the same status bar. */
+export const INSET_TOLERANCE_PX = 4;
 
 export type Measure = {
 	innerWidth: number;
@@ -30,12 +40,16 @@ export type Measure = {
 	screenHeight: number;
 	/** navigator.standalone: only iOS has it, and it is true for the installed app. */
 	standalone: boolean;
+	/** env(safe-area-inset-top) right now. 0 when the page starts below the clock, or when it is not known. */
+	safeTop?: number;
 };
 
 /**
  * The height the page should be, or undefined when the height it already has is
  * right. Only the installed iOS app is corrected: in a Safari tab 100dvh already
  * is the visible height, and a keyboard (a gap far above a status bar) never counts.
+ * And only when the page is drawn behind the clock: a top inset of 0 means the window
+ * starts below it, and then the height it has is the true one.
  */
 export function correctedHeight(measure: Measure): number | undefined {
 	if (!measure.standalone) return undefined;
@@ -45,13 +59,28 @@ export function correctedHeight(measure: Measure): number | undefined {
 	const short = Math.min(measure.screenWidth, measure.screenHeight);
 	const screen = measure.innerWidth > measure.innerHeight ? short : long;
 	const gap = screen - seen;
-	return gap >= STATUS_BAR_MIN_PX && gap <= STATUS_BAR_MAX_PX ? screen : undefined;
+	if (gap < STATUS_BAR_MIN_PX || gap > STATUS_BAR_MAX_PX) return undefined;
+	const inset = measure.safeTop ?? 0;
+	if (inset < STATUS_BAR_MIN_PX || inset > STATUS_BAR_MAX_PX) return undefined;
+	return Math.abs(gap - inset) <= INSET_TOLERANCE_PX ? screen : undefined;
 }
 
 /** Late checks: the numbers iOS reports can still be settling just after a launch, a turn or a return. */
 const LATE_CHECKS_MS = [150, 500, 1500];
 
 type Env = Window & { navigator: Navigator & { standalone?: boolean } };
+
+/** env(safe-area-inset-top) as the engine resolves it now (it can settle late and changes on a turn), or 0. */
+export function readSafeTop(win: Env): number {
+	const doc = win.document;
+	if (!doc.body) return 0;
+	const probe = doc.createElement("div");
+	probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top, 0px)";
+	doc.body.appendChild(probe);
+	const value = Number.parseFloat(win.getComputedStyle(probe).getPropertyValue("padding-top"));
+	probe.remove();
+	return Number.isFinite(value) ? value : 0;
+}
 
 function measure(win: Env): Measure {
 	const viewport = win.visualViewport;
@@ -64,6 +93,7 @@ function measure(win: Env): Measure {
 		screenWidth: win.screen.width,
 		screenHeight: win.screen.height,
 		standalone: win.navigator.standalone === true,
+		safeTop: readSafeTop(win),
 	};
 }
 

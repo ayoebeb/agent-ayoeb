@@ -28,6 +28,19 @@ function insetOf(win: Env, side: "top" | "right" | "bottom" | "left"): string {
 	return value ? `${parseFloat(value) || 0} pt` : "n/a";
 }
 
+/**
+ * Where the app ends against the window it is in. The tab bar and every bottom button hang on this edge, so a photo
+ * of it says at once whether the page is too tall for its window (and by how much).
+ */
+export function appBottom(win: Env): string {
+	const app = win.document.getElementById("pwa-app") ?? win.document.querySelector(".pwa-app");
+	if (!app) return "n/a";
+	const bottom = app.getBoundingClientRect().bottom;
+	const over = Math.round((bottom - win.innerHeight) * 10) / 10;
+	const verdict = over > 1 ? `${over} pt onder het venster` : "past in het venster";
+	return `${pt(bottom)}, venster ${pt(win.innerHeight)}: ${verdict}`;
+}
+
 /** "26.1" from an iPhone's user agent, or "onbekend". Only the version is read, never the whole string. */
 export function iosVersion(userAgent: string): string {
 	const match = /OS (\d+)[_.](\d+)(?:[_.](\d+))?/.exec(userAgent);
@@ -58,5 +71,6 @@ export function collectScreenDetails(win: Env = window as Env): Detail[] {
 		{ label: "Veilig gebied rechts", value: insetOf(win, "right") },
 		{ label: "Toetsenbord", value: root.hasAttribute("data-kb") ? "aan" : "uit" },
 		{ label: "Hoogtecorrectie", value: root.style.getPropertyValue("--pwa-vh") || "geen" },
+		{ label: "Onderkant van de app", value: appBottom(win) },
 	];
 }

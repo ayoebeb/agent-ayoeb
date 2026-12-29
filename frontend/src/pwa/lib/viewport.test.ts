@@ -5,12 +5,40 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchKeyboard } from "./keyboard";
 import { correctedHeight, watchAppHeight, watchPageScroll, type Measure } from "./viewport";
 
-// An iPhone 14 Pro Max: 430 x 932 points, a status bar of 59.
-const phone: Measure = { innerWidth: 430, innerHeight: 932, screenWidth: 430, screenHeight: 932, standalone: true };
+// An iPhone 14 Pro Max: 430 x 932 points, a status bar of 59, the page drawn behind the clock (top inset 59).
+const phone: Measure = { innerWidth: 430, innerHeight: 932, screenWidth: 430, screenHeight: 932, standalone: true, safeTop: 59 };
 
 afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
+});
+
+describe("correctedHeight: the states of an installed iPhone", () => {
+	// [name, innerHeight, top inset, standalone, expected]
+	const states: [string, number, number | undefined, boolean, number | undefined][] = [
+		["the window starts below the clock: height 873, inset 0 (the owner's phone)", 873, 0, true, undefined],
+		["the same, with the inset not known", 873, undefined, true, undefined],
+		["drawn behind the clock with the right height: 932, inset 59", 932, 59, true, undefined],
+		["drawn behind the clock but 59 short: 873, inset 59", 873, 59, true, 932],
+		["inset a status bar high but the gap is another size: 873, inset 47", 873, 47, true, undefined],
+		["inset within a few points of the gap: 873, inset 56", 873, 56, true, 932],
+		["inset within a few points of the gap, the other way: 873, inset 62", 873, 62, true, 932],
+		["inset too far from the gap: 873, inset 66", 873, 66, true, undefined],
+		["a short inset (a home bar, not a clock): 873, inset 34", 873, 34, true, undefined],
+		["a Safari tab: 873, inset 59", 873, 59, false, undefined],
+		["a keyboard, not a status bar: 500, inset 59", 500, 59, true, undefined],
+	];
+	it.each(states)("%s", (_name, innerHeight, safeTop, standalone, expected) => {
+		expect(correctedHeight({ ...phone, innerHeight, clientHeight: innerHeight, visualHeight: innerHeight, visualScale: 1, safeTop, standalone })).toBe(expected);
+	});
+
+	it("never corrects with the top inset 0, whatever the gap, also after a turn", () => {
+		for (const innerHeight of [800, 850, 873, 890, 912]) {
+			expect(correctedHeight({ ...phone, innerHeight, safeTop: 0 })).toBeUndefined();
+		}
+		const landscape: Measure = { ...phone, innerWidth: 932, innerHeight: 390, safeTop: 0 };
+		expect(correctedHeight(landscape)).toBeUndefined();
+	});
 });
 
 describe("correctedHeight", () => {
@@ -53,21 +81,24 @@ describe("correctedHeight", () => {
 	it("turned on its side, compares with the short side of the screen (iOS keeps reporting portrait)", () => {
 		const landscape: Measure = { ...phone, innerWidth: 932, innerHeight: 430, standalone: true };
 		expect(correctedHeight(landscape)).toBeUndefined();
-		expect(correctedHeight({ ...landscape, innerHeight: 430 - 40 })).toBe(430);
+		// Only when a clock really is drawn over the page (an inset that equals the gap).
+		expect(correctedHeight({ ...landscape, innerHeight: 430 - 40, safeTop: 40 })).toBe(430);
 	});
 });
 
 describe("watchAppHeight", () => {
 	function fakeWindow(height: number) {
 		const win = new EventTarget() as unknown as Window & { navigator: { standalone: boolean } };
-		const state = { height };
+		const state = { height, safeTop: 59 };
+		const probe = { style: { cssText: "" }, remove: () => undefined };
 		Object.defineProperties(win, {
+			getComputedStyle: { value: () => ({ getPropertyValue: () => `${state.safeTop}px` }) },
 			innerWidth: { get: () => 430 },
 			innerHeight: { get: () => state.height },
 			screen: { value: { width: 430, height: 932 } },
 			navigator: { value: { standalone: true } },
 			visualViewport: { value: undefined },
-			document: { value: Object.assign(new EventTarget(), { documentElement: { get clientHeight() { return state.height; } } }) },
+			document: { value: Object.assign(new EventTarget(), { body: { appendChild: () => undefined }, createElement: () => probe, documentElement: { get clientHeight() { return state.height; } } }) },
 			setTimeout: { value: (run: () => void, ms: number) => window.setTimeout(run, ms) },
 			clearTimeout: { value: (id: number) => window.clearTimeout(id) },
 		});
@@ -126,6 +157,26 @@ describe("watchAppHeight", () => {
 		field.remove();
 		stopHeight();
 		stopKeyboard();
+	});
+
+	it("does not set the height for a window that starts below the clock (inset 0), and reads the inset again on every check", () => {
+		vi.useFakeTimers();
+		const root = document.createElement("html");
+		const { win, state } = fakeWindow(873);
+		state.safeTop = 0;
+		const stop = watchAppHeight(root, win as never);
+		expect(root.style.getPropertyValue("--pwa-vh")).toBe("");
+
+		// The inset settles late: the page turns out to be drawn behind the clock after all.
+		state.safeTop = 59;
+		vi.advanceTimersByTime(200);
+		expect(root.style.getPropertyValue("--pwa-vh")).toBe("932px");
+
+		// And a turn takes it away again.
+		state.safeTop = 0;
+		win.dispatchEvent(new Event("orientationchange"));
+		expect(root.style.getPropertyValue("--pwa-vh")).toBe("");
+		stop();
 	});
 
 	it("never sets anything where the height is right", () => {
