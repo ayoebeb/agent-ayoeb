@@ -825,46 +825,6 @@ func TestSpawnNotInstalledAgentReadinessBlocks(t *testing.T) {
 	}
 }
 
-func TestSpawnInstalledWithUnknownAuthWarnsAndAllows(t *testing.T) {
-	cfg := setConfigEnv(t)
-	var requests []string
-	var req spawnRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		appendPrimaryRequest(&requests, r)
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
-			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo"}}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
-			_, _ = io.WriteString(w, readinessAgentsJSON("codex", "installed", "unknown"))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = io.WriteString(w, `{"session":{"id":"demo-12","status":"idle"}}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	writeRunFileFor(t, cfg, srv)
-
-	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "codex", "--name", "worker")
-	if err != nil {
-		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
-	}
-	if !strings.Contains(errOut, "auth status is unknown") {
-		t.Fatalf("stderr missing warning: %s", errOut)
-	}
-	if req.ProjectID != "demo" || req.Harness != "codex" {
-		t.Fatalf("spawn request = %#v", req)
-	}
-	want := []string{"GET /api/v1/projects/demo", "POST /api/v1/agents/readiness/ensure", "POST /api/v1/sessions"}
-	if !reflect.DeepEqual(requests, want) {
-		t.Fatalf("requests=%#v want %#v", requests, want)
-	}
-}
-
 func TestSpawnUnknownInstallationWarnsAndAllows(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string

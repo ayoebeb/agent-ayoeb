@@ -32,3 +32,19 @@ func SetDeltaFlushInterval(interval time.Duration) (restore func()) {
 
 // DeltaRunMaxBytes is the most delta text one batched write carries.
 const DeltaRunMaxBytes = deltaRunMaxBytes
+
+// SetHibernateFinishTimeout shortens how long hibernating waits for the
+// provider to confirm it stopped, for tests, and returns a restore function.
+func SetHibernateFinishTimeout(timeout time.Duration) (restore func()) {
+	previous := hibernateFinishTimeout
+	hibernateFinishTimeout = timeout
+	return func() { hibernateFinishTimeout = previous }
+}
+
+// SetTurnAckWait shortens how long Interrupt waits for the provider to
+// acknowledge a freshly handed turn, for tests, and returns a restore function.
+func SetTurnAckWait(wait time.Duration) (restore func()) {
+	previous := turnAckWait
+	turnAckWait = wait
+	return func() { turnAckWait = previous }
+}

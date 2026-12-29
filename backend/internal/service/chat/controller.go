@@ -2721,7 +2721,7 @@ func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, e
 // not yet consider active. Waiting out that gap is what makes the button reliable
 // in the moment someone is most likely to use it: right after realizing they sent
 // the wrong thing.
-const turnAckWait = 3 * time.Second
+var turnAckWait = 3 * time.Second
 
 // interruptForHandoff cancels only the provider turn. BeginHandoff has already
 // cancelled the durable queue under the dispatch lock, so reusing Interrupt here

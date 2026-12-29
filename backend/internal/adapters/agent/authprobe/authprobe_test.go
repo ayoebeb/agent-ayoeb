@@ -50,7 +50,7 @@ func TestCLIStatus_Mocked(t *testing.T) {
 				return []byte(tt.mockOutput), tt.mockError
 			}
 
-			status, _, err := CLIStatusWithDiagnostics(context.Background(), "mockbinary", [][]string{{"auth", "status"}}, 50*time.Millisecond, nil)
+			status, _, err := CLIStatusWithDiagnostics(context.Background(), "mockbinary", [][]string{{"auth", "status"}}, time.Minute, nil) // the mock returns at once; a short deadline only flakes under load
 			if (err != nil) != tt.wantError {
 				t.Fatalf("unexpected error: %v", err)
 			}

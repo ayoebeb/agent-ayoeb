@@ -1,0 +1,50 @@
+# Seconds one package's tests take in CI (go test -race, ubuntu-latest, run 52574985402), used by go-shard.sh to
+# spread packages over the backend-core shards. Packages not listed count as 1 second.
+# Only packages of 3 s or more are listed. Refresh from a go / backend-core job log when
+# the shards drift; a stale number only makes the shards less even, never wrong.
+50 internal/httpd/controllers
+47 e2e
+44 internal/cli
+42 internal/service/shellterm
+35 internal/adapters/chatdriver/acp
+32 internal/httpd/apispec/specgen
+30 internal/adapters/agent/opencode
+28 internal/adapters/chatdriver/persistenthost
+22 internal/service/sessionimport
+17 internal/daemon
+17 internal/httpd
+16 internal/service/project
+16 internal/service/session
+15 internal/adapters/workspace/gitworktree
+15 internal/service/agent
+14 internal/previewserver
+12 internal/service/usage
+11 internal/adapters/runtime/conpty
+10 internal/terminal
+9 internal/adapters/chatdriver/codexappserver
+9 internal/domain
+9 internal/service/agentauth
+9 internal/service/stand
+8 internal/adapters/agent/opencodev2
+8 internal/adapters/chatdriver/opencodev2acp
+8 internal/observe/usage
+7 internal/adapters/runtime/tmux
+7 internal/autopilot
+7 internal/service/disk
+7 internal/storage/sqlite/sqlitetest
+6 internal/adapters/agent/cline
+6 internal/integration
+6 internal/mobilebridge
+6 internal/observe/scm
+6 internal/service/hookprocess
+6 internal/service/systeminstall
+5 internal/artifactversions
+5 internal/devimport
+5 internal/lifecycle
+5 internal/observe/activity
+5 internal/review
+5 internal/service/devimport
+4 internal/cdc
+4 internal/service/systemcheck
+3 internal/adapters/agent/fx/herdr
+3 internal/adapters/chatdriver/hermesacp

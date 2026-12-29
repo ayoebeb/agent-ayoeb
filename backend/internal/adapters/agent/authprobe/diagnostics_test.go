@@ -33,7 +33,14 @@ func TestCLIStatusDiagnosticsPreserveFailureWithoutRawOutput(t *testing.T) {
 				}
 				return []byte(tc.output), tc.err
 			}
-			status, steps, err := CLIStatusWithDiagnostics(context.Background(), "/bin/mock", [][]string{{"status"}}, time.Millisecond, nil)
+			// Only the timeout case wants a deadline that expires. The others
+			// return at once, and a 1 ms deadline can pass first on a busy machine,
+			// turning them into probe_timeout.
+			timeout := time.Minute
+			if tc.wait {
+				timeout = time.Millisecond
+			}
+			status, steps, err := CLIStatusWithDiagnostics(context.Background(), "/bin/mock", [][]string{{"status"}}, timeout, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

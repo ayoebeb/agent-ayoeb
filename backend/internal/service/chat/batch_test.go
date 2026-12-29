@@ -242,6 +242,8 @@ func TestFailedBatchRetryPreservesEveryProviderInput(t *testing.T) {
 }
 
 func TestRollbackHidesEarlierMembersOfSteerFallbackBatch(t *testing.T) {
+	// The fallback waits for a provider acknowledgement this fake never sends.
+	t.Cleanup(chatsvc.SetTurnAckWait(200 * time.Millisecond))
 	provider := newSteerRecorder()
 	h := newHarnessWithConversation(t, provider)
 	ctx := context.Background()

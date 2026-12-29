@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -24,10 +25,7 @@ type openAPISchemaNode struct {
 }
 
 func TestBuild_CodexSwitchContractIsRedactedAndOnlyMountedRoutesAreDocumented(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc struct {
 		Paths      map[string]any `yaml:"paths"`
 		Components struct {
@@ -81,10 +79,7 @@ func TestBuild_MatchesEmbedded(t *testing.T) {
 }
 
 func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
@@ -102,20 +97,14 @@ func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
 }
 
 func TestBuild_SpawnHarnessEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	if !strings.Contains(string(got), "          - prime-agent\n") {
 		t.Fatal("SpawnSessionRequest harness enum does not contain prime-agent")
 	}
 }
 
 func TestBuild_DelegateAgentEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]struct {
@@ -164,10 +153,7 @@ func TestBuild_OpenCodeV2HarnessContracts(t *testing.T) {
 }
 
 func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc struct {
 		Paths map[string]struct {
 			Post struct {
@@ -205,10 +191,7 @@ func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
 }
 
 func TestBuild_UsageEstimatedCostIsNamedReusableAndNullable(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
@@ -347,12 +330,29 @@ type schemaDocument struct {
 	} `yaml:"components"`
 }
 
+var sharedSpec struct {
+	sync.Once
+	yaml []byte
+	err  error
+}
+
+// sharedBuild returns the generated OpenAPI document, built once per test
+// binary. Build is deterministic (TestBuild_Deterministic) and the tests below
+// only read the result, so each of them rebuilding it (several seconds with
+// the race detector) proved nothing more. TestBuild_MatchesEmbedded and
+// TestBuild_Deterministic call Build themselves: freshness is what they check.
+func sharedBuild(t *testing.T) []byte {
+	t.Helper()
+	sharedSpec.Do(func() { sharedSpec.yaml, sharedSpec.err = specgen.Build() })
+	if sharedSpec.err != nil {
+		t.Fatalf("Build: %v", sharedSpec.err)
+	}
+	return bytes.Clone(sharedSpec.yaml)
+}
+
 func buildSchemas(t *testing.T) schemaDocument {
 	t.Helper()
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := sharedBuild(t)
 	var doc schemaDocument
 	if err := yaml.Unmarshal(got, &doc); err != nil {
 		t.Fatalf("parse generated OpenAPI: %v", err)
