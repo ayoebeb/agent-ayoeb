@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { BrowserSavedLogin, BrowserSavedLoginChange } from "../shared/browser-signin";
+import type { BrowserCodePermission, BrowserSavedLogin, BrowserSavedLoginChange } from "../shared/browser-signin";
 import { isLookalikeHost, parseSignInOrigin } from "./browser-signin-policy";
 import type { PasswordCipher } from "./remotes-store";
 
@@ -25,6 +25,9 @@ type StoredLogin = {
 	createdAt: number;
 	updatedAt: number;
 };
+
+/** "Always allow the agent to read the sign-in code from my email" for one exact site in one project. No secret. */
+type StoredCodePermission = { origin: string; projectId: string; projectName?: string; createdAt: number };
 
 export type BrowserLoginStoreOptions = {
 	filePath: string;
@@ -70,16 +73,46 @@ export function createBrowserLoginStore(options: BrowserLoginStoreOptions) {
 		}
 	};
 
-	const persist = (logins: StoredLogin[]): void => {
+	const loadCodePermissions = (): StoredCodePermission[] => {
+		try {
+			const parsed = JSON.parse(readFileSync(options.filePath, "utf8")) as { codeEmail?: unknown };
+			if (!Array.isArray(parsed.codeEmail)) return [];
+			return parsed.codeEmail.filter(
+				(item): item is StoredCodePermission =>
+					!!item &&
+					typeof item === "object" &&
+					typeof (item as StoredCodePermission).origin === "string" &&
+					typeof (item as StoredCodePermission).projectId === "string" &&
+					parseSignInOrigin((item as StoredCodePermission).origin) !== null,
+			);
+		} catch {
+			return [];
+		}
+	};
+
+	const persistFile = (logins: StoredLogin[], codeEmail: StoredCodePermission[]): void => {
 		mkdirSync(path.dirname(options.filePath), { recursive: true, mode: 0o700 });
 		const temporary = `${options.filePath}.${randomUUID()}.tmp`;
 		try {
-			writeFileSync(temporary, `${JSON.stringify({ version: 1, logins })}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+			writeFileSync(temporary, `${JSON.stringify({ version: 1, logins, codeEmail })}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
 			renameSync(temporary, options.filePath);
 		} catch (error) {
 			rmSync(temporary, { force: true });
 			throw error;
 		}
+	};
+
+	const persist = (logins: StoredLogin[]): void => persistFile(logins, loadCodePermissions());
+
+	const publicCodePermission = (item: StoredCodePermission): BrowserCodePermission => {
+		const host = new URL(item.origin).hostname;
+		return {
+			origin: item.origin,
+			host,
+			lookalike: isLookalikeHost(host),
+			projectId: item.projectId,
+			...(item.projectName ? { projectName: item.projectName } : {}),
+		};
 	};
 
 	const requireCipher = (): PasswordCipher => {
@@ -195,8 +228,32 @@ export function createBrowserLoginStore(options: BrowserLoginStoreOptions) {
 			if (!projectId) return false;
 			return load().some((login) => login.id === id && login.auto.includes(projectId));
 		},
+		/** "Always allow reading the sign-in code from email" on this exact site in this project. */
+		allowCodeEmail(origin: string, project: { id: string; name?: string }): void {
+			const parsed = parseSignInOrigin(origin);
+			if (!parsed || !project.id) return;
+			const items = loadCodePermissions();
+			if (items.some((item) => item.origin === parsed.origin && item.projectId === project.id)) return;
+			items.push({ origin: parsed.origin, projectId: project.id, ...(project.name ? { projectName: project.name.slice(0, 120) } : {}), createdAt: now() });
+			persistFile(load(), items.slice(-MAX_LOGINS));
+		},
+		codeEmailAllowed(origin: string, projectId: string | undefined): boolean {
+			if (!projectId) return false;
+			return loadCodePermissions().some((item) => item.origin === origin && item.projectId === projectId);
+		},
+		listCodeEmail(): BrowserCodePermission[] {
+			return loadCodePermissions().map(publicCodePermission);
+		},
+		removeCodeEmail(origin: string, projectId: string): void {
+			const items = loadCodePermissions();
+			const remaining = items.filter((item) => !(item.origin === origin && item.projectId === projectId));
+			if (remaining.length !== items.length) persistFile(load(), remaining);
+		},
 		/** Takes away every "by itself" permission a project had. Called as soon as the project is deleted. */
 		forgetProject(projectId: string): void {
+			const codeItems = loadCodePermissions();
+			const codeRemaining = codeItems.filter((item) => item.projectId !== projectId);
+			if (codeRemaining.length !== codeItems.length) persistFile(load(), codeRemaining);
 			const logins = load();
 			let changed = false;
 			for (const login of logins) {

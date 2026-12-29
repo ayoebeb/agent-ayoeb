@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Globe } from "@/components/app-icons";
-import type { BrowserSignInAnswer, BrowserSignInCard } from "../../../shared/browser-signin";
+import type { BrowserSignInAnswer, BrowserSignInCard, BrowserSignInNotice } from "../../../shared/browser-signin";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -26,6 +26,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const passwordId = useId();
 	const codeId = useId();
 	const firstField = useRef<HTMLInputElement>(null);
+	const allowButton = useRef<HTMLButtonElement>(null);
 	const [account, setAccount] = useState(card.account);
 	const [password, setPassword] = useState("");
 	const [code, setCode] = useState("");
@@ -51,15 +52,20 @@ export function SignInCard({ card, onAnswer }: Props) {
 		},
 		[],
 	);
+	const codePhase = card.code?.phase ?? "self";
 	useEffect(() => {
-		firstField.current?.focus({ preventScroll: true });
-	}, [card.id, card.kind]);
+		(allowButton.current ?? firstField.current)?.focus({ preventScroll: true });
+	}, [card.id, card.kind, codePhase]);
 
 	const saved = card.kind === "saved";
 	const typed = card.kind === "password";
 	const wantsCode = card.kind === "code";
 	const needsBrowser = card.kind === "browser";
-	const canSubmit = !busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : wantsCode ? code.trim() !== "" : false);
+	const codeAsk = wantsCode && codePhase === "ask";
+	const codeWaiting = wantsCode && codePhase === "waiting";
+	const codeField = wantsCode && codePhase === "self";
+	const canSubmit =
+		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : false);
 
 	async function send(answer: BrowserSignInAnswer, keepOpen = false) {
 		setBusy(true);
@@ -75,7 +81,11 @@ export function SignInCard({ card, onAnswer }: Props) {
 
 	function submit() {
 		if (!canSubmit) return;
-		if (wantsCode) {
+		if (codeAsk) {
+			void send({ id: card.id, action: "code-allow" });
+			return;
+		}
+		if (codeField) {
 			const value = code.trim();
 			setCode("");
 			void send({ id: card.id, action: "code", code: value });
@@ -104,11 +114,14 @@ export function SignInCard({ card, onAnswer }: Props) {
 		: card.error === "wrong_code" ? t("browser.signIn.wrongCode")
 		: undefined;
 	const heading =
-		wantsCode ? t("browser.signIn.codeTitle", { host: card.host })
+		codeAsk || codeWaiting ? t("browser.signIn.codeAskTitle")
+		: wantsCode ? t("browser.signIn.codeTitle", { host: card.host })
 		: needsBrowser ? t("browser.signIn.browserTitle", { host: card.host })
 		: t("browser.signIn.title", { host: card.host });
 	const line =
-		wantsCode ? t("browser.signIn.codeLine")
+		codeAsk ? t("browser.signIn.codeAskLine", { host: card.host })
+		: codeWaiting ? t("browser.signIn.codeWaitingLine")
+		: wantsCode ? t("browser.signIn.codeLine")
 		: needsBrowser ? t("browser.signIn.browserLine")
 		: saved ? t("browser.signIn.savedLine")
 		: t("browser.signIn.line");
@@ -151,6 +164,11 @@ export function SignInCard({ card, onAnswer }: Props) {
 					{card.lookalike ? (
 						<p role="note" className="mt-1.5 text-xs leading-snug text-warning">
 							{t("browser.signIn.lookalike")}
+						</p>
+					) : null}
+					{codeField && card.code?.fallback ? (
+						<p role="note" className="mt-1.5 text-xs leading-snug text-foreground">
+							{card.code.fallback === "no_email" ? t("browser.signIn.codeNoEmail") : t("browser.signIn.codeNoCode")}
 						</p>
 					) : null}
 				</div>
@@ -247,7 +265,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 				</div>
 			) : null}
 
-			{wantsCode ? (
+			{codeField ? (
 				<div className="flex flex-col gap-2">
 					<label className="sr-only" htmlFor={codeId}>{t("browser.signIn.code")}</label>
 					<Input
@@ -270,7 +288,19 @@ export function SignInCard({ card, onAnswer }: Props) {
 				</p>
 			) : null}
 
-			<div className="flex items-center justify-end gap-2">
+			<div className="flex flex-wrap items-center justify-end gap-2">
+				{codeAsk || codeWaiting ? (
+					<Button
+						type="button"
+						variant="quiet"
+						size="sm"
+						className="mr-auto"
+						disabled={busy}
+						onClick={() => void send({ id: card.id, action: "code-self" })}
+					>
+						{t("browser.signIn.typeMyself")}
+					</Button>
+				) : null}
 				<Button
 					type="button"
 					variant="ghost"
@@ -278,7 +308,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 					disabled={busy}
 					onClick={() => void send({ id: card.id, action: "decline" })}
 				>
-					{t("browser.signIn.notNow")}
+					{codeAsk || codeWaiting ? t("browser.signIn.deny") : t("browser.signIn.notNow")}
 				</Button>
 				{needsBrowser ? (
 					<>
@@ -293,6 +323,23 @@ export function SignInCard({ card, onAnswer }: Props) {
 						</Button>
 						<Button type="button" size="sm" disabled={busy} onClick={() => void send({ id: card.id, action: "done" })}>
 							{t("browser.signIn.done")}
+						</Button>
+					</>
+				) : codeWaiting ? null : codeAsk ? (
+					<>
+						{card.code?.canAlways ? (
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								disabled={busy}
+								onClick={() => void send({ id: card.id, action: "code-allow", always: true })}
+							>
+								{t("browser.signIn.allowAlways")}
+							</Button>
+						) : null}
+						<Button ref={allowButton} type="submit" size="sm" disabled={busy}>
+							{t("browser.signIn.allowOnce")}
 						</Button>
 					</>
 				) : (
@@ -343,15 +390,50 @@ function CheckRow({
 	);
 }
 
-/** One quiet line in the chat: the agent signed in on its own, as the owner allowed. */
-export function SignedInLine({ host, onDismiss }: { host: string; onDismiss: () => void }) {
+/**
+ * One quiet line in the chat about what Ayo did for the agent: signed in, sent
+ * the sign-in details, or entered the code. A small page card can follow; it
+ * opens the Browser panel. The picture is made only when no field held a
+ * password or a code.
+ */
+export function SignedInLine({
+	host,
+	kind = "signed_in",
+	preview,
+	onOpen,
+	onDismiss,
+}: {
+	host: string;
+	kind?: BrowserSignInNotice["kind"];
+	preview?: BrowserSignInNotice["preview"];
+	onOpen?: () => void;
+	onDismiss: () => void;
+}) {
 	const { t } = useTranslation();
+	const text =
+		kind === "details_sent" ? t("browser.signIn.detailsSent", { host })
+		: kind === "code_entered" ? t("browser.signIn.codeEntered", { host })
+		: t("browser.signIn.signedIn", { host });
 	return (
-		<div role="status" className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground" data-testid="sign-in-notice">
-			<span className="min-w-0 truncate">{t("browser.signIn.signedIn", { host })}</span>
-			<Button type="button" variant="quiet" size="xs" onClick={onDismiss} aria-label={t("browser.signIn.dismiss")}>
-				{t("browser.signIn.dismiss")}
-			</Button>
+		<div role="status" className="flex flex-col gap-1 px-2 text-xs text-muted-foreground" data-testid="sign-in-notice">
+			<div className="flex items-center justify-between gap-2">
+				<span className="min-w-0 truncate">{text}</span>
+				<Button type="button" variant="quiet" size="xs" onClick={onDismiss} aria-label={t("browser.signIn.dismiss")}>
+					{t("browser.signIn.dismiss")}
+				</Button>
+			</div>
+			{preview && onOpen ? (
+				<Pressable
+					type="button"
+					data-testid="sign-in-preview"
+					className="flex w-full max-w-[22rem] items-center gap-2 rounded-md border border-border bg-surface p-1.5 text-left hover:bg-muted"
+					aria-label={t("browser.signIn.previewOpen", { title: preview.title || host })}
+					onClick={onOpen}
+				>
+					<img src={preview.image} alt="" className="h-12 w-20 shrink-0 rounded-sm object-cover object-top" draggable={false} />
+					<span className="min-w-0 truncate text-foreground">{preview.title || host}</span>
+				</Pressable>
+			) : null}
 		</div>
 	);
 }

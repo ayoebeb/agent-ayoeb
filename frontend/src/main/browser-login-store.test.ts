@@ -102,6 +102,58 @@ describe("saved logins", () => {
 	});
 });
 
+describe("the sign-in code from email permission", () => {
+	const origin = "https://example.test";
+	it("is per exact origin and project, off by default, and holds nothing secret", () => {
+		const store = createBrowserLoginStore({ filePath: file, cipher: () => cipher });
+		expect(store.codeEmailAllowed(origin, "p1")).toBe(false);
+		store.allowCodeEmail(origin, { id: "p1", name: "Demo" });
+		expect(store.codeEmailAllowed(origin, "p1")).toBe(true);
+		expect(store.codeEmailAllowed(origin, "p2")).toBe(false);
+		expect(store.codeEmailAllowed("https://other.example.test", "p1")).toBe(false);
+		expect(store.codeEmailAllowed("http://example.test", "p1")).toBe(false);
+		expect(store.listCodeEmail()).toMatchObject([{ origin, host: "example.test", projectId: "p1", projectName: "Demo" }]);
+	});
+
+	it("works without protected storage, because it keeps no secret", () => {
+		const store = createBrowserLoginStore({ filePath: file, cipher: () => null });
+		store.allowCodeEmail(origin, { id: "p1", name: "Demo" });
+		expect(store.codeEmailAllowed(origin, "p1")).toBe(true);
+	});
+
+	it("is kept next to the logins, listed once, and removable", () => {
+		const store = createBrowserLoginStore({ filePath: file, cipher: () => cipher });
+		store.save({ origin, account: "ann", password: SECRET });
+		store.allowCodeEmail(origin, { id: "p1", name: "Demo" });
+		store.allowCodeEmail(origin, { id: "p1", name: "Demo" });
+		expect(store.listCodeEmail()).toHaveLength(1);
+		const reopened = createBrowserLoginStore({ filePath: file, cipher: () => cipher });
+		expect(reopened.codeEmailAllowed(origin, "p1")).toBe(true);
+		expect(reopened.list()).toHaveLength(1);
+		reopened.removeCodeEmail(origin, "p1");
+		expect(reopened.codeEmailAllowed(origin, "p1")).toBe(false);
+		expect(reopened.list()).toHaveLength(1);
+		expect(readFileSync(file, "utf8")).not.toContain("Demo");
+	});
+
+	it("goes away at once when the project is forgotten", () => {
+		const store = createBrowserLoginStore({ filePath: file, cipher: () => cipher });
+		store.allowCodeEmail(origin, { id: "p1", name: "Demo" });
+		store.allowCodeEmail(origin, { id: "p2", name: "Other" });
+		store.forgetProject("p1");
+		expect(store.codeEmailAllowed(origin, "p1")).toBe(false);
+		expect(store.codeEmailAllowed(origin, "p2")).toBe(true);
+		expect(readFileSync(file, "utf8")).not.toContain("Demo");
+	});
+
+	it("refuses an origin that could never hold a login", () => {
+		const store = createBrowserLoginStore({ filePath: file, cipher: () => cipher });
+		store.allowCodeEmail("javascript:alert(1)", { id: "p1", name: "Demo" });
+		store.allowCodeEmail("http://example.test", { id: "p1", name: "Demo" });
+		expect(store.listCodeEmail()).toEqual([]);
+	});
+});
+
 describe("sign in by itself permission", () => {
 	it("is per login and per project, and off by default", () => {
 		const store = createBrowserLoginStore({ filePath: file, cipher: () => cipher });

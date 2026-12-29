@@ -75,7 +75,7 @@ export function useBrowserSignIn(sessionId: string | undefined, openPanel?: () =
  */
 export function useBrowserSignInNotifications(
 	isWatching: (sessionId: string) => boolean,
-	text: (host: string) => { title: string; body: string },
+	text: (host: string, kind: string) => { title: string; body: string },
 ): void {
 	const state = useBrowserSignInState();
 	const seen = useRef(new Set<string>());
@@ -89,7 +89,7 @@ export function useBrowserSignInNotifications(
 		for (const card of state.cards) {
 			if (seen.current.has(card.id)) continue;
 			seen.current.add(card.id);
-			const copy = textRef.current(card.host);
+			const copy = textRef.current(card.host, card.kind);
 			void aoBridge.notifications.show({
 				id: `browser-signin:${card.id}`,
 				title: copy.title,

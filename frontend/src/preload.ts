@@ -494,6 +494,8 @@ const api = {
 			listLogins: () => ipcRenderer.invoke("browser:signin:logins:list") as Promise<BrowserSignInStorageStatus>,
 			updateLogin: (input: BrowserSavedLoginChange) =>
 				ipcRenderer.invoke("browser:signin:logins:update", input) as Promise<BrowserSignInStorageStatus>,
+			removeCodePermission: (input: { origin: string; projectId: string }) =>
+				ipcRenderer.invoke("browser:signin:codePermissions:remove", input) as Promise<BrowserSignInStorageStatus>,
 			removeLogin: (id: string) =>
 				ipcRenderer.invoke("browser:signin:logins:remove", id) as Promise<BrowserSignInStorageStatus>,
 			forgetProject: (projectId: string) => ipcRenderer.invoke("browser:signin:forgetProject", projectId) as Promise<void>,

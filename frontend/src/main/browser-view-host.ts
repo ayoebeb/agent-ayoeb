@@ -4683,23 +4683,46 @@ export function createBrowserViewHost(
                 entry.credentialSealBypass = false;
               }
             };
+            const signInTab = {
+              tabId: entry.tabId,
+              contents: signInContentsFrom(
+                entry.view.webContents as unknown as WebContents,
+              ),
+              seal: () => {
+                entry.credentialSeal = true;
+                session.snapshotDeltaBaseline = undefined;
+              },
+              unseal: () => {
+                entry.credentialSeal = false;
+                entry.credentialSealBypass = false;
+              },
+            };
             try {
+              // The one-time code step: ask to read it from email, then hand it over.
+              // The code comes in args.code (the CLI reads it from stdin) and is
+              // never stored or logged here.
+              if (args.step === "code-ask") {
+                return await signIn.requestCode({
+                  sessionId,
+                  tab: signInTab,
+                  waitMs,
+                  signal,
+                  noEmail: args.noEmail === true,
+                });
+              }
+              if (args.step === "code-enter") {
+                return await signIn.enterCode({
+                  sessionId,
+                  tab: signInTab,
+                  waitMs,
+                  signal,
+                  ...(args.notFound === true ? { notFound: true } : {}),
+                  ...(typeof args.code === "string" ? { code: args.code } : {}),
+                });
+              }
               return await signIn.request({
                 sessionId,
-                tab: {
-                  tabId: entry.tabId,
-                  contents: signInContentsFrom(
-                    entry.view.webContents as unknown as WebContents,
-                  ),
-                  seal: () => {
-                    entry.credentialSeal = true;
-                    session.snapshotDeltaBaseline = undefined;
-                  },
-                  unseal: () => {
-                    entry.credentialSeal = false;
-                    entry.credentialSealBypass = false;
-                  },
-                },
+                tab: signInTab,
                 ...(refs ? { refs } : {}),
                 hooks: {
                   focusRef: (ref) => nativeStep("focus", ref),

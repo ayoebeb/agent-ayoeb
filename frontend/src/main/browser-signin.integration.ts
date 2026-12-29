@@ -158,12 +158,15 @@ async function run(): Promise<void> {
 		"session-a": { id: "project-alpha", name: "Alpha" },
 		"session-b": { id: "project-beta", name: "Beta" },
 	};
+	let clockSkew = 0;
 	const signIn = createBrowserSignIn({
 		store,
 		lookupProject: async (sessionId) => projects[sessionId],
 		publish: (state) => published.push(JSON.parse(JSON.stringify(state)) as BrowserSignInState),
 		openBrowserPanel: (sessionId) => opened.push(sessionId),
 		ownerPresent: () => true,
+		// The tests skew this clock to prove that a permission expires after ten minutes.
+		now: () => Date.now() + clockSkew,
 	});
 
 	const views: Record<string, WebContentsView> = {};
@@ -266,6 +269,23 @@ async function run(): Promise<void> {
 		await sleep(400); // the card refuses an answer that comes before a person could have read it
 		await signIn.answer(answer(open.id));
 	};
+	/** What an agent's `ao browser sign-in ask-code` / `enter-code` do: poll until it is not pending. */
+	const agentCode = async (sessionId: string, step: "code-ask" | "code-enter", args: Record<string, unknown> = {}): Promise<SignInResult> => {
+		for (;;) {
+			const result = (await execute(sessionId, "sign-in", { step, waitMs: 1_000, ...args })) as SignInResult;
+			if (!result.pending) return result;
+		}
+	};
+	/** Signs in with the typed password up to the page that asks for a one-time code. */
+	const reachCodeStep = async (sessionId: string) => {
+		await logout(sessionId, other.base);
+		await open(sessionId, `${other.base}/login?code=1`);
+		const first = agentSignIn(sessionId);
+		await ownerAnswers(sessionId, (id) => ({ id, action: "submit", account: ACCOUNT, password: SECRET, save: true, auto: false }));
+		assert.deepEqual(await first, { outcome: "needs_code" });
+		assert.match(contentsOf(sessionId).getURL(), /\/code$/);
+	};
+	const codePosts = () => other.posts.filter((entry) => entry === "code").length;
 	const tabSealed = async (sessionId: string): Promise<boolean> => {
 		const before = runtimeCalls.length;
 		try {
@@ -372,18 +392,127 @@ async function run(): Promise<void> {
 		assert.deepEqual(await again, { outcome: "declined" });
 		pass("wrong password");
 
-		// 7. A one-time code: asked in the same request, never saved.
-		await logout("session-a", other.base);
-		await open("session-a", `${other.base}/login?code=1`);
-		const withCode = agentSignIn("session-a");
-		await ownerAnswers("session-a", (id) => ({ id, action: "submit", account: ACCOUNT, password: SECRET, save: true, auto: false }));
-		const codeCard = await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the code card");
-		assert.equal(dumpOf(codeCard).includes(SECRET), false);
+		// 7. The sign-in code from email, allowed once: entered once, never saved, never reused.
+		await reachCodeStep("session-a");
+		const allowOnce = agentCode("session-a", "code-ask");
+		const askCard = await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the code permission card");
+		assert.equal(askCard.code?.phase, "ask");
+		assert.equal(askCard.code?.canAlways, true);
+		assert.equal(dumpOf(askCard).includes(SECRET), false);
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" }, "nothing is entered before the owner allowed it");
+		assert.equal(codePosts(), 0);
 		await sleep(400);
-		await signIn.answer({ id: codeCard.id, action: "code", code: CODE });
-		assert.deepEqual(await withCode, { outcome: "signed_in" });
+		await signIn.answer({ id: askCard.id, action: "code-allow" });
+		assert.deepEqual(await allowOnce, { outcome: "code_allowed" });
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE }), { outcome: "signed_in" });
+		assert.equal(codePosts(), 1);
+		assert.match(contentsOf("session-a").getURL(), /\/home$/);
+		assert.equal(store.codeEmailAllowed(other.base, "project-alpha"), false, "allow once leaves nothing behind");
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" }, "a second use of one permission");
+		assert.equal(codePosts(), 1);
 		assert.equal(readFileSync(loginsFile, "utf8").includes(CODE), false, "a one-time code is never saved");
-		pass("one-time code");
+		assert.equal(dumpOf(published).includes(CODE), false, "no state ever carried the code");
+		const kinds = signIn.state().notices.filter((item) => item.sessionId === "session-a").map((item) => item.kind);
+		assert.ok(kinds.includes("details_sent") && kinds.includes("code_entered"), "the chat gets a line for each step");
+		pass("code from email, allow once");
+
+		// 8. Always allow for this site: remembered for this exact site and project, then no card at all.
+		await reachCodeStep("session-a");
+		const always = agentCode("session-a", "code-ask");
+		const alwaysCard = await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the card for always");
+		await sleep(400);
+		await signIn.answer({ id: alwaysCard.id, action: "code-allow", always: true });
+		assert.deepEqual(await always, { outcome: "code_allowed" });
+		assert.equal(store.codeEmailAllowed(other.base, "project-alpha"), true);
+		assert.equal(store.codeEmailAllowed(other.base, "project-beta"), false, "another project is not allowed");
+		assert.equal(store.codeEmailAllowed(main.base, "project-alpha"), false, "another site is not allowed");
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE }), { outcome: "signed_in" });
+		await reachCodeStep("session-a");
+		assert.deepEqual(await agentCode("session-a", "code-ask"), { outcome: "code_allowed" }, "no card the next time");
+		assert.equal(card("session-a"), undefined, "no card was shown");
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE }), { outcome: "signed_in" });
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" }, "still one use per ask");
+		store.removeCodeEmail(other.base, "project-alpha");
+		pass("code from email, always");
+
+		// 9. Deny: nothing is entered.
+		await reachCodeStep("session-a");
+		const deny = agentCode("session-a", "code-ask");
+		const denyCard = await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the card to deny");
+		await sleep(400);
+		await signIn.answer({ id: denyCard.id, action: "decline" });
+		assert.deepEqual(await deny, { outcome: "declined" });
+		const before = codePosts();
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" });
+		assert.equal(codePosts(), before);
+		pass("code from email, deny");
+
+		// 10. No email access: the owner types the code on the same card.
+		await reachCodeStep("session-a");
+		const noEmail = agentCode("session-a", "code-ask", { noEmail: true });
+		const selfCard = await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the card to type on");
+		assert.equal(selfCard.code?.phase, "self");
+		assert.equal(selfCard.code?.fallback, "no_email");
+		await sleep(400);
+		await signIn.answer({ id: selfCard.id, action: "code", code: CODE });
+		assert.deepEqual(await noEmail, { outcome: "signed_in" });
+		pass("code from email, no email access");
+
+		// 11. The agent finds no code: the card falls back to the field.
+		await reachCodeStep("session-a");
+		const found = agentCode("session-a", "code-ask");
+		await ownerAnswers("session-a", (id) => ({ id, action: "code-allow" }));
+		assert.deepEqual(await found, { outcome: "code_allowed" });
+		const notFound = agentCode("session-a", "code-enter", { notFound: true });
+		const fallbackCard = await until(() => {
+			const open = signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code");
+			return open?.code?.phase === "self" ? open : undefined;
+		}, "the fallback field");
+		assert.equal(fallbackCard.code?.fallback, "no_code");
+		await sleep(400);
+		await signIn.answer({ id: fallbackCard.id, action: "code", code: CODE });
+		assert.deepEqual(await notFound, { outcome: "signed_in" });
+		pass("code from email, no code found");
+
+		// 12. A wrong code uses up the permission, and a code is never reused.
+		await reachCodeStep("session-a");
+		const wrongAsk = agentCode("session-a", "code-ask");
+		await ownerAnswers("session-a", (id) => ({ id, action: "code-allow" }));
+		await wrongAsk;
+		const wrongBefore = codePosts();
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: "000000" }), { outcome: "wrong_code" });
+		assert.equal(codePosts(), wrongBefore + 1);
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" });
+		assert.equal(codePosts(), wrongBefore + 1, "the second try was not posted");
+		pass("code from email, wrongAsk code");
+
+		// 13. An expired permission (more than ten minutes) enters nothing.
+		await reachCodeStep("session-a");
+		const expiring = agentCode("session-a", "code-ask");
+		await ownerAnswers("session-a", (id) => ({ id, action: "code-allow" }));
+		await expiring;
+		clockSkew += 11 * 60_000;
+		const expiredBefore = codePosts();
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "expired" });
+		assert.equal(codePosts(), expiredBefore);
+		pass("code from email, expired");
+
+		// 14. A navigation while the card is open, or after allowing, takes the permission away.
+		await reachCodeStep("session-a");
+		const asking = agentCode("session-a", "code-ask");
+		await until(() => signIn.state().cards.find((item) => item.sessionId === "session-a" && item.kind === "code"), "the card before the navigation");
+		await open("session-a", `${other.base}/login`);
+		assert.notEqual((await asking).outcome, "code_allowed");
+		assert.equal(card("session-a"), undefined, "the card is gone");
+		await reachCodeStep("session-a");
+		const allowedThenMoved = agentCode("session-a", "code-ask");
+		await ownerAnswers("session-a", (id) => ({ id, action: "code-allow" }));
+		await allowedThenMoved;
+		await open("session-a", `${other.base}/code`);
+		const movedBefore = codePosts();
+		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" });
+		assert.equal(codePosts(), movedBefore);
+		pass("code from email, navigation");
 
 		// 8. A navigation while the card is open cancels the request.
 		await logout("session-a", other.base);

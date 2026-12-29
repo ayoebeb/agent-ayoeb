@@ -138,3 +138,100 @@ func TestBrowserSignInTimeoutFlagIsValidated(t *testing.T) {
 		t.Fatal("no request may be sent for invalid flags")
 	}
 }
+
+func TestBrowserAskCodePrintsCodeAllowedAndSendsOnlyTheStep(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	var bodies []browserCommandRequestDTO
+	srv := signInServer(t, []string{`{"pending":true}`, `{"outcome":"code_allowed"}`}, &bodies)
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	stdout, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "sign-in", "ask-code")
+	if err != nil {
+		t.Fatalf("ask-code: %v", err)
+	}
+	if !strings.HasPrefix(stdout, "code_allowed\n") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	for _, body := range bodies {
+		if body.Args["step"] != "code-ask" {
+			t.Fatalf("step = %v", body.Args["step"])
+		}
+		if _, has := body.Args["code"]; has {
+			t.Fatal("ask-code must never carry a code")
+		}
+	}
+}
+
+func TestBrowserAskCodeNoEmailAndOwnerTypedResults(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	var bodies []browserCommandRequestDTO
+	srv := signInServer(t, []string{`{"outcome":"signed_in"}`}, &bodies)
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "sign-in", "ask-code", "--no-email"); err != nil {
+		t.Fatalf("ask-code --no-email: %v", err)
+	}
+	if bodies[0].Args["noEmail"] != true {
+		t.Fatalf("args = %v", bodies[0].Args)
+	}
+}
+
+func TestBrowserEnterCodeReadsStdinSendsItOnceAndNeverPrintsIt(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	var bodies []browserCommandRequestDTO
+	srv := signInServer(t, []string{`{"outcome":"signed_in"}`}, &bodies)
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	stdout, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("424242\n")}, "browser", "sign-in", "enter-code")
+	if err != nil {
+		t.Fatalf("enter-code: %v", err)
+	}
+	if len(bodies) != 1 || bodies[0].Args["step"] != "code-enter" || bodies[0].Args["code"] != "424242" {
+		t.Fatalf("bodies = %+v", bodies)
+	}
+	if strings.Contains(stdout, "424242") || strings.Contains(stderr, "424242") {
+		t.Fatalf("the code must never be printed: %q %q", stdout, stderr)
+	}
+}
+
+func TestBrowserEnterCodeRefusesTheCodeAsAnArgumentAndEmptyStdin(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	var bodies []browserCommandRequestDTO
+	srv := signInServer(t, []string{`{"outcome":"signed_in"}`}, &bodies)
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("")}, "browser", "sign-in", "enter-code", "424242"); err == nil {
+		t.Fatal("a code as an argument must be refused")
+	}
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("  \n")}, "browser", "sign-in", "enter-code"); err == nil {
+		t.Fatal("an empty code must be refused")
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("no request may be sent: %+v", bodies)
+	}
+}
+
+func TestBrowserEnterCodeNotFoundSendsNoCodeAndWrongCodeIsAnError(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	var bodies []browserCommandRequestDTO
+	srv := signInServer(t, []string{`{"outcome":"wrong_code"}`}, &bodies)
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("")}, "browser", "sign-in", "enter-code", "--not-found")
+	if err == nil || !strings.Contains(err.Error(), "wrong_code") {
+		t.Fatalf("err = %v, want wrong_code to be an error exit", err)
+	}
+	if _, has := bodies[0].Args["code"]; has || bodies[0].Args["notFound"] != true {
+		t.Fatalf("args = %v", bodies[0].Args)
+	}
+}

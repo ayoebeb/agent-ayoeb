@@ -1771,7 +1771,14 @@ function ChatWorkspaceContent({
 			signInSession.card || signInSession.notices.length > 0 ? (
 				<div className="flex flex-col gap-1.5">
 					{signInSession.notices.map((notice) => (
-						<SignedInLine key={notice.id} host={notice.host} onDismiss={() => signInSession.dismissNotice(notice.id)} />
+						<SignedInLine
+							key={notice.id}
+							host={notice.host}
+							kind={notice.kind}
+							preview={notice.preview}
+							onOpen={openBrowserPanel}
+							onDismiss={() => signInSession.dismissNotice(notice.id)}
+						/>
 					))}
 					{signInSession.card ? <SignInCard key={signInSession.card.id} card={signInSession.card} onAnswer={signInSession.answer} /> : null}
 				</div>

@@ -4614,5 +4614,20 @@
 	"settings.browserPasswords.autoIn": "Входит самостоятельно в",
 	"settings.browserPasswords.autoOff": "Больше не входить самостоятельно на {{host}} в {{project}}",
 	"settings.browserPasswords.newPassword": "Новый пароль (пусто — оставить прежний)",
-	"settings.browserPasswords.save": "Сохранить"
+	"settings.browserPasswords.save": "Сохранить",
+	"browser.signIn.codeAskTitle": "Ввести код для входа",
+	"browser.signIn.codeAskLine": "Ваш агент прочитает код в подключённой почте и введёт его на {{host}}.",
+	"browser.signIn.codeWaitingLine": "Ждём, пока агент прочитает код в вашей почте.",
+	"browser.signIn.codeNoEmail": "Агент не может прочитать вашу почту. Введите код сами.",
+	"browser.signIn.codeNoCode": "Агент не нашёл код в вашей почте. Введите код сами.",
+	"browser.signIn.deny": "Отклонить",
+	"browser.signIn.allowOnce": "Разрешить один раз",
+	"browser.signIn.allowAlways": "Всегда разрешать для этого сайта",
+	"browser.signIn.typeMyself": "Ввести код самому",
+	"browser.signIn.detailsSent": "Данные для входа отправлены на {{host}}",
+	"browser.signIn.codeEntered": "Код введён на {{host}}",
+	"browser.signIn.previewOpen": "Открыть страницу «{{title}}» в браузере",
+	"browser.signIn.notifyCodeTitle": "Агенту нужен код для входа",
+	"settings.browserPasswords.codeEmail": "Всегда разрешено читать код для входа из почты",
+	"settings.browserPasswords.codeEmailRemove": "Больше не разрешать {{host}} в {{project}}"
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLookalikeHost, mayAutoSignIn, parseInspection, parseSignInOrigin, sameOrigin } from "./browser-signin-policy";
+import { isEmailAccountHost, isLookalikeHost, mayAlwaysAllowCode, mayAutoSignIn, parseInspection, parseSignInOrigin, sameOrigin } from "./browser-signin-policy";
 
 describe("sign-in origin", () => {
 	it("accepts https and returns the exact origin", () => {
@@ -49,6 +49,18 @@ describe("sign in by itself", () => {
 		expect(mayAutoSignIn("example.test")).toBe(true);
 		// A name that only ends the same way is a different site.
 		expect(mayAutoSignIn("notpaypal.com")).toBe(true);
+	});
+});
+
+describe("always allow the sign-in code from email", () => {
+	it("is never offered on payment, password manager or email account sites", () => {
+		for (const host of ["paypal.com", "dashboard.stripe.com", "vault.bitwarden.com", "mail.google.com", "outlook.live.com", "login.live.com", "mail.proton.me", "webmail.mail.yahoo.com"]) {
+			expect(mayAlwaysAllowCode(host), host).toBe(false);
+		}
+		expect(isEmailAccountHost("mail.google.com")).toBe(true);
+		expect(isEmailAccountHost("notmail.google.com.example.test")).toBe(false);
+		expect(mayAlwaysAllowCode("example.test")).toBe(true);
+		expect(mayAlwaysAllowCode("shop.example.test")).toBe(true);
 	});
 });
 

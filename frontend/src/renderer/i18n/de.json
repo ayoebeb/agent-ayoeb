@@ -4384,5 +4384,20 @@
 	"settings.browserPasswords.autoIn": "Meldet sich selbst an in",
 	"settings.browserPasswords.autoOff": "Nicht mehr selbst bei {{host}} in {{project}} anmelden",
 	"settings.browserPasswords.newPassword": "Neues Passwort (leer lassen zum Behalten)",
-	"settings.browserPasswords.save": "Speichern"
+	"settings.browserPasswords.save": "Speichern",
+	"browser.signIn.codeAskTitle": "Anmeldecode eintragen",
+	"browser.signIn.codeAskLine": "Dein Agent liest den Code aus deiner verbundenen E-Mail und gibt ihn auf {{host}} ein.",
+	"browser.signIn.codeWaitingLine": "Warte, bis dein Agent den Code aus deiner E-Mail gelesen hat.",
+	"browser.signIn.codeNoEmail": "Dein Agent kann deine E-Mail nicht lesen. Gib den Code selbst ein.",
+	"browser.signIn.codeNoCode": "Dein Agent hat keinen Code in deiner E-Mail gefunden. Gib den Code selbst ein.",
+	"browser.signIn.deny": "Ablehnen",
+	"browser.signIn.allowOnce": "Einmal erlauben",
+	"browser.signIn.allowAlways": "Für diese Seite immer erlauben",
+	"browser.signIn.typeMyself": "Code selbst eingeben",
+	"browser.signIn.detailsSent": "Anmeldedaten an {{host}} gesendet",
+	"browser.signIn.codeEntered": "Code auf {{host}} eingegeben",
+	"browser.signIn.previewOpen": "Seite „{{title}}“ im Browser öffnen",
+	"browser.signIn.notifyCodeTitle": "Ein Agent braucht einen Anmeldecode",
+	"settings.browserPasswords.codeEmail": "Immer erlaubt, den Anmeldecode aus der E-Mail zu lesen",
+	"settings.browserPasswords.codeEmailRemove": "{{host}} in {{project}} nicht mehr erlauben"
 }

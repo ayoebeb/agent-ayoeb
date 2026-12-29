@@ -65,5 +65,14 @@ export function signInContentsFrom(contents: WebContents): SignInContents {
 				if (!contents.isDestroyed()) contents.off("destroyed", listener);
 			};
 		},
+		// A small JPEG of what the page shows now, for a line in the chat. Main process only.
+		capture: async () => {
+			if (contents.isDestroyed()) return null;
+			const image = await contents.capturePage();
+			if (image.isEmpty()) return null;
+			const size = image.getSize();
+			const small = size.width > 360 ? image.resize({ width: 360 }) : image;
+			return { title: contents.getTitle(), image: `data:image/jpeg;base64,${small.toJPEG(70).toString("base64")}` };
+		},
 	};
 }

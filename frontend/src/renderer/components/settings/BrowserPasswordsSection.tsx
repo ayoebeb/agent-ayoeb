@@ -14,13 +14,13 @@ import { SettingsSection } from "./SettingsSection";
  */
 export function BrowserPasswordsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
-	const { status, loaded, error, update, remove } = useBrowserSavedLogins();
+	const { status, loaded, error, update, remove, removeCodePermission } = useBrowserSavedLogins();
 	return (
 		<SettingsSection title={t("settings.browserPasswords")} sectionId="browser-passwords" titleHidden={titleHidden} grouped>
 			{!status.protected && loaded ? (
 				<p className="settings-row-bar text-xs text-settings-muted">{t("settings.browserPasswords.unprotected")}</p>
 			) : null}
-			{loaded && status.logins.length === 0 ? (
+			{loaded && status.logins.length === 0 && status.codePermissions.length === 0 ? (
 				<p className="settings-row-bar text-sm text-settings-muted">{t("settings.browserPasswords.empty")}</p>
 			) : null}
 			{status.logins.map((login) => (
@@ -31,6 +31,36 @@ export function BrowserPasswordsSection({ titleHidden }: { titleHidden?: boolean
 					onRemove={() => remove(login.id)}
 				/>
 			))}
+			{status.codePermissions.length > 0 ? (
+				<div className="settings-content-row min-w-0 py-2.5" data-testid="browser-code-permissions">
+					<p className="text-xs font-medium text-foreground">{t("settings.browserPasswords.codeEmail")}</p>
+					<ul className="mt-1.5 flex flex-col gap-1">
+						{status.codePermissions.map((permission) => (
+							<li key={`${permission.projectId}:${permission.origin}`} className="flex min-w-0 items-center gap-2">
+								<div className="min-w-0 flex-1">
+									<p className="truncate text-xs text-foreground" title={permission.origin}>
+										{permission.host}
+									</p>
+									<p className="truncate text-caption text-muted-foreground">{permission.projectName ?? permission.projectId}</p>
+									{permission.lookalike ? <p className="text-caption text-warning">{t("browser.signIn.lookalike")}</p> : null}
+								</div>
+								<Button
+									size="icon-sm"
+									type="button"
+									variant="destructive-ghost"
+									aria-label={t("settings.browserPasswords.codeEmailRemove", {
+										host: permission.host,
+										project: permission.projectName ?? permission.projectId,
+									})}
+									onClick={() => void removeCodePermission(permission.origin, permission.projectId)}
+								>
+									<Trash2 aria-hidden="true" className="size-3.5" />
+								</Button>
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
 			{error ? (
 				<p role="alert" className="settings-row-bar text-xs text-error">
 					{t("settings.browserPasswords.failed")}

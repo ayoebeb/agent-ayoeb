@@ -44,6 +44,9 @@ describe("parseSignInAnswer", () => {
 		expect(parseSignInAnswer({ id: "c1", action: "code", code: "" })).toBeNull();
 		expect(parseSignInAnswer({ id: "c1", action: "decline" })).toEqual({ id: "c1", action: "decline" });
 		expect(parseSignInAnswer({ id: "c1", action: "code", code: "123456" })).toEqual({ id: "c1", action: "code", code: "123456" });
+		expect(parseSignInAnswer({ id: "c1", action: "code-allow", always: true })).toEqual({ id: "c1", action: "code-allow", always: true });
+		expect(parseSignInAnswer({ id: "c1", action: "code-allow", always: "yes" })).toEqual({ id: "c1", action: "code-allow", always: false });
+		expect(parseSignInAnswer({ id: "c1", action: "code-self", always: true })).toEqual({ id: "c1", action: "code-self" });
 	});
 
 	it("narrows a submit and drops extra fields", () => {
@@ -70,6 +73,8 @@ describe("registerBrowserSignInIpc", () => {
 			list: vi.fn(() => [{ id: "l1", origin: "https://login.example.test", host: "login.example.test", account: "ann", autoProjects: [] }]),
 			update: vi.fn(),
 			remove: vi.fn(),
+			listCodeEmail: vi.fn(() => [{ origin: "https://login.example.test", host: "login.example.test", lookalike: false, projectId: "p1", projectName: "Demo" }]),
+			removeCodeEmail: vi.fn(),
 		} as unknown as BrowserLoginStore;
 		registerBrowserSignInIpc({
 			ipcMain: { handle: (channel, handler) => void handlers.set(channel, handler as never) },
@@ -86,6 +91,7 @@ describe("registerBrowserSignInIpc", () => {
 		expect([...handlers.keys()].sort()).toEqual(
 			[
 				"browser:signin:answer",
+				"browser:signin:codePermissions:remove",
 				"browser:signin:dismissNotice",
 				"browser:signin:forgetProject",
 				"browser:signin:logins:list",
@@ -118,12 +124,16 @@ describe("registerBrowserSignInIpc", () => {
 
 	it("lists saved logins without any password and applies changes", async () => {
 		const { handlers, store } = setup();
-		const listed = handlers.get("browser:signin:logins:list")!(event()) as { protected: boolean; logins: unknown[] };
+		const listed = handlers.get("browser:signin:logins:list")!(event()) as { protected: boolean; logins: unknown[]; codePermissions: unknown[] };
 		expect(listed.protected).toBe(true);
 		expect(JSON.stringify(listed)).not.toMatch(/password/i);
 		handlers.get("browser:signin:logins:update")!(event(), { id: "l1", account: "ann2", removeAutoProjectIds: ["p1", 3] });
 		expect(store.update).toHaveBeenCalledWith({ id: "l1", account: "ann2", removeAutoProjectIds: ["p1"] });
 		expect(() => handlers.get("browser:signin:logins:update")!(event(), { id: "../x" })).toThrow("Unknown login.");
+		expect(listed.codePermissions).toHaveLength(1);
+		handlers.get("browser:signin:codePermissions:remove")!(event(), { origin: "https://login.example.test", projectId: "p1" });
+		expect(store.removeCodeEmail).toHaveBeenCalledWith("https://login.example.test", "p1");
+		expect(() => handlers.get("browser:signin:codePermissions:remove")!(event(), { origin: 3 })).toThrow("Unknown permission.");
 		handlers.get("browser:signin:logins:remove")!(event(), "l1");
 		expect(store.remove).toHaveBeenCalledWith("l1");
 	});

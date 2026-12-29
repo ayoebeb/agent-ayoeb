@@ -4384,5 +4384,20 @@
 	"settings.browserPasswords.autoIn": "자동으로 로그인하는 프로젝트",
 	"settings.browserPasswords.autoOff": "{{project}}에서 {{host}} 자동 로그인 중지",
 	"settings.browserPasswords.newPassword": "새 비밀번호(비워 두면 유지)",
-	"settings.browserPasswords.save": "저장"
+	"settings.browserPasswords.save": "저장",
+	"browser.signIn.codeAskTitle": "로그인 코드 입력",
+	"browser.signIn.codeAskLine": "에이전트가 연결된 이메일에서 코드를 읽어 {{host}}에 입력합니다.",
+	"browser.signIn.codeWaitingLine": "에이전트가 이메일에서 코드를 읽기를 기다리는 중입니다.",
+	"browser.signIn.codeNoEmail": "에이전트가 이메일을 읽을 수 없습니다. 코드를 직접 입력하세요.",
+	"browser.signIn.codeNoCode": "에이전트가 이메일에서 코드를 찾지 못했습니다. 코드를 직접 입력하세요.",
+	"browser.signIn.deny": "거부",
+	"browser.signIn.allowOnce": "한 번만 허용",
+	"browser.signIn.allowAlways": "이 사이트는 항상 허용",
+	"browser.signIn.typeMyself": "코드를 직접 입력",
+	"browser.signIn.detailsSent": "{{host}}에 로그인 정보를 보냈습니다",
+	"browser.signIn.codeEntered": "{{host}}에 코드를 입력했습니다",
+	"browser.signIn.previewOpen": "브라우저에서 '{{title}}' 페이지 열기",
+	"browser.signIn.notifyCodeTitle": "에이전트에 로그인 코드가 필요합니다",
+	"settings.browserPasswords.codeEmail": "이메일에서 로그인 코드 읽기를 항상 허용",
+	"settings.browserPasswords.codeEmailRemove": "{{project}}에서 {{host}} 허용 중지"
 }

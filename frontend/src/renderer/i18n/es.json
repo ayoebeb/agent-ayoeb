@@ -4504,5 +4504,20 @@
 	"settings.browserPasswords.autoIn": "Inicia sesión solo en",
 	"settings.browserPasswords.autoOff": "Dejar de iniciar sesión solo en {{host}} en {{project}}",
 	"settings.browserPasswords.newPassword": "Contraseña nueva (vacío para conservar)",
-	"settings.browserPasswords.save": "Guardar"
+	"settings.browserPasswords.save": "Guardar",
+	"browser.signIn.codeAskTitle": "Introducir el código de acceso",
+	"browser.signIn.codeAskLine": "Tu agente lee el código de tu correo conectado y lo introduce en {{host}}.",
+	"browser.signIn.codeWaitingLine": "Esperando a que tu agente lea el código de tu correo.",
+	"browser.signIn.codeNoEmail": "Tu agente no puede leer tu correo. Escribe el código tú mismo.",
+	"browser.signIn.codeNoCode": "Tu agente no encontró ningún código en tu correo. Escribe el código tú mismo.",
+	"browser.signIn.deny": "Denegar",
+	"browser.signIn.allowOnce": "Permitir una vez",
+	"browser.signIn.allowAlways": "Permitir siempre en este sitio",
+	"browser.signIn.typeMyself": "Escribir el código yo mismo",
+	"browser.signIn.detailsSent": "Datos de acceso enviados a {{host}}",
+	"browser.signIn.codeEntered": "Código introducido en {{host}}",
+	"browser.signIn.previewOpen": "Abrir la página «{{title}}» en el navegador",
+	"browser.signIn.notifyCodeTitle": "Un agente necesita un código de acceso",
+	"settings.browserPasswords.codeEmail": "Siempre puede leer el código de acceso del correo",
+	"settings.browserPasswords.codeEmailRemove": "Dejar de permitir {{host}} en {{project}}"
 }

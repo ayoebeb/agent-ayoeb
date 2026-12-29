@@ -207,7 +207,10 @@ export function NotificationRuntime() {
 	const { t: signInText } = useTranslation();
 	useBrowserSignInNotifications(
 		(sessionId) => routeRef.current.sessionId === sessionId && !routeRef.current.hostId,
-		(host) => ({ title: signInText("browser.signIn.notifyTitle"), body: signInText("browser.signIn.notifyBody", { host }) }),
+		(host, kind) => ({
+			title: signInText(kind === "code" ? "browser.signIn.notifyCodeTitle" : "browser.signIn.notifyTitle"),
+			body: signInText("browser.signIn.notifyBody", { host }),
+		}),
 	);
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());

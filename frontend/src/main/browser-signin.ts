@@ -14,6 +14,13 @@
 //  - while a card is open and until the page has moved on, the tab is sealed
 //    (SignInTab.seal) so no agent command or CDP call can read it back;
 //  - the password is dropped from memory as soon as it was typed.
+//
+// The one-time code is different, and the docs say so: when a site asks for a
+// code the agent may read it from the owner's email with its own email tool, so
+// the agent sees the code (it never sees the password). What Ayo guards is the
+// entering: only after the owner allowed it on a card, only on the tab and exact
+// origin the card shows, only once per permission, and only for ten minutes.
+// The code is never stored or logged.
 import { randomUUID } from "node:crypto";
 import type {
 	BrowserSavedLogin,
@@ -27,6 +34,7 @@ import {
 	focusFieldScript,
 	HOLDS_SECRET_SCRIPT,
 	INSPECT_SCRIPT,
+	mayAlwaysAllowCode,
 	mayAutoSignIn,
 	parseInspection,
 	parseSignInOrigin,
@@ -59,6 +67,8 @@ export type SignInContents = {
 	/** A navigation of the top frame started or committed (not a same-document one that keeps the address). */
 	onNavigation(listener: () => void): () => void;
 	onDestroyed(listener: () => void): () => void;
+	/** A small picture and the title of the page, for the chat. Never called while a field holds a secret. */
+	capture?(): Promise<{ title: string; image: string } | null>;
 };
 
 export type SignInTab = {
@@ -125,6 +135,66 @@ const MAX_NOTICES = 5;
 const MAX_PASSWORD_LENGTH = 1024;
 const MAX_ACCOUNT_LENGTH = 256;
 const MAX_CODE_LENGTH = 32;
+const CODE_PERMISSION_MS = 10 * 60_000;
+const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 -]{2,31}$/;
+
+/** What the typing helpers need to know: a password request and a code card both are one. */
+type Target = {
+	finished: boolean;
+	filled: boolean;
+	tab: SignInTab;
+	origin: string;
+	request: { refs?: BrowserSignInRequest["refs"]; hooks?: SignInRefHooks };
+};
+
+type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; done: boolean };
+
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => {
+		resolve = done;
+	});
+	const item: Deferred<T> = { promise, done: false, resolve: (value) => {
+		if (item.done) return;
+		item.done = true;
+		resolve(value);
+	} };
+	return item;
+}
+
+type CodeResult = { outcome: BrowserSignInOutcome; reason?: string };
+
+/** The sign-in reached a page that asks for a one-time code. Lives until the page moves on or ten minutes pass. */
+type CodeContext = {
+	sessionId: string;
+	tab: SignInTab;
+	origin: string;
+	host: string;
+	url: string;
+	project?: { id: string; name: string };
+	/** A typed password the owner wants saved, kept until the code worked. */
+	deferredSave?: { account: string; password: string; auto: boolean };
+	entry?: CodeEntry;
+	busy: boolean;
+	disposers: Array<() => void>;
+	timer: ReturnType<typeof setTimeout>;
+};
+
+/** The card that asks to fill in the code, and the one permission it can give. */
+type CodeEntry = Target & {
+	id: string;
+	ctx: CodeContext;
+	card: BrowserSignInCard;
+	/** Always allowed: no card, unless the agent finds no code and the owner has to type it. */
+	hidden: boolean;
+	grant?: { expiresAt: number; used: boolean };
+	/** Settles when the owner decided (code_allowed, declined) or, if the owner types, with "owner_types". */
+	decision: Deferred<CodeResult | "owner_types">;
+	/** Settles when the card is gone, with what the agent hears. */
+	final: Deferred<CodeResult>;
+	busy: boolean;
+	timer: ReturnType<typeof setTimeout>;
+};
 
 type Pending = {
 	id: string;
@@ -140,12 +210,6 @@ type Pending = {
 	finished: boolean;
 	/** The page was typed into: the tab stays sealed until the page moves on. */
 	filled: boolean;
-	/**
-	 * A typed password the owner wants saved, held only while a one-time code is
-	 * asked, so the login is saved once the whole sign-in worked. Dropped when
-	 * the request ends, whatever the outcome.
-	 */
-	deferredSave?: { account: string; password: string; auto: boolean };
 	busy: boolean;
 	disposers: Array<() => void>;
 	timer: ReturnType<typeof setTimeout>;
@@ -167,10 +231,21 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	// "by itself" stays off until the owner has typed a new password.
 	const failures = new Map<string, number>();
 	let notices: BrowserSignInState["notices"] = [];
+	const contexts = new Map<string, CodeContext>();
+	const codeEntries = new Map<string, CodeEntry>();
+
+	const snapshotCards = (): BrowserSignInState["cards"] => {
+		const cards: BrowserSignInState["cards"] = [];
+		for (const entry of pending.values()) cards.push({ ...entry.card });
+		for (const entry of codeEntries.values()) {
+			if (!entry.hidden) cards.push({ ...entry.card, ...(entry.card.code ? { code: { ...entry.card.code } } : {}) });
+		}
+		return cards;
+	};
 
 	const publish = (): void => {
 		const state = emptyState();
-		for (const entry of pending.values()) state.cards.push({ ...entry.card });
+		state.cards = snapshotCards();
 		state.notices = notices.map((notice) => ({ ...notice }));
 		deps.publish(state);
 	};
@@ -214,7 +289,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const topOrigin = (tab: SignInTab): string | null => parseSignInOrigin(tab.contents.getURL())?.origin ?? null;
 
 	/** The check made again right before anything is typed. */
-	const pageStillMatches = (entry: Pending): boolean =>
+	const pageStillMatches = (entry: Target): boolean =>
 		!entry.finished && tabAlive(entry.tab) && topOrigin(entry.tab) === entry.origin;
 
 	const dispose = (entry: Pending): void => {
@@ -268,8 +343,6 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const settle = (entry: Pending, outcome: BrowserSignInOutcome, reason?: string): void => {
 		if (entry.finished) return;
 		entry.finished = true;
-		// Whatever the outcome, no password outlives the request.
-		entry.deferredSave = undefined;
 		dispose(entry);
 		pending.delete(entry.id);
 		if (bySession.get(entry.request.sessionId) === entry.id) bySession.delete(entry.request.sessionId);
@@ -279,13 +352,32 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		publish();
 	};
 
-	const addNotice = (sessionId: string, host: string): void => {
-		notices = [...notices, { id: randomUUID(), sessionId, host, at: now() }].slice(-MAX_NOTICES);
+	const addNotice = (
+		sessionId: string,
+		host: string,
+		kind: BrowserSignInState["notices"][number]["kind"] = "signed_in",
+		preview?: { title: string; image: string },
+	): void => {
+		notices = [...notices, { id: randomUUID(), sessionId, host, at: now(), kind, ...(preview ? { preview } : {}) }].slice(-MAX_NOTICES);
+	};
+
+	/** A small picture of the page, only when nothing on it holds a password or a code. */
+	const makePreview = async (tab: SignInTab): Promise<{ title: string; image: string } | undefined> => {
+		if (!tab.contents.capture || !tabAlive(tab) || (await holdsSecret(tab))) return undefined;
+		const origin = topOrigin(tab);
+		const seen = origin ? await inspectPage(tab, origin) : [];
+		if (seen.some((item) => item.inspection.password > 0 || item.inspection.code > 0)) return undefined;
+		try {
+			const picture = await tab.contents.capture();
+			return picture ? { title: picture.title.slice(0, 120), image: picture.image } : undefined;
+		} catch {
+			return undefined;
+		}
 	};
 
 	// -- typing -----------------------------------------------------------------
 
-	const submitPage = async (entry: Pending, frame: SignInFrame): Promise<void> => {
+	const submitPage = async (entry: Target, frame: SignInFrame): Promise<void> => {
 		const submitRef = entry.request.refs?.submit;
 		if (submitRef && entry.request.hooks) {
 			await entry.request.hooks.clickRef(submitRef);
@@ -296,7 +388,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	};
 
 	/** Focuses a field of a role in this frame (or the one an agent ref names) and types into it. */
-	const typeInto = async (entry: Pending, frame: SignInFrame, role: FieldRole, text: string): Promise<boolean> => {
+	const typeInto = async (entry: Target, frame: SignInFrame, role: FieldRole, text: string): Promise<boolean> => {
 		if (!pageStillMatches(entry) || !sameOrigin(frame.url, entry.origin)) return false;
 		const ref = role === "user" ? entry.request.refs?.user : role === "password" ? entry.request.refs?.password : undefined;
 		let focused: boolean;
@@ -318,7 +410,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	};
 
 	/** After an agent ref focused something: only a field of the right kind in a same-origin frame counts. */
-	const focusActive = async (entry: Pending, role: FieldRole): Promise<boolean> => {
+	const focusActive = async (entry: Target, role: FieldRole): Promise<boolean> => {
 		const script = `(() => {
   const field = document.activeElement;
   if (!field || field.tagName !== 'INPUT') return false;
@@ -344,7 +436,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	type Observed = "signed_in" | "wrong_password" | "needs_code" | "needs_browser";
 
 	/** Reports what the page shows after a submit. Never submits again. */
-	const observeResult = async (entry: Pending, navigatedRef: { value: boolean }): Promise<Observed> => {
+	const observeResult = async (entry: Target, navigatedRef: { value: boolean }): Promise<Observed> => {
 		const submittedAt = now();
 		const deadline = submittedAt + RESULT_TIMEOUT_MS;
 		while (now() < deadline) {
@@ -475,9 +567,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		saved: { loginId?: string; typed?: { account: string; password: string }; save: boolean; auto: boolean },
 		automatic: boolean,
 	): Promise<void> => {
-		let clean = true;
-		if (observed !== "needs_code") clean = await scrub(entry.tab);
-		void clean;
+		await scrub(entry.tab);
 		if (observed === "signed_in") {
 			commitLogin(entry, saved.loginId, saved.typed && saved.save ? saved.typed : undefined, saved.auto);
 			if (automatic) addNotice(entry.request.sessionId, entry.host);
@@ -493,16 +583,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return;
 		}
 		if (observed === "needs_code") {
-			// A typed password the owner wants saved waits for the code to work; nothing else is kept.
-			if (saved.typed && saved.save) entry.deferredSave = { ...saved.typed, auto: saved.auto };
-			// The same request goes on with a code card.
-			entry.card = toCard(entry.id, entry.request.sessionId, "code", entry.origin, entry.host, entry.project, [], {
-				canSave: false,
-				canAuto: false,
-			});
-			delete entry.card.saveUnavailable;
-			entry.busy = false;
-			publish();
+			// The site took the details and wants a one-time code. A typed password the owner
+			// wants saved waits for the code to work; nothing else is kept.
+			startContext(entry, saved.typed && saved.save ? { ...saved.typed, auto: saved.auto } : undefined);
+			addNotice(entry.request.sessionId, entry.host, "details_sent");
+			settle(entry, "needs_code");
 			return;
 		}
 		settle(entry, "needs_browser", reason);
@@ -539,30 +624,26 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		}
 	};
 
-	const runCode = async (entry: Pending, code: string): Promise<void> => {
-		const seen = await inspectPage(entry.tab, entry.origin);
-		const target = seen.find((item) => item.inspection.code > 0);
-		if (!target || !pageStillMatches(entry)) {
-			settle(entry, "needs_browser", "page_changed");
-			return;
-		}
+	/** Types a one-time code into the page's code field, submits once, and reports what the page shows. */
+	const enterCodeIntoPage = async (
+		target: Target,
+		code: string,
+	): Promise<{ outcome: "signed_in" | "wrong_code" | "needs_browser"; reason?: string }> => {
+		const seen = await inspectPage(target.tab, target.origin);
+		const field = seen.find((item) => item.inspection.code > 0);
+		if (!field || !pageStillMatches(target)) return { outcome: "needs_browser", reason: "page_changed" };
 		const navigated = { value: false };
-		const stop = entry.tab.contents.onNavigation(() => {
+		const stop = target.tab.contents.onNavigation(() => {
 			navigated.value = true;
 		});
 		try {
-			if (!(await typeInto(entry, target.frame, "code", code))) {
-				settle(entry, "needs_browser", "page_changed");
-				return;
-			}
-			await submitPage(entry, target.frame);
-			const observed = await observeResult(entry, navigated);
-			await scrub(entry.tab);
-			if (observed === "signed_in") {
-				commitLogin(entry, undefined, entry.deferredSave, entry.deferredSave?.auto === true);
-				settle(entry, "signed_in");
-			} else if (observed === "needs_code" || observed === "wrong_password") settle(entry, "needs_code", "wrong_code");
-			else settle(entry, "needs_browser");
+			if (!(await typeInto(target, field.frame, "code", code))) return { outcome: "needs_browser", reason: "page_changed" };
+			await submitPage(target, field.frame);
+			const observed = await observeResult(target, navigated);
+			await scrub(target.tab);
+			if (observed === "signed_in") return { outcome: "signed_in" };
+			if (observed === "needs_code" || observed === "wrong_password") return { outcome: "wrong_code" };
+			return { outcome: "needs_browser" };
 		} finally {
 			stop();
 		}
@@ -574,6 +655,304 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const stillLogin = seen.some((item) => item.inspection.password > 0 || item.inspection.code > 0 || item.inspection.captcha);
 		settle(entry, stillLogin ? "needs_browser" : "signed_in");
 	};
+
+	// -- the one-time code ----------------------------------------------------------
+
+	const sameTab = (a: SignInTab, b: SignInTab): boolean => a.tabId === b.tabId && a.contents.id === b.contents.id;
+
+	/** The permission and the context are over: nothing typed, nothing granted, nothing kept. */
+	const dropContext = (ctx: CodeContext, outcome: BrowserSignInOutcome = "needs_browser", reason = "page_changed"): void => {
+		if (contexts.get(ctx.sessionId) === ctx) contexts.delete(ctx.sessionId);
+		clearTimeout(ctx.timer);
+		for (const stop of ctx.disposers.splice(0)) stop();
+		ctx.deferredSave = undefined;
+		const entry = ctx.entry;
+		ctx.entry = undefined;
+		if (entry) closeCode(entry, outcome, reason, false);
+	};
+
+	/** Ends a code card. Whatever the outcome, it also ends the permission it carried. */
+	const closeCode = (entry: CodeEntry, outcome: BrowserSignInOutcome, reason?: string, keepContext = true): void => {
+		if (entry.finished) return;
+		entry.finished = true;
+		entry.grant = undefined;
+		clearTimeout(entry.timer);
+		codeEntries.delete(entry.id);
+		if (entry.ctx.entry === entry) entry.ctx.entry = undefined;
+		const result: CodeResult = { outcome, ...(reason ? { reason } : {}) };
+		entry.decision.resolve(result);
+		entry.final.resolve(result);
+		if (keepContext && (outcome === "signed_in" || outcome === "needs_browser")) dropContext(entry.ctx, outcome, reason);
+		publish();
+	};
+
+	const startContext = (
+		entry: Pick<Pending, "tab" | "origin" | "host" | "project"> & { request: { sessionId: string } },
+		deferredSave?: CodeContext["deferredSave"],
+	): CodeContext => {
+		const sessionId = entry.request.sessionId;
+		const earlier = contexts.get(sessionId);
+		if (earlier) dropContext(earlier, "needs_browser", "page_changed");
+		const tab = entry.tab;
+		const ctx: CodeContext = {
+			sessionId,
+			tab,
+			origin: entry.origin,
+			host: entry.host,
+			url: tab.contents.getURL(),
+			...(entry.project ? { project: entry.project } : {}),
+			...(deferredSave ? { deferredSave } : {}),
+			busy: false,
+			disposers: [],
+			timer: setTimeout(() => dropContext(ctx, "expired", "expired"), CODE_PERMISSION_MS),
+		};
+		ctx.timer.unref?.();
+		ctx.disposers.push(
+			tab.contents.onNavigation(() => {
+				// Our own submit, a reload or a late event for the same address changes nothing; a new page does.
+				if (ctx.busy || tab.contents.getURL() === ctx.url) return;
+				dropContext(ctx, "needs_browser", "page_changed");
+			}),
+			tab.contents.onDestroyed(() => dropContext(ctx, "needs_browser", "tab_closed")),
+		);
+		contexts.set(sessionId, ctx);
+		return ctx;
+	};
+
+	const codeContextFor = (sessionId: string, tab: SignInTab): CodeContext | undefined => {
+		const ctx = contexts.get(sessionId);
+		if (!ctx || !sameTab(ctx.tab, tab) || !tabAlive(tab)) return undefined;
+		if (topOrigin(tab) !== ctx.origin) {
+			dropContext(ctx, "needs_browser", "page_changed");
+			return undefined;
+		}
+		return ctx;
+	};
+
+	const raceTimeout = async <T,>(promise: Promise<T>, input: { waitMs: number; signal?: AbortSignal }): Promise<T | "pending"> => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<"pending">((resolve) => {
+			timer = setTimeout(() => resolve("pending"), input.waitMs);
+			input.signal?.addEventListener("abort", () => resolve("pending"), { once: true });
+		});
+		try {
+			return await Promise.race([promise, timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+
+	const answerToAgent = (result: CodeResult | "pending"): BrowserSignInResult =>
+		result === "pending" ? { pending: true } : { outcome: result.outcome, ...(result.reason ? { reason: result.reason } : {}) };
+
+	const waitCode = async (entry: CodeEntry, input: { waitMs: number; signal?: AbortSignal }): Promise<BrowserSignInResult> => {
+		let result = await raceTimeout(entry.decision.promise, input);
+		// The owner types the code: the agent hears how that went.
+		if (result === "owner_types") result = await raceTimeout(entry.final.promise, input);
+		return answerToAgent(result);
+	};
+
+	const allowGrant = (entry: CodeEntry): void => {
+		const expiresAt = now() + CODE_PERMISSION_MS;
+		entry.grant = { expiresAt, used: false };
+		clearTimeout(entry.timer);
+		entry.timer = setTimeout(() => closeCode(entry, "expired", "expired"), CODE_PERMISSION_MS);
+		entry.timer.unref?.();
+		entry.card = { ...entry.card, code: { ...(entry.card.code ?? { canAlways: false }), phase: "waiting", expiresAt } };
+		entry.decision.resolve({ outcome: "code_allowed" });
+	};
+
+	/** The agent asks to read the sign-in code from the owner's email. Needs the owner's answer. */
+	async function requestCode(input: {
+		sessionId: string;
+		tab: SignInTab;
+		waitMs: number;
+		signal?: AbortSignal;
+		/** The agent cannot read the owner's email: the owner types the code. */
+		noEmail?: boolean;
+	}): Promise<BrowserSignInResult> {
+		const ctx = codeContextFor(input.sessionId, input.tab);
+		if (!ctx) return { outcome: "needs_browser", reason: "no_code_step" };
+		if (ctx.entry && !ctx.entry.finished) return waitCode(ctx.entry, input);
+		throttle(input.sessionId);
+
+		const canAlways = Boolean(ctx.project) && mayAlwaysAllowCode(ctx.host);
+		const always = !input.noEmail && canAlways && ctx.project !== undefined && deps.store.codeEmailAllowed(ctx.origin, ctx.project.id);
+		const id = randomUUID();
+		const card = toCard(id, input.sessionId, "code", ctx.origin, ctx.host, ctx.project, [], {
+			canSave: false,
+			canAuto: false,
+			code: {
+				phase: input.noEmail ? "self" : "ask",
+				canAlways,
+				...(input.noEmail ? { fallback: "no_email" as const } : {}),
+			},
+		});
+		delete card.saveUnavailable;
+		const entry: CodeEntry = {
+			id,
+			ctx,
+			card,
+			hidden: always,
+			decision: deferred(),
+			final: deferred(),
+			finished: false,
+			filled: false,
+			busy: false,
+			tab: ctx.tab,
+			origin: ctx.origin,
+			request: {},
+			timer: setTimeout(() => closeCode(entry, "timeout"), REQUEST_LIFETIME_MS),
+		};
+		entry.timer.unref?.();
+		ctx.entry = entry;
+		codeEntries.set(id, entry);
+		if (input.noEmail) entry.decision.resolve("owner_types");
+		else if (always) allowGrant(entry);
+		publish();
+		return waitCode(entry, input);
+	}
+
+	/**
+	 * The agent hands over the code it read, or says there is none. Entered only
+	 * with an open permission, once, on the tab and origin the card showed.
+	 */
+	async function enterCode(input: {
+		sessionId: string;
+		tab: SignInTab;
+		code?: string;
+		notFound?: boolean;
+		waitMs: number;
+		signal?: AbortSignal;
+	}): Promise<BrowserSignInResult> {
+		const ctx = codeContextFor(input.sessionId, input.tab);
+		const entry = ctx?.entry;
+		if (!ctx || !entry || entry.finished) return { outcome: "no_permission" };
+		if (input.notFound) {
+			// No email access, or no code in it: the card turns into the field for the owner.
+			if (!entry.grant) return { outcome: "no_permission" };
+			entry.grant = undefined;
+			entry.hidden = false;
+			entry.card = { ...entry.card, code: { ...(entry.card.code ?? { canAlways: false }), phase: "self", fallback: "no_code" } };
+			delete entry.card.code!.expiresAt;
+			entry.card.createdAt = now();
+			publish();
+			return answerToAgent(await raceTimeout(entry.final.promise, input));
+		}
+		const grant = entry.grant;
+		if (!grant || grant.used) return { outcome: "no_permission" };
+		if (now() > grant.expiresAt) {
+			closeCode(entry, "expired", "expired");
+			return { outcome: "expired" };
+		}
+		const code = typeof input.code === "string" ? input.code.trim() : "";
+		if (!CODE_PATTERN.test(code)) return { outcome: "needs_browser", reason: "invalid_code" };
+		if (entry.busy || !pageStillMatches(entry)) {
+			closeCode(entry, "needs_browser", "page_changed");
+			return { outcome: "needs_browser", reason: "page_changed" };
+		}
+		// Once per permission: used before anything is typed.
+		grant.used = true;
+		entry.busy = true;
+		ctx.busy = true;
+		try {
+			const result = await enterCodeIntoPage(entry, code).catch(() => ({ outcome: "needs_browser" as const, reason: "failed" }));
+			return await finishCode(entry, result);
+		} finally {
+			ctx.busy = false;
+		}
+	}
+
+	/** What happened after a code was typed, by the agent or by the owner. */
+	async function finishCode(
+		entry: CodeEntry,
+		result: { outcome: "signed_in" | "wrong_code" | "needs_browser"; reason?: string },
+	): Promise<BrowserSignInResult> {
+		const ctx = entry.ctx;
+		if (result.outcome === "signed_in") {
+			const save = ctx.deferredSave;
+			failures.delete(failureKey(ctx.origin));
+			if (save && deps.store.available()) {
+				try {
+					const login = deps.store.save({ origin: ctx.origin, account: save.account, password: save.password });
+					if (save.auto && ctx.project && mayAutoSignIn(ctx.host)) deps.store.allowAuto(login.id, ctx.project);
+				} catch {
+					// Not saving must never undo a sign-in that worked.
+				}
+			}
+			ctx.deferredSave = undefined;
+			const preview = await makePreview(entry.tab);
+			addNotice(ctx.sessionId, ctx.host, "code_entered", preview);
+			closeCode(entry, "signed_in");
+			return { outcome: "signed_in" };
+		}
+		if (result.outcome === "wrong_code") {
+			if (entry.card.code?.phase === "self" && !entry.finished) {
+				// The owner typed it: the card stays for another try.
+				entry.busy = false;
+				entry.card = { ...entry.card, error: "wrong_code", createdAt: now() };
+				publish();
+				return { outcome: "wrong_code" };
+			}
+			closeCode(entry, "wrong_code");
+			return { outcome: "wrong_code" };
+		}
+		closeCode(entry, "needs_browser", result.reason);
+		return { outcome: "needs_browser", ...(result.reason ? { reason: result.reason } : {}) };
+	}
+
+	async function answerCode(entry: CodeEntry, input: BrowserSignInAnswer): Promise<void> {
+		if (entry.finished || entry.busy) return;
+		if (input.action !== "decline" && now() - entry.card.createdAt < MIN_ANSWER_AGE_MS) return;
+		if (input.action !== "decline" && deps.ownerPresent && !deps.ownerPresent()) return;
+		const phase = entry.card.code?.phase;
+		switch (input.action) {
+			case "decline":
+				closeCode(entry, "declined");
+				return;
+			case "open-browser":
+				deps.openBrowserPanel(entry.ctx.sessionId);
+				return;
+			case "code-allow": {
+				if (phase !== "ask" || !pageStillMatches(entry)) return;
+				if (input.always === true && entry.card.code?.canAlways && entry.ctx.project) {
+					deps.store.allowCodeEmail(entry.origin, entry.ctx.project);
+				}
+				allowGrant(entry);
+				publish();
+				return;
+			}
+			case "code-self": {
+				if (phase !== "ask" && phase !== "waiting") return;
+				entry.grant = undefined;
+				entry.card = { ...entry.card, createdAt: now(), code: { ...(entry.card.code ?? { canAlways: false }), phase: "self" } };
+				delete entry.card.code!.expiresAt;
+				entry.decision.resolve("owner_types");
+				publish();
+				return;
+			}
+			case "code": {
+				if (phase !== "self") return;
+				const code = typeof input.code === "string" ? input.code.trim() : "";
+				if (!CODE_PATTERN.test(code) || code.length > MAX_CODE_LENGTH) return;
+				if (!pageStillMatches(entry)) {
+					closeCode(entry, "needs_browser", "page_changed");
+					return;
+				}
+				entry.busy = true;
+				entry.ctx.busy = true;
+				try {
+					const result = await enterCodeIntoPage(entry, code).catch(() => ({ outcome: "needs_browser" as const, reason: "failed" }));
+					await finishCode(entry, result);
+				} finally {
+					entry.ctx.busy = false;
+				}
+				return;
+			}
+			default:
+				return;
+		}
+	}
 
 	// -- public -----------------------------------------------------------------
 
@@ -616,9 +995,17 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		if (!hasPassword && !hasCode && !hasText && !captcha) return { outcome: "needs_browser", reason: "no_login_page" };
 
 		const project = await deps.lookupProject(input.sessionId).catch(() => undefined);
+		if (hasCode && !hasPassword && !captcha) {
+			// The page already asks for a code: the agent is told, and asks the owner's permission next.
+			const earlier = codeContextFor(input.sessionId, input.tab);
+			if (!earlier) {
+				startContext({ request: input, tab: input.tab, origin, host, ...(project ? { project } : {}) });
+			}
+			return { outcome: "needs_code" };
+		}
 		const saved = deps.store.forOrigin(origin);
 		const id = randomUUID();
-		const kind: BrowserSignInCard["kind"] = captcha || unsafeForm ? "browser" : hasCode && !hasPassword ? "code" : saved.length > 0 ? "saved" : "password";
+		const kind: BrowserSignInCard["kind"] = captcha || unsafeForm ? "browser" : saved.length > 0 ? "saved" : "password";
 		const failed = recentFailure(origin);
 
 		let finish!: Pending["finish"];
@@ -628,7 +1015,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const entry: Pending = {
 			id,
 			card: toCard(id, input.sessionId, kind, origin, host, project, kind === "saved" ? saved : [], {
-				...(failed && kind !== "code" ? { error: "wrong_password" as const } : {}),
+				...(failed ? { error: "wrong_password" as const } : {}),
 			}),
 			request: input,
 			tab: input.tab,
@@ -674,9 +1061,14 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 
 	/** An answer from Ayo's own window. The caller has already checked the sender. */
 	async function answer(input: BrowserSignInAnswer): Promise<void> {
+		const codeEntry = typeof input?.id === "string" ? codeEntries.get(input.id) : undefined;
+		if (codeEntry) {
+			await answerCode(codeEntry, input);
+			return;
+		}
 		const entry = typeof input?.id === "string" ? pending.get(input.id) : undefined;
 		if (!entry || entry.finished || entry.busy) return;
-		if (entry.card.kind === "password" || entry.card.kind === "saved" || entry.card.kind === "code") {
+		if (entry.card.kind === "password" || entry.card.kind === "saved") {
 			if (input.action !== "decline" && now() - entry.card.createdAt < MIN_ANSWER_AGE_MS) return;
 			if (input.action !== "decline" && deps.ownerPresent && !deps.ownerPresent()) return;
 		}
@@ -692,14 +1084,6 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				entry.busy = true;
 				await recheckAfterBrowserStep(entry);
 				return;
-			case "code": {
-				if (entry.card.kind !== "code") return;
-				const code = typeof input.code === "string" ? input.code.trim() : "";
-				if (!code || code.length > MAX_CODE_LENGTH) return;
-				entry.busy = true;
-				await runCode(entry, code).catch(() => settle(entry, "needs_browser", "failed"));
-				return;
-			}
 			case "submit": {
 				if (entry.card.kind !== "password" && entry.card.kind !== "saved") return;
 				if (!pageStillMatches(entry)) {
@@ -729,10 +1113,12 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 
 	return {
 		request,
+		requestCode,
+		enterCode,
 		answer,
 		state(): BrowserSignInState {
 			const state = emptyState();
-			for (const entry of pending.values()) state.cards.push({ ...entry.card });
+			state.cards = snapshotCards();
 			state.notices = notices.map((notice) => ({ ...notice }));
 			return state;
 		},
@@ -746,16 +1132,22 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			for (const entry of [...pending.values()]) {
 				if (entry.project?.id === projectId) settle(entry, "declined");
 			}
+			for (const ctx of [...contexts.values()]) {
+				if (ctx.project?.id === projectId) dropContext(ctx, "declined", "project_removed");
+			}
 		},
 		/** A session ended: its card has nobody to answer to. */
 		closeSession(sessionId: string): void {
 			const id = bySession.get(sessionId);
 			const entry = id ? pending.get(id) : undefined;
 			if (entry) settle(entry, "needs_browser", "session_closed");
+			const ctx = contexts.get(sessionId);
+			if (ctx) dropContext(ctx, "needs_browser", "session_closed");
 			notices = notices.filter((notice) => notice.sessionId !== sessionId);
 		},
 		dispose(): void {
 			for (const entry of [...pending.values()]) settle(entry, "needs_browser", "app_closed");
+			for (const ctx of [...contexts.values()]) dropContext(ctx, "needs_browser", "app_closed");
 		},
 	};
 }

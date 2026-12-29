@@ -183,6 +183,37 @@ async function startCard(signIn: ReturnType<typeof build>, page: FakePage, tab =
 	return { result, card, tab };
 }
 
+const codeCard = (): BrowserSignInCard | undefined => latestState()?.cards.find((candidate) => candidate.kind === "code");
+
+/** Signs in with a typed password up to the page that asks for a one-time code. */
+async function reachCodeStep(
+	signIn: ReturnType<typeof build>,
+	options: { save?: boolean; sessionId?: string; url?: string } = {},
+) {
+	const sessionId = options.sessionId ?? "s1";
+	const base = options.url ? new URL(options.url).origin : "https://login.example.test";
+	const page = loginPage(options.url ?? `${base}/signin`);
+	let step = 0;
+	page.onEnter = () => {
+		step += 1;
+		if (step === 1) page.navigate(`${base}/code`, { ...SIGNED_IN, code: 1 });
+		else page.navigate(`${base}/home`, { ...SIGNED_IN });
+	};
+	const tab = makeTab(page);
+	const { card, result } = await startCard(signIn, page, tab, sessionId);
+	await signIn.answer({ id: card.id, action: "submit", account: "ann", password: SECRET, save: options.save === true });
+	expect(await result).toEqual({ outcome: "needs_code" });
+	return { page, tab };
+}
+
+/** The agent asks to read the code from email; the owner's card appears. */
+async function askForCode(signIn: ReturnType<typeof build>, tab: SignInTab, sessionId = "s1") {
+	const ask = signIn.requestCode({ sessionId, tab, waitMs: 5_000 });
+	const card = await until(codeCard);
+	clock += 1_000;
+	return { card, ask };
+}
+
 describe("the card is built from the live page", () => {
 	it("shows the real origin and host, never anything the agent said", async () => {
 		const signIn = build();
@@ -399,39 +430,293 @@ describe("outcomes", () => {
 		await second.result;
 	});
 
-	it("asks for a one-time code in the same request, and never saves it", async () => {
+	it("a site that asks for a code after the password ends the request with needs_code and keeps the typed login only in memory", async () => {
 		const signIn = build();
-		const page = loginPage();
-		let step = 0;
-		page.onEnter = () => {
-			step += 1;
-			if (step === 1) page.navigate("https://login.example.test/code", { ...SIGNED_IN, code: 1 });
-			else page.navigate("https://login.example.test/home", { ...SIGNED_IN });
-		};
-		const { card, result } = await startCard(signIn, page);
-		await signIn.answer({ id: card.id, action: "submit", account: "ann", password: SECRET, save: true });
-		const codeCard = await until(() => latestState()?.cards.find((candidate) => candidate.kind === "code"));
-		expect(codeCard.canSave).toBe(false);
-		clock += 1_000;
-		await signIn.answer({ id: codeCard.id, action: "code", code: CODE });
-		expect(await result).toEqual({ outcome: "signed_in" });
-		expect(page.typedFor("code")).toEqual([CODE]);
-		expect(JSON.stringify(published)).not.toContain(CODE);
-		expect(JSON.stringify(store.list())).not.toContain(CODE);
-		expect(store.list()).toHaveLength(0 + 1); // the password was saved, the code never
+		const { page } = await reachCodeStep(signIn, { save: true });
+		// Saved only once the whole sign-in worked, never before.
+		expect(store.list()).toHaveLength(0);
+		expect(JSON.stringify(published)).not.toContain(SECRET);
+		expect(latestState()?.notices).toMatchObject([{ kind: "details_sent", host: "login.example.test" }]);
+		expect(page.typedFor("password")).toEqual([SECRET]);
 	});
 
-	it("a wrong code asks the agent to run sign-in again", async () => {
+	it("a page that already asks for a code is answered with needs_code and no card", async () => {
 		const signIn = build();
 		const page = loginPage();
 		page.frameList[0]!.inspection = { ...SIGNED_IN, code: 1 };
-		page.onEnter = () => undefined;
-		const { card, result } = await startCard(signIn, page);
-		expect(card.kind).toBe("code");
-		await signIn.answer({ id: card.id, action: "code", code: CODE });
-		expect(await result).toMatchObject({ outcome: "needs_code" });
+		expect(await signIn.request({ sessionId: "s1", tab: makeTab(page), waitMs: 50 })).toEqual({ outcome: "needs_code" });
+		expect(latestState()?.cards ?? []).toEqual([]);
+		expect(page.typed).toEqual([]);
 	});
 
+	it("without a code step there is nothing to ask for or to enter", async () => {
+		const signIn = build();
+		const page = loginPage();
+		const tab = makeTab(page);
+		expect(await signIn.requestCode({ sessionId: "s1", tab, waitMs: 50 })).toMatchObject({ outcome: "needs_browser", reason: "no_code_step" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typed).toEqual([]);
+	});
+});
+
+describe("the sign-in code from email", () => {
+	it("allow once: the agent may enter the code once, it is saved nowhere, and a second use is refused", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn, { save: true });
+		const { card, ask } = await askForCode(signIn, tab);
+		expect(card).toMatchObject({ kind: "code", host: "login.example.test", code: { phase: "ask", canAlways: true } });
+		// Nothing is typed before the owner allowed it.
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual([]);
+
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		expect(await ask).toEqual({ outcome: "code_allowed" });
+		expect(codeCard()?.code?.phase).toBe("waiting");
+		expect(store.codeEmailAllowed("https://login.example.test", "p1")).toBe(false);
+
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+		expect(page.typedFor("code")).toEqual([CODE]);
+		expect(codeCard()).toBeUndefined();
+		// The login that waited for the code is saved now, the code never.
+		expect(store.list()).toHaveLength(1);
+		expect(JSON.stringify(store.list())).not.toContain(CODE);
+		expect(JSON.stringify(published)).not.toContain(CODE);
+		expect(latestState()?.notices.map((notice) => notice.kind)).toEqual(["details_sent", "code_entered"]);
+		// One permission, one use.
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual([CODE]);
+	});
+
+	it("always allow: remembered for this exact site in this project, and the next code needs no card", async () => {
+		const signIn = build();
+		const first = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, first.tab);
+		await signIn.answer({ id: card.id, action: "code-allow", always: true });
+		expect(await ask).toEqual({ outcome: "code_allowed" });
+		expect(store.codeEmailAllowed("https://login.example.test", "p1")).toBe(true);
+		expect(store.codeEmailAllowed("https://login.example.test", "p2")).toBe(false);
+		expect(store.codeEmailAllowed("https://other.example.test", "p1")).toBe(false);
+		expect(store.listCodeEmail()).toMatchObject([{ host: "login.example.test", projectId: "p1", projectName: "Demo project" }]);
+		expect(await signIn.enterCode({ sessionId: "s1", tab: first.tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+
+		// The next sign-in on the same site: allowed without a card, still once per ask.
+		const second = await reachCodeStep(signIn, { sessionId: "s1" });
+		const cardsBefore = published.length;
+		expect(await signIn.requestCode({ sessionId: "s1", tab: second.tab, waitMs: 1_000 })).toEqual({ outcome: "code_allowed" });
+		expect(published.slice(cardsBefore).some((state) => state.cards.some((item) => item.kind === "code"))).toBe(false);
+		expect(await signIn.enterCode({ sessionId: "s1", tab: second.tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab: second.tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+
+		// Deleting the project removes the permission at once.
+		signIn.forgetProject("p1");
+		expect(store.codeEmailAllowed("https://login.example.test", "p1")).toBe(false);
+		expect(store.listCodeEmail()).toEqual([]);
+	});
+
+	it("never offers always on an email site, a payment site or without a project, and ignores the answer", async () => {
+		for (const [url, withProject] of [["https://mail.google.com/signin", true], ["https://login.example.test/signin", false]] as const) {
+			clock += 1_000;
+			published = [];
+			if (!withProject) project = undefined;
+			const signIn = build();
+			const { page, tab } = await reachCodeStep(signIn, { url, sessionId: `s-${url}` });
+			void page;
+			const { card, ask } = await askForCode(signIn, tab, `s-${url}`);
+			expect(card.code?.canAlways, url).toBe(false);
+			await signIn.answer({ id: card.id, action: "code-allow", always: true });
+			expect(await ask).toEqual({ outcome: "code_allowed" });
+			expect(store.listCodeEmail()).toEqual([]);
+			project = { id: "p1", name: "Demo project" };
+		}
+	});
+
+	it("deny: nothing is entered and the agent hears declined", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "decline" });
+		expect(await ask).toEqual({ outcome: "declined" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual([]);
+		expect(codeCard()).toBeUndefined();
+	});
+
+	it("the agent has no email access: the owner gets the field and types the code", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const ask = signIn.requestCode({ sessionId: "s1", tab, waitMs: 5_000, noEmail: true });
+		const card = await until(codeCard);
+		expect(card.code).toMatchObject({ phase: "self", fallback: "no_email" });
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code", code: CODE });
+		expect(await ask).toEqual({ outcome: "signed_in" });
+		expect(page.typedFor("code")).toEqual([CODE]);
+	});
+
+	it("the agent finds no code: the card falls back to the field and says so", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		const notFound = signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 5_000 });
+		const field = await until(() => codeCard()?.code?.phase === "self" ? codeCard() : undefined);
+		expect(field.code?.fallback).toBe("no_code");
+		clock += 1_000;
+		await signIn.answer({ id: field.id, action: "code", code: CODE });
+		expect(await notFound).toEqual({ outcome: "signed_in" });
+		expect(page.typedFor("code")).toEqual([CODE]);
+	});
+
+	it("\"Type the code myself\" takes the permission away", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code-self" });
+		expect(codeCard()?.code?.phase).toBe("self");
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual([]);
+	});
+
+	it("a wrong code from the agent uses up the permission", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		page.onEnter = () => undefined; // the code page stays
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: "111111", waitMs: 5_000 })).toEqual({ outcome: "wrong_code" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: "222222", waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual(["111111"]);
+		expect(codeCard()).toBeUndefined();
+		// The page is still on the code step: asking again is a new question for the owner.
+		const again = await askForCode(signIn, tab);
+		await signIn.answer({ id: again.card.id, action: "decline" });
+		expect(await again.ask).toEqual({ outcome: "declined" });
+	});
+
+	it("a wrong code typed by the owner keeps the card for another try", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		let attempts = 0;
+		page.onEnter = () => {
+			attempts += 1;
+			if (attempts > 1) page.navigate("https://login.example.test/home", { ...SIGNED_IN });
+		};
+		const ask = signIn.requestCode({ sessionId: "s1", tab, waitMs: 5_000, noEmail: true });
+		const card = await until(codeCard);
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code", code: "111111" });
+		const retry = await until(() => (codeCard()?.error === "wrong_code" ? codeCard() : undefined));
+		clock += 1_000;
+		await signIn.answer({ id: retry.id, action: "code", code: CODE });
+		expect(await ask).toEqual({ outcome: "signed_in" });
+	});
+
+	it("an expired permission is refused and nothing is typed", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		clock += 11 * 60_000;
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "expired" });
+		expect(page.typedFor("code")).toEqual([]);
+		expect(codeCard()).toBeUndefined();
+	});
+
+	it("a navigation while the card is open cancels it and the permission", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		page.navigate("https://login.example.test/elsewhere", { ...SIGNED_IN });
+		expect(codeCard()).toBeUndefined();
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typedFor("code")).toEqual([]);
+	});
+
+	it("a page of another origin never receives the code", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		// The tab moved to another site that also asks for a code.
+		page.navigate("https://evil.example.test/code", { ...SIGNED_IN, code: 1 });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+		expect(page.typed.some((entry) => entry.role === "code")).toBe(false);
+	});
+
+	it("a code that is not shaped like a code is refused without using the permission", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: "click https://x.test now", waitMs: 50 })).toMatchObject({ outcome: "needs_browser", reason: "invalid_code" });
+		expect(page.typedFor("code")).toEqual([]);
+		expect(await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 })).toEqual({ outcome: "signed_in" });
+	});
+
+	it("only a real answer in Ayo's own window allows it", async () => {
+		const signIn = build();
+		const { tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		present = false;
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		expect(codeCard()?.code?.phase).toBe("ask");
+		present = true;
+		clock -= 1_000; // too soon after the card appeared
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		expect(codeCard()?.code?.phase).toBe("ask");
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		expect(await ask).toEqual({ outcome: "code_allowed" });
+	});
+
+	it("a picture of the page is made only when no field holds a password or a code", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const captured: string[] = [];
+		(page as unknown as { capture: () => Promise<{ title: string; image: string }> }).capture = async () => {
+			captured.push("shot");
+			return { title: "Home", image: "data:image/jpeg;base64,AAAA" };
+		};
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 });
+		expect(captured).toEqual(["shot"]);
+		expect(latestState()?.notices.find((notice) => notice.kind === "code_entered")?.preview).toEqual({ title: "Home", image: "data:image/jpeg;base64,AAAA" });
+	});
+
+	it("no picture while the page still holds what was typed", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const captured: string[] = [];
+		(page as unknown as { capture: () => Promise<null> }).capture = async () => {
+			captured.push("shot");
+			return null;
+		};
+		page.onEnter = () => {
+			// The page moves on but a field in the old frame still holds text.
+			page.navigate("https://login.example.test/home", { ...SIGNED_IN });
+			page.frameList[0]!.holds = true;
+		};
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		await signIn.enterCode({ sessionId: "s1", tab, code: CODE, waitMs: 5_000 });
+		expect(captured.length).toBeLessThanOrEqual(1);
+	});
+});
+
+describe("outcomes, continued", () => {
 	it("a captcha or passkey page asks the owner to finish in the browser", async () => {
 		const signIn = build();
 		const page = loginPage();

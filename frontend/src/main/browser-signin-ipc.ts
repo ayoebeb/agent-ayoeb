@@ -73,9 +73,12 @@ export function parseSignInAnswer(input: unknown): BrowserSignInAnswer | null {
 			const code = text(value.code, 64);
 			return code ? { id, action: "code", code } : null;
 		}
-		case "decline":
-		case "done":
-		case "open-browser":
+		case "code-allow":
+				return { id, action: "code-allow", always: value.always === true };
+			case "decline":
+			case "done":
+			case "code-self":
+			case "open-browser":
 			return { id, action: value.action };
 		default:
 			return null;
@@ -103,10 +106,14 @@ export function registerBrowserSignInIpc(deps: BrowserSignInIpcDeps): void {
 	handle("browser:signin:dismissNotice", (_event, id) => {
 		if (typeof id === "string" && ID.test(id)) deps.signIn.dismissNotice(id);
 	});
-	handle("browser:signin:logins:list", (): BrowserSignInStorageStatus => ({
-		protected: deps.store.available(),
-		logins: deps.store.list(),
-	}));
+	handle("browser:signin:logins:list", (): BrowserSignInStorageStatus => ({ protected: deps.store.available(), logins: deps.store.list(), codePermissions: deps.store.listCodeEmail() }));
+	handle("browser:signin:codePermissions:remove", (_event, input) => {
+		const value = (input ?? {}) as Record<string, unknown>;
+		if (typeof value.origin !== "string" || value.origin.length > 300) throw new Error("Unknown permission.");
+		if (typeof value.projectId !== "string" || !value.projectId || value.projectId.length > 200) throw new Error("Unknown permission.");
+		deps.store.removeCodeEmail(value.origin, value.projectId);
+		return { protected: deps.store.available(), logins: deps.store.list(), codePermissions: deps.store.listCodeEmail() } satisfies BrowserSignInStorageStatus;
+	});
 	handle("browser:signin:logins:update", (_event, input) => {
 		const value = (input ?? {}) as Record<string, unknown>;
 		if (typeof value.id !== "string" || !ID.test(value.id)) throw new Error("Unknown login.");
@@ -119,12 +126,12 @@ export function registerBrowserSignInIpc(deps: BrowserSignInIpcDeps): void {
 				: {}),
 		};
 		deps.store.update(change);
-		return { protected: deps.store.available(), logins: deps.store.list() } satisfies BrowserSignInStorageStatus;
+		return { protected: deps.store.available(), logins: deps.store.list(), codePermissions: deps.store.listCodeEmail() } satisfies BrowserSignInStorageStatus;
 	});
 	handle("browser:signin:logins:remove", (_event, id) => {
 		if (typeof id !== "string" || !ID.test(id)) throw new Error("Unknown login.");
 		deps.store.remove(id);
-		return { protected: deps.store.available(), logins: deps.store.list() } satisfies BrowserSignInStorageStatus;
+		return { protected: deps.store.available(), logins: deps.store.list(), codePermissions: deps.store.listCodeEmail() } satisfies BrowserSignInStorageStatus;
 	});
 	handle("browser:signin:forgetProject", (_event, projectId) => {
 		if (typeof projectId !== "string" || !projectId || projectId.length > 200) return;

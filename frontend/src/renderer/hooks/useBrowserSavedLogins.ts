@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { BrowserSavedLoginChange, BrowserSignInStorageStatus } from "../../shared/browser-signin";
 import { aoBridge } from "../lib/bridge";
 
-const EMPTY: BrowserSignInStorageStatus = { protected: false, logins: [] };
+const EMPTY: BrowserSignInStorageStatus = { protected: false, logins: [], codePermissions: [] };
 
 /** The saved logins for Settings. A saved password can be replaced or deleted here, never read. */
 export function useBrowserSavedLogins() {
@@ -48,6 +48,10 @@ export function useBrowserSavedLogins() {
 
 	const update = useCallback((change: BrowserSavedLoginChange) => run(() => bridge?.updateLogin(change)), [bridge, run]);
 	const remove = useCallback((id: string) => run(() => bridge?.removeLogin(id)), [bridge, run]);
+	const removeCodePermission = useCallback(
+		(origin: string, projectId: string) => run(() => bridge?.removeCodePermission({ origin, projectId })),
+		[bridge, run],
+	);
 
-	return { status, loaded, error, update, remove };
+	return { status, loaded, error, update, remove, removeCodePermission };
 }

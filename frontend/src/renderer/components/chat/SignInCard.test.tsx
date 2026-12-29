@@ -179,7 +179,126 @@ describe("SignInCard", () => {
 	});
 });
 
+describe("SignInCard for the sign-in code from email", () => {
+	const ask = (overrides: Partial<NonNullable<BrowserSignInCard["code"]>> = {}) =>
+		card({ kind: "code", code: { phase: "ask", canAlways: true, ...overrides } });
+
+	it("asks permission and names the site", () => {
+		render(<SignInCard card={ask()} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("group", { name: "Fill in the sign-in code" })).toBeVisible();
+		expect(screen.getByText("Your agent reads the code from your connected email and enters it on login.example.test.")).toBeVisible();
+		for (const name of ["Deny", "Allow once", "Always allow for this site", "Type the code myself"]) {
+			expect(screen.getByRole("button", { name })).toBeVisible();
+		}
+		expect(screen.queryByPlaceholderText("Code")).not.toBeInTheDocument();
+	});
+
+	it("allows once with Enter and sends nothing else", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={ask()} onAnswer={onAnswer} />);
+		expect(screen.getByRole("button", { name: "Allow once" })).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "code-allow" });
+	});
+
+	it("allows always only when the owner chooses that button", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={ask()} onAnswer={onAnswer} />);
+		expect(onAnswer).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Always allow for this site" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "code-allow", always: true });
+	});
+
+	it("never offers always when the site may not have it", () => {
+		render(<SignInCard card={ask({ canAlways: false })} onAnswer={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: "Always allow for this site" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Allow once" })).toBeVisible();
+	});
+
+	it("denies with Escape", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={ask()} onAnswer={onAnswer} />);
+		await user.keyboard("{Escape}");
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "decline" });
+	});
+
+	it("denies with the button", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={ask()} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Deny" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "decline" });
+	});
+
+	it("lets the owner type the code instead", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={ask()} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Type the code myself" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "code-self" });
+	});
+
+	it("waits while the agent reads the email, and still lets the owner type it", () => {
+		render(<SignInCard card={card({ kind: "code", code: { phase: "waiting", canAlways: true } })} onAnswer={vi.fn()} />);
+		expect(screen.getByText("Waiting for your agent to read the code from your email.")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Type the code myself" })).toBeVisible();
+	});
+
+	it("falls back to the field and says why", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		const { rerender } = render(<SignInCard card={card({ kind: "code", code: { phase: "self", canAlways: true, fallback: "no_email" } })} onAnswer={onAnswer} />);
+		expect(screen.getByText("Your agent cannot read your email. Type the code yourself.")).toBeVisible();
+		rerender(<SignInCard card={card({ kind: "code", code: { phase: "self", canAlways: true, fallback: "no_code" } })} onAnswer={onAnswer} />);
+		expect(screen.getByText("Your agent found no code in your email. Type the code yourself.")).toBeVisible();
+		await user.type(screen.getByPlaceholderText("Code"), "424242");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "code", code: "424242" });
+		expect(screen.getByPlaceholderText("Code")).toHaveValue("");
+	});
+
+	it("shows a wrong code on the field", () => {
+		render(<SignInCard card={card({ kind: "code", error: "wrong_code", code: { phase: "self", canAlways: false } })} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("That code did not work");
+	});
+});
+
 describe("SignedInLine", () => {
+	it("says what Ayo did for each kind of step", () => {
+		const { rerender } = render(<SignedInLine host="login.example.test" kind="details_sent" onDismiss={vi.fn()} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Sign-in details sent to login.example.test");
+		rerender(<SignedInLine host="login.example.test" kind="code_entered" onDismiss={vi.fn()} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Code entered on login.example.test");
+	});
+
+	it("shows a small page card that opens the Browser panel", async () => {
+		const user = userEvent.setup();
+		const onOpen = vi.fn();
+		render(
+			<SignedInLine
+				host="login.example.test"
+				kind="code_entered"
+				preview={{ title: "Welcome home", image: "data:image/jpeg;base64,AAAA" }}
+				onOpen={onOpen}
+				onDismiss={vi.fn()}
+			/>,
+		);
+		expect(screen.getByText("Welcome home")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Open the page “Welcome home” in the browser" }));
+		expect(onOpen).toHaveBeenCalled();
+	});
+
+	it("shows no page card when there is no picture", () => {
+		render(<SignedInLine host="login.example.test" kind="code_entered" onOpen={vi.fn()} onDismiss={vi.fn()} />);
+		expect(screen.queryByTestId("sign-in-preview")).not.toBeInTheDocument();
+	});
+});
+
+describe("SignedInLine, signed in", () => {
 	it("is one small status line that can be dismissed", async () => {
 		const user = userEvent.setup();
 		const onDismiss = vi.fn();

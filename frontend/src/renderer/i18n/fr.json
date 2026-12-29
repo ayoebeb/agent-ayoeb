@@ -4504,5 +4504,20 @@
 	"settings.browserPasswords.autoIn": "Se connecte seul dans",
 	"settings.browserPasswords.autoOff": "Ne plus se connecter seul à {{host}} dans {{project}}",
 	"settings.browserPasswords.newPassword": "Nouveau mot de passe (vide pour garder)",
-	"settings.browserPasswords.save": "Enregistrer"
+	"settings.browserPasswords.save": "Enregistrer",
+	"browser.signIn.codeAskTitle": "Saisir le code de connexion",
+	"browser.signIn.codeAskLine": "Votre agent lit le code dans votre e-mail connecté et le saisit sur {{host}}.",
+	"browser.signIn.codeWaitingLine": "En attente que votre agent lise le code dans votre e-mail.",
+	"browser.signIn.codeNoEmail": "Votre agent ne peut pas lire votre e-mail. Saisissez le code vous-même.",
+	"browser.signIn.codeNoCode": "Votre agent n'a trouvé aucun code dans votre e-mail. Saisissez le code vous-même.",
+	"browser.signIn.deny": "Refuser",
+	"browser.signIn.allowOnce": "Autoriser une fois",
+	"browser.signIn.allowAlways": "Toujours autoriser pour ce site",
+	"browser.signIn.typeMyself": "Saisir le code moi-même",
+	"browser.signIn.detailsSent": "Identifiants envoyés à {{host}}",
+	"browser.signIn.codeEntered": "Code saisi sur {{host}}",
+	"browser.signIn.previewOpen": "Ouvrir la page « {{title}} » dans le navigateur",
+	"browser.signIn.notifyCodeTitle": "Un agent a besoin d'un code de connexion",
+	"settings.browserPasswords.codeEmail": "Toujours autorisé à lire le code de connexion dans l'e-mail",
+	"settings.browserPasswords.codeEmailRemove": "Ne plus autoriser {{host}} dans {{project}}"
 }

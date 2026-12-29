@@ -9,12 +9,19 @@ export type BrowserSignInOutcome =
 	| "wrong_password"
 	| "needs_code"
 	| "needs_browser"
-	| "timeout";
+	| "timeout"
+	// The sign-in code step (see the card kind "code"): the owner allowed the agent
+	// to read the code from email, the code was wrong, or no permission was open.
+	| "code_allowed"
+	| "wrong_code"
+	| "no_permission"
+	| "expired";
 
 /**
  * password: a login page with no saved login. saved: this exact site has a
- * saved login. code: a one-time code is asked. browser: the owner must finish
- * in the Browser panel (passkey, captcha, an unusual page).
+ * saved login. code: a one-time code is asked (see BrowserSignInCard.code).
+ * browser: the owner must finish in the Browser panel (passkey, captcha, an
+ * unusual page).
  */
 export type BrowserSignInCardKind = "password" | "saved" | "code" | "browser";
 
@@ -43,14 +50,36 @@ export type BrowserSignInCard = {
 	canAuto: boolean;
 	/** The agent's last attempt on this site failed; the card says so. */
 	error?: "wrong_password" | "wrong_code";
+	/** Only on a code card. */
+	code?: {
+		/**
+		 * ask: the agent asks to read the code from email (Deny, Allow once, Always).
+		 * waiting: allowed, the agent is reading its mail.
+		 * self: the owner types the code.
+		 */
+		phase: "ask" | "waiting" | "self";
+		/** "Always allow for this site" may be offered (project known, not a payment, password manager or email site). */
+		canAlways: boolean;
+		/** Why the owner is typing: the agent has no email access, or found no code in it. */
+		fallback?: "no_email" | "no_code";
+		/** When an allowed permission stops counting. */
+		expiresAt?: number;
+	};
 	createdAt: number;
 };
 
+/**
+ * A small line in the chat after a step: signed in by itself, details sent,
+ * code entered. A preview is only ever made of a page that holds no password
+ * or code.
+ */
 export type BrowserSignInNotice = {
 	id: string;
 	sessionId: string;
 	host: string;
 	at: number;
+	kind: "signed_in" | "details_sent" | "code_entered";
+	preview?: { title: string; image: string };
 };
 
 export type BrowserSignInState = {
@@ -71,6 +100,10 @@ export type BrowserSignInAnswer =
 			auto?: boolean;
 	  }
 	| { id: string; action: "code"; code: string }
+	/** The permission step of a code card. */
+	| { id: string; action: "code-allow"; always?: boolean }
+	/** On a code card in "ask" or "waiting": the owner types the code. */
+	| { id: string; action: "code-self" }
 	| { id: string; action: "decline" }
 	| { id: string; action: "done" }
 	| { id: string; action: "open-browser" };
@@ -96,4 +129,17 @@ export type BrowserSavedLoginChange = {
 	removeAutoProjectIds?: string[];
 };
 
-export type BrowserSignInStorageStatus = { protected: boolean; logins: BrowserSavedLogin[] };
+/** "Always allow reading the sign-in code from email" for one exact site in one project. */
+export type BrowserCodePermission = {
+	origin: string;
+	host: string;
+	lookalike: boolean;
+	projectId: string;
+	projectName?: string;
+};
+
+export type BrowserSignInStorageStatus = {
+	protected: boolean;
+	logins: BrowserSavedLogin[];
+	codePermissions: BrowserCodePermission[];
+};

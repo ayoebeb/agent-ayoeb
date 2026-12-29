@@ -4504,5 +4504,20 @@
 	"settings.browserPasswords.autoIn": "Entra sozinho em",
 	"settings.browserPasswords.autoOff": "Parar de entrar sozinho em {{host}} em {{project}}",
 	"settings.browserPasswords.newPassword": "Nova senha (deixe vazio para manter)",
-	"settings.browserPasswords.save": "Salvar"
+	"settings.browserPasswords.save": "Salvar",
+	"browser.signIn.codeAskTitle": "Preencher o código de login",
+	"browser.signIn.codeAskLine": "Seu agente lê o código no seu e-mail conectado e o digita em {{host}}.",
+	"browser.signIn.codeWaitingLine": "Aguardando seu agente ler o código no seu e-mail.",
+	"browser.signIn.codeNoEmail": "Seu agente não consegue ler seu e-mail. Digite o código você mesmo.",
+	"browser.signIn.codeNoCode": "Seu agente não encontrou nenhum código no seu e-mail. Digite o código você mesmo.",
+	"browser.signIn.deny": "Negar",
+	"browser.signIn.allowOnce": "Permitir uma vez",
+	"browser.signIn.allowAlways": "Sempre permitir neste site",
+	"browser.signIn.typeMyself": "Digitar o código eu mesmo",
+	"browser.signIn.detailsSent": "Dados de login enviados para {{host}}",
+	"browser.signIn.codeEntered": "Código digitado em {{host}}",
+	"browser.signIn.previewOpen": "Abrir a página “{{title}}” no navegador",
+	"browser.signIn.notifyCodeTitle": "Um agente precisa de um código de login",
+	"settings.browserPasswords.codeEmail": "Sempre pode ler o código de login do e-mail",
+	"settings.browserPasswords.codeEmailRemove": "Parar de permitir {{host}} em {{project}}"
 }

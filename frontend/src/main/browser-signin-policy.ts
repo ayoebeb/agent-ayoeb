@@ -43,6 +43,47 @@ export function mayAutoSignIn(host: string): boolean {
 	return !DEFAULT_SITE_POLICY.deny.some((pattern) => hostMatches(host, pattern));
 }
 
+// Web mail and account pages of the big providers. An agent that reads the sign-in
+// code from email must never be allowed "always" on the mail site itself.
+const EMAIL_ACCOUNT_HOSTS = [
+	"mail.google.com",
+	"gmail.com",
+	"accounts.google.com",
+	"outlook.live.com",
+	"outlook.office.com",
+	"outlook.office365.com",
+	"login.live.com",
+	"mail.yahoo.com",
+	"login.yahoo.com",
+	"proton.me",
+	"mail.proton.me",
+	"account.proton.me",
+	"protonmail.com",
+	"icloud.com",
+	"fastmail.com",
+	"mail.zoho.com",
+	"mail.aol.com",
+	"gmx.com",
+	"gmx.net",
+	"web.de",
+	"tutanota.com",
+	"app.tuta.com",
+];
+
+export function isEmailAccountHost(host: string): boolean {
+	const name = host.toLowerCase();
+	return EMAIL_ACCOUNT_HOSTS.some((candidate) => name === candidate || name.endsWith(`.${candidate}`));
+}
+
+/**
+ * "Always allow reading the sign-in code from email" is never offered on payment
+ * and password manager sites (the Chrome mode deny list) or on email accounts.
+ * Those always ask.
+ */
+export function mayAlwaysAllowCode(host: string): boolean {
+	return mayAutoSignIn(host) && !isEmailAccountHost(host);
+}
+
 /** Two origins are the same only when scheme, host and port all match. */
 export function sameOrigin(a: string | undefined | null, b: string | undefined | null): boolean {
 	const left = parseSignInOrigin(a);

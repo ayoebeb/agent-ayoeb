@@ -4365,5 +4365,20 @@
 	"settings.browserPasswords.autoIn": "Signs in by itself in",
 	"settings.browserPasswords.autoOff": "Stop signing in by itself to {{host}} in {{project}}",
 	"settings.browserPasswords.newPassword": "New password (leave empty to keep)",
-	"settings.browserPasswords.save": "Save"
+	"settings.browserPasswords.save": "Save",
+	"browser.signIn.codeAskTitle": "Fill in the sign-in code",
+	"browser.signIn.codeAskLine": "Your agent reads the code from your connected email and enters it on {{host}}.",
+	"browser.signIn.codeWaitingLine": "Waiting for your agent to read the code from your email.",
+	"browser.signIn.codeNoEmail": "Your agent cannot read your email. Type the code yourself.",
+	"browser.signIn.codeNoCode": "Your agent found no code in your email. Type the code yourself.",
+	"browser.signIn.deny": "Deny",
+	"browser.signIn.allowOnce": "Allow once",
+	"browser.signIn.allowAlways": "Always allow for this site",
+	"browser.signIn.typeMyself": "Type the code myself",
+	"browser.signIn.detailsSent": "Sign-in details sent to {{host}}",
+	"browser.signIn.codeEntered": "Code entered on {{host}}",
+	"browser.signIn.previewOpen": "Open the page “{{title}}” in the browser",
+	"browser.signIn.notifyCodeTitle": "An agent needs a sign-in code",
+	"settings.browserPasswords.codeEmail": "Always allowed to read the sign-in code from email",
+	"settings.browserPasswords.codeEmailRemove": "Stop allowing {{host}} in {{project}}"
 }

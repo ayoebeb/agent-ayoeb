@@ -4366,5 +4366,20 @@
 	"settings.browserPasswords.autoIn": "自动登录的项目",
 	"settings.browserPasswords.autoOff": "停止在 {{project}} 中自动登录 {{host}}",
 	"settings.browserPasswords.newPassword": "新密码（留空则保持不变）",
-	"settings.browserPasswords.save": "保存"
+	"settings.browserPasswords.save": "保存",
+	"browser.signIn.codeAskTitle": "填写登录验证码",
+	"browser.signIn.codeAskLine": "你的代理会从已连接的邮箱读取验证码，并在 {{host}} 上输入。",
+	"browser.signIn.codeWaitingLine": "正在等待代理从你的邮箱读取验证码。",
+	"browser.signIn.codeNoEmail": "代理无法读取你的邮箱。请自己输入验证码。",
+	"browser.signIn.codeNoCode": "代理在你的邮箱中没有找到验证码。请自己输入验证码。",
+	"browser.signIn.deny": "拒绝",
+	"browser.signIn.allowOnce": "允许一次",
+	"browser.signIn.allowAlways": "始终允许此网站",
+	"browser.signIn.typeMyself": "我自己输入验证码",
+	"browser.signIn.detailsSent": "已向 {{host}} 发送登录信息",
+	"browser.signIn.codeEntered": "已在 {{host}} 输入验证码",
+	"browser.signIn.previewOpen": "在浏览器中打开页面“{{title}}”",
+	"browser.signIn.notifyCodeTitle": "有代理需要登录验证码",
+	"settings.browserPasswords.codeEmail": "始终允许从邮箱读取登录验证码",
+	"settings.browserPasswords.codeEmailRemove": "不再允许 {{project}} 中的 {{host}}"
 }
