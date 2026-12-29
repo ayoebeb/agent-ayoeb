@@ -4287,6 +4287,22 @@ describe("install-on-quit policy", () => {
     vi.resetModules();
   });
 
+  // The update window and Settings only say "installs when you quit" when that is true. The installed
+  // Windows app turns install-on-quit off (main.ts), and then every status says so.
+  it("tells the renderer that quitting does not install, only when that is so", async () => {
+    const { module } = await importAutoUpdater();
+    await module.startAutoUpdates("/tmp/ao-state");
+    expect(module.getUpdateStatus().installsOnQuit).toBeUndefined();
+
+    module.setInstallOnQuitAllowed(false);
+    expect(module.getUpdateStatus().installsOnQuit).toBe(false);
+    await module.checkForUpdatesNow(stateDir);
+    expect(module.getUpdateStatus().installsOnQuit).toBe(false);
+
+    module.setInstallOnQuitAllowed(true);
+    expect(module.getUpdateStatus().installsOnQuit).toBeUndefined();
+  });
+
   it("disables install-on-quit when the location cannot be installed to", async () => {
     const restore = stubProcess("darwin", TRANSLOCATED_EXEC_PATH);
     try {

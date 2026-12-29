@@ -270,7 +270,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 			<SettingsSection title={t("settings.updates.preferencesSection")} grouped>
 				<SettingsRow
 					label={t("settings.updates.automatic")}
-					description={t("settings.updates.automaticHelp")}
+					description={t(status.installsOnQuit === false ? "settings.updates.automaticHelpClick" : "settings.updates.automaticHelp")}
 				>
 					<Switch
 						aria-label={t("settings.updates.automatic")}

@@ -748,10 +748,11 @@ function broadcast(
     lastCheckedAtMs === undefined || safeStatus.checkedAt !== undefined
       ? safeStatus
       : { ...safeStatus, checkedAt: lastCheckedAtMs };
-  const { releaseNotes: _ignored, ...statusWithoutNotes } = statusWithCheckTime;
+  const { releaseNotes: _ignored, installsOnQuit: _staleInstallsOnQuit, ...statusWithoutNotes } = statusWithCheckTime;
   const stamped: UpdateStatus = {
     ...statusWithoutNotes,
     ...stagedStamp(),
+    ...installsOnQuitField(),
     ...releaseNotesFor(safeStatus),
     ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
@@ -2338,10 +2339,11 @@ export function getUpdateStatus(): UpdateStatus {
   // Derive the nudge at read time: a streak can cross the threshold without
   // any broadcast (no checking-for-update → restore no-ops), and Settings
   // seeds from this getter (#3526).
-  const { releaseNotes: _ignored, ...statusWithoutNotes } = lastStatus;
+  const { releaseNotes: _ignored, installsOnQuit: _staleInstallsOnQuit, ...statusWithoutNotes } = lastStatus;
   return {
     ...statusWithoutNotes,
     ...stagedStamp(),
+    ...installsOnQuitField(),
     ...releaseNotesFor(lastStatus),
     ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
@@ -2938,6 +2940,11 @@ let installOnQuitAllowed = true;
 export function setInstallOnQuitAllowed(allowed: boolean): void {
   installOnQuitAllowed = allowed;
   autoUpdater.autoInstallOnAppQuit = autoUpdater.autoInstallOnAppQuit && allowed;
+}
+
+// What the renderer is told, so it never says "installs when you quit" when that is not true.
+function installsOnQuitField(): { installsOnQuit?: false } {
+  return installOnQuitAllowed ? {} : { installsOnQuit: false };
 }
 
 function applyInstallOnQuitPolicy(): void {

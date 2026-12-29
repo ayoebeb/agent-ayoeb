@@ -73,6 +73,12 @@ export interface UpdateStatus {
 	// with Chromium network-stack errors (net::ERR_*) — the app's network stack
 	// is wedged and restarting the app usually fixes it (#3526).
 	staleCheckNudge?: boolean;
+	/**
+	 * Present as false when quitting the app does NOT install a downloaded build: the installed Windows
+	 * app only installs when the owner clicks restart, and a build that cannot install from here never does.
+	 * Absent means quitting installs it. The update window and Settings say so only when it is true.
+	 */
+	installsOnQuit?: false;
 	// Present when several automatic checks in a row have failed, whatever the
 	// reason. Distinct from staleCheckNudge, which is specifically about a wedged
 	// network stack and tells the user to restart; this one only says update
