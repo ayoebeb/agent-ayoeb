@@ -2,6 +2,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { resetSeen } from "./lib/seen";
 import { resetToasts } from "./lib/toast";
+import { resetKeptPhotos } from "./lib/use-photos";
 import { resetUndoSend } from "./lib/undo-send";
 import { message, project, session, snapshot, standItem } from "./test-pc";
 
@@ -19,6 +20,7 @@ beforeEach(() => {
 	resetSeen();
 	resetUndoSend();
 	resetToasts();
+	resetKeptPhotos();
 });
 
 afterEach(() => {

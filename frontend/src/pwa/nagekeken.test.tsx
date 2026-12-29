@@ -121,6 +121,25 @@ describe("je eigen antwoord gaat niet verloren", () => {
 		await waitFor(() => expect(readDraft(replyDraftKey("local:kas:q1"))).toBe(""));
 	}, 20000);
 
+	it("heeft na Ongedaan maken nog steeds zijn tekst én zijn foto's", async () => {
+		signedIn();
+		const calls = fakePc({ ...withStand([ownItem()]), [ANSWER]: {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		let sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Liever Stripe");
+		await userEvent.upload(within(sheet).getByLabelText("Foto toevoegen"), [new File(["a"], "een.png", { type: "image/png" }), new File(["b"], "twee.png", { type: "image/png" })]);
+		await waitFor(() => expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(2));
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		// De kaart is even weg; je haalt het antwoord terug.
+		await userEvent.click(await screen.findByRole("button", { name: "Ongedaan maken" }, SLOW));
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		expect(within(sheet).getByLabelText("Jouw antwoord")).toHaveValue("Liever Stripe");
+		expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(2);
+		expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(false);
+	}, 20000);
+
 	it("laat het blad open met alles erin als je pc niet bereikbaar is", async () => {
 		signedIn();
 		const calls = fakePc({ ...withStand([ownItem()]), "GET /api/v1/projects": () => errorReply(503, "DOWN", "x"), [ANSWER]: {} });

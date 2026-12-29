@@ -48,8 +48,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const primary = primaryOption(item);
 	const quiet = standItemKey(item);
 	const failure = useSendFailure(quiet);
-	// De foto's blijven bij de kaart, ook als het blad dichtgaat: ze zijn pas weg als het antwoord echt is verstuurd.
-	const photos = usePhotos();
+	// De foto's blijven bewaard (ook als het blad dichtgaat of de kaart even weg is voor Ongedaan maken) tot het antwoord echt is verstuurd.
+	const photos = usePhotos(`answer:${quiet}`);
 
 	const closeSheet = () => {
 		setSheet(undefined);
