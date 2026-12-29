@@ -13,7 +13,7 @@ export function readAsDataUrl(blob: Blob): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => resolve(String(reader.result ?? ""));
-		reader.onerror = () => reject(new PlainError("Could not read the photo"));
+		reader.onerror = () => reject(new PlainError("De foto kon niet worden gelezen"));
 		reader.readAsDataURL(blob);
 	});
 }
@@ -48,5 +48,5 @@ export async function prepareImage(file: File, maxEdge = 1600): Promise<Prepared
 		}
 	}
 	const dataUrl = await readAsDataUrl(blob);
-	return { mimeType, data: dataUrlToBase64(dataUrl), name: file.name || "photo", previewUrl: dataUrl };
+	return { mimeType, data: dataUrlToBase64(dataUrl), name: file.name || "foto", previewUrl: dataUrl };
 }

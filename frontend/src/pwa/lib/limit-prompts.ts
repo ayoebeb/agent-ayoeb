@@ -15,12 +15,12 @@ export type LimitOption = components["schemas"]["UsageLimitPromptOption"];
 const PATH = "/api/v1/agents/accounts/limit-prompts";
 
 /** The words of the desktop's Stand card for this item (stand.auto.usagePrompt). */
-export const usagePromptTitle = (limit: string) => `Usage limit reached (${limit}): switch account or wait`;
+export const usagePromptTitle = (limit: string) => `Limiet bereikt (${limit}): wissel van account of wacht`;
 /** The desktop card's second part (stand.auto.resumes), given a clock time. */
-export const resumesAt = (time: string) => `resumes at ${time}`;
-export const SWITCH_TO = "Switch to";
-export const WAIT_FOR_RESET = "Wait for the reset";
-export const switchToLabel = (account: string) => `Switch to ${account}`;
+export const resumesAt = (time: string) => `gaat door om ${time}`;
+export const SWITCH_TO = "Wissel naar";
+export const WAIT_FOR_RESET = "Wacht tot de limiet weer vol is";
+export const switchToLabel = (account: string) => `Wissel naar ${account}`;
 
 /** An item that asks for the person's choice here, not in a chat. */
 export const isUsagePrompt = (item: Pick<StandAutoItem, "kind">) => item.kind === "usage_prompt";
@@ -33,7 +33,7 @@ export function resetClock(value: string | null | undefined): string | undefined
 	if (!value) return undefined;
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return undefined;
-	return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(date);
+	return new Intl.DateTimeFormat("nl-NL", { hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
 /** The open questions of the PC. The list leaves out one whose sessions moved on or that has no other account to offer. */

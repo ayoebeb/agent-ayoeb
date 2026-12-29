@@ -1,42 +1,73 @@
-/** One stroke style for every icon of the phone app: drawn here, so nothing loads and nothing is an emoji. */
+/** Eén streepstijl voor alle iconen van de app: getekend, niets wordt geladen en niets is een emoji. */
 const PATHS = {
-	stand: <><path d="M9.5 6h11M9.5 12h11M9.5 18h11" /><path d="M3.5 6.2l1.3 1.3L7 5M3.5 12.2l1.3 1.3L7 11M3.5 18.2l1.3 1.3L7 17" /></>,
-	chats: <path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3.5v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z" />,
-	workers: <><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 12.5l9 5 9-5" /><path d="M3 17l9 5 9-5" /></>,
-	back: <path d="M15 5l-7 7 7 7" />,
-	go: <path d="M9 5l7 7-7 7" />,
-	down: <path d="M6 9l6 6 6-6" />,
+	now: <path d="M4 13h4l2 3h4l2-3h4M5.5 5h13L21 13v5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-5z" />,
+	chats: <path d="M4 5.5h16v11H11l-5 4v-4H4z" />,
+	projects: <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />,
 	plus: <path d="M12 5v14M5 12h14" />,
-	up: <path d="M12 19V6M6 12l6-6 6 6" />,
-	close: <path d="M6 6l12 12M18 6L6 18" />,
-	photo: <><rect height="15" rx="3" width="18" x="3" y="4.5" /><circle cx="9" cy="10" r="1.6" /><path d="M4 18l5-5 4 4 3-3 4 4" /></>,
-	ext: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" /></>,
-	check: <path d="M5 12.5l4.5 4.5L19 7" />,
-	share: <><path d="M12 15V4M8 8l4-4 4 4" /><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></>,
-	offline: <><rect height="12" rx="2" width="18" x="3" y="4" /><path d="M9 20h6M12 16v4M4 3l16 18" /></>,
-	done: <><circle cx="12" cy="12" r="9" /><path d="M8 12.5l3 3 5-6" /></>,
-	bolt: <path d="M13 3L5 13.5h6L10 21l8-10.5h-6L13 3z" />,
+	back: <path d="m15 5-7 7 7 7" />,
+	go: <path d="m9 5 7 7-7 7" />,
+	down: <path d="m6 9 6 6 6-6" />,
+	up: <path d="M12 19V5m-6 6 6-6 6 6" />,
+	camera: (
+		<>
+			<path d="M4 7.5h4L9.5 5h5L16 7.5h4V19H4z" />
+			<circle cx="12" cy="13" r="3.4" />
+		</>
+	),
+	pencil: <path d="m5 19 1-4L16.5 4.5l3 3L9 18z" />,
+	clock: (
+		<>
+			<circle cx="12" cy="12" r="8.5" />
+			<path d="M12 7.5V12l3 2" />
+		</>
+	),
+	file: <path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h6" />,
+	search: (
+		<>
+			<circle cx="11" cy="11" r="6" />
+			<path d="m15.5 15.5 4 4" />
+		</>
+	),
+	bolt: <path d="M13 3 5 13.5h6L10 21l8-10.5h-6z" />,
+	globe: (
+		<>
+			<circle cx="12" cy="12" r="8.5" />
+			<path d="M3.5 12h17M12 3.5c5 5 5 12 0 17-5-5-5-12 0-17" />
+		</>
+	),
+	check: <path d="m5 12.5 4.5 4.5L19 7" />,
+	share: (
+		<>
+			<path d="M12 15V4M8 8l4-4 4 4" />
+			<path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+		</>
+	),
 	stop: <rect height="12" rx="2.5" width="12" x="6" y="6" />,
-	play: <path d="M8 5l11 7-11 7V5z" />,
-	file: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></>,
+	copy: (
+		<>
+			<rect height="12" rx="2" width="12" x="8.5" y="8.5" />
+			<path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5" />
+		</>
+	),
+	user: (
+		<>
+			<circle cx="12" cy="8.5" r="3.5" />
+			<path d="M5 20c.5-3.5 3.3-5.5 7-5.5s6.5 2 7 5.5" />
+		</>
+	),
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
-export function Icon({ name, size = 24, filled = false }: { name: IconName; size?: number; filled?: boolean }) {
+export function Icon({ name, small = false, fill = false }: { name: IconName; small?: boolean; fill?: boolean }) {
 	return (
-		<svg aria-hidden="true" className={filled ? "pwa-icon pwa-icon-fill" : "pwa-icon"} height={size} viewBox="0 0 24 24" width={size}>
+		<svg aria-hidden="true" className="pwa-icon" data-fill={fill || undefined} data-s={small || undefined} viewBox="0 0 24 24">
 			{PATHS[name]}
 		</svg>
 	);
 }
 
-/** The working spinner of a run or a worker. It stands still under reduced motion. */
+/** De werkt-nog-spinner van een agent. Hij staat stil als je minder beweging wilt. */
 export function Spinner() {
-	return (
-		<svg aria-hidden="true" className="pwa-spin" height="22" viewBox="0 0 24 24" width="22">
-			<circle cx="12" cy="12" r="9" />
-			<path d="M12 3a9 9 0 0 1 9 9" />
-		</svg>
-	);
+	return <i aria-hidden="true" className="pwa-work" />;
 }

@@ -29,13 +29,21 @@ describe("the installable shell", () => {
 		expect(manifest.name).toBe("Ayo");
 		// A stable identity, so a later change of start_url does not make iOS and Chrome see a second app.
 		expect((manifest as unknown as { id: string }).id).toBe("./");
-		expect((manifest as unknown as { lang: string }).lang).toBe("en");
+		expect((manifest as unknown as { lang: string }).lang).toBe("nl");
 		expect(manifest.display).toBe("standalone");
 		// Relative, so it works at /m/ on a LAN address and behind a reverse proxy.
 		expect(manifest.start_url.startsWith("/")).toBe(false);
 		expect(manifest.scope.startsWith("/")).toBe(false);
 		expect(manifest.icons.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(["192x192", "512x512"]));
 		for (const icon of manifest.icons) expect(icon.src.startsWith("/")).toBe(false);
+	});
+
+	it("is in Dutch and keeps the strip under the status bar dark in both themes", () => {
+		const html = read("index.html");
+		expect(html).toContain('<html lang="nl">');
+		const colors = [...html.matchAll(/name="theme-color" content="(#[0-9a-f]{6})"/gi)].map((match) => match[1]);
+		expect(colors.length).toBeGreaterThan(0);
+		expect(new Set(colors).size).toBe(1);
 	});
 
 	it("has the 180px touch icon iPhone uses", () => {

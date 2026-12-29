@@ -70,7 +70,7 @@ describe("a sheet pulled down", () => {
 	it("is not inside the layer that fades (the real Sheet)", () => {
 		const view = render(<Sheet label="Test" onClose={vi.fn()}>content</Sheet>);
 		const panel = view.getByRole("dialog");
-		const dim = panel.parentElement?.querySelector(".pwa-sheet-dim");
+		const dim = panel.parentElement?.querySelector(".pwa-bd");
 		expect(dim).not.toBeNull();
 		expect(dim?.contains(panel)).toBe(false);
 	});

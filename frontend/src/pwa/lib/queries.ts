@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { withAttachmentReferences } from "../../renderer/components/chat/messageAttachments";
-import { sortStandItems, type StandAnswer, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
+import { sortStandItems, type StandAutoItem, type StandData, type StandItem } from "../../renderer/lib/stand-model";
 import { type AttachmentInput, type ConversationMessage, type ConversationSnapshot, type SessionView, type ProjectSummary, type StandResponse } from "./api";
 import { newId } from "./uuid";
 import { useAppSession } from "./session-context";
@@ -50,34 +50,8 @@ export function useStand() {
 	});
 }
 
-const standPath = (item: StandItem, action: "answer" | "dismiss" | "keep") =>
+export const standPath = (item: StandItem, action: "answer" | "dismiss" | "keep") =>
 	`/api/v1/stand/projects/${encodeURIComponent(item.projectId)}/items/${encodeURIComponent(item.id)}/${action}`;
-
-/** The answer, dismissal or keep of one Stand item. It names the version the person saw. */
-export function useStandAction() {
-	const { api } = useAppSession();
-	const queryClient = useQueryClient();
-	const done = () => queryClient.invalidateQueries({ queryKey: ["stand"] });
-	return {
-		answer: useMutation({
-			mutationFn: ({ item, answer, attachments }: { item: StandItem; answer: StandAnswer | { kind: "text"; text: string }; attachments?: AttachmentInput[] }) =>
-				api.post(
-					standPath(item, "answer"),
-					{ ...answer, ...(attachments?.length ? { attachments } : {}), revision: item.revision },
-					attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
-				),
-			onSuccess: done,
-		}),
-		keep: useMutation({
-			mutationFn: (item: StandItem) => api.post(standPath(item, "keep"), { revision: item.revision }),
-			onSuccess: done,
-		}),
-		dismiss: useMutation({
-			mutationFn: (item: StandItem) => api.post(standPath(item, "dismiss"), { revision: item.revision }),
-			onSuccess: done,
-		}),
-	};
-}
 
 export function useProjects() {
 	const { api } = useAppSession();
@@ -104,11 +78,12 @@ export function useOrchestrators() {
 const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
 
 /** The newest message of a chat, for its row in the list. */
-export function useLastMessage(sessionId: string) {
+export function useLastMessage(sessionId: string, enabled = true) {
 	const { api } = useAppSession();
 	const every = useLiveInterval(15_000);
 	return useQuery({
 		queryKey: ["last-message", sessionId],
+		enabled,
 		// null, not undefined: a chat with no messages is an answer, and React Query treats undefined as an error.
 		queryFn: async (): Promise<ConversationMessage | null> => {
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 1 });
@@ -199,13 +174,27 @@ export function useWorkers() {
 	});
 }
 
-/** Starts a worker on a project with a written task. */
+/** Starts a worker on a project with a written task, and the photos that go with it. */
 export function useStartTask() {
 	const { api } = useAppSession();
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: ({ projectId, brief }: { projectId: string; brief: string }) =>
-			api.post<{ workerId?: string }>("/api/v1/orchestrators/delegate", { projectId, brief, mode: "chat", clientRequestId: newId() }),
+		mutationFn: ({ projectId, brief, attachments = [] }: { projectId: string; brief: string; attachments?: AttachmentInput[] }) =>
+			api.post<{ workerId?: string }>(
+				"/api/v1/orchestrators/delegate",
+				{ projectId, brief, mode: "chat", clientRequestId: newId(), ...(attachments.length ? { attachments } : {}) },
+				attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
+			),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["workers"] }),
+	});
+}
+
+/** Stops what the agent of a chat is busy with right now. */
+export function useInterrupt(sessionId: string) {
+	const { api } = useAppSession();
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: () => api.post(`${sessionPath(sessionId)}/conversation/interrupt`),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["conversation", sessionId] }),
 	});
 }

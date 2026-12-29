@@ -1,29 +1,36 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { standWaitingCount } from "../renderer/lib/stand-model";
-import { AppBanner } from "./components/AppBanner";
-import { FileViewer } from "./components/FileViewer";
 import { MarkdownPrimer, preloadMarkdown } from "./components/MessageText";
-import { LocalPageReady } from "./components/LocalPageReady";
-import { TabBar, type Tab } from "./components/TabBar";
+import { Root } from "./components/Root";
+import { TabBar } from "./components/TabBar";
+import { ToastHost } from "./components/ToastHost";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { createApi } from "./lib/api";
-import type { FileRef } from "./lib/files";
 import { watchKeyboard } from "./lib/keyboard";
 import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
 import { openLocalPage } from "./lib/local-page";
+import { NavContext, PageContext, type Nav, type PageSlot, type PageSpec, type SheetSpec, type Tab } from "./lib/nav";
 import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
-import { useStandBoard } from "./lib/autopilot";
 import { SessionContext, useAppSession } from "./lib/session-context";
+import { showToast } from "./lib/toast";
+import { watchBackground } from "./lib/undo-send";
+import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
-import { TabActiveContext } from "./lib/tab-active";
-import { ChatView } from "./screens/ChatView";
-import { ChatsScreen } from "./screens/ChatsScreen";
+import { Chats } from "./screens/Chats";
+import { ChatPage } from "./screens/ChatPage";
+import { ConnectionSheet } from "./screens/ConnectionSheet";
+import { FilePage } from "./screens/FilePage";
+import { ItemPage } from "./screens/ItemPage";
+import { LocalPageSheet } from "./screens/LocalPageSheet";
 import { LoginScreen } from "./screens/LoginScreen";
-import { StandScreen } from "./screens/StandScreen";
-import { WorkersScreen } from "./screens/WorkersScreen";
+import { NewTaskSheet } from "./screens/NewTaskSheet";
+import { ProjectPage } from "./screens/ProjectPage";
+import { Projecten } from "./screens/Projecten";
+import { UsagePage } from "./screens/UsagePage";
+import { VoorJou } from "./screens/VoorJou";
 
-/** Signed out: the password screen. Signed in: the three tabs. */
+/** Uitgelogd: het wachtwoordscherm. Ingelogd: de drie tabbladen. */
 export function App() {
 	const queryClient = useQueryClient();
 	const [password, setPassword] = useState(() => readPassword());
@@ -44,7 +51,7 @@ export function App() {
 		() =>
 			password
 				? {
-						api: createApi(password, { onUnauthorized: () => signOut("The password was changed on your PC. Enter the new one.") }),
+						api: createApi(password, { onUnauthorized: () => signOut("Het wachtwoord is op je pc veranderd. Vul het nieuwe in.") }),
 						logout: () => signOut(),
 					}
 				: null,
@@ -70,57 +77,82 @@ export function App() {
 	);
 }
 
-/** A full-screen view on top of the tabs. They stack: a chat, a file opened from it, another chat opened from that file. */
-type Overlay = { id: number } & ({ kind: "chat"; sessionId: string; title?: string } | { kind: "file"; file: FileRef; title?: string });
+type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;
 
 function Shell() {
-	// Where you were when the phone last slept: the tab and the chat that was open.
+	// Waar je was toen de telefoon sliep: het tabblad en de chat die openstond.
 	const [saved] = useState(() => readView());
 	const [tab, setTab] = useState<Tab>(saved.tab);
-	const [overlays, setOverlays] = useState<Overlay[]>(() => (saved.chat ? [{ id: 0, kind: "chat", sessionId: saved.chat.sessionId, title: saved.chat.title }] : []));
-	const [notice, setNotice] = useState<string>();
-	const [readyPage, setReadyPage] = useState<string>();
-	const { api } = useAppSession();
-	const nextId = useRef(1);
-	const { data } = useStandBoard();
-	const waiting = data ? standWaitingCount(data) : 0;
-	const queryClient = useQueryClient();
-	// A tab is built the first time it is shown, and kept from then on.
-	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["stand", saved.tab]));
+	const [pages, setPages] = useState<PageSpec[]>(() => (saved.chat ? [{ id: 0, kind: "chat", sessionId: saved.chat.sessionId, title: saved.chat.title }] : []));
+	const [sheet, setSheet] = useState<SheetSpec>();
+	const [tops, setTops] = useState<Record<Tab, number>>({ voorjou: 0, chats: 0, projecten: 0 });
+	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["voorjou", saved.tab]));
 	if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
+	const { api } = useAppSession();
+	const queryClient = useQueryClient();
+	const nextId = useRef(1);
+	const baseRef = useRef<HTMLDivElement>(null);
+	const els = useRef(new Map<number, HTMLElement>());
+	const closers = useRef(new Map<number, () => void>());
+	const { model } = useVoorJou();
 
-	// The reader of messages is fetched before the first chat, and the screen follows the keyboard.
 	useEffect(() => {
 		preloadMarkdown();
-		return watchKeyboard();
+		const stopKeyboard = watchKeyboard();
+		const stopBackground = watchBackground();
+		return () => {
+			stopKeyboard();
+			stopBackground();
+		};
 	}, []);
 
-	// A tab brought back to the front shows what it had, and quietly asks the PC for news.
+	// Een tabblad dat naar voren komt laat zien wat het had, en vraagt je pc rustig om nieuws.
 	const shownTab = useRef(tab);
 	useEffect(() => {
 		if (shownTab.current === tab) return;
 		shownTab.current = tab;
-		const keys = tab === "stand" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["last-message"]] : [["workers"]];
+		const keys = tab === "voorjou" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["workers"], ["last-message"]] : [["projects"], ["workers"], ["agent-accounts"]];
 		for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
 	}, [tab, queryClient]);
 
-	// The tab, and the chat on top, are kept on this phone so a page iOS threw away comes back to the same place.
-	const topChat = [...overlays].reverse().find((overlay) => overlay.kind === "chat");
+	// Het tabblad en de chat bovenop blijven op deze telefoon bewaard, zodat een door iOS weggegooide pagina terugkomt op dezelfde plek.
+	const topChat = [...pages].reverse().find((page) => page.kind === "chat");
 	const topChatId = topChat?.kind === "chat" ? topChat.sessionId : undefined;
 	const topChatTitle = topChat?.kind === "chat" ? topChat.title : undefined;
 	useEffect(() => {
 		writeView({ tab, chat: topChatId ? { sessionId: topChatId, title: topChatTitle } : undefined });
 	}, [tab, topChatId, topChatTitle]);
 
-	const push = useCallback((overlay: DistributiveOmit<Overlay, "id">) => setOverlays((current) => [...current, { ...overlay, id: nextId.current++ } as Overlay]), []);
-	const close = useCallback((id: number) => setOverlays((current) => current.filter((overlay) => overlay.id !== id)), []);
-	const openChat = (id: string, title: string) => push({ kind: "chat", sessionId: id, title });
+	const push = useCallback((page: DistributiveOmit<PageSpec, "id">) => setPages((current) => [...current, { ...page, id: nextId.current++ } as PageSpec]), []);
+	const pagesRef = useRef(pages);
+	pagesRef.current = pages;
 
-	useEffect(() => {
-		if (!notice) return;
-		const timer = window.setTimeout(() => setNotice(undefined), 4_000);
-		return () => window.clearTimeout(timer);
-	}, [notice]);
+	const nav = useMemo<Nav>(
+		() => ({
+			tab,
+			setTab: (next) => {
+				if (next === tab) setTops((current) => ({ ...current, [next]: current[next] + 1 }));
+				setTab(next);
+			},
+			openChat: (sessionId, title, projectId) => {
+				const current = pagesRef.current;
+				const below = current.at(-2);
+				// "Naar de chat" vanaf een scherm dat uit die chat kwam, is gewoon terug.
+				if (below?.kind === "chat" && below.sessionId === sessionId) return closers.current.get(current.at(-1)!.id)?.();
+				push({ kind: "chat", sessionId, title, projectId });
+			},
+			openProject: (projectId) => push({ kind: "project", projectId }),
+			openItem: (key) => push({ kind: "item", key }),
+			openUsage: () => push({ kind: "usage" }),
+			openFile: (file, title) => push({ kind: "file", file, title }),
+			openSheet: setSheet,
+			back: () => {
+				const top = pagesRef.current.at(-1);
+				if (top) closers.current.get(top.id)?.();
+			},
+		}),
+		[tab, push],
+	);
 
 	const opener = useMemo<Opener>(
 		() => ({
@@ -132,13 +164,13 @@ function Shell() {
 						window.open(target.url, "_blank", "noopener,noreferrer");
 						break;
 					case "pc-only":
-						setNotice(PC_ONLY_NOTE);
+						showToast(PC_ONLY_NOTE);
 						break;
 					case "local-page":
-						// Straight from the tap: the tab has to open before the PC is asked.
+						// Meteen vanuit de tik: het tabblad moet openen voordat je pc iets te horen krijgt.
 						void openLocalPage(api, target).then((outcome) => {
-							if (outcome.kind === "ready") setReadyPage(outcome.url);
-							else if (outcome.kind === "failed") setNotice(outcome.message);
+							if (outcome.kind === "ready") setSheet({ kind: "local-page", url: outcome.url });
+							else if (outcome.kind === "failed") showToast(outcome.message, { tone: "error" });
 						});
 						break;
 					case "session":
@@ -149,7 +181,7 @@ function Shell() {
 						break;
 					case "file":
 						if (scope?.sessionId) push({ kind: "file", file: { source: "workspace", sessionId: scope.sessionId, path: target.path, line: target.line } });
-						else setNotice("Open this file from the chat it belongs to.");
+						else showToast("Open dit bestand vanuit de chat waar het bij hoort.");
 						break;
 					default:
 						break;
@@ -159,39 +191,80 @@ function Shell() {
 		[push, api],
 	);
 
+	const slots = useMemo(
+		() =>
+			pages.map((page, index): PageSlot => ({
+				id: page.id,
+				covered: index < pages.length - 1,
+				underOf: () => (index === 0 ? baseRef.current : (els.current.get(pages[index - 1]!.id) ?? null)),
+				remove: () => setPages((current) => current.filter((other) => other.id !== page.id)),
+				close: () => closers.current.get(page.id)?.(),
+				register: (close, el) => {
+					if (close && el) {
+						closers.current.set(page.id, close);
+						els.current.set(page.id, el);
+					} else {
+						closers.current.delete(page.id);
+						els.current.delete(page.id);
+					}
+				},
+			})),
+		[pages],
+	);
+
+	const newTask = () => setSheet({ kind: "new-task" });
+
 	return (
-		<OpenerContext.Provider value={opener}>
-			<div className="pwa-app">
-				<MarkdownPrimer />
-				<main className="pwa-main">
-					<TabPanel active={tab === "stand"} visited={visited.has("stand")}><StandScreen onOpenChat={openChat} /></TabPanel>
-					<TabPanel active={tab === "chats"} visited={visited.has("chats")}><ChatsScreen onOpen={openChat} /></TabPanel>
-					<TabPanel active={tab === "workers"} visited={visited.has("workers")}><WorkersScreen onOpenChat={openChat} /></TabPanel>
-				</main>
-				<AppBanner />
-				<TabBar active={tab} onSelect={setTab} standBadge={waiting} />
-				{overlays.map((overlay) =>
-					overlay.kind === "chat" ? (
-						<ChatView key={overlay.id} onClose={() => close(overlay.id)} sessionId={overlay.sessionId} title={overlay.title} />
-					) : (
-						<FileViewer file={overlay.file} key={overlay.id} onClose={() => close(overlay.id)} title={overlay.title} />
-					),
-				)}
-				{readyPage ? <LocalPageReady onClose={() => setReadyPage(undefined)} url={readyPage} /> : null}
-				{notice ? <p className="pwa-toast" role="status">{notice}</p> : null}
-			</div>
-		</OpenerContext.Provider>
+		<NavContext.Provider value={nav}>
+			<OpenerContext.Provider value={opener}>
+				<div className="pwa-app" id="pwa-app">
+					<MarkdownPrimer />
+					<div className="pwa-base" inert={pages.length > 0 || undefined} ref={baseRef}>
+						{visited.has("voorjou") ? (
+							<Root active={tab === "voorjou"} onNew={newTask} title="Voor jou" top={tops.voorjou}>
+								<VoorJou />
+							</Root>
+						) : null}
+						{visited.has("chats") ? (
+							<Root active={tab === "chats"} onNew={newTask} title="Chats" top={tops.chats}>
+								<Chats />
+							</Root>
+						) : null}
+						{visited.has("projecten") ? (
+							<Root active={tab === "projecten"} onNew={newTask} title="Projecten" top={tops.projecten}>
+								<Projecten />
+							</Root>
+						) : null}
+						<TabBar active={tab} onSelect={nav.setTab} waiting={model.waits.length} />
+					</div>
+					<UpdateBanner />
+					{pages.map((page, index) => (
+						<PageContext.Provider key={page.id} value={slots[index]!}>
+							<PageOf page={page} />
+						</PageContext.Provider>
+					))}
+					<div id="pwa-layer" />
+					{sheet?.kind === "new-task" ? <NewTaskSheet onClose={() => setSheet(undefined)} projectId={sheet.projectId} /> : null}
+					{sheet?.kind === "connection" ? <ConnectionSheet onClose={() => setSheet(undefined)} /> : null}
+					{sheet?.kind === "local-page" ? <LocalPageSheet onClose={() => setSheet(undefined)} url={sheet.url} /> : null}
+					<ToastHost />
+				</div>
+			</OpenerContext.Provider>
+		</NavContext.Provider>
 	);
 }
 
-/** A tab that stays mounted while another is on show: its scroll position and its data are still there when it comes back. */
-function TabPanel({ active, visited, children }: { active: boolean; visited: boolean; children: ReactNode }) {
-	if (!visited) return null;
-	return (
-		<div aria-hidden={!active || undefined} className="pwa-tabpanel" data-active={active} inert={!active}>
-			<TabActiveContext.Provider value={active}>{children}</TabActiveContext.Provider>
-		</div>
-	);
+function PageOf({ page }: { page: PageSpec }): ReactNode {
+	switch (page.kind) {
+		case "chat":
+			return <ChatPage projectId={page.projectId} sessionId={page.sessionId} title={page.title} />;
+		case "project":
+			return <ProjectPage projectId={page.projectId} />;
+		case "item":
+			return <ItemPage itemKey={page.key} />;
+		case "usage":
+			return <UsagePage />;
+		case "file":
+			return <FilePage file={page.file} title={page.title} />;
+	}
 }
-
-type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;

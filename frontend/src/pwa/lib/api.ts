@@ -79,7 +79,7 @@ function errorFrom(status: number, body: unknown): ApiError {
 	const nested = envelope.error && typeof envelope.error === "object" ? (envelope.error as { code?: unknown; message?: unknown }) : {};
 	const code = [envelope.code, nested.code].find((value): value is string => typeof value === "string" && value !== "");
 	const message = [envelope.message, nested.message, envelope.error].find((value): value is string => typeof value === "string" && value !== "");
-	return new ApiError(status, code, message ?? `The PC answered ${status}`);
+	return new ApiError(status, code, message ?? `Je pc antwoordde met een fout (${status})`);
 }
 
 /** A client that sends the connection password as a Bearer token on every call. */
@@ -96,7 +96,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 		try {
 			response = await send(url.toString(), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
 		} catch {
-			throw new ApiError(0, undefined, "Cannot reach your PC");
+			throw new ApiError(0, undefined, "Je pc is niet bereikbaar");
 		}
 		const text = await response.text();
 		let parsed: unknown;
@@ -120,7 +120,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 		try {
 			response = await send(url.toString(), { method: "GET", headers: { Authorization: `Bearer ${password}` }, cache: "no-store" });
 		} catch {
-			throw new ApiError(0, undefined, "Cannot reach your PC");
+			throw new ApiError(0, undefined, "Je pc is niet bereikbaar");
 		}
 		if (!response.ok) {
 			let parsed: unknown;
@@ -133,14 +133,14 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 			if (failure.isUnauthorized) options.onUnauthorized?.();
 			throw failure;
 		}
-		const tooBig = () => new ApiError(413, "FILE_TOO_LARGE", "The file is too big for the phone");
+		const tooBig = () => new ApiError(413, "FILE_TOO_LARGE", "Het bestand is te groot voor je telefoon");
 		const announced = Number(response.headers.get("Content-Length"));
 		if (maxBytes !== undefined && announced > maxBytes) throw tooBig();
 		let data: Blob;
 		try {
 			data = await response.blob();
 		} catch {
-			throw new ApiError(0, undefined, "Cannot reach your PC");
+			throw new ApiError(0, undefined, "Je pc is niet bereikbaar");
 		}
 		if (maxBytes !== undefined && data.size > maxBytes) throw tooBig();
 		return { blob: data, type: (response.headers.get("Content-Type") ?? data.type).split(";")[0]!.trim().toLowerCase() };
@@ -182,17 +182,17 @@ export async function probePc(
 /** A message for the person, never a status code. */
 export function describeError(error: unknown): string {
 	if (error instanceof ApiError) {
-		if (error.isOffline) return "Cannot reach your PC. Is Ayo running and Connect Mobile on?";
-		if (error.isUnauthorized) return "The password is wrong, or it was changed on your PC.";
-		if (error.isLockedOut) return "Too many wrong passwords. Wait a minute and try again.";
+		if (error.isOffline) return "Je pc is niet bereikbaar. Staat Ayo aan, en staat Verbinden met je telefoon aan?";
+		if (error.isUnauthorized) return "Het wachtwoord klopt niet, of het is op je pc veranderd.";
+		if (error.isLockedOut) return "Te veel foute wachtwoorden. Wacht een minuut en probeer het opnieuw.";
 		return error.message;
 	}
 	// A browser or script error ("crypto.randomUUID is not a function") means nothing to the person.
-	return error instanceof PlainError ? error.message : "Something went wrong";
+	return error instanceof PlainError ? error.message : "Er ging iets mis";
 }
 
 /** What a message that did not go out says: the connection or password problem when that is it, otherwise one plain sentence. */
 export function describeSendFailure(error: unknown): string {
 	if (error instanceof ApiError && (error.isOffline || error.isUnauthorized || error.isLockedOut)) return describeError(error);
-	return "Your message did not go out. Try again.";
+	return "Je bericht is niet verstuurd. Probeer het opnieuw.";
 }

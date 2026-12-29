@@ -5,10 +5,7 @@ import { App } from "./App";
 import { announceUpdate, watchServiceWorkerUpdate } from "./lib/app-notices";
 import { installPress } from "./lib/press";
 import { watchAppHeight, watchPageScroll } from "./lib/viewport";
-import { followSystemTheme } from "./lib/theme";
 import "./pwa.css";
-
-followSystemTheme();
 
 // The installed iPhone app can start one status bar short of the screen; this sets the real height for every full-height screen.
 watchAppHeight();
