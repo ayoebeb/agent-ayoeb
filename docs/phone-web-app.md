@@ -45,13 +45,11 @@ authenticated requests only when it matches the host the request arrived on.
   top of every screen, sheet and dialog in a dark graphite, in the light theme too. Nothing
   sits under the clock. The page-height correction stays: iOS can still report a window one
   status bar too short.
-- **Start screens.** One plain graphite picture per iPhone size (`public/splash`, made by
-  `frontend/scripts/make-phone-splash.mjs`) so opening the app never flashes white.
 - **Where you were.** The tab and the open chat (id and title only, no messages) are kept on
   the phone for six hours, so a page iOS threw away while the phone slept comes back to the same place.
-- **Messages.** A line above the tab bar says when the phone has no connection, when a new
-  version is ready (Reload or Later, never an automatic reload), and, in Safari only, how to
-  add the app to the Home Screen.
+- **Messages.** The logic is `useAppNotice` (`lib/app-notices.ts`): the phone has no
+  connection, or a new version is ready (Reload or Later, never an automatic reload).
+  `AppBanner` only draws it, so a new design can reuse the hook.
 - **Service worker.** Only the app's own files, never anything below `/api/`; no chat
   content or other private data is stored.
 - **Files from the daemon.** Text files are sent gzip-compressed to a client that asks, with

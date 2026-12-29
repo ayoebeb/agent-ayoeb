@@ -4,11 +4,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announceUpdate, resetUpdateNotice, shouldShowInstallHint, watchServiceWorkerUpdate } from "./lib/app-notices";
+import { announceUpdate, resetUpdateNotice, watchServiceWorkerUpdate } from "./lib/app-notices";
 import { correctedHeight, type Measure } from "./lib/viewport";
 import { readView, VIEW_KEPT_MS, writeView } from "./lib/view-state";
 import { fakePc, message, project, renderApp, session, snapshot, standItem } from "./test-pc";
-import { SCREENS, splashName } from "../../scripts/make-phone-splash.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (relative: string) => readFileSync(join(here, relative), "utf8");
@@ -75,26 +74,6 @@ describe("under the status bar (installed iPhone app)", () => {
 		for (const selector of [".pwa-app", ".pwa-overlay", ".pwa-login", ".pwa-lightbox-close", ".pwa-sheet"]) {
 			expect(rule(selector), selector).toContain("var(--pwa-top)");
 		}
-	});
-});
-
-describe("start screens", () => {
-	it("has one link per iPhone size, each with its picture at the right pixel size", () => {
-		const links = [...html.matchAll(/<link rel="apple-touch-startup-image" href="\/splash\/([^"]+)" media="([^"]+)"/g)];
-		expect(links).toHaveLength(SCREENS.length);
-		for (const [width, height, ratio] of SCREENS as [number, number, number][]) {
-			const name = splashName(width, height, ratio);
-			const link = links.find((candidate) => candidate[1] === name);
-			expect(link, name).toBeDefined();
-			expect(link![2]).toBe(`(device-width: ${width}px) and (device-height: ${height}px) and (-webkit-device-pixel-ratio: ${ratio}) and (orientation: portrait)`);
-			const png = readFileSync(join(here, "public/splash", name));
-			expect(png.readUInt32BE(16)).toBe(width * ratio);
-			expect(png.readUInt32BE(20)).toBe(height * ratio);
-		}
-	});
-
-	it("does not let the service worker keep them (they are only for launching)", () => {
-		expect(read("public/sw.js")).not.toContain("splash");
 	});
 });
 
@@ -240,31 +219,5 @@ describe("calm messages", () => {
 		expect(first).not.toHaveBeenCalled();
 		listeners.controllerchange!(); // a later one is an update
 		expect(first).toHaveBeenCalledTimes(1);
-	});
-});
-
-describe("how to add the app to the Home Screen", () => {
-	const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
-
-	it("shows in Safari on an iPhone, not in the installed app or on other devices, and not again once closed", () => {
-		expect(shouldShowInstallHint({ userAgent: safari, standalone: false })).toBe(true);
-		expect(shouldShowInstallHint({ userAgent: safari, standalone: true })).toBe(false);
-		expect(shouldShowInstallHint({ userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/130", standalone: undefined })).toBe(false);
-		expect(shouldShowInstallHint({ userAgent: safari, standalone: false }, { getItem: () => "1" })).toBe(false);
-	});
-
-	it("is a line with a Got it button that remembers it was closed", async () => {
-		fakePc(routes);
-		vi.spyOn(navigator, "userAgent", "get").mockReturnValue(safari);
-		Object.defineProperty(navigator, "standalone", { value: false, configurable: true });
-		try {
-			renderApp();
-			expect(await screen.findByText(/tap Share, then Add to Home Screen/)).toBeInTheDocument();
-			await userEvent.click(screen.getByRole("button", { name: "Got it" }));
-			expect(screen.queryByText(/Add to Home Screen/)).toBeNull();
-			expect(window.localStorage.getItem("ao.pwa.install-hint-closed")).toBe("1");
-		} finally {
-			delete (navigator as { standalone?: boolean }).standalone;
-		}
 	});
 });

@@ -68,7 +68,8 @@ describe("messages are formatted, never raw HTML", () => {
 		);
 		const chat = await openChat();
 
-		expect((await within(chat).findByText("Done")).tagName).toBe("STRONG");
+		// The reader of messages is loaded on first use: give a busy machine time.
+		expect((await within(chat).findByText("Done", {}, { timeout: 5_000 })).tagName).toBe("STRONG");
 		expect(within(chat).getByRole("heading", { name: "Next" })).toBeInTheDocument();
 		expect(within(chat).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["one", "two"]);
 		expect(within(chat).getByText("const x = 1;").closest("pre")).toHaveClass("pwa-pre");

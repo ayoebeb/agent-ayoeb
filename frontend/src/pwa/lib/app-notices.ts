@@ -1,8 +1,8 @@
-// What the app tells you about itself, in three calm cases: this phone has no
-// connection, a new version of the app is ready, and (in Safari, before it is on
-// the Home Screen) how to put it there. Nothing here reloads the page by itself.
+// What the app tells you about itself, as logic only (no looks): this phone has no
+// connection, or a new version of the app is ready. A screen decides how to show
+// it; `useAppNotice` is the one hook to read. Nothing here reloads the page by itself.
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 type Listener = () => void;
 
@@ -65,40 +65,20 @@ export function watchServiceWorkerUpdate(container: Pick<ServiceWorkerContainer,
 	return () => container.removeEventListener("controllerchange", onChange);
 }
 
-// --- How to add the app to the Home Screen -----------------------------------------
+// --- The one thing to say ---------------------------------------------------------
 
-const HINT_KEY = "ao.pwa.install-hint-closed";
+export type AppNotice =
+	| { kind: "offline" }
+	| { kind: "update"; reload: () => void; later: () => void };
 
-type HintEnv = { userAgent: string; standalone?: boolean };
-
-/** True in Safari on an iPhone or iPad that has not got the app on its Home Screen yet, until the hint is closed. */
-export function shouldShowInstallHint(env: HintEnv, storage: Pick<Storage, "getItem"> | undefined = safeStorage()): boolean {
-	if (env.standalone !== false) return false; // `undefined` is not iOS, `true` is the installed app
-	if (!/iPhone|iPad|iPod/.test(env.userAgent)) return false;
-	try {
-		return storage?.getItem(HINT_KEY) !== "1";
-	} catch {
-		return true;
-	}
-}
-
-export function closeInstallHint(storage: Pick<Storage, "setItem"> | undefined = safeStorage()): void {
-	try {
-		storage?.setItem(HINT_KEY, "1");
-	} catch {
-		// Without storage the hint comes back next time, which is harmless.
-	}
-}
-
-export function currentHintEnv(): HintEnv {
-	const nav = navigator as Navigator & { standalone?: boolean };
-	return { userAgent: nav.userAgent, standalone: nav.standalone };
-}
-
-function safeStorage(): Storage | undefined {
-	try {
-		return window.localStorage;
-	} catch {
-		return undefined;
-	}
+/** The notice to show now, or null: no connection comes before a new version. Whatever draws it only reads this. */
+export function useAppNotice(): AppNotice | null {
+	const phoneOnline = usePhoneOnline();
+	const updateReady = useUpdateReady();
+	const [postponed, setPostponed] = useState(false);
+	const reload = useCallback(() => window.location.reload(), []);
+	const later = useCallback(() => setPostponed(true), []);
+	if (!phoneOnline) return { kind: "offline" };
+	if (updateReady && !postponed) return { kind: "update", reload, later };
+	return null;
 }
