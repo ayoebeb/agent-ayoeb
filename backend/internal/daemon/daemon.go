@@ -235,9 +235,11 @@ func Run(buildVersion string) error {
 		log.Warn("install using-ao skill", "err", err)
 	}
 	// Before any session starts: an AppImage remounts under a new path on every
-	// launch, so sessions get a link under the data dir that follows it.
+	// launch, so sessions get a link under the data dir that follows it. The
+	// installed Windows app gets a copy there that every start refreshes, so a chat
+	// that outlives an update still runs the current ao.
 	if err := agentlaunch.UseStableExecutable(cfg.DataDir, os.Getenv); err != nil {
-		log.Warn("link a stable ao for sessions of this AppImage", "err", err)
+		log.Warn("keep a stable ao for sessions", "err", err)
 	}
 
 	telemetrySink := newTelemetrySink(cfg, store, log)
