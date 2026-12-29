@@ -6128,6 +6128,8 @@ func TestInterruptWaitsForAcknowledgementAfterRacingDispatch(t *testing.T) {
 // Interrupt reconciles it as interrupted instead of answering "nothing to stop"
 // while the Working bar stays up.
 func TestProviderRefusalReconcilesTheDurableTurnAsInterrupted(t *testing.T) {
+	// The provider never acknowledges the turn, so Interrupt waits the whole bound.
+	t.Cleanup(chatsvc.SetTurnAckWait(500 * time.Millisecond))
 	conv := newInterruptRecorder() // never marks anything active
 	h := newHarnessWithConversation(t, conv)
 	ctx := context.Background()
@@ -6424,6 +6426,8 @@ func TestInterruptReturnsNoActiveTurnWhenNoRunningTurnAnywhere(t *testing.T) {
 // Reconciliation is still the user's brake: anything queued behind the stale
 // turn is cancelled, not released into the provider.
 func TestInterruptReconciliationCancelsQueuedTurns(t *testing.T) {
+	// The provider never acknowledges the turn, so Interrupt waits the whole bound.
+	t.Cleanup(chatsvc.SetTurnAckWait(500 * time.Millisecond))
 	conv := newInterruptRecorder() // never marks anything active
 	h := newHarnessWithConversation(t, conv)
 	ctx := context.Background()

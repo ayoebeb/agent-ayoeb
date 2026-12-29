@@ -940,6 +940,8 @@ func TestFailedBackgroundWakeSettlesAllQueuedMessagesOnce(t *testing.T) {
 
 func TestSendAfterFailedHibernationCompletesShutdownBeforeWake(t *testing.T) {
 	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	// The provider never confirms; only the finish deadline ends the wait.
+	t.Cleanup(chatsvc.SetHibernateFinishTimeout(50 * time.Millisecond))
 	conv.keepOpen = true
 	conv.hostShutdownErr = errors.New("host still unreachable")
 	if hibernated, err := h.svc.HibernateChat(context.Background(), testSession); hibernated || !errors.Is(err, context.DeadlineExceeded) {
@@ -1003,6 +1005,8 @@ func TestFailedHibernateConfirmsHostShutdownBeforeReturning(t *testing.T) {
 		t.Run(fmt.Sprintf("timeout=%v", timeout), func(t *testing.T) {
 			h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
 			if timeout {
+				// The provider never confirms; only the finish deadline ends the wait.
+				t.Cleanup(chatsvc.SetHibernateFinishTimeout(50 * time.Millisecond))
 				conv.keepOpen = true
 			} else {
 				conv.shutdownErr = errors.New("shutdown acknowledgement lost")

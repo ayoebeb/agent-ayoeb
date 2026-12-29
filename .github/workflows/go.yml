@@ -57,7 +57,9 @@ jobs:
         # a required check must still run every test. Compilation stays cached.
         run: |
           packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
-          selected=$(printf '%s\n' "$packages" | awk -v shard=${{ matrix.shard }} '((NR - 1) % 3) == shard')
+          # Weighted, not round-robin: a few packages take a minute and most take
+          # a second, so alternating by position left one shard twice as long.
+          selected=$(printf '%s\n' "$packages" | ../.github/scripts/go-shard.sh ${{ matrix.shard }} 3)
           test -n "$selected"
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 

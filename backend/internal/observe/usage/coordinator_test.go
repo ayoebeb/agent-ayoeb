@@ -42,6 +42,12 @@ func TestCoordinatorRequeuesEventArrivingDuringIngestion(t *testing.T) {
 		sources: []domain.UsageSourceRecord{watchableTestSource(2, path)},
 	}
 	watcher := newCoordinatorTestWatcher()
+	// An unbuffered channel makes the send below return only once the run loop
+	// has received the event, and the loop handles it before it looks at
+	// anything else. With a buffer the loop could pick the first ingestion's
+	// result first, finish the flush, and only then see the event: it would
+	// be marked unread instead of requeued, and the second call never came.
+	watcher.events = make(chan TranscriptEvent)
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	secondCalled := make(chan struct{})

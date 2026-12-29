@@ -17,6 +17,11 @@ import (
 const chatViewLease = 30 * time.Second
 const chatHibernateGrace = 30 * time.Second
 
+// hibernateFinishTimeout is how long hibernating waits for the provider to
+// confirm it stopped before it falls back to stopping the host itself. A var so
+// tests can shorten it (see export_test.go).
+var hibernateFinishTimeout = 10 * time.Second
+
 // IdleBeforeHibernate is how long a quiet provider stays parked, prompt
 // cache and all, before idle hibernation may stop it. Most follow-ups arrive
 // within a minute or two; stopping the process after 30 s made each of them
@@ -376,7 +381,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	controller.sendMu.Unlock()
 
 	stopErr := hibernator.Hibernate()
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hibernateFinishTimeout)
 	defer cancel()
 	if stopErr == nil {
 		select {
