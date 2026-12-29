@@ -23,6 +23,8 @@
 	--pwa-edge: oklch(1 0 0 / 28%);
 	/* A button on a raised surface (a sheet, a notice) is that surface mixed a step toward the text colour: how much of the surface stays. */
 	--pwa-surface-share: 82%;
+	/* The strip under the status bar: iOS always draws the clock and battery white there. */
+	--pwa-strip: var(--background);
 	--pwa-font: -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -36,6 +38,25 @@
 	--pwa-scrim: oklch(0 0 0 / 40%);
 	--pwa-edge: oklch(0.58 0 0);
 	--pwa-surface-share: 95%;
+	/* Stays dark in the light theme, or the white clock would sit on a light page. */
+	--pwa-strip: #1b1c1d;
+}
+
+/*
+ * The installed app lets the page run under the status bar (black-translucent), so
+ * a strip as tall as the safe area covers it, above every screen, sheet and dialog.
+ * Nothing is drawn under the clock. In a browser tab the safe area is 0 and the strip is empty.
+ */
+body::before {
+	content: "";
+	position: fixed;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: var(--pwa-top);
+	z-index: 100;
+	background: var(--pwa-strip);
+	pointer-events: none;
 }
 
 * {
@@ -1953,6 +1974,38 @@ input[type="text"]:focus-visible {
 	background: var(--pwa-raise-2);
 	font-size: 18px;
 	line-height: 1;
+}
+
+/* One calm line above the tab bar: no connection, a new version, or how to add the app. */
+.pwa-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 12px;
+	margin: 0;
+	padding: 10px 16px;
+	border-top: 1px solid var(--border);
+	background: var(--popover);
+	color: var(--foreground);
+	font-size: 15px;
+	line-height: 1.35;
+}
+.pwa-banner > span {
+	flex: 1 1 200px;
+}
+.pwa-banner[data-kind="offline"] {
+	color: var(--pwa-need);
+}
+.pwa-banner-button {
+	min-width: 72px;
+	min-height: 44px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: var(--radius);
+	background: color-mix(in oklch, var(--popover) var(--pwa-surface-share), var(--foreground));
+	color: var(--foreground);
+	font: inherit;
+	font-weight: 600;
 }
 
 .pwa-toast {

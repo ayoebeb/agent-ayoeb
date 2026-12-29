@@ -408,10 +408,12 @@ describe("the file viewer", () => {
 		const gone = await open("gone.txt", () => errorReply(404, "ARTIFACT_FILE_NOT_FOUND", "not found"));
 		expect(await within(gone.viewer).findByRole("alert")).toHaveTextContent(/gone/i);
 		cleanup();
+		window.localStorage.removeItem("ao.pwa.view"); // a new start, not a return to the chat that was open
 
 		const big = await open("huge.mov", () => new Response("x", { status: 200, headers: { "Content-Length": String(200 * 1024 * 1024) } }));
 		expect(await within(big.viewer).findByRole("alert")).toHaveTextContent(/too big/i);
 		cleanup();
+		window.localStorage.removeItem("ao.pwa.view");
 
 		fakePc(routes(assistant("[open it](ao://sessions/mer/mer-orch/artifacts/off.txt)")));
 		const chat = await openChat();

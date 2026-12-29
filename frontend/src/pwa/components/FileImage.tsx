@@ -28,7 +28,7 @@ export function FileImage({ file, alt, onOpenFile }: { file: FileRef; alt: strin
 	return (
 		<>
 			<button aria-label={`Open ${alt || "picture"} full screen`} className="pwa-inline-image" onClick={() => setOpen(true)} type="button">
-				<img alt={alt} src={url} />
+				<img alt={alt} decoding="async" loading="lazy" src={url} />
 			</button>
 			{open ? <Lightbox alt={alt} onClose={() => setOpen(false)} src={url} /> : null}
 		</>

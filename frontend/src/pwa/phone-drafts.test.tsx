@@ -262,9 +262,10 @@ describe("the message box of a chat", () => {
 		await userEvent.type(box, "Before the phone locked");
 		first.unmount();
 
+		// The app comes back to the chat that was open, with the text still in its box.
 		renderApp();
-		const again = await openChat("Mer");
-		expect(again.box).toHaveValue("Before the phone locked");
+		const chat = await screen.findByRole("dialog", { name: "Mer" });
+		expect(within(chat).getByLabelText("Message")).toHaveValue("Before the phone locked");
 	});
 
 	it("belongs to its own chat", async () => {

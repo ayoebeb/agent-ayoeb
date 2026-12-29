@@ -11,11 +11,15 @@
 package mobilepwa
 
 import (
+	"bytes"
+	"compress/gzip"
 	"embed"
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // BasePath is where the app is served, with no trailing slash. The app itself
@@ -45,6 +49,8 @@ func Handler() http.Handler {
 // (a daemon built without the frontend) answers with a short explanation
 // instead of a bare 404, so the owner can tell why the app is missing.
 func NewHandler(root fs.FS) http.Handler {
+	// The files never change while the daemon runs, so each is compressed once.
+	var packed sync.Map // file name -> gzip bytes
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -76,6 +82,25 @@ func NewHandler(root fs.FS) http.Handler {
 			return
 		}
 		setHeaders(w, name)
+		if compressible(name, len(data)) {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+				small, ok := packed.Load(name)
+				if !ok {
+					if b, err := gzipBytes(data); err == nil && len(b) < len(data) {
+						small = b
+					} else {
+						small = []byte(nil)
+					}
+					packed.Store(name, small)
+				}
+				if b := small.([]byte); len(b) > 0 {
+					data = b
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+			}
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		if r.Method == http.MethodHead {
 			return
 		}
@@ -95,6 +120,56 @@ var contentTypes = map[string]string{
 	".ico":         "image/x-icon",
 	".woff2":       "font/woff2",
 	".txt":         "text/plain; charset=utf-8",
+}
+
+// minCompress is the size below which a file is sent as it is: gzip would save nothing.
+const minCompress = 256
+
+// compressible says whether a file is text worth compressing (not an image, which is already packed).
+func compressible(name string, size int) bool {
+	if size < minCompress {
+		return false
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".svg", ".txt":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip reads an Accept-Encoding header: gzip named, and not switched off with q=0.
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		fields := strings.Split(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
+			continue
+		}
+		for _, param := range fields[1:] {
+			param = strings.TrimSpace(param)
+			if q, ok := strings.CutPrefix(strings.ToLower(param), "q="); ok {
+				if v, err := strconv.ParseFloat(q, 64); err == nil && v == 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func gzipBytes(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(data); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func setHeaders(w http.ResponseWriter, name string) {
@@ -129,6 +204,10 @@ func setSecurityHeaders(h http.Header) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
+	// The page asks for no camera, microphone, location or payment, so the browser may not hand them out.
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+	// Only this origin may load these files (the app itself, its service worker, the icons).
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 }
 
 const missingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
