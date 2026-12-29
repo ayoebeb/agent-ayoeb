@@ -5,6 +5,7 @@ import {
 	type BrowserRect,
 	type BrowserTabsState,
 	browserShortcutAction,
+	assertSealedAction,
 	clampBoundsToWindow,
 	createBrowserViewHost,
 	isAllowedBrowserURL,
@@ -6911,5 +6912,35 @@ describe("browser downloads in the agent's commands", () => {
 			code: "INVALID_ARGUMENT",
 			message: expect.stringContaining("full path"),
 		});
+	});
+});
+
+describe("a tab sealed for a sign-in", () => {
+	const READ_OR_ACT = [
+		"snapshot", "act", "click", "dblclick", "focus", "fill", "type", "press", "hover", "highlight",
+		"scrollintoview", "drag", "scroll", "select", "check", "uncheck", "get", "screenshot",
+		"network-start", "network-status", "network-list", "network-stop", "network-clear",
+		"console", "errors", "frame", "dialog", "devtools-open",
+	];
+
+	it("refuses every command that reads or drives the page", () => {
+		for (const action of READ_OR_ACT) {
+			expect(() => assertSealedAction(action, {}), action).toThrow(/protected while a sign-in is in progress/);
+		}
+	});
+
+	it("still allows tabs, navigation, downloads and the sign-in command itself", () => {
+		for (const action of ["tabs", "tab-new", "tab-select", "tab-close", "open", "downloads", "sign-in", "devtools-close", "target", "unhighlight"]) {
+			expect(() => assertSealedAction(action, {}), action).not.toThrow();
+		}
+	});
+
+	it("allows waiting for time, load, address or download, but not for page text or script", () => {
+		expect(() => assertSealedAction("wait", { ms: 500 })).not.toThrow();
+		expect(() => assertSealedAction("wait", { url: "**/home", timeoutMs: 1000 })).not.toThrow();
+		expect(() => assertSealedAction("wait", { load: "load" })).not.toThrow();
+		expect(() => assertSealedAction("wait", { text: "Welcome" })).toThrow(/protected/);
+		expect(() => assertSealedAction("wait", { fn: "document.body" })).toThrow(/protected/);
+		expect(() => assertSealedAction("wait", { selector: "#x" })).toThrow(/protected/);
 	});
 });

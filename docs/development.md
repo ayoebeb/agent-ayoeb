@@ -311,7 +311,7 @@ loopback-only" in `.agents/skills/ao-desktop-dev/SKILL.md`.
 
 ### Code generation drift
 
-If CI fails on the storage drift step of `codegen-drift`, run the pinned generator from the repository root
+If CI fails on the storage drift step of the `lint and codegen drift` job, run the pinned generator from the repository root
 and commit the generated storage changes together with their SQL/config source:
 
 ```bash
@@ -325,7 +325,7 @@ authoritative. Review any unexpected query or generated type changes before
 committing. The storage tests also check that the config is valid YAML and keeps
 the boolean override for `app_settings.cloud_offering`.
 
-If CI fails on the schema.ts drift step of `codegen-drift`, the OpenAPI-generated files are out of sync with source. Regenerate them locally and commit the updated files:
+If CI fails on the schema.ts drift step of the `lint and codegen drift` job, the OpenAPI-generated files are out of sync with source. Regenerate them locally and commit the updated files:
 
 ```bash
 npm run api

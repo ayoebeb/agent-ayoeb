@@ -207,3 +207,38 @@ func TestLifecycleDestroysBothRuntimesAndForgetsTarget(t *testing.T) {
 		t.Fatal("destroyed session kept its target")
 	}
 }
+
+func TestSignInOnlyExistsInThePanel(t *testing.T) {
+	service, panel, chrome, _, token := chromeService(t)
+	ctx := context.Background()
+	if _, _, err := service.Execute(ctx, "s1", token, "sign-in", map[string]interface{}{"waitMs": 1000}); err != nil {
+		t.Fatalf("panel sign-in: %v", err)
+	}
+	if _, _, err := service.Execute(ctx, "s1", token, "target", map[string]interface{}{"target": "chrome"}); err != nil {
+		t.Fatal(err)
+	}
+	// Chrome mode drives the owner's own browser and their own logins: no card.
+	_, _, err := service.Execute(ctx, "s1", token, "sign-in", nil)
+	if apiErrorCode(err) != "BROWSER_SIGNIN_PANEL_ONLY" {
+		t.Fatalf("sign-in in Chrome mode: error = %v", err)
+	}
+	if len(chrome.actions) != 0 || len(panel.actions) != 1 {
+		t.Fatalf("panel=%v chrome=%v", panel.actions, chrome.actions)
+	}
+}
+
+// Only the agent's own command exists. Answering a card, listing or changing
+// saved logins and the "sign in by itself" setting have no daemon action.
+func TestNoActionAnswersACardOrChangesSavedLogins(t *testing.T) {
+	for _, action := range []string{
+		"sign-in-answer", "sign-in-respond", "sign-in-approve", "sign-in-save", "sign-in-auto",
+		"logins", "logins-list", "logins-delete", "passwords", "credentials", "save-login", "approve",
+	} {
+		if _, ok := actions[action]; ok {
+			t.Fatalf("browser action %q must not exist: only the owner's click in Ayo's window may do this", action)
+		}
+	}
+	if _, ok := actions["sign-in"]; !ok {
+		t.Fatal("sign-in must be a browser action")
+	}
+}

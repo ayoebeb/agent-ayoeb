@@ -10,8 +10,15 @@ name: e2e-gate tests
 # test runner and need no dependency install.
 
 on:
+  # A push to main runs the tests only when the same files changed that start them on a PR
+  # (a merge of anything else cannot change their result, and a job bills a minute at least).
   push:
     branches: [main]
+    paths:
+      - "scripts/ao-e2e-pod-gate.mjs"
+      - "scripts/ao-e2e-pod-gate.test.mjs"
+      - ".github/workflows/e2e-gate-tests.yml"
+      - "test/e2e-pod/**"
   pull_request:
     paths:
       - "scripts/ao-e2e-pod-gate.mjs"

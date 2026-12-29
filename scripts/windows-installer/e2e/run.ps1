@@ -8,9 +8,13 @@
   Never run it on a computer whose Ayo you use: the installers share the real app's
   install identity and would take over its install.
 
+  The three installers: the old stand-in (stamped 0.15.3 with the old product name), the BASE
+  installer (the latest published release, which is what an owner really has installed) and the
+  NEXT installer (this commit, stamped one version higher). Only NEXT is built from the commit.
+
   Steps (each prints PASS or FAIL; the first failure stops the rest and keeps evidence):
     1  Install an older build stamped 0.15.3 with the old name and folder, fill ~/.ao with
-       invented data, then install Ayo over it: same folder, not nested, Start menu link.
+       invented data, then install Ayo (the BASE release) over it: same folder, not nested, Start menu link.
     2  Start Ayo: window up, daemon on :3001 from ~/.ao/app-bin, invented data visible, /m/ served.
     3  Start a long-running session, close the window: daemon and session live on; open again.
     4  Real update through the updater against a local fake release feed: asks first,
@@ -18,6 +22,8 @@
     5  --daemon-only runs without a window; a normal start attaches to it; --start-minimized
        starts minimized.
     6  Uninstall: program gone, ~/.ao complete (file list and hashes unchanged).
+    7  The installer of this commit over the old stand-in on the same ~/.ao, then start it:
+       the migration path with the code under test (step 1 used the released installer).
 #>
 [CmdletBinding()]
 param(
@@ -569,6 +575,36 @@ try {
 		Assert ($changed.Count -eq 0) "no file of ~/.ao was changed ($(($changed | Select-Object -First 5).Path -join ', '))"
 		Assert ($added.Count -eq 0) 'no file was added to ~/.ao'
 		foreach ($h in $sessionInfo.hosts) { Assert ($null -ne (Get-Process -Id $h -ErrorAction SilentlyContinue)) "session process $h kept running through the uninstall" }
+	}
+
+	# =====================================================================================================
+	Step '7 the installer of this commit over the old build, started on the same data' {
+		# Step 1 upgrades the old build with the released installer and step 4 updates to this commit
+		# through the updater. This step runs the installer of the commit under test over the old
+		# build and starts the result, so a change to the installer itself, the install folder, the
+		# shortcuts or the first start is tested with its own code.
+		foreach ($h in $sessionInfo.hosts) { Stop-Process -Id $h -Force -ErrorAction SilentlyContinue }
+		Install-Build $LegacyInstaller @("/D=$InstallDir")
+		Assert ((Get-InstalledVersion) -eq $LegacyVersion) "the old build is installed again (Windows lists $(Get-InstalledVersion))"
+		Install-Build $NextInstaller
+		Assert ((Get-InstalledVersion) -eq $NextVersion) "Windows lists version $NextVersion (was $(Get-InstalledVersion))"
+		Assert (Test-Path $AppExe) "Ayo is in the same folder as the old build ($InstallDir)"
+		Assert (-not (Test-Path (Join-Path $InstallDir 'agent-orchestrator\agent-orchestrator.exe')) -and -not (Test-Path (Join-Path $InstallDir 'Ayo'))) 'not nested inside the old folder'
+		$link = Join-Path $StartMenu 'Ayo.lnk'
+		Assert (Test-Path $link) 'the Ayo Start menu link exists'
+		Assert ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $AppExe) 'the link points at the installed app'
+		Assert (Test-Path (Join-Path $AoHome 'e2e-sentinel\note-1.txt')) '~/.ao is untouched by the upgrade'
+		$env:AIDER_API_KEY = 'invented-not-a-real-key'
+		Set-StubSeconds 6
+		Start-Ayo @() 'this-commit' | Out-Null
+		$health = Wait-Until { Get-Health } 150 'the daemon of this commit to answer'
+		Assert ($health.executablePath -like "*$NextVersion-*") "the daemon is the build of this commit ($($health.executablePath))"
+		Assert ($health.executablePath.StartsWith((Join-Path $AoHome 'app-bin') + '\', [StringComparison]::OrdinalIgnoreCase)) 'the daemon runs from ~/.ao/app-bin'
+		Wait-Until { @(Get-AppWindows | Where-Object { $_.Visible }).Count -ge 1 } 120 'the Ayo window to show'
+		$projectNames = @(Get-Projects | ForEach-Object { $_.name })
+		foreach ($n in $sessionInfo.inventedProjects) { Assert ($projectNames -contains $n) "invented project '$n' is there" }
+		Close-Ayo
+		Stop-DaemonGracefully
 	}
 }
 finally {
