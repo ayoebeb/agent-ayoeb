@@ -48,4 +48,3 @@ func SetTurnAckWait(wait time.Duration) (restore func()) {
 	turnAckWait = wait
 	return func() { turnAckWait = previous }
 }
-
