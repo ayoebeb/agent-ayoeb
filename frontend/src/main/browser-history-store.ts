@@ -103,14 +103,23 @@ function compact(entries: BrowserHistoryEntry[]): BrowserHistoryEntry[] {
 	);
 }
 
+// Keeps the longest prefix of entries whose file fits the size limit. The file
+// only grows as entries are added, so a binary search finds the same prefix as
+// dropping the last entry one at a time, with a handful of serializations
+// instead of one per dropped entry.
 function fittedHistory(entries: BrowserHistoryEntry[]): { entries: BrowserHistoryEntry[]; serialized: string } {
-	const retained = [...entries];
-	while (retained.length > 0) {
-		const serialized = `${JSON.stringify({ version: HISTORY_VERSION, entries: retained }, null, 2)}\n`;
-		if (Buffer.byteLength(serialized) <= HISTORY_MAX_FILE_BYTES) return { entries: retained, serialized };
-		retained.pop();
+	const serialize = (count: number) => `${JSON.stringify({ version: HISTORY_VERSION, entries: entries.slice(0, count) }, null, 2)}\n`;
+	const fits = (serialized: string) => Buffer.byteLength(serialized) <= HISTORY_MAX_FILE_BYTES;
+	const all = serialize(entries.length);
+	if (entries.length === 0 || fits(all)) return { entries: [...entries], serialized: all };
+	let low = 0; // the empty history always fits
+	let high = entries.length; // known not to fit
+	while (high - low > 1) {
+		const middle = Math.floor((low + high) / 2);
+		if (fits(serialize(middle))) low = middle;
+		else high = middle;
 	}
-	return { entries: [], serialized: `${JSON.stringify({ version: HISTORY_VERSION, entries: [] }, null, 2)}\n` };
+	return { entries: entries.slice(0, low), serialized: serialize(low) };
 }
 
 export class BrowserHistoryStore {
