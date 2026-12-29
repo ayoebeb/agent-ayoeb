@@ -26,6 +26,19 @@ export type SendFailure = { label: string; retry: () => void; dismiss: () => voi
 /** Het antwoord is bewust niet verstuurd (bijvoorbeeld omdat de vraag intussen veranderd is). De tekst is voor de eigenaar. */
 export class NotSent extends Error {}
 
+/** Per kaart: of zijn foutregel nu echt te zien is (op het scherm, niet afgedekt, niet de wegkrimpende kopie). */
+const failureLines = new Map<string, () => boolean>();
+/** Zo lang mag de kaart nodig hebben om terug te komen en zich te melden, voordat een melding het overneemt. */
+export const FAILURE_LINE_MS = 300;
+
+/** Een foutregel op een kaart meldt zich aan, met een vraag "ben je nu te zien?". Geeft de afmelding terug. */
+export function registerFailureLine(key: string, visible: () => boolean): () => void {
+	failureLines.set(key, visible);
+	return () => {
+		if (failureLines.get(key) === visible) failureLines.delete(key);
+	};
+}
+
 let held: Held | undefined;
 const failures = new Map<string, SendFailure>();
 let failuresSnapshot: ReadonlyMap<string, SendFailure> = new Map();
@@ -82,9 +95,13 @@ async function commit(entry: Held): Promise<void> {
 		const retry = () => holdSend({ key: entry.key, label: entry.label, send: entry.resend ?? entry.send, resend: entry.resend, now: true });
 		const reason = failure instanceof NotSent ? failure.message : undefined;
 		failures.set(entry.key, { label: entry.label, retry, dismiss: () => clearFailure(entry.key), reason });
-		// De kaart komt terug en zegt het ook zelf, maar of je die ziet weten we niet (je kunt in een chat zitten
-		// of op een andere tab): daarom zegt altijd een melding het, die je kunt sluiten.
-		showToast(reason ?? `Versturen is niet gelukt: ${entry.label}`, { tone: "error", action: reason ? undefined : { label: "Opnieuw", run: retry } });
+		// De kaart komt terug en zegt het zelf. Is zijn foutregel niet te zien (je zit in een chat, op een andere tab, of de kaart
+		// staat niet bovenaan), dan zegt een melding het, die je kunt sluiten. Nooit allebei: dezelfde tekst twee keer is ruis.
+		window.setTimeout(() => {
+			if (failures.get(entry.key)?.retry !== retry) return;
+			if (failureLines.get(entry.key)?.()) return;
+			showToast(reason ?? `Versturen is niet gelukt: ${entry.label}`, { tone: "error", action: reason ? undefined : { label: "Opnieuw", run: retry } });
+		}, FAILURE_LINE_MS);
 	} finally {
 		hiding.delete(entry.key);
 		publish();
@@ -153,5 +170,6 @@ export function resetUndoSend(): void {
 	held = undefined;
 	hiding.clear();
 	failures.clear();
+	failureLines.clear();
 	publish();
 }

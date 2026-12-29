@@ -49,15 +49,16 @@ describe("een melding", () => {
 });
 
 describe("een antwoord dat niet aankomt", () => {
-	it("staat bij de kaart zelf, met Opnieuw en een kruisje, en ook als melding die je kunt sluiten", async () => {
+	it("staat bij de kaart zelf, met Opnieuw en een kruisje, en dan niet óók als melding", async () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, [ANSWER]: () => errorReply(500, "BOOM", "kapot") });
 		renderApp();
 		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }, SLOW));
 		const alert = await screen.findByRole("alert", {}, { timeout: 9000 });
 		expect(alert).toHaveTextContent("Versturen is niet gelukt: Mollie");
-		// Of je de kaart ziet weten we niet (je kunt in een chat zitten): daarom zegt ook een melding het.
-		expect(toastNow()?.tone).toBe("error");
+		// Je ziet de foutregel op de kaart, dus dezelfde tekst staat er niet nog eens als melding.
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		expect(toastNow()).toBeUndefined();
 		// De kaart is er weer, met zijn knoppen.
 		expect(screen.getByRole("button", { name: "Later" })).toBeInTheDocument();
 		await userEvent.click(within(alert).getByRole("button", { name: "Sluit deze melding" }));
@@ -139,6 +140,34 @@ describe("je eigen antwoord gaat niet verloren", () => {
 		expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(2);
 		expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(false);
 	}, 20000);
+
+	it("heeft na een mislukt antwoord nog steeds zijn tekst én zijn foto, en Opnieuw stuurt ze mee", async () => {
+		signedIn();
+		let fail = true;
+		const calls = fakePc({ ...withStand([ownItem()]), [ANSWER]: () => (fail ? errorReply(500, "BOOM", "kapot") : {}) });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		let sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Liever Stripe");
+		await userEvent.upload(within(sheet).getByLabelText("Foto toevoegen"), new File(["a"], "een.png", { type: "image/png" }));
+		await waitFor(() => expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1));
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		const alert = await screen.findByRole("alert", {}, { timeout: 9000 });
+		// De pc weigerde het: tekst en foto staan er nog als je opnieuw begint.
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		expect(within(sheet).getByLabelText("Jouw antwoord")).toHaveValue("Liever Stripe");
+		expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1);
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Jouw antwoord" })).toBeNull());
+		// Opnieuw stuurt het met de foto, en daarna is alles weg.
+		fail = false;
+		await userEvent.click(within(alert).getByRole("button", { name: "Opnieuw" }));
+		await waitFor(() => expect(calls.filter((call) => call.path.endsWith("/answer"))).toHaveLength(2), SLOW);
+		const resent = calls.filter((call) => call.path.endsWith("/answer"))[1]!.body as { attachments?: unknown[] };
+		expect(resent.attachments).toHaveLength(1);
+		await waitFor(() => expect(readDraft(replyDraftKey("local:kas:q1"))).toBe(""));
+	}, 30000);
 
 	it("laat het blad open met alles erin als je pc niet bereikbaar is", async () => {
 		signedIn();

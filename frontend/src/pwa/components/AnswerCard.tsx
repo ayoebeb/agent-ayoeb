@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isStandQuestion, standCategory, standItemKey, type StandAutoItem, type StandItem } from "../../renderer/lib/stand-model";
 import { copyText } from "../lib/clipboard";
 import { clearDraft, replyDraftKey, useDraft } from "../lib/drafts";
@@ -10,7 +10,7 @@ import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useAnswering, type Answer } from "../lib/answering";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { showToast } from "../lib/toast";
-import { useSendFailure } from "../lib/undo-send";
+import { registerFailureLine, useSendFailure, type SendFailure } from "../lib/undo-send";
 import { pasteImages, usePhotos } from "../lib/use-photos";
 import { ago } from "../lib/time";
 import { Icon } from "./Icon";
@@ -104,13 +104,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 			) : null}
 			{link.kind === "pc-only" ? <p className="pwa-small" style={{ marginTop: 10 }}>{PC_ONLY_NOTE}</p> : null}
 
-			{failure ? (
-				<p className="pwa-fail" role="alert">
-					<span>{failure.reason ?? `Versturen is niet gelukt: ${failure.label}.`}</span>
-					{failure.reason ? null : <button onClick={failure.retry} type="button">Opnieuw</button>}
-					<button aria-label="Sluit deze melding" onClick={failure.dismiss} type="button"><Icon name="close" small /></button>
-				</p>
-			) : null}
+			{failure ? <FailureLine failure={failure} itemKey={quiet} /> : null}
 
 			{others ? null : (
 				<div className="pwa-ops">
@@ -202,6 +196,31 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 				</Sheet>
 			) : null}
 		</article>
+	);
+}
+
+/** Dat het antwoord niet verstuurd is, bij de kaart zelf. Meldt zich aan zodat een melding weet of dit te zien is. */
+function FailureLine({ failure, itemKey }: { failure: SendFailure; itemKey: string }) {
+	const line = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		const element = line.current;
+		if (!element) return;
+		let inView = true;
+		const watcher = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver((entries) => (inView = entries[entries.length - 1]?.isIntersecting ?? false));
+		watcher?.observe(element);
+		// Te zien: op het scherm, en niet onder een geopende pagina of in de wegkrimpende kopie (die zijn inert).
+		const off = registerFailureLine(itemKey, () => inView && !element.closest("[inert]"));
+		return () => {
+			off();
+			watcher?.disconnect();
+		};
+	}, [itemKey]);
+	return (
+		<p className="pwa-fail" ref={line} role="alert">
+			<span>{failure.reason ?? `Versturen is niet gelukt: ${failure.label}.`}</span>
+			{failure.reason ? null : <button onClick={failure.retry} type="button">Opnieuw</button>}
+			<button aria-label="Sluit deze melding" onClick={failure.dismiss} type="button"><Icon name="close" small /></button>
+		</p>
 	);
 }
 
