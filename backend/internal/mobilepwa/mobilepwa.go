@@ -94,7 +94,7 @@ func NewHandler(root fs.FS) http.Handler {
 					}
 					packed.Store(name, small)
 				}
-				if b := small.([]byte); len(b) > 0 {
+				if b, _ := small.([]byte); len(b) > 0 {
 					data = b
 					w.Header().Set("Content-Encoding", "gzip")
 				}
