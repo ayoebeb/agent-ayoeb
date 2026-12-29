@@ -35,12 +35,86 @@ export function isLookalikeHost(host: string): boolean {
 		.some((label) => label.startsWith("xn--"));
 }
 
+// Banks and payment providers. The Chrome mode deny list above keeps agents out of
+// a few payment sites altogether; this list is only for the sign-in card, which
+// must never sign in by itself on a bank, never offer "always" for a code from
+// email, and warns the owner on a QR card that signing in is not paying. It is a
+// separate list on purpose: adding banks to the Chrome mode deny list would also
+// stop agents from reading what the owner asked for after the owner signed in.
+const BANK_AND_PAYMENT_HOSTS = [
+	// Dutch banks and payment providers.
+	"ing.nl",
+	"ing.com",
+	"ingbank.nl",
+	"rabobank.nl",
+	"rabo.nl",
+	"abnamro.nl",
+	"abnamro.com",
+	"sns.nl",
+	"asnbank.nl",
+	"regiobank.nl",
+	"bunq.com",
+	"knab.nl",
+	"triodos.nl",
+	"triodos.com",
+	"vanlanschot.nl",
+	"vanlanschotkempen.com",
+	"handelsbanken.nl",
+	"nibc.nl",
+	"moneyou.nl",
+	"ideal.nl",
+	"tikkie.me",
+	"mollie.com",
+	"adyen.com",
+	"buckaroo.nl",
+	"multisafepay.com",
+	"sumup.com",
+	"worldline.com",
+	// Other banks, card and payment services, and crypto exchanges.
+	"wise.com",
+	"revolut.com",
+	"n26.com",
+	"klarna.com",
+	"hsbc.com",
+	"barclays.co.uk",
+	"lloydsbank.com",
+	"natwest.com",
+	"santander.com",
+	"bbva.com",
+	"bnpparibas.com",
+	"deutsche-bank.de",
+	"commerzbank.de",
+	"sparkasse.de",
+	"postbank.de",
+	"chase.com",
+	"bankofamerica.com",
+	"wellsfargo.com",
+	"citi.com",
+	"americanexpress.com",
+	"coinbase.com",
+	"binance.com",
+	"kraken.com",
+];
+
+// A host such as ebanking.example.ch or mijn.bankieren.example.nl is a bank, even when
+// the name is not in the list.
+const BANKING_LABEL = /(^|\.)(e?banking|onlinebanking|internetbanking|bankieren|netbank)(\.|$)/i;
+
+/** A bank, a payment provider, a crypto exchange, or a site on the Chrome mode deny list. */
+export function isBankOrPaymentSite(host: string): boolean {
+	return (
+		DEFAULT_SITE_POLICY.deny.some((pattern) => hostMatches(host, pattern)) ||
+		BANK_AND_PAYMENT_HOSTS.some((pattern) => hostMatches(host, pattern)) ||
+		BANKING_LABEL.test(host)
+	);
+}
+
 /**
- * "Sign in by itself" is never offered on payment and password manager sites:
- * the same deny list Chrome mode uses. Those always ask.
+ * "Sign in by itself" is never offered on bank, payment and password manager
+ * sites. Those always ask.
  */
 export function mayAutoSignIn(host: string): boolean {
-	return !DEFAULT_SITE_POLICY.deny.some((pattern) => hostMatches(host, pattern));
+	return !isBankOrPaymentSite(host);
 }
 
 // Web mail and account pages of the big providers. An agent that reads the sign-in

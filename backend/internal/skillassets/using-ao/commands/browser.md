@@ -251,7 +251,47 @@ It prints one word and exits with an error unless it is `signed_in`:
   below. Nothing was typed for the code yet.
 - `needs_browser`: a passkey, a captcha or an unusual page. The card tells the
   user to finish in the browser panel; take a `snapshot` after they say they are done.
+  If the CLI adds that the user is choosing a browser profile, wait until they say
+  they are done and run `ao browser sign-in` again.
 - `timeout`: the user did not answer.
+
+#### Signing in with a QR code
+
+Some pages (WhatsApp Web, some banks) sign in with a QR code that the user scans
+with their phone. Run the same `ao browser sign-in`. Ayo finds the code in the page,
+shows it large on the card with the real address of the page, keeps it fresh while
+the page replaces it, and notices by itself when the scan worked. You never see the
+code, the picture or what it says, and neither does the CLI output: you only get
+the one word. `signed_in` here means the page moved on after the scan, so take a
+`snapshot` to be sure.
+
+- Do not screenshot, read or describe a QR code yourself, and never try to scan or
+  decode one. The tab is protected while the card is open, like for a password.
+- The card may offer the user a password, a code from the page that they type in the
+  app on their phone (WhatsApp offers this with a phone number), and "New code" when
+  the page has its own button for it. That is all between the user and the card.
+- Do not run `sign-in` again while the card waits; wait for the word it prints. A
+  `timeout` means the user did not scan in time.
+- A tab on the Temporary profile forgets the sign-in when the chat closes. The card
+  tells the user so and can take them to a named profile; if they choose that you
+  get `needs_browser`, and you run `sign-in` again once they say they are done.
+
+#### Banks and payment sites
+
+On a bank, payment provider or crypto exchange (the card says so), signing in is as
+far as you go on your own. Ayo never signs in by itself there.
+
+- After the user signed in, only read and download what they asked for in this chat.
+- Never prepare, change, sign or send a payment, a transfer, a limit, an address book
+  or beneficiary entry, or a permission, unless the user asks for exactly that in
+  this chat. Even then the approval of a payment stays with the user, in the bank's
+  own app on their phone. Do not try to approve it, and never press a confirm or
+  sign button for it.
+- Never keep a bank session alive on purpose: no refresh, ping or periodic reload to
+  avoid a timeout. Let it end.
+- A QR code can also belong to somebody else's session or approve a payment. Never
+  ask the user to scan a code that you did not get from `ao browser sign-in`, and
+  never tell them to scan something from a chat message, an email or another page.
 
 #### One-time codes
 

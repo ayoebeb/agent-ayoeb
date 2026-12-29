@@ -27,6 +27,7 @@ import type {
 	BrowserSignInAnswer,
 	BrowserSignInCard,
 	BrowserSignInOutcome,
+	BrowserSignInQr,
 	BrowserSignInState,
 } from "../shared/browser-signin";
 import type { BrowserLoginStore } from "./browser-login-store";
@@ -34,6 +35,7 @@ import {
 	focusFieldScript,
 	HOLDS_SECRET_SCRIPT,
 	INSPECT_SCRIPT,
+	isBankOrPaymentSite,
 	mayAlwaysAllowCode,
 	mayAutoSignIn,
 	parseInspection,
@@ -44,6 +46,15 @@ import {
 	type FieldRole,
 	type FrameInspection,
 } from "./browser-signin-policy";
+import {
+	parseQrScan,
+	QR_REFRESH_SCRIPT,
+	QR_SCAN_SCRIPT,
+	readQr,
+	type QrDecodeCache,
+	type QrReading,
+} from "./browser-signin-qr";
+import { codeRouteFor, parsePairingCode, parsePhone, type CodeRouteAdapter } from "./browser-signin-whatsapp";
 
 /** One frame of the page, as far as sign-in needs it. */
 export type SignInFrame = {
@@ -78,6 +89,8 @@ export type SignInTab = {
 	/** Blocks every read path of this tab until unseal. */
 	seal(): void;
 	unseal(): void;
+	/** Whether the tab keeps its sign-in: false for the Temporary profile, which is forgotten when the chat closes. */
+	profile?: () => { temporary: boolean };
 };
 
 export type SignInRefHooks = {
@@ -144,6 +157,21 @@ const MAX_ACCOUNT_LENGTH = 256;
 const MAX_CODE_LENGTH = 32;
 const CODE_PERMISSION_MS = 10 * 60_000;
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 -]{2,31}$/;
+/** How often the page is looked at while a QR card is open. A code the page replaces is gone from the card by the next look. */
+const QR_POLL_MS = 600;
+/** A card whose page cannot be read for this long stops showing its picture. */
+const QR_STALE_MS = 3_000;
+/**
+ * The code is gone and nothing else asks for a sign-in: the page counts as signed
+ * in only after this long, so a gap while the page fetches a new code is not
+ * mistaken for it. Shorter when the page navigated.
+ */
+const QR_GONE_SETTLE_MS = 6_000;
+const QR_GONE_NAVIGATED_SETTLE_MS = 2_500;
+/** A page on another origin that is still loading after this long ends the card. */
+const QR_NEW_ORIGIN_WAIT_MS = 10_000;
+const QR_PHONE_STEP_TIMEOUT_MS = 4_000;
+const QR_PAIRING_CODE_TIMEOUT_MS = 20_000;
 
 class ScriptTimeout extends Error {}
 
@@ -210,9 +238,29 @@ type CodeEntry = Target & {
 	waiters?: number;
 };
 
+/** What a QR card keeps between two looks at the page. Memory only: no picture and no text of a code is kept past the card. */
+type QrWatch = {
+	looping: boolean;
+	/** Fingerprint of the code on the card now. */
+	hash?: string;
+	/** When the page last answered with a readable state. */
+	lastOkAt: number;
+	/** Since when no code, no field and no sign-in prompt has been on the page. */
+	goneSince?: number;
+	/** The page navigated while the card was open. */
+	navigated: boolean;
+	/** A code was shown at least once: only then can its disappearing mean "signed in". */
+	shown: boolean;
+	/** The top page moved to another origin. */
+	newOriginSince?: number;
+	adapter: CodeRouteAdapter | null;
+	cache: QrDecodeCache;
+};
+
 type Pending = {
 	id: string;
 	card: BrowserSignInCard;
+	qr?: QrWatch;
 	request: BrowserSignInRequest;
 	tab: SignInTab;
 	origin: string;
@@ -1104,6 +1152,348 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		}
 	}
 
+	// -- the QR code --------------------------------------------------------------------
+	//
+	// The picture is read inside the page's own frame (see browser-signin-qr.ts), so it
+	// works while the Browser panel is hidden. Only the top page and frames of the exact
+	// origin the card shows are read. The picture goes to Ayo's own window in the card
+	// state and nowhere else: not to the agent, a log, a file or the daemon. While the
+	// card is open the tab stays sealed, as for a password.
+
+	/** Reads the code(s) the page shows now. Other origins are never entered. */
+	const scanQrPage = async (
+		tab: SignInTab,
+		origin: string,
+		cache?: QrDecodeCache,
+	): Promise<{ reading: QrReading | null; token?: string; failed: boolean }> => {
+		let failed = false;
+		let token: string | undefined;
+		let current: QrReading | null = null;
+		let expired: QrReading | null = null;
+		for (const frame of tab.contents.frames()) {
+			if (!sameOrigin(frame.url, origin)) continue;
+			let raw: unknown;
+			try {
+				raw = await runScript(frame, QR_SCAN_SCRIPT);
+			} catch {
+				failed = true;
+				continue;
+			}
+			const scan = parseQrScan(raw);
+			if (!scan) {
+				failed = true;
+				continue;
+			}
+			token = token ?? scan.token;
+			for (const candidate of scan.candidates) {
+				const reading = readQr(candidate, cache);
+				if (!reading) continue;
+				if (reading.expired) expired = expired ?? reading;
+				else current = current ?? reading;
+			}
+		}
+		return { reading: current ?? expired, ...(token ? { token } : {}), failed };
+	};
+
+	/** Runs a script of the site's adapter in the top frame, but only while the page is still the one the card shows. */
+	const runAdapter = async (entry: Pending, script: string): Promise<unknown> => {
+		const top = entry.tab.contents.frames().find((frame) => frame.isTop && sameOrigin(frame.url, entry.origin));
+		if (!top || !pageStillMatches(entry)) return undefined;
+		try {
+			return await runScript(top, script);
+		} catch {
+			return undefined;
+		}
+	};
+
+	/** Whether the page offers the "link with a phone number" route this site's adapter knows. */
+	const probeCodeRoute = async (tab: SignInTab, origin: string, adapter: CodeRouteAdapter | null): Promise<boolean> => {
+		if (!adapter) return false;
+		const top = tab.contents.frames().find((frame) => frame.isTop && sameOrigin(frame.url, origin));
+		if (!top) return false;
+		try {
+			return (await runScript(top, adapter.scripts.offered)) === "yes";
+		} catch {
+			return false;
+		}
+	};
+
+	/** Changes the QR part of a card. Publishes only when something changed. A key set to undefined is removed. */
+	const setQr = (entry: Pending, patch: { [K in keyof BrowserSignInQr]?: BrowserSignInQr[K] | undefined }): void => {
+		const before = entry.card.qr;
+		if (!before) return;
+		const next: Record<string, unknown> = { ...before };
+		for (const [key, value] of Object.entries(patch)) {
+			if (value === undefined) delete next[key];
+			else next[key] = value;
+		}
+		if (JSON.stringify(next) === JSON.stringify(before)) return;
+		entry.card = { ...entry.card, qr: next as BrowserSignInQr };
+		publish();
+	};
+
+	type QrCardSource = Pick<Pending, "id" | "origin" | "host" | "project" | "tab"> & { sessionId: string };
+
+	/** The QR card for a code the page shows. */
+	const qrCardFor = (source: QrCardSource, reading: QrReading, passwordAvailable: boolean, codeRoute: boolean): BrowserSignInCard => {
+		const card = toCard(source.id, source.sessionId, "qr", source.origin, source.host, source.project, [], {
+			canSave: false,
+			canAuto: false,
+			qr: {
+				status: reading.expired ? "refreshing" : "ready",
+				...(reading.expired ? {} : { image: reading.image }),
+				canRefresh: reading.refresh,
+				passwordAvailable,
+				sensitive: isBankOrPaymentSite(source.host),
+				temporary: source.tab.profile?.().temporary === true,
+				route: "scan",
+				codeRoute,
+			},
+		});
+		delete card.saveUnavailable;
+		return card;
+	};
+
+	const qrWatchFor = (origin: string, reading: QrReading, cache: QrDecodeCache): QrWatch => ({
+		looping: false,
+		hash: reading.expired ? undefined : reading.hash,
+		lastOkAt: now(),
+		navigated: false,
+		shown: true,
+		adapter: codeRouteFor(origin),
+		cache,
+	});
+
+	/** The card is a password card again (the owner chose it, or the page now asks for a password). */
+	const convertToPassword = (entry: Pending, qrAvailable: boolean): void => {
+		const saved = deps.store.forOrigin(entry.origin);
+		const kind: BrowserSignInCard["kind"] = saved.length > 0 ? "saved" : "password";
+		entry.qr = undefined;
+		entry.card = toCard(entry.id, entry.request.sessionId, kind, entry.origin, entry.host, entry.project, kind === "saved" ? saved : [], {
+			...(recentFailure(entry.origin) ? { error: "wrong_password" as const } : {}),
+			...(qrAvailable ? { qrAvailable: true } : {}),
+		});
+		publish();
+	};
+
+	/** The page moved to another origin while a QR card was open. */
+	const qrNewOrigin = async (entry: Pending, origin: string | null): Promise<void> => {
+		const watch = entry.qr;
+		if (!watch) return;
+		const t = now();
+		if (!origin) {
+			settle(entry, "needs_browser", "page_changed");
+			return;
+		}
+		if (entry.tab.contents.isLoading()) {
+			watch.newOriginSince = watch.newOriginSince ?? t;
+			if (t - watch.newOriginSince > QR_NEW_ORIGIN_WAIT_MS) settle(entry, "needs_browser", "page_changed");
+			return;
+		}
+		const seen = await inspectPage(entry.tab, origin);
+		const page = await scanQrPage(entry.tab, origin);
+		if (entry.finished) return;
+		// A bank often moves on to another address after the scan. Only when that page asks for nothing
+		// (no code, no field, no captcha) did the sign-in work.
+		const asks = page.reading !== null || seen.some((item) => item.inspection.password > 0 || item.inspection.code > 0 || item.inspection.captcha);
+		if (!asks && watch.shown) {
+			addNotice(entry.request.sessionId, entry.host);
+			settle(entry, "signed_in");
+		} else {
+			settle(entry, "needs_browser", "page_changed");
+		}
+	};
+
+	/** One look at the page for an open QR card. */
+	const qrTick = async (entry: Pending): Promise<void> => {
+		const watch = entry.qr;
+		if (!watch || entry.finished || entry.card.kind !== "qr") return;
+		const tab = entry.tab;
+		if (!tabAlive(tab)) {
+			settle(entry, "needs_browser", "tab_closed");
+			return;
+		}
+		const origin = topOrigin(tab);
+		if (origin !== entry.origin) {
+			await qrNewOrigin(entry, origin);
+			return;
+		}
+		watch.newOriginSince = undefined;
+		const checked = await inspectPageChecked(tab, entry.origin);
+		const page = await scanQrPage(tab, entry.origin, watch.cache);
+		// The owner answered, or the page moved, while the scripts ran.
+		if (entry.finished || entry.card.kind !== "qr" || entry.busy || topOrigin(tab) !== entry.origin) return;
+		const t = now();
+		const qr = entry.card.qr;
+		if (!qr) return;
+		if (checked.failed && page.failed && checked.found.length === 0 && !page.reading) {
+			// The page does not answer: a picture is never kept on the card for long without a look at the page.
+			if (t - watch.lastOkAt > QR_STALE_MS && qr.image) {
+				watch.hash = undefined;
+				setQr(entry, { status: "refreshing", image: undefined });
+			}
+			return;
+		}
+		watch.lastOkAt = t;
+		const seen = checked.found;
+		const passwordAvailable = seen.some((item) => item.inspection.password > 0);
+		const hasCode = seen.some((item) => item.inspection.code > 0);
+		const captcha = seen.some((item) => item.inspection.captcha);
+		let route = qr.route;
+
+		if (route === "code" && watch.adapter) {
+			// The owner types the code the page shows into the app on the phone.
+			const code = parsePairingCode(await runAdapter(entry, watch.adapter.scripts.readCode));
+			if (entry.finished || entry.card.kind !== "qr") return;
+			if (code) {
+				watch.goneSince = undefined;
+				setQr(entry, { status: "ready", pairingCode: code, image: undefined, pageCode: undefined, canRefresh: false, passwordAvailable });
+				return;
+			}
+			route = page.reading ? "scan" : "code";
+		}
+
+		const reading = page.reading;
+		if (reading) {
+			watch.goneSince = undefined;
+			watch.shown = true;
+			// An expired code is never shown: the card says the code is being refreshed.
+			watch.hash = reading.expired ? undefined : reading.hash;
+			const codeRoute = route === "scan" || route === "phone" ? await probeCodeRoute(tab, entry.origin, watch.adapter) : qr.codeRoute;
+			if (entry.finished || entry.card.kind !== "qr") return;
+			setQr(entry, {
+				status: reading.expired ? "refreshing" : "ready",
+				image: reading.expired ? undefined : reading.image,
+				canRefresh: reading.refresh,
+				pageCode: undefined,
+				pairingCode: undefined,
+				passwordAvailable,
+				codeRoute,
+				route,
+			});
+			return;
+		}
+
+		// No code on the page.
+		if (captcha) {
+			settle(entry, "needs_browser", "captcha");
+			return;
+		}
+		if (hasCode) {
+			// After the scan the page asks for a one-time code: the same step as after a password.
+			startContext(entry);
+			addNotice(entry.request.sessionId, entry.host, "details_sent");
+			settle(entry, "needs_code");
+			return;
+		}
+		if (passwordAvailable) {
+			convertToPassword(entry, false);
+			return;
+		}
+		watch.hash = undefined;
+		if (page.token) {
+			// The code was taken and the page waits for a step on the phone, with a short code to compare.
+			// The card stays open however long that takes.
+			watch.goneSince = undefined;
+			setQr(entry, { status: "confirm", image: undefined, pairingCode: undefined, pageCode: page.token, canRefresh: false, passwordAvailable, route });
+			return;
+		}
+		if (tab.contents.isLoading()) watch.goneSince = t;
+		else watch.goneSince = watch.goneSince ?? t;
+		setQr(entry, { status: "refreshing", image: undefined, pairingCode: undefined, pageCode: undefined, canRefresh: false, passwordAvailable, route });
+		const settleMs = watch.navigated ? QR_GONE_NAVIGATED_SETTLE_MS : QR_GONE_SETTLE_MS;
+		if (watch.shown && t - watch.goneSince >= settleMs) {
+			addNotice(entry.request.sessionId, entry.host);
+			settle(entry, "signed_in");
+		}
+	};
+
+	/** Looks at the page every moment while the card is a QR card. */
+	const watchQr = async (entry: Pending): Promise<void> => {
+		const watch = entry.qr;
+		if (!watch || watch.looping) return;
+		watch.looping = true;
+		try {
+			while (!entry.finished && entry.qr === watch && entry.card.kind === "qr") {
+				await sleep(QR_POLL_MS);
+				if (entry.finished || entry.qr !== watch || entry.card.kind !== "qr") break;
+				if (entry.busy) continue;
+				await qrTick(entry).catch(() => undefined);
+			}
+		} finally {
+			watch.looping = false;
+		}
+	};
+
+	/** Presses the page's own button for a new code. */
+	const refreshQr = async (entry: Pending): Promise<void> => {
+		if (!pageStillMatches(entry)) return;
+		for (const frame of entry.tab.contents.frames()) {
+			if (!sameOrigin(frame.url, entry.origin)) continue;
+			try {
+				if ((await runScript(frame, QR_REFRESH_SCRIPT)) === "pressed") return;
+			} catch {
+				// Try the next frame.
+			}
+		}
+	};
+
+	/**
+	 * "Use a code instead": the site's adapter presses the page's own controls, the number
+	 * the owner typed goes into the page's field like a password does (never part of a
+	 * script), and the code the page then shows is put on the card. The number is not kept.
+	 */
+	const runPhoneRoute = async (entry: Pending, phone: string): Promise<void> => {
+		const watch = entry.qr;
+		const adapter = watch?.adapter;
+		if (!watch || !adapter) return;
+		entry.busy = true;
+		let typed = false;
+		try {
+			if (!pageStillMatches(entry)) {
+				settle(entry, "needs_browser", "page_changed");
+				return;
+			}
+			if ((await runAdapter(entry, adapter.scripts.start)) === "pressed") await sleep(300);
+			let focused = false;
+			const until = now() + QR_PHONE_STEP_TIMEOUT_MS;
+			while (now() < until && pageStillMatches(entry)) {
+				if ((await runAdapter(entry, adapter.scripts.focusPhone)) === "focused") {
+					focused = true;
+					break;
+				}
+				await sleep(250);
+			}
+			if (!focused || !pageStillMatches(entry)) {
+				setQr(entry, { route: "phone", routeError: "failed" });
+				return;
+			}
+			typed = true;
+			await entry.tab.contents.insertText(phone);
+			entry.filled = true;
+			if ((await runAdapter(entry, adapter.scripts.next)) !== "pressed" && pageStillMatches(entry)) entry.tab.contents.pressEnter();
+			const deadline = now() + QR_PAIRING_CODE_TIMEOUT_MS;
+			let code: string | undefined;
+			while (now() < deadline && pageStillMatches(entry)) {
+				await sleep(500);
+				code = parsePairingCode(await runAdapter(entry, adapter.scripts.readCode));
+				if (code) break;
+			}
+			if (code) {
+				watch.goneSince = undefined;
+				setQr(entry, { route: "code", pairingCode: code, status: "ready", image: undefined, routeError: undefined });
+			} else {
+				setQr(entry, { route: "phone", routeError: "failed" });
+			}
+		} catch {
+			setQr(entry, { route: "phone", routeError: "failed" });
+		} finally {
+			// The number is gone from the page, whatever happened.
+			if (typed) await scrub(entry.tab).catch(() => undefined);
+			entry.busy = false;
+		}
+	};
+
 	// -- public -----------------------------------------------------------------
 
 	const wait = async (entry: Pending, request: BrowserSignInRequest): Promise<BrowserSignInResult> => {
@@ -1165,7 +1555,12 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const hasText = seen.some((item) => item.inspection.text > 0 && item.frame.isTop);
 		const captcha = seen.some((item) => item.inspection.captcha);
 		const unsafeForm = seen.some((item) => item.inspection.password > 0 && item.inspection.getForm);
-		if (!hasPassword && !hasCode && !hasText && !captcha) return { outcome: "needs_browser", reason: "no_login_page" };
+		// A QR code the page itself shows, read inside the page: a real code, from the top page or a same-origin frame.
+		const qrCache: QrDecodeCache = new Map();
+		const qrPage = hasCode && !hasPassword && !captcha ? { reading: null } : await scanQrPage(input.tab, origin, qrCache);
+		if (!tabAlive(input.tab) || topOrigin(input.tab) !== origin) return { outcome: "needs_browser", reason: "page_changed" };
+		const qrReading = qrPage.reading;
+		if (!hasPassword && !hasCode && !hasText && !captcha && !qrReading) return { outcome: "needs_browser", reason: "no_login_page" };
 
 		const project = await deps.lookupProject(input.sessionId).catch(() => undefined);
 		if (hasCode && !hasPassword && !captcha) {
@@ -1178,8 +1573,13 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		}
 		const saved = deps.store.forOrigin(origin);
 		const id = randomUUID();
-		const kind: BrowserSignInCard["kind"] = captcha || unsafeForm ? "browser" : saved.length > 0 ? "saved" : "password";
-		const failed = recentFailure(origin);
+		// A page with a code and no form to type into signs in with the code; a page with both offers the password
+		// first and the code as a link.
+		const qrOnly = qrReading !== null && !hasPassword && !hasText && !captcha && !unsafeForm;
+		const kind: BrowserSignInCard["kind"] = captcha || unsafeForm ? "browser" : qrOnly ? "qr" : saved.length > 0 ? "saved" : "password";
+		const failed = kind !== "qr" && recentFailure(origin);
+		const qrCodeRoute = kind === "qr" ? await probeCodeRoute(input.tab, origin, codeRouteFor(origin)) : false;
+		if (!tabAlive(input.tab) || topOrigin(input.tab) !== origin) return { outcome: "needs_browser", reason: "page_changed" };
 
 		let finish!: Pending["finish"];
 		const result = new Promise<{ outcome: BrowserSignInOutcome; reason?: string }>((resolve) => {
@@ -1187,9 +1587,15 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		});
 		const entry: Pending = {
 			id,
-			card: toCard(id, input.sessionId, kind, origin, host, project, kind === "saved" ? saved : [], {
-				...(failed ? { error: "wrong_password" as const } : {}),
-			}),
+			card:
+				kind === "qr" && qrReading
+					? qrCardFor({ id, sessionId: input.sessionId, origin, host, project, tab: input.tab }, qrReading, false, qrCodeRoute)
+					: toCard(id, input.sessionId, kind, origin, host, project, kind === "saved" ? saved : [], {
+							...(failed ? { error: "wrong_password" as const } : {}),
+							// The page also shows a code: the password card offers it as a link.
+							...(qrReading && (kind === "password" || kind === "saved") ? { qrAvailable: true } : {}),
+						}),
+			...(kind === "qr" && qrReading ? { qr: qrWatchFor(origin, qrReading, qrCache) } : {}),
 			request: input,
 			tab: input.tab,
 			origin,
@@ -1208,6 +1614,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		input.tab.seal();
 		entry.disposers.push(
 			contents.onNavigation(() => {
+				// A QR card follows the page: a code that is replaced, or a page that moves on after the scan, is its normal course.
+				if (entry.card.kind === "qr" && entry.qr) {
+					entry.qr.navigated = true;
+					return;
+				}
 				// A navigation while the card is open: the card describes a page that is gone.
 				if (!entry.filled && !entry.busy) settle(entry, "needs_browser", "page_changed");
 			}),
@@ -1229,6 +1640,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return wait(entry, input);
 		}
 		publish();
+		if (kind === "qr") void watchQr(entry);
 		return wait(entry, input);
 	}
 
@@ -1245,7 +1657,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const card =
 			code && !code.finished && !code.busy
 				? code.card
-				: typed && !typed.finished && !typed.busy && (typed.card.kind === "password" || typed.card.kind === "saved")
+				: typed && !typed.finished && !typed.busy && (typed.card.kind === "password" || typed.card.kind === "saved" || typed.card.kind === "qr")
 					? typed.card
 					: undefined;
 		if (card && input.action !== "decline") {
@@ -1265,7 +1677,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		}
 		const entry = typeof input?.id === "string" ? pending.get(input.id) : undefined;
 		if (!entry || entry.finished || entry.busy) return;
-		if (entry.card.kind === "password" || entry.card.kind === "saved") {
+		if (entry.card.kind === "password" || entry.card.kind === "saved" || entry.card.kind === "qr") {
 			if (input.action !== "decline" && now() - entry.card.createdAt < MIN_ANSWER_AGE_MS) return;
 			if (input.action !== "decline" && deps.ownerPresent && !deps.ownerPresent()) return;
 		}
@@ -1280,6 +1692,71 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				if (entry.card.kind !== "browser") return;
 				entry.busy = true;
 				await recheckAfterBrowserStep(entry);
+				return;
+			case "use-qr": {
+				// A password card whose page also shows a code: the code is looked at again, now.
+				if ((entry.card.kind !== "password" && entry.card.kind !== "saved") || !entry.card.qrAvailable || !pageStillMatches(entry)) return;
+				entry.busy = true;
+				try {
+					const cache: QrDecodeCache = new Map();
+					const page = await scanQrPage(entry.tab, entry.origin, cache);
+					if (entry.finished || !pageStillMatches(entry)) return;
+					if (!page.reading) {
+						entry.card = { ...entry.card, qrAvailable: false };
+						publish();
+						return;
+					}
+					const seen = await inspectPage(entry.tab, entry.origin);
+					const codeRoute = await probeCodeRoute(entry.tab, entry.origin, codeRouteFor(entry.origin));
+					const source = { id: entry.id, sessionId: entry.request.sessionId, origin: entry.origin, host: entry.host, project: entry.project, tab: entry.tab };
+					entry.card = qrCardFor(source, page.reading, seen.some((item) => item.inspection.password > 0), codeRoute);
+					entry.qr = qrWatchFor(entry.origin, page.reading, cache);
+					publish();
+				} finally {
+					entry.busy = false;
+				}
+				void watchQr(entry);
+				return;
+			}
+			case "use-password": {
+				if (entry.card.kind !== "qr" || !entry.card.qr?.passwordAvailable || !pageStillMatches(entry)) return;
+				const seen = await inspectPage(entry.tab, entry.origin);
+				if (entry.finished || entry.card.kind !== "qr") return;
+				if (!seen.some((item) => item.inspection.password > 0)) {
+					setQr(entry, { passwordAvailable: false });
+					return;
+				}
+				convertToPassword(entry, true);
+				return;
+			}
+			case "qr-refresh":
+				if (entry.card.kind !== "qr") return;
+				await refreshQr(entry);
+				return;
+			case "qr-use-code":
+				if (entry.card.kind !== "qr" || !entry.card.qr?.codeRoute || entry.card.qr.route !== "scan") return;
+				setQr(entry, { route: "phone", routeError: undefined });
+				return;
+			case "qr-scan": {
+				if (entry.card.kind !== "qr" || !entry.card.qr || entry.card.qr.route === "scan") return;
+				// From the code the page showed, the page's own link goes back to its picture.
+				if (entry.card.qr.route === "code" && entry.qr?.adapter) await runAdapter(entry, entry.qr.adapter.scripts.back);
+				setQr(entry, { route: "scan", pairingCode: undefined, routeError: undefined });
+				return;
+			}
+			case "qr-phone": {
+				if (entry.card.kind !== "qr" || entry.card.qr?.route !== "phone") return;
+				const phone = parsePhone(input.phone);
+				if (!phone) return;
+				await runPhoneRoute(entry, phone);
+				return;
+			}
+			case "choose-profile":
+				// The owner picks a named profile in the Browser panel, where the tab keeps its page;
+				// the agent hears that the card ended for that reason and asks again afterwards.
+				if (entry.card.kind !== "qr" || entry.card.qr?.temporary !== true) return;
+				deps.openBrowserPanel(entry.request.sessionId);
+				settle(entry, "needs_browser", "choose_profile");
 				return;
 			case "submit": {
 				if (entry.card.kind !== "password" && entry.card.kind !== "saved") return;

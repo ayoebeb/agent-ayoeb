@@ -541,6 +541,10 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"Anything but signed_in exits with an error. It never retries by itself: after wrong_password\n" +
 			"do not ask again unless the owner says so. The page is protected from reading while the card is\n" +
 			"open and until it has navigated after sign-in.\n\n" +
+			"A page that signs in with a QR code (WhatsApp Web, some banks) works the same way: the owner gets a card\n" +
+			"with the code and scans it with their phone. You never see the code. signed_in means the page moved on\n" +
+			"after the scan; take a snapshot to be sure. On a bank or payment site only read and download what the\n" +
+			"owner asked for; never prepare, change or send a payment.\n\n" +
 			"Use --user-ref, --password-ref and --submit-ref (snapshot refs) only when the fields are not found.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -846,6 +850,11 @@ var browserSignInOutcomes = map[string]string{
 	"timeout":        "The owner did not answer in time.",
 }
 
+// browserSignInReasonHints say what to do after a needs_browser with a known reason.
+var browserSignInReasonHints = map[string]string{
+	"choose_profile": "The owner is choosing a browser profile for this tab so the sign-in is kept. Wait until they say they are done, then run 'ao browser sign-in' again.",
+}
+
 // runBrowserSignIn asks the desktop app to run the sign-in card and waits for
 // the owner. The desktop app answers within about a minute, so a card that is
 // still open is asked about again, up to the overall timeout. The request only
@@ -888,8 +897,16 @@ func (c *commandContext) runBrowserSignIn(cmd *cobra.Command, args map[string]an
 		if err := writeJSON(cmd.OutOrStdout(), payload); err != nil {
 			return err
 		}
-	} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s\n", outcome, browserSignInOutcomes[outcome]); err != nil {
-		return err
+	} else {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s\n", outcome, browserSignInOutcomes[outcome]); err != nil {
+			return err
+		}
+		// Only reasons from this closed list are ever printed.
+		if hint, ok := browserSignInReasonHints[reason]; ok {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", hint); err != nil {
+				return err
+			}
+		}
 	}
 	for _, ok := range success {
 		if outcome == ok {

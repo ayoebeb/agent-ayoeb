@@ -46,6 +46,14 @@ describe("parseSignInAnswer", () => {
 		expect(parseSignInAnswer({ id: "c1", action: "code", code: "123456" })).toEqual({ id: "c1", action: "code", code: "123456" });
 		expect(parseSignInAnswer({ id: "c1", action: "code-allow", always: true })).toEqual({ id: "c1", action: "code-allow", always: true });
 		expect(parseSignInAnswer({ id: "c1", action: "code-allow", always: "yes" })).toEqual({ id: "c1", action: "code-allow", always: false });
+		for (const action of ["use-qr", "use-password", "qr-refresh", "qr-use-code", "qr-scan", "choose-profile"]) {
+			expect(parseSignInAnswer({ id: "c1", action, extra: "dropped" })).toEqual({ id: "c1", action });
+		}
+		expect(parseSignInAnswer({ id: "c1", action: "qr-phone", phone: "+31 6 12345678" })).toEqual({ id: "c1", action: "qr-phone", phone: "+31 6 12345678" });
+		expect(parseSignInAnswer({ id: "c1", action: "qr-phone", phone: "" })).toBeNull();
+		expect(parseSignInAnswer({ id: "c1", action: "qr-phone", phone: "1".repeat(40) })).toBeNull();
+		expect(parseSignInAnswer({ id: "c1", action: "qr-phone", phone: 31612345678 })).toBeNull();
+		expect(parseSignInAnswer({ id: "c1", action: "qr-phone" })).toBeNull();
 		expect(parseSignInAnswer({ id: "c1", action: "code-self", always: true })).toEqual({ id: "c1", action: "code-self" });
 	});
 

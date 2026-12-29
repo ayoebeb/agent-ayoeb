@@ -208,8 +208,8 @@ export function NotificationRuntime() {
 	useBrowserSignInNotifications(
 		(sessionId) => routeRef.current.sessionId === sessionId && !routeRef.current.hostId,
 		(host, kind) => ({
-			title: signInText(kind === "code" ? "browser.signIn.notifyCodeTitle" : "browser.signIn.notifyTitle"),
-			body: signInText("browser.signIn.notifyBody", { host }),
+			title: signInText(kind === "code" ? "browser.signIn.notifyCodeTitle" : kind === "qr" ? "browser.signIn.notifyQrTitle" : "browser.signIn.notifyTitle"),
+			body: signInText(kind === "qr" ? "browser.signIn.notifyQrBody" : "browser.signIn.notifyBody", { host }),
 		}),
 	);
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());

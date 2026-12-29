@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isEmailAccountHost, isLookalikeHost, mayAlwaysAllowCode, mayAutoSignIn, parseInspection, parseSignInOrigin, sameOrigin } from "./browser-signin-policy";
+import { isBankOrPaymentSite, isEmailAccountHost, isLookalikeHost, mayAlwaysAllowCode, mayAutoSignIn, parseInspection, parseSignInOrigin, sameOrigin } from "./browser-signin-policy";
 
 describe("sign-in origin", () => {
 	it("accepts https and returns the exact origin", () => {
@@ -69,5 +69,44 @@ describe("page inspection", () => {
 		expect(parseInspection(JSON.stringify({ password: 1, code: 0, text: 1, captcha: false, getForm: false }))).toEqual({ password: 1, code: 0, text: 1, captcha: false, getForm: false });
 		expect(parseInspection("nope")).toBeNull();
 		expect(parseInspection(42)).toBeNull();
+	});
+});
+
+describe("banks and payment sites", () => {
+	it("never sign in by itself and never get 'always' for a code, the Dutch banks included", () => {
+		for (const host of [
+			"mijn.ing.nl",
+			"www.ing.nl",
+			"bankieren.ing.nl",
+			"ing.com",
+			"www.rabobank.nl",
+			"bankieren.rabobank.nl",
+			"www.abnamro.nl",
+			"www.sns.nl",
+			"www.asnbank.nl",
+			"www.regiobank.nl",
+			"www.bunq.com",
+			"www.knab.nl",
+			"www.triodos.nl",
+			"www.vanlanschot.nl",
+			"www.handelsbanken.nl",
+			"mollie.com",
+			"dashboard.stripe.com",
+			"www.paypal.com",
+			"www.wise.com",
+			"ebanking.example.ch",
+			"mijn.bankieren.example.nl",
+		]) {
+			expect(isBankOrPaymentSite(host), host).toBe(true);
+			expect(mayAutoSignIn(host), host).toBe(false);
+			expect(mayAlwaysAllowCode(host), host).toBe(false);
+		}
+	});
+
+	it("leaves ordinary sites alone, also names that only contain a bank's name", () => {
+		for (const host of ["web.whatsapp.com", "login.example.test", "notaing.nl.example.test", "banking-news.example.test", "ing.nl.evil.test"]) {
+			expect(isBankOrPaymentSite(host), host).toBe(false);
+			expect(mayAutoSignIn(host), host).toBe(true);
+		}
 	});
 });

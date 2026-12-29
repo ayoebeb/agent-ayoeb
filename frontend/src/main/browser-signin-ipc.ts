@@ -75,11 +75,22 @@ export function parseSignInAnswer(input: unknown): BrowserSignInAnswer | null {
 		}
 		case "code-allow":
 				return { id, action: "code-allow", always: value.always === true };
+			case "qr-phone": {
+				// The number only goes into the page's own field; it is checked again in the main process.
+				const phone = text(value.phone, 32);
+				return phone ? { id, action: "qr-phone", phone } : null;
+			}
 			case "decline":
 			case "done":
 			case "code-self":
 			case "open-browser":
-			return { id, action: value.action };
+			case "use-qr":
+			case "use-password":
+			case "qr-refresh":
+			case "qr-use-code":
+			case "qr-scan":
+			case "choose-profile":
+				return { id, action: value.action };
 		default:
 			return null;
 	}
