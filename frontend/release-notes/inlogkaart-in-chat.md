@@ -1,4 +1,4 @@
 ---
 kind: Nieuw
 ---
-**Inloggen via een kaart in de chat.** Als een agent een inlogpagina tegenkomt, typ jij het wachtwoord in Ayo zelf; de agent ziet het nooit.
+**Veilig inloggen via een kaartje in de chat.** Jij typt je wachtwoord in Ayo, de agent ziet het nooit. Een code uit je mail kan de agent invullen, als jij dat toestaat.

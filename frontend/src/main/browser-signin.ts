@@ -790,6 +790,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		deferredSave?: CodeContext["deferredSave"],
 	): CodeContext => {
 		const sessionId = entry.request.sessionId;
+		// A new code question never hears the result of an old one.
+		lastCodeResults.delete(sessionId);
 		const earlier = contexts.get(sessionId);
 		if (earlier) dropContext(earlier, "needs_browser", "page_changed");
 		const tab = entry.tab;

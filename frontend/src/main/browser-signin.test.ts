@@ -598,6 +598,24 @@ describe("the sign-in code from email", () => {
 		expect(page.typedFor("code")).toEqual([CODE]);
 	});
 
+	it("a new code question never hears the owner's old result", async () => {
+		const signIn = build();
+		const first = await reachCodeStep(signIn);
+		const ask = signIn.requestCode({ sessionId: "s1", tab: first.tab, waitMs: 5_000, noEmail: true });
+		const card = await until(codeCard);
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code", code: CODE });
+		expect(await ask).toEqual({ outcome: "signed_in" });
+		// Within a minute, a new sign-in reaches a new code question on the same tab.
+		clock += 5_000;
+		const second = await reachCodeStep(signIn);
+		const again = askForCode(signIn, second.tab);
+		const next = await again;
+		expect(next.card.code?.phase).toBe("ask");
+		await signIn.answer({ id: next.card.id, action: "decline" });
+		expect(await next.ask).toEqual({ outcome: "declined" });
+	});
+
 	it("the agent's own enter-code result is not replayed to a later call", async () => {
 		const signIn = build();
 		const { tab } = await reachCodeStep(signIn);
