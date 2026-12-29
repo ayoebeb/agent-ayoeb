@@ -21,9 +21,49 @@ export type BrowserSignInOutcome =
  * password: a login page with no saved login. saved: this exact site has a
  * saved login. code: a one-time code is asked (see BrowserSignInCard.code).
  * browser: the owner must finish in the Browser panel (passkey, captcha, an
- * unusual page).
+ * unusual page). qr: the page signs in with a QR code that the owner scans with
+ * their phone (see BrowserSignInCard.qr).
  */
-export type BrowserSignInCardKind = "password" | "saved" | "code" | "browser";
+export type BrowserSignInCardKind = "password" | "saved" | "code" | "browser" | "qr";
+
+/**
+ * The QR part of a card. The picture is the page's own, read inside the page and
+ * sent only to Ayo's own window. It is never sent to the agent, the daemon, a
+ * log or a file, and it is dropped from the card the moment the page replaces it.
+ */
+export type BrowserSignInQr = {
+	/**
+	 * ready: the picture is the page's current code. refreshing: the page is
+	 * replacing or has expired the code, so no picture is shown. confirm: the code
+	 * was taken and the page waits for a step on the phone.
+	 */
+	status: "ready" | "refreshing" | "confirm";
+	/** The page's code as a PNG data URL, cropped to the code with a white margin. Only when status is ready. */
+	image?: string;
+	/** The page has its own button for a new code, so "New code" can press it. */
+	canRefresh: boolean;
+	/** The page also has a password form: the card offers "Use a password". */
+	passwordAvailable: boolean;
+	/** A short code the page shows while it waits for the phone (a number to confirm). */
+	pageCode?: string;
+	/** A bank or payment site: signing in only, never a payment. */
+	sensitive: boolean;
+	/** The tab uses the Temporary profile: this sign-in is forgotten when the chat closes. */
+	temporary: boolean;
+	/**
+	 * scan: the picture. phone: the owner types a phone number. code: the page
+	 * showed a code that the owner types in the app on the phone (WhatsApp).
+	 */
+	route: "scan" | "phone" | "code";
+	/** The site has a known "link with a phone number" route, so "Use a code instead" is offered. */
+	codeRoute: boolean;
+	/** The 8-character code the page shows. Only while route is code. */
+	pairingCode?: string;
+	/** The phone-number route is working in the page (up to about 25 s): the card shows that and takes no second number. */
+	phoneWorking?: boolean;
+	/** Why the phone route did not work: the page changed or refused. The owner can open the browser. */
+	routeError?: "failed";
+};
 
 export type BrowserSignInAccount = { id: string; account: string };
 
@@ -50,6 +90,10 @@ export type BrowserSignInCard = {
 	canAuto: boolean;
 	/** The agent's last attempt on this site failed; the card says so. */
 	error?: "wrong_password" | "wrong_code";
+	/** Only on a qr card. */
+	qr?: BrowserSignInQr;
+	/** A password card whose page also shows a QR code: "Use a QR code" is offered. */
+	qrAvailable?: boolean;
 	/** Only on a code card. */
 	code?: {
 		/**
@@ -109,7 +153,18 @@ export type BrowserSignInAnswer =
 	| { id: string; action: "code-self" }
 	| { id: string; action: "decline" }
 	| { id: string; action: "done" }
-	| { id: string; action: "open-browser" };
+	| { id: string; action: "open-browser" }
+	/** Password card -> QR card, and back. */
+	| { id: string; action: "use-qr" }
+	| { id: string; action: "use-password" }
+	/** Presses the page's own button for a new code. */
+	| { id: string; action: "qr-refresh" }
+	/** "Use a code instead": shows the phone number form, goes back to the picture, or sends the number. */
+	| { id: string; action: "qr-use-code" }
+	| { id: string; action: "qr-scan" }
+	| { id: string; action: "qr-phone"; phone: string }
+	/** The card is for a Temporary profile: the owner chooses a named one in the Browser panel. */
+	| { id: string; action: "choose-profile" };
 
 /** A saved login as the Settings list shows it. Never the password. */
 export type BrowserSavedLogin = {

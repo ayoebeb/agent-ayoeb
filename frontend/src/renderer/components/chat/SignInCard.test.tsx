@@ -298,6 +298,188 @@ describe("SignInCard for the sign-in code from email", () => {
 	});
 });
 
+describe("SignInCard for signing in with a QR code", () => {
+	const IMAGE = "data:image/png;base64,AAAA";
+	const qrCard = (qr: Partial<NonNullable<BrowserSignInCard["qr"]>> = {}, extra: Partial<BrowserSignInCard> = {}) =>
+		card({
+			kind: "qr",
+			qr: {
+				status: "ready",
+				image: IMAGE,
+				canRefresh: false,
+				passwordAvailable: false,
+				sensitive: false,
+				temporary: false,
+				route: "scan",
+				codeRoute: false,
+				...qr,
+			},
+			...extra,
+		});
+
+	it("shows the exact address, a big white code and the warning", () => {
+		render(<SignInCard card={qrCard()} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("group", { name: "Sign in to login.example.test with your phone" })).toBeVisible();
+		expect(screen.getByText("https://login.example.test")).toBeVisible();
+		expect(screen.getByText("Scan this code with your phone.")).toBeVisible();
+		expect(screen.getByText("Only scan if you asked for this. Check in the app that it says sign in, not pay.")).toBeVisible();
+		const image = screen.getByRole("img", { name: "QR code shown by login.example.test" });
+		expect(image).toHaveAttribute("src", IMAGE);
+		// 17rem is 272 px, above the 240 px a scanner needs, on a white box in every theme.
+		const box = screen.getByTestId("sign-in-qr");
+		expect(box.className).toContain("w-[17rem]");
+		expect(box.className).toContain("bg-white");
+		expect(screen.getByRole("button", { name: "Open browser" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Not now" })).toBeVisible();
+		expect(screen.queryByRole("button", { name: "New code" })).not.toBeInTheDocument();
+	});
+
+	it("shows no picture while the code is being refreshed", () => {
+		render(<SignInCard card={qrCard({ status: "refreshing", image: undefined })} onAnswer={vi.fn()} />);
+		expect(screen.queryByRole("img")).not.toBeInTheDocument();
+		expect(screen.getAllByText("Code is being refreshed…").length).toBeGreaterThan(0);
+	});
+
+	it("does not draw an old picture when the status is not ready", () => {
+		render(<SignInCard card={qrCard({ status: "refreshing", image: IMAGE })} onAnswer={vi.fn()} />);
+		expect(screen.queryByRole("img")).not.toBeInTheDocument();
+	});
+
+	it("keeps the card while the phone confirms, and shows the number the page shows", () => {
+		render(<SignInCard card={qrCard({ status: "confirm", image: undefined, pageCode: "47" })} onAnswer={vi.fn()} />);
+		expect(screen.getAllByText("Finish on your phone. This card closes by itself.").length).toBeGreaterThan(0);
+		expect(screen.getByText("47")).toBeVisible();
+		expect(screen.queryByRole("img")).not.toBeInTheDocument();
+	});
+
+	it("presses the page's own button for a new code", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={qrCard({ canRefresh: true })} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "New code" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "qr-refresh" });
+	});
+
+	it("opens the browser and declines with the buttons and Escape", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={qrCard()} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Open browser" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "open-browser" });
+		await user.click(screen.getByRole("button", { name: "Not now" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "decline" });
+		await user.keyboard("{Escape}");
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "decline" });
+	});
+
+	it("switches to a password when the page has both, and the other way round", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		const { rerender } = render(<SignInCard card={qrCard({ passwordAvailable: true })} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Use a password" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "use-password" });
+		rerender(<SignInCard card={card({ qrAvailable: true })} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Use a QR code" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "use-qr" });
+	});
+
+	it("does not offer a QR code on a password card unless the page has one", () => {
+		render(<SignInCard card={card()} onAnswer={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: "Use a QR code" })).not.toBeInTheDocument();
+	});
+
+	it("warns on a bank or payment site", () => {
+		render(<SignInCard card={qrCard({ sensitive: true })} onAnswer={vi.fn()} />);
+		expect(screen.getByText(/This is a bank or payment site/)).toBeVisible();
+	});
+
+	it("does not warn about a bank on an ordinary site", () => {
+		render(<SignInCard card={qrCard()} onAnswer={vi.fn()} />);
+		expect(screen.queryByText(/This is a bank or payment site/)).not.toBeInTheDocument();
+	});
+
+	it("says plainly that a Temporary profile forgets the sign-in, and offers a profile", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={qrCard({ temporary: true })} onAnswer={onAnswer} />);
+		expect(screen.getByText("This sign-in is forgotten when this chat closes, because this tab uses the Temporary profile.")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Choose a profile" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "choose-profile" });
+	});
+
+	it("is silent about profiles when the tab has a named profile", () => {
+		render(<SignInCard card={qrCard()} onAnswer={vi.fn()} />);
+		expect(screen.queryByText(/Temporary profile/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Choose a profile" })).not.toBeInTheDocument();
+	});
+
+	it("offers a code instead only when the site has that route, and goes back to the picture", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		const { rerender } = render(<SignInCard card={qrCard()} onAnswer={onAnswer} />);
+		expect(screen.queryByRole("button", { name: "Use a code instead" })).not.toBeInTheDocument();
+		rerender(<SignInCard card={qrCard({ codeRoute: true })} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Use a code instead" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "qr-use-code" });
+		rerender(<SignInCard card={qrCard({ codeRoute: true, route: "phone", image: undefined })} onAnswer={onAnswer} />);
+		await user.click(screen.getByRole("button", { name: "Show the QR code instead" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "qr-scan" });
+	});
+
+	it("asks for the phone number, sends it once and clears it from the page", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={qrCard({ route: "phone", codeRoute: true, image: undefined })} onAnswer={onAnswer} />);
+		expect(screen.queryByRole("img")).not.toBeInTheDocument();
+		const field = screen.getByPlaceholderText("Phone number");
+		expect(field).toHaveAttribute("type", "tel");
+		expect(field).toHaveAttribute("autocomplete", "off");
+		await user.type(field, "+31 6 1234 5678");
+		await user.click(screen.getByRole("button", { name: "Get code" }));
+		expect(onAnswer).toHaveBeenCalledWith({ id: "card-1", action: "qr-phone", phone: "+31 6 1234 5678" });
+		expect(screen.getByPlaceholderText("Phone number")).toHaveValue("");
+		expect(document.body.innerHTML).not.toContain("+31 6 1234 5678");
+	});
+
+	it("shows that the phone route is working and takes no second number", () => {
+		render(<SignInCard card={qrCard({ route: "phone", codeRoute: true, image: undefined, phoneWorking: true })} onAnswer={vi.fn()} />);
+		expect(screen.getByPlaceholderText("Phone number")).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();
+		expect(screen.getByRole("status")).toHaveTextContent("Getting your code from the page…");
+		// "Not now" stays possible.
+		expect(screen.getByRole("button", { name: "Not now" })).toBeEnabled();
+	});
+
+	it("does not send an empty phone number", () => {
+		render(<SignInCard card={qrCard({ route: "phone", codeRoute: true, image: undefined })} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();
+	});
+
+	it("shows the 8-character code large and copies it", async () => {
+		const user = userEvent.setup();
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+		render(<SignInCard card={qrCard({ route: "code", codeRoute: true, image: undefined, pairingCode: "ABCD-1234" })} onAnswer={vi.fn()} />);
+		const code = screen.getByTestId("sign-in-pairing-code");
+		expect(code).toHaveTextContent("ABCD-1234");
+		expect(code.className).toContain("text-");
+		await user.click(screen.getByRole("button", { name: "Copy code" }));
+		expect(writeText).toHaveBeenCalledWith("ABCD-1234");
+		expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+	});
+
+	it("falls back to the browser when the phone route did not work", () => {
+		render(<SignInCard card={qrCard({ route: "scan", routeError: "failed" })} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("That did not work. Open the browser");
+		expect(screen.getByRole("button", { name: "Open browser" })).toBeVisible();
+	});
+
+	it("moves focus to the heading so a screen reader hears the card", () => {
+		render(<SignInCard card={qrCard()} onAnswer={vi.fn()} />);
+		expect(screen.getByRole("heading", { name: /Sign in to login.example.test with your phone/ })).toHaveFocus();
+	});
+});
+
 const notice = (kind: BrowserSignInNotice["kind"], extra: Partial<BrowserSignInNotice> = {}): BrowserSignInNotice => ({
 	id: `n-${kind}-${Math.random()}`,
 	sessionId: "s1",

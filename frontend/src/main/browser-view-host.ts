@@ -4696,6 +4696,10 @@ export function createBrowserViewHost(
                 entry.credentialSeal = false;
                 entry.credentialSealBypass = false;
               },
+              // A tab on the Temporary profile forgets its sign-in when the chat closes.
+              profile: () => ({
+                temporary: profileStateForSession(session).temporary,
+              }),
             };
             try {
               // The one-time code step: ask to read it from email, then hand it over.

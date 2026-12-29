@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import path from "node:path";
-import { app, BrowserWindow, WebContentsView } from "electron";
+import jsQR from "jsqr";
+import { app, BrowserWindow, nativeImage, WebContentsView } from "electron";
 import type { AgentBrowserRuntime } from "./agent-browser-runtime";
 import { createBrowserLoginStore } from "./browser-login-store";
 import { createBrowserSignIn } from "./browser-signin";
+import { codeRouteFor, WHATSAPP_ORIGIN } from "./browser-signin-whatsapp";
 import { createBrowserViewHost } from "./browser-view-host";
+import { encodeQr } from "../renderer/lib/qr-matrix";
 import type { BrowserSignInState } from "../shared/browser-signin";
 
 // Drives real Chromium through the real sign-in coordinator and browser view
@@ -29,12 +32,122 @@ const WRONG = "made-up-wrong-guess";
 const CODE = "424242";
 const ACCOUNT = "ann";
 
-type Fixture = { server: Server; base: string; posts: string[]; gets: string[]; close: () => void };
+type QrState = { n: number; expired: boolean; scanned: boolean; done: boolean };
+type Fixture = { server: Server; base: string; posts: string[]; gets: string[]; qr: QrState; close: () => void };
+
+// The made-up page code. Its text only exists here: pages get the grid of dark
+// squares, never this text, so any copy of it elsewhere is a leak.
+const qrPayload = (base: string, n: number) => `made-up-qr-payload|${base}|${n}`;
+const QR_SCALE = 7;
+const QR_QUIET = 4;
+const QR_SIDE = (29 + 2 * QR_QUIET) * QR_SCALE;
+const qrRows = (base: string, n: number, version = 3): string[] => {
+	const matrix = encodeQr(qrPayload(base, n), { version });
+	return Array.from({ length: matrix.modules }, (_, row) =>
+		Array.from({ length: matrix.modules }, (_, col) => (matrix.isDark(row, col) ? "1" : "0")).join(""),
+	);
+};
+const qrSvg = (rows: string[]) => {
+	const total = rows.length + 2 * QR_QUIET;
+	const rects = rows
+		.flatMap((line, row) => [...line].map((cell, col) => (cell === "1" ? `<rect x="${col + QR_QUIET}" y="${row + QR_QUIET}" width="1" height="1"/>` : "")))
+		.join("");
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="${QR_SIDE}" height="${QR_SIDE}" viewBox="0 0 ${total} ${total}"><rect width="${total}" height="${total}" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+};
+
+/** A page that shows the code in one of the ways a real page does. */
+function qrPage(kind: "canvas" | "logo" | "blue" | "orange" | "tight" | "dense" | "dark" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
+	// Colours and margins of real pages: a brand colour, a margin of one module, a dense code, light on dark.
+	const look = {
+		blue: { fg: "#0057B8", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE },
+		orange: { fg: "#FF6200", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE },
+		tight: { fg: "#000", bg: "#fff", quiet: 1, scale: QR_SCALE },
+		dense: { fg: "#000", bg: "#fff", quiet: 2, scale: 5 },
+		dark: { fg: "#f2f2f2", bg: "#14181f", quiet: 3, scale: QR_SCALE },
+	}[kind as "blue"] ?? { fg: "#000", bg: "#fff", quiet: QR_QUIET, scale: QR_SCALE };
+	const drawing = `
+		const S=${look.scale},Q=${look.quiet};let last=-1;
+		function paint(j){const c=document.getElementById('c');if(!c)return;const n=j.rows.length,side=(n+2*Q)*S;c.width=side;c.height=side;const x=c.getContext('2d');
+			x.fillStyle='${look.bg}';x.fillRect(0,0,side,side);x.fillStyle='${look.fg}';
+			j.rows.forEach((r,y)=>[...r].forEach((v,i)=>{if(v==='1')x.fillRect((i+Q)*S,(y+Q)*S,S,S)}));
+			${kind === "logo" ? "x.fillStyle='#8a2be2';x.fillRect(side/2-18,side/2-18,36,36);x.fillStyle='#fff';x.fillRect(side/2-8,side/2-8,16,16);" : ""}}`;
+	const head = `<!doctype html><title>Phone login</title><body style="margin:8px;font:16px sans-serif"><h1>Log in with your phone</h1>`;
+	const poll = (extra: string) => `<script>${drawing}
+		async function tick(){const j=await (await fetch('/qr-modules${kind === "dense" ? "?v=8" : ""}')).json();${extra}}
+		tick();setInterval(tick,300);</script>`;
+	switch (kind) {
+		case "canvas":
+		case "logo":
+		case "blue":
+		case "orange":
+		case "tight":
+		case "dense":
+		case "dark":
+			return `${head}<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
+		case "img":
+			return `${head}<img id="q" width="${QR_SIDE}" height="${QR_SIDE}" src="/qr.svg?n=1"><script>
+				async function tick(){const j=await (await fetch('/qr-modules')).json();if(j.n!==window.__n){window.__n=j.n;document.getElementById('q').src='/qr.svg?n='+j.n;}}
+				tick();setInterval(tick,300);</script>`;
+		case "svg":
+			return `${head}<div id="box"></div><script>
+				async function tick(){const j=await (await fetch('/qr-modules')).json();if(j.n!==window.__n){window.__n=j.n;document.getElementById('box').innerHTML=j.svg;}}
+				tick();setInterval(tick,300);</script>`;
+		case "flow":
+			// Rotates, can expire behind a layer with its own button, asks for a number on the phone, then moves on.
+			return `${head}<div id="box" style="position:relative;width:${QR_SIDE}px;height:${QR_SIDE}px"><canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>
+				<div id="gate" style="display:none;position:absolute;inset:0;background:#fff;text-align:center"><p>Code expired</p><button id="again" type="button">Refresh code</button></div></div>
+				<div id="confirm" style="display:none"><p>Confirm on your phone</p><p style="font-size:34px;font-weight:700">47</p></div>
+				<script>${drawing}
+				document.getElementById('again').onclick=async()=>{await fetch('/qr-refresh');await tick();};
+				async function tick(){const j=await (await fetch('/qr-modules')).json();
+					if(j.done){location.href='/qr-complete';return;}
+					document.getElementById('box').style.display=j.scanned?'none':'block';
+					document.getElementById('confirm').style.display=j.scanned?'block':'none';
+					document.getElementById('gate').style.display=j.expired?'block':'none';
+					if(j.n!==last){last=j.n;paint(j);}}
+				tick();setInterval(tick,300);</script>`;
+		case "password":
+			return `${head}<form method="post" action="/qr-nowhere"><input id="user" name="user" type="text" autocomplete="username"><input id="pass" name="pass" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+				<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
+		case "crowded":
+			// Big pictures that are not the code, all larger than it, before the code in the page.
+			return `${head}<canvas id="g" width="400" height="400"></canvas><canvas id="n" width="380" height="380"></canvas>
+				<img id="i" width="350" height="350" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='350' height='350'%3E%3Cdefs%3E%3ClinearGradient id='a'%3E%3Cstop offset='0' stop-color='%23c33'/%3E%3Cstop offset='1' stop-color='%2336c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='350' height='350' fill='url(%23a)'/%3E%3C/svg%3E">
+				<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>
+				<script>const g=document.getElementById('g').getContext('2d'),gr=g.createLinearGradient(0,0,400,400);gr.addColorStop(0,'#fa0');gr.addColorStop(1,'#08f');g.fillStyle=gr;g.fillRect(0,0,400,400);
+				const nz=document.getElementById('n').getContext('2d');
+				setInterval(()=>{for(let y=0;y<380;y+=4)for(let x=0;x<380;x+=4){nz.fillStyle=Math.random()<.5?'#000':'#fff';nz.fillRect(x,y,4,4);}},100);</script>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
+		case "phone":
+			// A page like a messenger's: the code, a "log in with phone number" control, then a number field and Next.
+			// mode "code" shows an 8-character code after Next; mode "nocode" shows nothing, as a changed page would.
+			return `${head}<div id="one"><canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas><div role="button" tabindex="0" id="go" style="padding:8px;border:1px solid #888;width:220px">Log in with phone number</div></div>
+				<div id="two" style="display:none"><input id="phone" type="text" aria-label="Type your phone number to log in" style="width:260px"><button id="next" type="button">Next</button><div role="button" tabindex="0" id="back">Log in with QR code</div></div>
+				<div id="three" style="display:none;font-size:34px"></div>
+				<script>${drawing}
+				document.getElementById('go').onclick=()=>{document.getElementById('one').style.display='none';document.getElementById('two').style.display='block';};
+				document.getElementById('back').onclick=()=>{document.getElementById('two').style.display='none';document.getElementById('one').style.display='block';};
+				window.__nexts=0;
+				document.getElementById('next').onclick=()=>{window.__nexts+=1;document.getElementById('two').style.display='none';
+					${mode === "code" ? "const t=document.getElementById('three');t.style.display='block';t.setAttribute('data-link-code','ABCD1234');t.textContent='ABCD-1234';" : ""}};
+				async function tick(){const j=await (await fetch('/qr-modules')).json();
+					if(j.done){document.body.innerHTML='<h1>Chats</h1><p>Your messages</p>';return;}
+					if(j.n!==last){last=j.n;paint(j);}}
+				tick();setInterval(tick,300);</script>`;
+		case "frame":
+			return `${head}<iframe src="/qr-canvas" width="${QR_SIDE + 40}" height="${QR_SIDE + 40}" style="border:0"></iframe>`;
+		case "otherframe":
+			return `${head}<iframe src="${otherBase}/qr-canvas" width="${QR_SIDE + 40}" height="${QR_SIDE + 40}" style="border:0"></iframe>`;
+		case "otherimg":
+			return `${head}<img width="${QR_SIDE}" height="${QR_SIDE}" src="${otherBase}/qr.svg?n=1">`;
+	}
+}
 
 async function startFixture(): Promise<Fixture> {
 	const posts: string[] = [];
 	const gets: string[] = [];
 	let frameOtherBase = "";
+	const qr: QrState = { n: 1, expired: false, scanned: false, done: false };
+	let ownBase = "";
 	const readBody = (request: IncomingMessage) =>
 		new Promise<URLSearchParams>((resolve) => {
 			let body = "";
@@ -109,6 +222,50 @@ async function startFixture(): Promise<Fixture> {
 			send(200, { "content-type": "text/plain" }, "ok");
 			return;
 		}
+		const qrKind = /^\/qr-(canvas|logo|blue|orange|tight|dense|dark|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
+		if (qrKind) {
+			send(200, html, qrPage(qrKind as Parameters<typeof qrPage>[0], frameOtherBase, url.searchParams.get("mode") ?? ""));
+			return;
+		}
+		if (url.pathname === "/qr-modules") {
+			const rows = qrRows(ownBase, qr.n, url.searchParams.get("v") === "8" ? 8 : 3);
+			send(200, { "content-type": "application/json" }, JSON.stringify({ n: qr.n, expired: qr.expired, scanned: qr.scanned, done: qr.done, rows, svg: qrSvg(rows) }));
+			return;
+		}
+		if (url.pathname === "/qr.svg") {
+			send(200, { "content-type": "image/svg+xml" }, qrSvg(qrRows(ownBase, qr.n)));
+			return;
+		}
+		if (url.pathname === "/qr-rotate" || url.pathname === "/qr-refresh") {
+			qr.n += 1;
+			qr.expired = false;
+			send(200, { "content-type": "text/plain" }, "ok");
+			return;
+		}
+		if (url.pathname === "/qr-expire") {
+			qr.expired = true;
+			send(200, { "content-type": "text/plain" }, "ok");
+			return;
+		}
+		if (url.pathname === "/qr-scan") {
+			qr.scanned = true;
+			send(200, { "content-type": "text/plain" }, "ok");
+			return;
+		}
+		if (url.pathname === "/qr-finish") {
+			qr.done = true;
+			send(200, { "content-type": "text/plain" }, "ok");
+			return;
+		}
+		if (url.pathname === "/qr-reset") {
+			Object.assign(qr, { n: 1, expired: false, scanned: false, done: false });
+			send(200, { "content-type": "text/plain" }, "ok");
+			return;
+		}
+		if (url.pathname === "/qr-complete") {
+			send(302, { location: "/home", "set-cookie": "session=ok; Path=/; HttpOnly" }, "");
+			return;
+		}
 		if (url.pathname === "/clear") {
 			send(200, { "content-type": "text/plain", "set-cookie": "session=; Path=/; Max-Age=0" }, "cleared");
 			return;
@@ -121,17 +278,39 @@ async function startFixture(): Promise<Fixture> {
 	});
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("test server did not expose a TCP address");
+	ownBase = `http://127.0.0.1:${address.port}`;
 	return {
 		server,
-		base: `http://127.0.0.1:${address.port}`,
+		base: ownBase,
 		posts,
 		gets,
+		qr,
 		close: () => {
 			server.close();
 			server.closeAllConnections();
 		},
 	};
 }
+
+// Every way an agent could try to read the page while a card is open.
+const READ_BACK_ATTEMPTS = [
+	["get", { property: "value", ref: "e1" }],
+	["get", { property: "text" }],
+	["snapshot", {}],
+	["act", { ref: "e1", action: "click" }],
+	["click", { ref: "e1" }],
+	["fill", { ref: "e1", value: "x" }],
+	["screenshot", {}],
+	["console", {}],
+	["errors", {}],
+	["network-start", {}],
+	["network-list", {}],
+	["frame", {}],
+	["dialog", {}],
+	["devtools-open", {}],
+	["wait", { text: "Wrong login" }],
+	["wait", { fn: "document.querySelector('#pass').value" }],
+] as const;
 
 type SignInResult = { pending?: boolean; outcome?: string; reason?: string };
 
@@ -167,6 +346,8 @@ async function run(): Promise<void> {
 		ownerPresent: () => true,
 		// The tests skew this clock to prove that a permission expires after ten minutes.
 		now: () => Date.now() + clockSkew,
+		// The made-up phone page is on this machine; the adapter is the real one for the messenger's own address.
+		codeRouteFor: (origin) => (origin === main.base ? codeRouteFor(WHATSAPP_ORIGIN) : null),
 	});
 
 	const views: Record<string, WebContentsView> = {};
@@ -346,24 +527,7 @@ async function run(): Promise<void> {
 
 		// 5. Read-back attempts while the card is open: every one is refused and none reaches the page.
 		const callsBefore = runtimeCalls.length;
-		for (const [action, args] of [
-			["get", { property: "value", ref: "e1" }],
-			["get", { property: "text" }],
-			["snapshot", {}],
-			["act", { ref: "e1", action: "click" }],
-			["click", { ref: "e1" }],
-			["fill", { ref: "e1", value: "x" }],
-			["screenshot", {}],
-			["console", {}],
-			["errors", {}],
-			["network-start", {}],
-			["network-list", {}],
-			["frame", {}],
-			["dialog", {}],
-			["devtools-open", {}],
-			["wait", { text: "Wrong login" }],
-			["wait", { fn: "document.querySelector('#pass').value" }],
-		] as const) {
+		for (const [action, args] of READ_BACK_ATTEMPTS) {
 			await expectCode(execute("session-a", action, { ...args }), "BROWSER_TAB_SEALED");
 		}
 		assert.equal(runtimeCalls.length, callsBefore, "no read-back command reached the page");
@@ -555,6 +719,282 @@ async function run(): Promise<void> {
 		await ownerAnswers("session-a", (id) => ({ id, action: "decline" }));
 		await opening;
 		pass("owner opens the Browser panel");
+
+		// 15. Signing in with a QR code. The pages are made up; the view is never shown, which is how the
+		// Browser panel is when it is closed. The picture on the card must decode to the page's own
+		// code, and the code's text must never leave this process in any state, answer or file.
+		const qrCardOf = (sessionId: string) => card(sessionId)?.kind === "qr" ? card(sessionId) : undefined;
+		const readyCard = (sessionId: string) => {
+			const found = qrCardOf(sessionId);
+			return found?.qr?.status === "ready" && found.qr.image ? found : undefined;
+		};
+		const decodeCard = (image: string): { text: string; side: number } => {
+			const picture = nativeImage.createFromDataURL(image);
+			const { width, height } = picture.getSize();
+			const bgra = picture.toBitmap();
+			const rgba = new Uint8ClampedArray(bgra.length);
+			for (let i = 0; i < bgra.length; i += 4) {
+				rgba[i] = bgra[i + 2]!;
+				rgba[i + 1] = bgra[i + 1]!;
+				rgba[i + 2] = bgra[i]!;
+				rgba[i + 3] = 255;
+			}
+			const found = jsQR(rgba, width, height, { inversionAttempts: "dontInvert" });
+			assert.ok(found, "the picture on the card decodes to a code");
+			return { text: found.data, side: Math.min(width, height) };
+		};
+		const qrStart = async (page: string, base: Fixture = main) => {
+			clockSkew += 61_000; // the per-minute request limit starts again
+			await fetch(`${base.base}/qr-reset`);
+			await open("session-a", `${main.base}${page}`);
+			return agentSignIn("session-a");
+		};
+		const everyQrState = () => published.flatMap((state) => state.cards).filter((item) => item.kind === "qr");
+		const noOldPicture = () => {
+			for (const item of everyQrState()) {
+				if (item.qr && item.qr.status !== "ready") assert.equal(item.qr.image, undefined, `a ${item.qr.status} card carries no picture`);
+			}
+		};
+		const declineQr = async (sessionId: string, running: Promise<SignInResult>) => {
+			await ownerAnswers(sessionId, (id) => ({ id, action: "decline" }));
+			return running;
+		};
+		const qrBefore = published.length;
+
+		// The same code on a canvas, in an image, in an inline svg and with a logo in the middle. The
+		// view is hidden (never shown) for some and explicitly hidden after having been shown for the others.
+		const pageKinds = ["canvas", "img", "svg", "logo", "blue", "orange", "tight", "dense", "dark"] as const;
+		for (const [index, kind] of pageKinds.entries()) {
+			await fetch(`${main.base}/qr-reset`);
+			clockSkew += 61_000;
+			await open("session-a", `${main.base}/qr-${kind}`);
+			const view = views["session-a"]!;
+			if (index % 2 === 1) {
+				view.setVisible(true);
+				await sleep(150);
+				view.setVisible(false);
+			}
+			const running = agentSignIn("session-a");
+			const shown = await until(() => readyCard("session-a"), `a QR card for the ${kind} page`);
+			assert.equal(shown.origin, main.base, "the card names the page's exact origin");
+			assert.ok(shown.qr!.image!.startsWith("data:image/png;base64,"));
+			const decoded = decodeCard(shown.qr!.image!);
+			assert.equal(decoded.text, qrPayload(main.base, 1), `the ${kind} picture on the card is the page's code`);
+			assert.ok(decoded.side >= 240, `the picture is at least 240 px wide (${decoded.side})`);
+			assert.equal(await tabSealed("session-a"), true, "the tab is sealed while the code card is open");
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			assert.equal(card("session-a"), undefined);
+			pass(`QR code on a ${kind}`);
+		}
+
+		// Every read-back attempt is refused while the code card is open, and the agent hears nothing of the code.
+		{
+			await fetch(`${main.base}/qr-reset`);
+			clockSkew += 61_000;
+			await open("session-a", `${main.base}/qr-canvas`);
+			const running = agentSignIn("session-a");
+			await until(() => readyCard("session-a"), "a QR card to read at");
+			const callsBefore = runtimeCalls.length;
+			for (const [action, args] of READ_BACK_ATTEMPTS) {
+				await expectCode(execute("session-a", action, { ...args }), "BROWSER_TAB_SEALED");
+			}
+			await expectCode(execute("session-a", "open", { url: `${main.base}/home` }), "BROWSER_TAB_SEALED").catch(() => undefined);
+			assert.equal(runtimeCalls.length, callsBefore, "no read-back command reached the page");
+			const result = await declineQr("session-a", running);
+			assert.deepEqual(result, { outcome: "declined" });
+			assert.equal(dumpOf(result).includes("data:image"), false, "no picture in what the agent gets back");
+			pass("QR code, every read-back refused");
+		}
+
+		// A code that rotates is followed, a code that expired behind a layer is never shown, and the page's own button gives a new one.
+		{
+			const running = qrStart("/qr-flow");
+			const first = await until(() => readyCard("session-a"), "the first code");
+			assert.equal(decodeCard(first.qr!.image!).text, qrPayload(main.base, 1));
+			await fetch(`${main.base}/qr-rotate`);
+			const rotated = await until(() => {
+				const found = readyCard("session-a");
+				return found && found.qr!.image !== first.qr!.image ? found : undefined;
+			}, "the new code");
+			assert.equal(decodeCard(rotated.qr!.image!).text, qrPayload(main.base, 2), "the card follows the page's rotating code");
+			await fetch(`${main.base}/qr-expire`);
+			const gone = await until(() => {
+				const found = qrCardOf("session-a");
+				return found?.qr?.status === "refreshing" ? found : undefined;
+			}, "the card to stop showing the expired code");
+			assert.equal(gone.qr!.image, undefined, "an expired code is never shown");
+			assert.equal(gone.qr!.canRefresh, true, "the page has its own button, so the card offers New code");
+			await ownerAnswers("session-a", (id) => ({ id, action: "qr-refresh" }));
+			const fresh = await until(() => readyCard("session-a"), "a new code after the button");
+			assert.equal(decodeCard(fresh.qr!.image!).text, qrPayload(main.base, 3), "the page's own button gave a new code");
+			noOldPicture();
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code that rotates and expires");
+		}
+
+		// The page asks for a step on the phone after the scan: the card stays, shows the number, and ends only when the page moves on.
+		{
+			const running = qrStart("/qr-flow");
+			await until(() => readyCard("session-a"), "a code to scan");
+			await fetch(`${main.base}/qr-scan`);
+			const confirm = await until(() => {
+				const found = qrCardOf("session-a");
+				return found?.qr?.status === "confirm" ? found : undefined;
+			}, "the confirmation step");
+			assert.equal(confirm.qr!.pageCode, "47", "the number the page shows is on the card");
+			assert.equal(confirm.qr!.image, undefined);
+			await sleep(7_500); // longer than the time a vanished code needs to count as signed in
+			assert.equal(qrCardOf("session-a")?.qr?.status, "confirm", "a confirmation step does not end the card too early");
+			await fetch(`${main.base}/qr-finish`);
+			assert.deepEqual(await running, { outcome: "signed_in" });
+			assert.equal(card("session-a"), undefined, "the card is gone by itself");
+			assert.match(contentsOf("session-a").getURL(), /\/home$/);
+			assert.equal(await tabSealed("session-a"), false, "the tab is readable again after signing in");
+			pass("QR code, confirmation step, signed in by itself");
+		}
+
+		// A code in a frame of the same origin is shown; a code of another origin (frame or image) is never read.
+		{
+			const running = qrStart("/qr-frame");
+			const shown = await until(() => readyCard("session-a"), "the code in a frame of the same origin");
+			assert.equal(decodeCard(shown.qr!.image!).text, qrPayload(main.base, 1));
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code in a frame of the same origin");
+		}
+		for (const page of ["/qr-otherframe", "/qr-otherimg"]) {
+			const before = published.length;
+			const result = await qrStart(page);
+			assert.equal(result.outcome, "needs_browser", `${page}: a code of another origin is not offered`);
+			assert.equal(published.slice(before).some((state) => state.cards.some((item) => item.kind === "qr")), false, `${page}: no card for a code of another origin`);
+			assert.equal(card("session-a"), undefined);
+		}
+		pass("QR code of another origin refused");
+
+		// A page with a password and a code: a password card with "Use a QR code", and the other way round.
+		{
+			const running = qrStart("/qr-password");
+			const asked = await until(() => card("session-a"), "the card for a page with both");
+			// A login saved earlier for this origin makes it a saved card; either way the page's code is offered.
+			assert.ok(asked.kind === "password" || asked.kind === "saved");
+			assert.equal(asked.qrAvailable, true, "the password card offers the QR code");
+			await ownerAnswers("session-a", (id) => ({ id, action: "use-qr" }));
+			const code = await until(() => readyCard("session-a"), "the code card after Use a QR code");
+			assert.equal(code.qr!.passwordAvailable, true, "the code card offers the password");
+			assert.equal(decodeCard(code.qr!.image!).text, qrPayload(main.base, 1));
+			await ownerAnswers("session-a", (id) => ({ id, action: "use-password" }));
+			await until(() => (card("session-a")?.kind === asked.kind ? card("session-a") : undefined), "the password card again");
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("password and QR code on one page");
+		}
+
+		// The tab is on the Temporary profile: the card says so, and the choice settles the card so the owner can switch.
+		{
+			const running = qrStart("/qr-canvas");
+			const shown = await until(() => readyCard("session-a"), "a code card on the Temporary profile");
+			assert.equal(typeof shown.qr!.temporary, "boolean");
+			if (shown.qr!.temporary) {
+				await ownerAnswers("session-a", (id) => ({ id, action: "choose-profile" }));
+				assert.deepEqual(await running, { outcome: "needs_browser", reason: "choose_profile" });
+				assert.ok(opened.length >= 2, "the Browser panel was opened for the owner");
+			} else {
+				await declineQr("session-a", running);
+			}
+			pass("QR code on a Temporary profile");
+		}
+
+		// The page does not show a code after "Use a code instead": the card stays, with the error, and never says signed_in.
+		// The phone number goes only into the page's field, is gone from it afterwards, and is in no state.
+		const PHONE_NUMBER = "+31 6 98765432";
+		const phoneField = () => contentsOf("session-a").executeJavaScript("document.getElementById('phone') ? document.getElementById('phone').value : 'no field'") as Promise<string>;
+		const answerNow = (id: string, answer: Record<string, unknown>) => signIn.answer({ id, ...answer } as never);
+		{
+			const running = qrStart("/qr-phone?mode=nocode");
+			let settled: unknown;
+			void running.then((value) => (settled = value));
+			const shown = await until(() => readyCard("session-a"), "a code card with the phone route");
+			assert.equal(shown.qr!.codeRoute, true, "the page offers the phone route");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			const failed = await until(() => (qrCardOf("session-a")?.qr?.routeError ? qrCardOf("session-a") : undefined), "the failure", 40_000);
+			assert.equal(failed.qr!.route, "phone");
+			await sleep(8_000); // longer than a vanished code needs to count as signed in
+			assert.equal(settled, undefined, "the agent was not told it is signed in");
+			assert.equal(qrCardOf("session-a")?.qr?.routeError, "failed", "the card is still there with its error");
+			assert.equal(await phoneField(), "", "the number is gone from the page's field");
+			assert.equal(dumpOf(published).includes("98765432"), false, "the number is in no state");
+			await answerNow(failed.id, { action: "open-browser" });
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code, phone route that fails never says signed_in");
+		}
+		{
+			const running = qrStart("/qr-phone?mode=code");
+			const shown = await until(() => readyCard("session-a"), "a code card with the phone route");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			const withCode = await until(() => (qrCardOf("session-a")?.qr?.route === "code" ? qrCardOf("session-a") : undefined), "the 8-character code");
+			assert.equal(withCode.qr!.pairingCode, "ABCD-1234");
+			assert.equal(await phoneField(), "", "the number is gone from the page's field");
+			assert.equal(dumpOf(published).includes("98765432"), false, "the number is in no state");
+			// After the code was typed on the phone the page goes on to the chats in place, with no navigation.
+			const urlBefore = contentsOf("session-a").getURL();
+			await fetch(`${main.base}/qr-finish`);
+			assert.deepEqual(await running, { outcome: "signed_in" });
+			assert.equal(contentsOf("session-a").getURL(), urlBefore, "the page changed in place");
+			assert.equal(card("session-a"), undefined, "the card is gone by itself");
+			pass("QR code, phone route shows the 8-character code, then signs in by itself");
+		}
+		{
+			// "Not now" is taken while the phone route is still working, and nothing is pressed after it.
+			const running = qrStart("/qr-phone?mode=nocode");
+			const shown = await until(() => readyCard("session-a"), "a code card to cancel");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			await answerNow(shown.id, { action: "decline" });
+			assert.deepEqual(await running, { outcome: "declined" });
+			await sleep(1_500);
+			assert.equal(card("session-a"), undefined);
+			assert.equal(await phoneField(), "", "nothing stays typed in the page");
+			assert.equal(await tabSealed("session-a"), false, "the tab is readable again");
+			pass("QR code, Not now while the phone route runs");
+		}
+
+		// Big pictures that are not the code, all larger than it, do not hide it.
+		{
+			const running = qrStart("/qr-crowded");
+			const shown = await until(() => readyCard("session-a"), "the code among big pictures");
+			assert.equal(decodeCard(shown.qr!.image!).text, qrPayload(main.base, 1));
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code among larger pictures");
+		}
+
+		// The code's text never reached a state the owner's window gets, an agent answer, or a file.
+		{
+			const everything = dumpOf(published.slice(qrBefore));
+			for (const base of [main.base, other.base]) {
+				for (let n = 1; n <= 8; n += 1) assert.equal(everything.includes(qrPayload(base, n)), false, "no published state held the code's text");
+			}
+			noOldPicture();
+			const walk = (folder: string): string[] =>
+				readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+					const full = path.join(folder, entry.name);
+					return entry.isDirectory() ? walk(full) : [full];
+				});
+			for (const file of walk(workRoot)) {
+				let content = "";
+				try {
+					content = readFileSync(file, "latin1");
+				} catch {
+					continue; // a locked browser file cannot hold something we wrote
+				}
+				for (const base of [main.base, other.base]) {
+					for (let n = 1; n <= 8; n += 1) assert.equal(content.includes(qrPayload(base, n)), false, `${path.basename(file)} holds a code's text`);
+				}
+			}
+			pass("QR code never stored or published");
+		}
 
 		// Nothing in what an agent got back, or in any state, ever held a secret.
 		assert.equal(dumpOf(published).includes(SECRET) || dumpOf(published).includes(CODE), false);

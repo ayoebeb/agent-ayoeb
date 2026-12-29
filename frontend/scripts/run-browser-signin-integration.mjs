@@ -51,7 +51,7 @@ try {
 	await build({
 		configFile: false,
 		logLevel: "error",
-		ssr: { noExternal: ["ws"] },
+		ssr: { noExternal: ["ws", "jsqr", "qrcode-generator"] },
 		build: {
 			emptyOutDir: true,
 			outDir: bundleDirectory,
@@ -93,7 +93,7 @@ try {
 		const timeout = setTimeout(async () => {
 			await terminateProcessTree(child);
 			finish(new Error("browser sign-in integration timed out"));
-		}, 300_000);
+		}, 480_000);
 		child.once("error", finish);
 		child.stdout.setEncoding("utf8");
 		child.stderr.pipe(process.stderr);

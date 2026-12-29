@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, EyeOff, Globe } from "@/components/app-icons";
+import { Check, Copy, Eye, EyeOff, Globe, Loader2, TriangleAlert } from "@/components/app-icons";
 import type { BrowserSignInAnswer, BrowserSignInCard, BrowserSignInNotice } from "../../../shared/browser-signin";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -26,8 +26,10 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const accountId = useId();
 	const passwordId = useId();
 	const codeId = useId();
+	const phoneId = useId();
 	const firstField = useRef<HTMLInputElement>(null);
 	const allowButton = useRef<HTMLButtonElement>(null);
+	const titleRef = useRef<HTMLHeadingElement>(null);
 	const [account, setAccount] = useState(card.account);
 	const [password, setPassword] = useState("");
 	const [code, setCode] = useState("");
@@ -38,6 +40,8 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const [refused, setRefused] = useState(false);
+	const [phone, setPhone] = useState("");
+	const [copied, setCopied] = useState(false);
 
 	// A card that comes back after a wrong password, or that turns from a password into a
 	// code question, starts empty and answerable again.
@@ -47,28 +51,52 @@ export function SignInCard({ card, onAnswer }: Props) {
 		setShown(false);
 		setBusy(false);
 	}, [card.id, card.kind, card.error, card.code?.phase]);
-	// Never leave a typed password in memory once the card is gone.
+	// A typed phone number is dropped as soon as the card changes route or goes away.
+	const qrRoute = card.qr?.route;
+	useEffect(() => {
+		setPhone("");
+		setBusy(false);
+	}, [card.id, qrRoute]);
+	// Never leave a typed password or phone number in memory once the card is gone.
 	useEffect(
 		() => () => {
 			setPassword("");
 			setCode("");
+			setPhone("");
 		},
 		[],
 	);
+	useEffect(() => {
+		if (!copied) return undefined;
+		const timer = setTimeout(() => setCopied(false), 2000);
+		return () => clearTimeout(timer);
+	}, [copied]);
 	const codePhase = card.code?.phase ?? "self";
 	useEffect(() => {
+		// A QR card has no field to start in: the heading is read first, then Tab reaches the buttons.
+		if (card.kind === "qr" && qrRoute !== "phone") {
+			titleRef.current?.focus({ preventScroll: true });
+			return;
+		}
 		(allowButton.current ?? firstField.current)?.focus({ preventScroll: true });
-	}, [card.id, card.kind, codePhase]);
+	}, [card.id, card.kind, codePhase, qrRoute]);
 
 	const saved = card.kind === "saved";
 	const typed = card.kind === "password";
 	const wantsCode = card.kind === "code";
 	const needsBrowser = card.kind === "browser";
+	const isQr = card.kind === "qr";
+	const qr = card.qr;
+	const qrPhone = isQr && qr?.route === "phone";
+	const qrCode = isQr && qr?.route === "code";
+	const qrScan = isQr && !qrPhone && !qrCode;
+	// The phone route is working in the page: no second number, and the card says so.
+	const phoneWorking = qrPhone && qr?.phoneWorking === true;
 	const codeAsk = wantsCode && codePhase === "ask";
 	const codeWaiting = wantsCode && codePhase === "waiting";
 	const codeField = wantsCode && codePhase === "self";
 	const canSubmit =
-		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : false);
+		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : qrPhone ? phone.trim() !== "" && !phoneWorking : false);
 
 	async function send(answer: BrowserSignInAnswer) {
 		setBusy(true);
@@ -99,6 +127,12 @@ export function SignInCard({ card, onAnswer }: Props) {
 			void send({ id: card.id, action: "code", code: value });
 			return;
 		}
+		if (qrPhone) {
+			const value = phone.trim();
+			setPhone("");
+			void send({ id: card.id, action: "qr-phone", phone: value });
+			return;
+		}
 		if (saved) {
 			void send({ id: card.id, action: "submit", loginId, auto: auto && card.canAuto });
 			return;
@@ -119,18 +153,23 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const error =
 		failed ? t("browser.signIn.sendFailed")
 		: refused ? t("browser.signIn.notAccepted")
+		: qr?.routeError ? t("browser.signIn.qrRouteFailed")
 		: card.error === "wrong_password" ? t("browser.signIn.wrongPassword")
 		: card.error === "wrong_code" ? t("browser.signIn.wrongCode")
 		: undefined;
 	const heading =
 		codeAsk || codeWaiting ? t("browser.signIn.codeAskTitle")
 		: wantsCode ? t("browser.signIn.codeTitle", { host: card.host })
+		: isQr ? t("browser.signIn.qrTitle", { host: card.host })
 		: needsBrowser ? t("browser.signIn.browserTitle", { host: card.host })
 		: t("browser.signIn.title", { host: card.host });
 	const line =
 		codeAsk ? t("browser.signIn.codeAskLine", { host: card.host })
 		: codeWaiting ? t("browser.signIn.codeWaitingLine")
 		: wantsCode ? t("browser.signIn.codeLine")
+		: qrPhone ? t("browser.signIn.qrPhoneLine")
+		: qrCode ? t("browser.signIn.qrCodeLine")
+		: isQr ? t("browser.signIn.qrLine")
 		: needsBrowser ? t("browser.signIn.browserLine")
 		: saved ? t("browser.signIn.savedLine")
 		: t("browser.signIn.line");
@@ -166,7 +205,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 					>
 						{card.origin}
 					</Pressable>
-					<h3 id={titleId} className="mt-0.5 break-words text-sm font-medium text-foreground">
+					<h3 id={titleId} ref={titleRef} tabIndex={isQr ? -1 : undefined} className="mt-0.5 break-words text-sm font-medium text-foreground outline-none">
 						{heading}
 					</h3>
 					<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{line}</p>
@@ -182,6 +221,143 @@ export function SignInCard({ card, onAnswer }: Props) {
 					) : null}
 				</div>
 			</div>
+
+			{isQr ? (
+				<div className="flex flex-col gap-2">
+					<p role="note" className="text-xs leading-snug text-foreground">
+						{t("browser.signIn.qrWarning")}
+					</p>
+					{qr?.sensitive ? (
+						<p role="note" className="flex items-start gap-1.5 text-xs leading-snug text-warning">
+							<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+							<span>{t("browser.signIn.qrBankWarning")}</span>
+						</p>
+					) : null}
+					{qrScan ? (
+						<div className="flex flex-col items-start gap-2">
+							{/* A QR code is dark on white in every theme: a scanner needs the white around it. */}
+							<div
+								className="relative grid aspect-square w-[17rem] max-w-full place-items-center overflow-hidden rounded-md bg-white"
+								data-testid="sign-in-qr"
+							>
+								{qr?.status === "ready" && qr.image ? (
+									<img
+										src={qr.image}
+										alt={t("browser.signIn.qrImageAlt", { host: card.host })}
+										className="size-full bg-white [image-rendering:pixelated]"
+										draggable={false}
+									/>
+								) : qr?.status === "confirm" ? (
+									<div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-neutral-900">
+										<Check aria-hidden="true" className="size-6" />
+										<span>{t("browser.signIn.qrConfirm")}</span>
+										{qr.pageCode ? (
+											<>
+												<span className="text-xs text-neutral-700">{t("browser.signIn.qrPageCode")}</span>
+												<span className="select-all font-mono text-2xl font-semibold tracking-widest" data-testid="sign-in-page-code">
+													{qr.pageCode}
+												</span>
+											</>
+										) : null}
+									</div>
+								) : (
+									<div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-neutral-900">
+										<Loader2 aria-hidden="true" className="size-6 animate-spin motion-reduce:animate-none" />
+										<span>{t("browser.signIn.qrRefreshing")}</span>
+									</div>
+								)}
+							</div>
+							<p role="status" aria-live="polite" className="sr-only">
+								{qr?.status === "ready" ? t("browser.signIn.qrReady") : qr?.status === "confirm" ? t("browser.signIn.qrConfirm") : t("browser.signIn.qrRefreshing")}
+							</p>
+							{qr?.canRefresh ? (
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={busy}
+									onClick={() => void send({ id: card.id, action: "qr-refresh" })}
+								>
+									{t("browser.signIn.qrNewCode")}
+								</Button>
+							) : null}
+						</div>
+					) : null}
+					{qrPhone ? (
+						<div className="flex flex-col gap-2">
+							<label className="sr-only" htmlFor={phoneId}>{t("browser.signIn.qrPhone")}</label>
+							<Input
+								id={phoneId}
+								ref={firstField}
+								type="tel"
+								inputMode="tel"
+								value={phone}
+								onChange={(event) => setPhone(event.target.value)}
+								placeholder={t("browser.signIn.qrPhone")}
+								autoComplete="off"
+								spellCheck={false}
+								disabled={busy || phoneWorking}
+							/>
+							{busy || phoneWorking ? (
+								<p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+									<Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+									{phoneWorking ? t("browser.signIn.qrWorking") : t("browser.signIn.qrRefreshing")}
+								</p>
+							) : null}
+						</div>
+					) : null}
+					{qrCode ? (
+						<div className="flex flex-wrap items-center gap-2">
+							{qr?.pairingCode ? (
+								<>
+									<div
+										role="group"
+										aria-label={t("browser.signIn.qrCodeLabel")}
+										className="select-all rounded-md bg-muted px-3 py-2 font-mono text-2xl font-semibold tracking-widest text-foreground"
+										data-testid="sign-in-pairing-code"
+									>
+										{qr.pairingCode}
+									</div>
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										onClick={() => {
+											const value = qr.pairingCode;
+											if (!value) return;
+											void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => undefined);
+										}}
+									>
+										{copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
+										{copied ? t("browser.signIn.qrCopied") : t("browser.signIn.qrCopy")}
+									</Button>
+								</>
+							) : (
+								<p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+									<Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+									{t("browser.signIn.qrRefreshing")}
+								</p>
+							)}
+						</div>
+					) : null}
+					{qr?.temporary ? (
+						<div className="flex flex-col items-start gap-1.5">
+							<p role="note" className="text-xs leading-snug text-muted-foreground">
+								{t("browser.signIn.qrTemporary")}
+							</p>
+							<Button
+								type="button"
+								variant="quiet"
+								size="xs"
+								disabled={busy}
+								onClick={() => void send({ id: card.id, action: "choose-profile" })}
+							>
+								{t("browser.signIn.qrChooseProfile")}
+							</Button>
+						</div>
+					) : null}
+				</div>
+			) : null}
 
 			{typed ? (
 				<div className="flex flex-col gap-2">
@@ -310,6 +486,37 @@ export function SignInCard({ card, onAnswer }: Props) {
 						{t("browser.signIn.typeMyself")}
 					</Button>
 				) : null}
+				{(typed || saved) && card.qrAvailable ? (
+					<Button
+						type="button"
+						variant="quiet"
+						size="sm"
+						className="mr-auto"
+						disabled={busy}
+						onClick={() => void send({ id: card.id, action: "use-qr" })}
+					>
+						{t("browser.signIn.qrUseQr")}
+					</Button>
+				) : null}
+				{isQr ? (
+					<div className="mr-auto flex flex-wrap items-center gap-1">
+						{qrScan && qr?.codeRoute ? (
+							<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => void send({ id: card.id, action: "qr-use-code" })}>
+								{t("browser.signIn.qrUseCode")}
+							</Button>
+						) : null}
+						{!qrScan ? (
+							<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => void send({ id: card.id, action: "qr-scan" })}>
+								{t("browser.signIn.qrShowQr")}
+							</Button>
+						) : null}
+						{qr?.passwordAvailable ? (
+							<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => void send({ id: card.id, action: "use-password" })}>
+								{t("browser.signIn.qrUsePassword")}
+							</Button>
+						) : null}
+					</div>
+				) : null}
 				<Button
 					type="button"
 					variant="ghost"
@@ -333,6 +540,23 @@ export function SignInCard({ card, onAnswer }: Props) {
 						<Button type="button" size="sm" disabled={busy} onClick={() => void send({ id: card.id, action: "done" })}>
 							{t("browser.signIn.done")}
 						</Button>
+					</>
+				) : isQr ? (
+					<>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={busy}
+							onClick={() => void send({ id: card.id, action: "open-browser" })}
+						>
+							{t("browser.signIn.openBrowser")}
+						</Button>
+						{qrPhone ? (
+							<Button type="submit" size="sm" disabled={!canSubmit}>
+								{t("browser.signIn.qrGetCode")}
+							</Button>
+						) : null}
 					</>
 				) : codeWaiting ? null : codeAsk ? (
 					<>
