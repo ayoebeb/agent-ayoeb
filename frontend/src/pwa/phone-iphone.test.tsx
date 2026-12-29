@@ -176,6 +176,22 @@ describe("calm messages", () => {
 		await waitFor(() => expect(screen.queryByText(/No connection on this phone/)).toBeNull());
 	});
 
+	it("does not say the PC is online while the phone has no connection", async () => {
+		fakePc(routes);
+		renderApp();
+		const pill = (await screen.findAllByRole("button", { name: "Connection" }))[0]!;
+		await waitFor(() => expect(pill).toHaveTextContent("PC online"));
+		expect(pill).toHaveAttribute("data-online", "true");
+		vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+		act(() => void window.dispatchEvent(new Event("offline")));
+		await waitFor(() => expect(pill).toHaveTextContent("No connection"));
+		expect(pill).not.toHaveTextContent("PC online");
+		expect(pill).toHaveAttribute("data-online", "false");
+		vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+		act(() => void window.dispatchEvent(new Event("online")));
+		await waitFor(() => expect(pill).toHaveTextContent("PC online"));
+	});
+
 	it("offers a new version without reloading by itself, and lets you say later", async () => {
 		fakePc(routes);
 		const reload = vi.fn();
