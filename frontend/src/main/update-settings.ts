@@ -74,9 +74,10 @@ export interface UpdateStatus {
 	// is wedged and restarting the app usually fixes it (#3526).
 	staleCheckNudge?: boolean;
 	/**
-	 * Present as false when quitting the app does NOT install a downloaded build: the installed Windows
-	 * app only installs when the owner clicks restart, and a build that cannot install from here never does.
-	 * Absent means quitting installs it. The update window and Settings say so only when it is true.
+	 * Present as false when the installed Windows app has install-on-quit switched off (it installs only when the
+	 * owner clicks restart). Absent otherwise, which is NOT a promise that quitting installs: other cases that
+	 * turn it off (a build that cannot install from its location) are not reported here. The update window and
+	 * Settings use it to stop saying "installs when you quit" when that is known to be false.
 	 */
 	installsOnQuit?: false;
 	// Present when several automatic checks in a row have failed, whatever the

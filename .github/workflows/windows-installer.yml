@@ -218,7 +218,7 @@ jobs:
           if [ -n "$previous" ]; then
             last_sha="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq .target_commitish || true)"
             if [ -n "$last_sha" ] && git cat-file -e "$last_sha^{commit}" 2>/dev/null; then
-              added="$(git diff --name-only --diff-filter=A "$last_sha" "$SHA" -- frontend/release-notes)"
+              added="$(git diff --name-only --diff-filter=A "$last_sha" "$SHA" -- frontend/release-notes || true)"
             else
               echo "::warning title=Patch notes::The commit of $previous is not in the history; the standard sentence is used."
             fi
