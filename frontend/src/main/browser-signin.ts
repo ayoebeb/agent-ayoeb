@@ -48,6 +48,7 @@ import {
 } from "./browser-signin-policy";
 import {
 	isQrImage,
+	type DecodeBudget,
 	parseQrScan,
 	QR_REFRESH_SCRIPT,
 	QR_SCAN_SCRIPT,
@@ -137,6 +138,8 @@ export type BrowserSignInDeps = {
 	sleep?: (ms: number) => Promise<void>;
 	/** How long a script in a page may take before the page counts as not answering. */
 	scriptTimeoutMs?: number;
+	/** The "link with a phone number" adapter for an origin. Only tests set this, to reach the adapter on a local page. */
+	codeRouteFor?: (origin: string) => CodeRouteAdapter | null;
 };
 
 const REQUEST_LIFETIME_MS = 10 * 60_000;
@@ -159,6 +162,9 @@ const MAX_CODE_LENGTH = 32;
 const CODE_PERMISSION_MS = 10 * 60_000;
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 -]{2,31}$/;
 /** How often the page is looked at while a QR card is open. A code the page replaces is gone from the card by the next look. */
+/** A page that redraws all the time gets at most this many decodes of new pictures per window. */
+const QR_DECODES_PER_WINDOW = 6;
+const QR_DECODE_WINDOW_MS = 2_000;
 const QR_POLL_MS = 600;
 /** A card whose page cannot be read for this long stops showing its picture. */
 const QR_STALE_MS = 3_000;
@@ -256,6 +262,10 @@ type QrWatch = {
 	newOriginSince?: number;
 	adapter: CodeRouteAdapter | null;
 	cache: QrDecodeCache;
+	/** How often a picture never seen before is decoded. */
+	budget: DecodeBudget;
+	/** The phone-number route is pressing the page's controls: only "Not now" is taken meanwhile. */
+	phoneRunning?: boolean;
 };
 
 type Pending = {
@@ -1166,6 +1176,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		tab: SignInTab,
 		origin: string,
 		cache?: QrDecodeCache,
+		budget?: DecodeBudget,
 	): Promise<{ reading: QrReading | null; token?: string; failed: boolean }> => {
 		let failed = false;
 		let token: string | undefined;
@@ -1187,7 +1198,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			}
 			token = token ?? scan.token;
 			for (const candidate of scan.candidates) {
-				const reading = readQr(candidate, cache);
+				const reading = readQr(candidate, cache, budget);
 				if (!reading) continue;
 				if (reading.expired) expired = expired ?? reading;
 				else current = current ?? reading;
@@ -1260,14 +1271,31 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		return card;
 	};
 
+	const siteCodeRoute = (origin: string): CodeRouteAdapter | null => (deps.codeRouteFor ?? codeRouteFor)(origin);
+
+	/** At most QR_DECODES_PER_WINDOW decodes of new pictures in QR_DECODE_WINDOW_MS for one card. */
+	const decodeBudget = (): DecodeBudget => {
+		const stamps: number[] = [];
+		return {
+			allow: () => {
+				const t = now();
+				while (stamps.length > 0 && t - stamps[0]! > QR_DECODE_WINDOW_MS) stamps.shift();
+				if (stamps.length >= QR_DECODES_PER_WINDOW) return false;
+				stamps.push(t);
+				return true;
+			},
+		};
+	};
+
 	const qrWatchFor = (origin: string, reading: QrReading, cache: QrDecodeCache): QrWatch => ({
 		looping: false,
 		hash: reading.expired ? undefined : reading.hash,
 		lastOkAt: now(),
 		navigated: false,
 		shown: true,
-		adapter: codeRouteFor(origin),
+		adapter: siteCodeRoute(origin),
 		cache,
+		budget: decodeBudget(),
 	});
 
 	/** The card is a password card again (the owner chose it, or the page now asks for a password). */
@@ -1326,7 +1354,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		}
 		watch.newOriginSince = undefined;
 		const checked = await inspectPageChecked(tab, entry.origin);
-		const page = await scanQrPage(tab, entry.origin, watch.cache);
+		const page = await scanQrPage(tab, entry.origin, watch.cache, watch.budget);
 		// The owner answered, or the page moved, while the scripts ran.
 		if (entry.finished || entry.card.kind !== "qr" || entry.busy || topOrigin(tab) !== entry.origin) return;
 		const t = now();
@@ -1462,6 +1490,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const adapter = watch?.adapter;
 		if (!watch || !adapter) return;
 		entry.busy = true;
+		watch.phoneRunning = true;
 		// Pressing the page's own button may move or redraw the page: only a move after this counts as the page moving on.
 		watch.navigated = false;
 		let typed = false;
@@ -1480,13 +1509,17 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				}
 				await sleep(250);
 			}
+			if (entry.finished) return;
 			if (!focused || !pageStillMatches(entry)) {
 				setQr(entry, { route: "phone", routeError: "failed" });
 				return;
 			}
 			typed = true;
-			await entry.tab.contents.insertText(phone);
+			// Marked before the typing, so a "Not now" at this moment still clears the field before the tab opens up.
 			entry.filled = true;
+			await entry.tab.contents.insertText(phone);
+			// The owner said "Not now" meanwhile: nothing more is pressed.
+			if (!pageStillMatches(entry)) return;
 			if ((await runAdapter(entry, adapter.scripts.next)) !== "pressed" && pageStillMatches(entry)) entry.tab.contents.pressEnter();
 			const deadline = now() + QR_PAIRING_CODE_TIMEOUT_MS;
 			let code: string | undefined;
@@ -1495,6 +1528,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				code = parsePairingCode(await runAdapter(entry, adapter.scripts.readCode));
 				if (code) break;
 			}
+			if (entry.finished) return;
 			if (code) {
 				watch.goneSince = undefined;
 				setQr(entry, { route: "code", pairingCode: code, status: "ready", image: undefined, routeError: undefined });
@@ -1502,10 +1536,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				setQr(entry, { route: "phone", routeError: "failed" });
 			}
 		} catch {
-			setQr(entry, { route: "phone", routeError: "failed" });
+			if (!entry.finished) setQr(entry, { route: "phone", routeError: "failed" });
 		} finally {
 			// The number is gone from the page, whatever happened.
 			if (typed) await scrub(entry.tab).catch(() => undefined);
+			watch.phoneRunning = false;
 			entry.busy = false;
 		}
 	};
@@ -1594,7 +1629,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const qrOnly = qrReading !== null && !hasPassword && !hasText && !captcha && !unsafeForm;
 		const kind: BrowserSignInCard["kind"] = captcha || unsafeForm ? "browser" : qrOnly ? "qr" : saved.length > 0 ? "saved" : "password";
 		const failed = kind !== "qr" && recentFailure(origin);
-		const qrCodeRoute = kind === "qr" ? await probeCodeRoute(input.tab, origin, codeRouteFor(origin)) : false;
+		const qrCodeRoute = kind === "qr" ? await probeCodeRoute(input.tab, origin, siteCodeRoute(origin)) : false;
 		if (!tabAlive(input.tab) || topOrigin(input.tab) !== origin) return { outcome: "needs_browser", reason: "page_changed" };
 
 		let finish!: Pending["finish"];
@@ -1692,7 +1727,9 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return;
 		}
 		const entry = typeof input?.id === "string" ? pending.get(input.id) : undefined;
-		if (!entry || entry.finished || entry.busy) return;
+		if (!entry || entry.finished) return;
+		// "Not now" is always taken, also while the phone-number route runs, so the owner is never stuck.
+		if (entry.busy && !(entry.qr?.phoneRunning && input.action === "decline")) return;
 		if (entry.card.kind === "password" || entry.card.kind === "saved" || entry.card.kind === "qr") {
 			if (input.action !== "decline" && now() - entry.card.createdAt < MIN_ANSWER_AGE_MS) return;
 			if (input.action !== "decline" && deps.ownerPresent && !deps.ownerPresent()) return;
@@ -1723,7 +1760,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 						return;
 					}
 					const seen = await inspectPage(entry.tab, entry.origin);
-					const codeRoute = await probeCodeRoute(entry.tab, entry.origin, codeRouteFor(entry.origin));
+					const codeRoute = await probeCodeRoute(entry.tab, entry.origin, siteCodeRoute(entry.origin));
 					const source = { id: entry.id, sessionId: entry.request.sessionId, origin: entry.origin, host: entry.host, project: entry.project, tab: entry.tab };
 					entry.card = qrCardFor(source, page.reading, seen.some((item) => item.inspection.password > 0), codeRoute);
 					entry.qr = qrWatchFor(entry.origin, page.reading, cache);
@@ -1764,7 +1801,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 				if (entry.card.kind !== "qr" || entry.card.qr?.route !== "phone") return;
 				const phone = parsePhone(input.phone);
 				if (!phone) return;
-				await runPhoneRoute(entry, phone);
+				// Not awaited: the answer returns at once, so "Not now" and Escape stay possible while it runs.
+				void runPhoneRoute(entry, phone);
 				return;
 			}
 			case "choose-profile":

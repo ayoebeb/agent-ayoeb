@@ -19,7 +19,10 @@ import jsQR from "jsqr";
 
 /** The largest side, in pixels, of a picture read from a page. */
 const MAX_SIDE = 320;
-const MAX_CANDIDATES = 3;
+/** Pictures sent to the main process. */
+const MAX_CANDIDATES = 6;
+/** Square pictures the page script looks at, largest first, to find those that look like a code. */
+const MAX_LOOKED_AT = 12;
 /** A card picture is shown at about this many CSS pixels; a smaller code is enlarged by a whole factor. */
 const TARGET_SIDE = 272;
 /** Quiet zone around a code, in modules. A scanner needs four. */
@@ -50,7 +53,7 @@ const PRELUDE = `
       out.push({ el, area: r.width * r.height });
     }
     out.sort((a, b) => b.area - a.area);
-    return out.slice(0, ${MAX_CANDIDATES}).map((item) => item.el);
+    return out.slice(0, ${MAX_LOOKED_AT}).map((item) => item.el);
   };
   // Covered by something else (an "expired" layer), blurred or faded: the code is not the page's current one.
   const state = (el) => {
@@ -133,7 +136,15 @@ export const QR_SCAN_SCRIPT = `(async () => {
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const luma = new Uint8Array(w * h);
     for (let i = 0, j = 0; j < luma.length; i += 4, j += 1) luma[j] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000;
-    return { w, h, luma: b64(luma) };
+    // A code is nearly all black and white; a photo, a logo or a gradient is not. This keeps a few big
+    // pictures on a login page from crowding out the real code, and costs the main process nothing.
+    let extreme = 0;
+    let dark = 0;
+    for (let i = 0; i < luma.length; i += 1) {
+      if (luma[i] < 70) { dark += 1; extreme += 1; } else if (luma[i] > 185) extreme += 1;
+    }
+    const codeLike = extreme / luma.length >= 0.7 && dark / luma.length >= 0.12 && dark / luma.length <= 0.8;
+    return { w, h, luma: b64(luma), codeLike };
   };
   const svgToImage = async (el, side) => {
     if (el.querySelectorAll('*').length > 6000) return null;
@@ -178,7 +189,8 @@ export const QR_SCAN_SCRIPT = `(async () => {
         const image = await svgToImage(el, side);
         if (image) picture = draw(image, side, side);
       }
-      if (!picture) continue;
+      if (!picture || !picture.codeLike) continue;
+      if (candidates.length >= ${MAX_CANDIDATES}) break;
       const s = state(el);
       candidates.push({ kind: tag, w: picture.w, h: picture.h, luma: picture.luma, covered: s.isCovered, faded: s.faded, refresh: Boolean(refreshControl(el, s.covering)) });
     } catch (error) {
@@ -350,10 +362,14 @@ export function decodeQrPixels(luma: Uint8Array, w: number, h: number): QrDecode
 	return { hash: createHash("sha256").update(text).digest("hex").slice(0, 16), image };
 }
 
-export function readQr(candidate: QrCandidate, cache?: QrDecodeCache): QrReading | null {
+export type DecodeBudget = { allow(): boolean };
+
+export function readQr(candidate: QrCandidate, cache?: QrDecodeCache, budget?: DecodeBudget): QrReading | null {
 	const key = cache ? `${candidate.w}x${candidate.h}:${createHash("sha1").update(candidate.luma).digest("hex")}` : "";
 	let decoded: QrDecoded | null | undefined = cache?.get(key);
 	if (decoded === undefined) {
+		// A page that redraws all the time must not keep this process busy: new pictures are decoded a few times a second at most.
+		if (budget && !budget.allow()) return null;
 		decoded = decodeQrPixels(candidate.luma, candidate.w, candidate.h);
 		if (cache) {
 			// A page that rotates its code for ten minutes would otherwise fill the cache.
@@ -365,10 +381,10 @@ export function readQr(candidate: QrCandidate, cache?: QrDecodeCache): QrReading
 }
 
 /** The best code of a scan: the first that reads, current ones before expired ones. */
-export function bestReading(scan: QrScan, cache?: QrDecodeCache): QrReading | null {
+export function bestReading(scan: QrScan, cache?: QrDecodeCache, budget?: DecodeBudget): QrReading | null {
 	let expired: QrReading | null = null;
 	for (const candidate of scan.candidates) {
-		const reading = readQr(candidate, cache);
+		const reading = readQr(candidate, cache, budget);
 		if (!reading) continue;
 		if (!reading.expired) return reading;
 		expired = expired ?? reading;

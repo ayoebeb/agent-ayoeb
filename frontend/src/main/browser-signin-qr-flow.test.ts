@@ -38,6 +38,9 @@ class QrFrame implements SignInFrame {
 	pairing: string | null = "ABCD1234";
 	/** The page takes its picture away when the phone-number route is started, as WhatsApp does. */
 	dropsCodeOnStart = false;
+	/** Holds the answer of the phone-number field step until `release()` is called. */
+	stall?: { promise: Promise<void>; release: () => void };
+	pressed: string[] = [];
 	constructor(
 		readonly page: QrPage,
 		public url: string,
@@ -63,11 +66,13 @@ class QrFrame implements SignInFrame {
 			return "pressed";
 		}
 		if (code === WA.focusPhone) {
+			if (this.stall) await this.stall.promise;
 			if (!this.onPhonePage) return "none";
 			this.page.focused = this;
 			return "focused";
 		}
 		if (code === WA.next) {
+			this.pressed.push("next");
 			this.codeShown = true;
 			return "pressed";
 		}
@@ -620,6 +625,26 @@ describe("the code route (WhatsApp)", () => {
 		page.top.pairing = null;
 		page.navigate(`${WHATSAPP_ORIGIN}/chats`);
 		expect(await result).toEqual({ outcome: "signed_in" });
+		signIn.dispose();
+	});
+
+	it("takes Not now while the phone route is working, and presses and types nothing after it", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		let release = () => undefined as void;
+		page.top.stall = { promise: new Promise<void>((resolve) => (release = resolve)), release: () => release() };
+		const { result } = await open(signIn, page);
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		// The answer returns at once, the route keeps working in the page.
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		await answer(signIn, { id, action: "decline" });
+		expect(await result).toEqual({ outcome: "declined" });
+		page.top.stall.release();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(page.typed).toEqual([]);
+		expect(page.top.pressed).toEqual([]);
+		expect(page.top.holds).toBe(false);
 		signIn.dispose();
 	});
 

@@ -94,6 +94,21 @@ describe("reading a code the page shows", () => {
 		expect(bestReading({ candidates: [] })).toBeNull();
 	});
 
+	it("decodes new pictures only a few times in a window, so an animated page cannot keep the process busy", () => {
+		let allowed = 3;
+		const budget = { allow: () => allowed-- > 0 };
+		const cache: QrDecodeCache = new Map();
+		const results = Array.from({ length: 6 }, (_, i) => readQr(candidate(`animated-${i}`), cache, budget));
+		expect(results.filter(Boolean)).toHaveLength(3);
+		// What was skipped is not cached as "no code": it is looked at again when the budget allows.
+		expect(cache.size).toBe(3);
+		allowed = 1;
+		expect(readQr(candidate("animated-5"), cache, budget)).not.toBeNull();
+		// A picture seen before costs nothing.
+		allowed = 0;
+		expect(readQr(candidate("animated-0"), cache, budget)).not.toBeNull();
+	});
+
 	it("does not decode the same picture twice", () => {
 		const cache: QrDecodeCache = new Map();
 		const first = readQr(candidate("cached"), cache)!;
@@ -121,7 +136,7 @@ describe("what a page answers", () => {
 		expect(parseQrScan(answer([item(40, 40, 10)]))?.candidates).toHaveLength(0);
 		expect(parseQrScan(answer([item(2000, 2000, 4)]))?.candidates).toHaveLength(0);
 		expect(parseQrScan(answer([{ ...item(40, 40, 1600), kind: "iframe" }]))?.candidates).toHaveLength(0);
-		expect(parseQrScan(answer([item(40, 40, 1600), item(40, 40, 1600), item(40, 40, 1600), item(40, 40, 1600), item(40, 40, 1600)]))?.candidates).toHaveLength(3);
+		expect(parseQrScan(answer(Array.from({ length: 9 }, () => item(40, 40, 1600))))?.candidates).toHaveLength(6);
 		expect(parseQrScan(answer([], "<script>alert(1)</script>"))?.token).toBeUndefined();
 		expect(parseQrScan(answer([], "AB12-CD34"))?.token).toBe("AB12-CD34");
 		expect(parseQrScan("not json")).toBeNull();

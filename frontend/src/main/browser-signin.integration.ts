@@ -7,6 +7,7 @@ import { app, BrowserWindow, nativeImage, WebContentsView } from "electron";
 import type { AgentBrowserRuntime } from "./agent-browser-runtime";
 import { createBrowserLoginStore } from "./browser-login-store";
 import { createBrowserSignIn } from "./browser-signin";
+import { codeRouteFor, WHATSAPP_ORIGIN } from "./browser-signin-whatsapp";
 import { createBrowserViewHost } from "./browser-view-host";
 import { encodeQr } from "../renderer/lib/qr-matrix";
 import type { BrowserSignInState } from "../shared/browser-signin";
@@ -55,7 +56,7 @@ const qrSvg = (rows: string[]) => {
 };
 
 /** A page that shows the code in one of the ways a real page does. */
-function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg", otherBase: string): string {
+function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | "frame" | "otherframe" | "otherimg" | "crowded" | "phone", otherBase: string, mode: string): string {
 	const drawing = `
 		const S=${QR_SCALE},Q=${QR_QUIET};let last=-1;
 		function paint(j){const c=document.getElementById('c');if(!c)return;const n=j.rows.length,side=(n+2*Q)*S;c.width=side;c.height=side;const x=c.getContext('2d');
@@ -95,6 +96,28 @@ function qrPage(kind: "canvas" | "logo" | "img" | "svg" | "flow" | "password" | 
 		case "password":
 			return `${head}<form method="post" action="/qr-nowhere"><input id="user" name="user" type="text" autocomplete="username"><input id="pass" name="pass" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
 				<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
+		case "crowded":
+			// Big pictures that are not the code, all larger than it, before the code in the page.
+			return `${head}<canvas id="g" width="400" height="400"></canvas><canvas id="n" width="380" height="380"></canvas>
+				<img id="i" width="350" height="350" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='350' height='350'%3E%3Cdefs%3E%3ClinearGradient id='a'%3E%3Cstop offset='0' stop-color='%23c33'/%3E%3Cstop offset='1' stop-color='%2336c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='350' height='350' fill='url(%23a)'/%3E%3C/svg%3E">
+				<canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas>
+				<script>const g=document.getElementById('g').getContext('2d'),gr=g.createLinearGradient(0,0,400,400);gr.addColorStop(0,'#fa0');gr.addColorStop(1,'#08f');g.fillStyle=gr;g.fillRect(0,0,400,400);
+				const nz=document.getElementById('n').getContext('2d');
+				setInterval(()=>{for(let y=0;y<380;y+=4)for(let x=0;x<380;x+=4){nz.fillStyle=Math.random()<.5?'#000':'#fff';nz.fillRect(x,y,4,4);}},100);</script>${poll("if(j.n!==last){last=j.n;paint(j);}")}`;
+		case "phone":
+			// A page like a messenger's: the code, a "log in with phone number" control, then a number field and Next.
+			// mode "code" shows an 8-character code after Next; mode "nocode" shows nothing, as a changed page would.
+			return `${head}<div id="one"><canvas id="c" width="${QR_SIDE}" height="${QR_SIDE}"></canvas><div role="button" tabindex="0" id="go" style="padding:8px;border:1px solid #888;width:220px">Log in with phone number</div></div>
+				<div id="two" style="display:none"><input id="phone" type="text" aria-label="Type your phone number to log in" style="width:260px"><button id="next" type="button">Next</button><div role="button" tabindex="0" id="back">Log in with QR code</div></div>
+				<div id="three" style="display:none;font-size:34px"></div>
+				<script>${drawing}
+				document.getElementById('go').onclick=()=>{document.getElementById('one').style.display='none';document.getElementById('two').style.display='block';};
+				document.getElementById('back').onclick=()=>{document.getElementById('two').style.display='none';document.getElementById('one').style.display='block';};
+				window.__nexts=0;
+				document.getElementById('next').onclick=()=>{window.__nexts+=1;document.getElementById('two').style.display='none';
+					${mode === "code" ? "const t=document.getElementById('three');t.style.display='block';t.setAttribute('data-link-code','ABCD1234');t.textContent='ABCD-1234';" : ""}};
+				async function tick(){const j=await (await fetch('/qr-modules')).json();if(j.n!==last){last=j.n;paint(j);}}
+				tick();setInterval(tick,300);</script>`;
 		case "frame":
 			return `${head}<iframe src="/qr-canvas" width="${QR_SIDE + 40}" height="${QR_SIDE + 40}" style="border:0"></iframe>`;
 		case "otherframe":
@@ -184,9 +207,9 @@ async function startFixture(): Promise<Fixture> {
 			send(200, { "content-type": "text/plain" }, "ok");
 			return;
 		}
-		const qrKind = /^\/qr-(canvas|logo|img|svg|flow|password|frame|otherframe|otherimg)$/.exec(url.pathname)?.[1];
+		const qrKind = /^\/qr-(canvas|logo|img|svg|flow|password|frame|otherframe|otherimg|crowded|phone)$/.exec(url.pathname)?.[1];
 		if (qrKind) {
-			send(200, html, qrPage(qrKind as Parameters<typeof qrPage>[0], frameOtherBase));
+			send(200, html, qrPage(qrKind as Parameters<typeof qrPage>[0], frameOtherBase, url.searchParams.get("mode") ?? ""));
 			return;
 		}
 		if (url.pathname === "/qr-modules") {
@@ -308,6 +331,8 @@ async function run(): Promise<void> {
 		ownerPresent: () => true,
 		// The tests skew this clock to prove that a permission expires after ten minutes.
 		now: () => Date.now() + clockSkew,
+		// The made-up phone page is on this machine; the adapter is the real one for the messenger's own address.
+		codeRouteFor: (origin) => (origin === main.base ? codeRouteFor(WHATSAPP_ORIGIN) : null),
 	});
 
 	const views: Record<string, WebContentsView> = {};
@@ -860,6 +885,69 @@ async function run(): Promise<void> {
 				await declineQr("session-a", running);
 			}
 			pass("QR code on a Temporary profile");
+		}
+
+		// The page does not show a code after "Use a code instead": the card stays, with the error, and never says signed_in.
+		// The phone number goes only into the page's field, is gone from it afterwards, and is in no state.
+		const PHONE_NUMBER = "+31 6 98765432";
+		const phoneField = () => contentsOf("session-a").executeJavaScript("document.getElementById('phone') ? document.getElementById('phone').value : 'no field'") as Promise<string>;
+		const answerNow = (id: string, answer: Record<string, unknown>) => signIn.answer({ id, ...answer } as never);
+		{
+			const running = qrStart("/qr-phone?mode=nocode");
+			let settled: unknown;
+			void running.then((value) => (settled = value));
+			const shown = await until(() => readyCard("session-a"), "a code card with the phone route");
+			assert.equal(shown.qr!.codeRoute, true, "the page offers the phone route");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			const failed = await until(() => (qrCardOf("session-a")?.qr?.routeError ? qrCardOf("session-a") : undefined), "the failure", 40_000);
+			assert.equal(failed.qr!.route, "phone");
+			await sleep(8_000); // longer than a vanished code needs to count as signed in
+			assert.equal(settled, undefined, "the agent was not told it is signed in");
+			assert.equal(qrCardOf("session-a")?.qr?.routeError, "failed", "the card is still there with its error");
+			assert.equal(await phoneField(), "", "the number is gone from the page's field");
+			assert.equal(dumpOf(published).includes("98765432"), false, "the number is in no state");
+			await answerNow(failed.id, { action: "open-browser" });
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code, phone route that fails never says signed_in");
+		}
+		{
+			const running = qrStart("/qr-phone?mode=code");
+			const shown = await until(() => readyCard("session-a"), "a code card with the phone route");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			const withCode = await until(() => (qrCardOf("session-a")?.qr?.route === "code" ? qrCardOf("session-a") : undefined), "the 8-character code");
+			assert.equal(withCode.qr!.pairingCode, "ABCD-1234");
+			assert.equal(await phoneField(), "", "the number is gone from the page's field");
+			assert.equal(dumpOf(published).includes("98765432"), false, "the number is in no state");
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code, phone route shows the 8-character code");
+		}
+		{
+			// "Not now" is taken while the phone route is still working, and nothing is pressed after it.
+			const running = qrStart("/qr-phone?mode=nocode");
+			const shown = await until(() => readyCard("session-a"), "a code card to cancel");
+			await sleep(400);
+			await answerNow(shown.id, { action: "qr-use-code" });
+			await answerNow(shown.id, { action: "qr-phone", phone: PHONE_NUMBER });
+			await answerNow(shown.id, { action: "decline" });
+			assert.deepEqual(await running, { outcome: "declined" });
+			await sleep(1_500);
+			assert.equal(card("session-a"), undefined);
+			assert.equal(await phoneField(), "", "nothing stays typed in the page");
+			assert.equal(await tabSealed("session-a"), false, "the tab is readable again");
+			pass("QR code, Not now while the phone route runs");
+		}
+
+		// Big pictures that are not the code, all larger than it, do not hide it.
+		{
+			const running = qrStart("/qr-crowded");
+			const shown = await until(() => readyCard("session-a"), "the code among big pictures");
+			assert.equal(decodeCard(shown.qr!.image!).text, qrPayload(main.base, 1));
+			assert.deepEqual(await declineQr("session-a", running), { outcome: "declined" });
+			pass("QR code among larger pictures");
 		}
 
 		// The code's text never reached a state the owner's window gets, an agent answer, or a file.
