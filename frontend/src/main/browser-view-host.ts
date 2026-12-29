@@ -54,7 +54,11 @@ import type {
 import type { BrowserProfileStore } from "./browser-profile-store";
 import type { BrowserHistoryStore } from "./browser-history-store";
 import type { BrowserDownloadManager } from "./browser-download-manager";
-import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
+import type { BrowserDownloadSettings } from "./browser-download-settings";
+import type {
+  BrowserDownloadActionInput,
+  BrowserDownloadProjectSettingsInput,
+} from "../shared/browser-downloads";
 import { matchInstruction } from "./browser-act-matcher";
 import { trustPreviewCertificate } from "./preview-certificate";
 import type { CertificateTrustStore } from "./browser-certificate-trust";
@@ -515,6 +519,13 @@ export type BrowserViewHostOptions = {
   // Certificates the person trusted in the Browser panel (host + fingerprint).
   certificateTrust?: CertificateTrustStore;
   browserDownloadManager?: BrowserDownloadManager;
+  // Where each project saves its downloads. Only the shell window changes it.
+  browserDownloadSettings?: BrowserDownloadSettings;
+  // The project a session belongs to, so its downloads go to that project's folder.
+  // null: the session has no project. undefined: it could not be found out.
+  resolveSessionProject?: (
+    sessionId: string,
+  ) => Promise<{ id: string; name: string } | null | undefined>;
   clearBrowserProfileData?: (partition: string) => Promise<void>;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
@@ -664,6 +675,11 @@ type BrowserEntry = {
 type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  // The project this session belongs to (decides the downloads folder), once known.
+  project?: { id: string; name: string };
+  projectLookupAt?: number;
+  // The lookup got an answer, even if that answer is "no project".
+  projectResolved?: boolean;
   profileId: BrowserProfileId | null;
   profilePartition: string;
   tabs: Map<string, BrowserEntry>;
@@ -1250,6 +1266,7 @@ export function createBrowserViewHost(
     const viewSession = view.webContents.session;
     if (viewSession?.setCertificateVerifyProc)
       trustPreviewCertificate(viewSession, options.certificateTrust);
+    options.browserDownloadManager?.setOwnerResolver(downloadOwnerOf);
     options.browserDownloadManager?.attach(view.webContents.session);
     let scrollbarStyleKey: string | undefined;
     let scrollbarStyleUpdate = Promise.resolve();
@@ -1602,6 +1619,52 @@ export function createBrowserViewHost(
     return session;
   };
 
+  // A download is saved the moment Chromium starts it, with nothing to wait
+  // on, so the project is looked up here, before the page can start one.
+  const resolveSessionProject = async (
+    session: BrowserSessionEntry,
+  ): Promise<void> => {
+    if (session.projectResolved || !options.resolveSessionProject) return;
+    const now = Date.now();
+    if (
+      session.projectLookupAt !== undefined &&
+      now - session.projectLookupAt < 2_000
+    )
+      return;
+    session.projectLookupAt = now;
+    try {
+      const found = await options.resolveSessionProject(session.sessionId);
+      // Without an answer nothing is saved by itself until there is one.
+      if (found === undefined) return;
+      session.project = found ?? undefined;
+      session.projectResolved = true;
+    } catch {
+      // Same: the project stays unknown.
+    }
+  };
+
+  const downloadOwnerOf = (contents: { id?: number } | undefined) => {
+    const entry =
+      typeof contents?.id === "number"
+        ? tabsByWebContentsId.get(contents.id)
+        : undefined;
+    if (!entry) return undefined;
+    const viewId = viewIdsBySessionId.get(entry.sessionId);
+    const session = viewId ? entries.get(viewId) : undefined;
+    const project = session?.project;
+    // A download cannot wait for an answer, so an unknown project makes this one
+    // wait for the user; the next download finds the answer ready.
+    if (session && options.resolveSessionProject && !session.projectResolved)
+      void resolveSessionProject(session);
+    return {
+      sessionId: entry.sessionId,
+      ...(project ? { project } : {}),
+      ...(options.resolveSessionProject && !session?.projectResolved
+        ? { projectUnknown: true }
+        : {}),
+    };
+  };
+
   const ensureSessionReady = async (
     sessionId: string,
     rendererId?: number,
@@ -1623,7 +1686,9 @@ export function createBrowserViewHost(
         "Browser renderer is no longer available",
       );
     }
-    return ensureSession(sessionId, rendererId, createInitialTab);
+    const ready = ensureSession(sessionId, rendererId, createInitialTab);
+    await resolveSessionProject(ready);
+    return ready;
   };
 
   const queueNativeOperation = <T>(
@@ -3951,6 +4016,59 @@ export function createBrowserViewHost(
       return options.browserDownloadManager.action(input);
     },
   );
+  // Only the app's own shell window may read or change where a project saves.
+  // There is no CLI action for it, and a page or agent has no way to reach it.
+  handle(
+    "browser:downloads:projectSettings:get",
+    (event, input: BrowserDownloadProjectSettingsInput) => {
+      if (
+        event.sender.id !== shellWebContents.id ||
+        !options.browserDownloadSettings ||
+        typeof input?.projectId !== "string"
+      ) {
+        throw browserError(
+          "BROWSER_TARGET_UNAVAILABLE",
+          "Browser download settings are unavailable",
+        );
+      }
+      return options.browserDownloadSettings.get({
+        id: input.projectId,
+        name: String(input.projectName ?? ""),
+      });
+    },
+  );
+  handle(
+    "browser:downloads:projectSettings:set",
+    (event, input: BrowserDownloadProjectSettingsInput) => {
+      if (
+        event.sender.id !== shellWebContents.id ||
+        !options.browserDownloadSettings ||
+        typeof input?.projectId !== "string"
+      ) {
+        throw browserError(
+          "BROWSER_TARGET_UNAVAILABLE",
+          "Browser download settings are unavailable",
+        );
+      }
+      try {
+        return options.browserDownloadSettings.set({
+          projectId: input.projectId,
+          projectName: String(input.projectName ?? ""),
+          ...(input.folder !== undefined ? { folder: input.folder } : {}),
+          ...(input.askFirst !== undefined
+            ? { askFirst: input.askFirst === true }
+            : {}),
+        });
+      } catch (error) {
+        throw browserError(
+          "INVALID_ARGUMENT",
+          error instanceof Error
+            ? error.message
+            : "The setting could not be saved",
+        );
+      }
+    },
+  );
   handle("browser:downloads:clear", (event) => {
     if (
       event.sender.id !== shellWebContents.id ||
@@ -4396,8 +4514,12 @@ export function createBrowserViewHost(
 		emitLiveState(session);
 	}
 
-  return {
-    execute: async (sessionId, action, args = {}, signal) => {
+  const executeCommand: BrowserViewHost["execute"] = async (
+    sessionId,
+    action,
+    args = {},
+    signal,
+  ) => {
       throwIfAborted(signal);
       if (!sessionId.trim())
         throw browserError("INVALID_ARGUMENT", "sessionId is required");
@@ -5050,7 +5172,115 @@ export function createBrowserViewHost(
       } finally {
         setAgentBrowserActivity(session, action, false, commandId, "finished");
       }
-    },
+  };
+
+  // Actions that only read the page. Anything else may start a download, so
+  // the download manager is told when it began.
+  const READ_ONLY_ACTIONS = new Set([
+    "downloads",
+    "tabs",
+    "get",
+    "snapshot",
+    "console",
+    "errors",
+    "screenshot",
+    "wait",
+    "network-start",
+    "network-status",
+    "network-list",
+    "network-stop",
+    "network-clear",
+    "devtools-open",
+    "devtools-close",
+  ]);
+  const CLICK_LIKE_ACTIONS = new Set(["click", "dblclick", "press"]);
+  const settledDownloads = async (
+    sessionId: string,
+    since: number,
+    graceMs: number,
+  ) => {
+    const manager = options.browserDownloadManager;
+    const deadline = Date.now() + graceMs;
+    for (;;) {
+      const started = manager?.startedSince(sessionId, since) ?? [];
+      if (started.length || Date.now() >= deadline) return started;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  // Adds what the download manager knows to the agent's commands: `downloads`
+  // lists this session's own files, `wait --download` waits for the one the
+  // last action started, and an action that started a download says so. A
+  // page that is itself a download ("open <file url>") reports the download
+  // instead of an empty page.
+  const executeWithDownloads: BrowserViewHost["execute"] = async (
+    sessionId,
+    action,
+    args = {},
+    signal,
+  ) => {
+    const manager = options.browserDownloadManager;
+    if (action === "downloads") {
+      return {
+        downloads: manager?.listForSession(sessionId) ?? [],
+        untrustedExternalContent: true,
+      };
+    }
+    if (action === "wait" && args.download === true) {
+      if (!manager) {
+        throw browserError(
+          "BROWSER_TARGET_UNAVAILABLE",
+          "Browser downloads are unavailable",
+        );
+      }
+      const timeoutMs =
+        typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)
+          ? Math.min(55_000, Math.max(1, args.timeoutMs))
+          : 10_000;
+      const download = await manager.waitForDownload(sessionId, timeoutMs, signal);
+      return { download, downloads: [download], untrustedExternalContent: true };
+    }
+    if (!manager || READ_ONLY_ACTIONS.has(action) || action.startsWith("__")) {
+      return executeCommand(sessionId, action, args, signal);
+    }
+    const since = manager.markAction(sessionId);
+    let result: unknown;
+    try {
+      result = await executeCommand(sessionId, action, args, signal);
+    } catch (error) {
+      // A page that is a download ends its navigation with an error.
+      if (action !== "open" && action !== "tab-new") throw error;
+      const started = await settledDownloads(sessionId, since, 1_500);
+      if (!started.length) throw error;
+      return {
+        url: "",
+        download: started[started.length - 1],
+        downloads: started,
+        untrustedExternalContent: true,
+      };
+    }
+    let started = manager.startedSince(sessionId, since);
+    const record = (result ?? {}) as Record<string, unknown>;
+    const blank = !record.url || record.url === "about:blank";
+    if (!started.length && (action === "open" || action === "tab-new") && blank) {
+      started = await settledDownloads(sessionId, since, 800);
+    }
+    // Chromium starts the download a moment after the click that asked for it.
+    if (!started.length && CLICK_LIKE_ACTIONS.has(action)) {
+      started = await settledDownloads(sessionId, since, 400);
+    }
+    if (!started.length) return result;
+    return {
+      ...record,
+      ...(blank ? { url: "" } : {}),
+      download: started[started.length - 1],
+      downloads: started,
+      untrustedExternalContent: true,
+    };
+  };
+
+  return {
+    execute: executeWithDownloads,
     dispose: () => {
       if (disposePromise) return disposePromise;
       disposePromise = (async () => {

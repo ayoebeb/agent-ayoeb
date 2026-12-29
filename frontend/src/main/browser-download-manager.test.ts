@@ -263,6 +263,8 @@ describe("browser download manager", () => {
 		test.start(item);
 		item.emit("done", {}, "completed");
 		const savePath = path.join(test.downloadsDirectory, "report.txt");
+		// The empty placeholder the manager made is what a real download replaces.
+		rmSync(savePath);
 		mkdirSync(savePath);
 		await expect(test.manager.action({ id: "download-1", action: "remove" })).rejects.toThrow("Could not delete the downloaded file.");
 		expect(test.trashItem).not.toHaveBeenCalled();

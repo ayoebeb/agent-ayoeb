@@ -939,6 +939,9 @@ func (d *Driver) initialize(
 		if isACPAuthRequired(err) {
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
 		}
+		if isACPPeerDisconnected(err) {
+			err = withStartupStderr(err, proc.startupStderr)
+		}
 		return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err)
 	}
 	if d.cfg.ValidateInitialize != nil {
@@ -994,6 +997,7 @@ func (d *Driver) connectProcess(
 			}, nil
 		},
 	}
+	startupStderr := func() string { return persistenthost.StartupStderr(cfg.DataDir, string(cfg.SessionID)) }
 	transport, err := d.connectHost(ctx, hostConfig)
 	if err != nil {
 		if errors.Is(err, persistenthost.ErrNotRunning) {
@@ -1005,12 +1009,14 @@ func (d *Driver) connectProcess(
 			errors.Is(err, persistenthost.ErrUnauthorized) {
 			return nil, fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
-		return nil, fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
+		// A provider that dies at once can take its host along before AO attached.
+		return nil, withStartupStderr(fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err), startupStderr)
 	}
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
 		reconnected: transport.Reconnected, acpState: transport.ACPState,
+		startupStderr: startupStderr,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {

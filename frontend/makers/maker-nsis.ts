@@ -6,7 +6,7 @@ import type { ForgePlatform } from "@electron-forge/shared-types";
 // `buildForge`, the same engine recordly's working Windows installer uses. We drop
 // Squirrel.Windows (per-user only, no custom install dir, fragile updates) for a
 // real NSIS installer: per-user or per-machine, custom install directory, and a
-// proper uninstaller. See https://github.com/aoagents/ReverbCode/issues/401.
+// proper uninstaller.
 //
 // `buildForge` speaks Forge's legacy v5 function API, which Forge 7's class-based
 // maker loader cannot resolve, so this thin MakerBase subclass adapts it.

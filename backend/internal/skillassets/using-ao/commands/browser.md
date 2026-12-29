@@ -120,6 +120,8 @@ ao browser check <ref> [--json]
 ao browser uncheck <ref> [--json]
 ao browser get <property> [ref] [--json]
 ao browser wait (--text <text> | --text-gone <text> | --selector <css> | --selector-gone <css> | --url <substring> | --load | --dom-stable <milliseconds> | --ms <milliseconds>) [--timeout <milliseconds>] [--json]
+ao browser wait --download [--timeout <milliseconds>] [--json]
+ao browser downloads [--json]
 ao browser screenshot [path] [--annotate] [--json]
 ao browser screenshot --base64 --json
 ao browser network start [--duration <seconds>] [--json]
@@ -195,6 +197,37 @@ Use `wait --load` after navigation, `--text-gone` or `--selector-gone` for
 transient UI, and `--dom-stable <ms>` after HMR or a dynamic render. Conditional
 waits retry through brief execution-context replacement during navigation and
 fail with `WAIT_TIMEOUT` when `--timeout` expires.
+
+### Downloads
+
+A file the page downloads, from a click, a form, a script (also a blob) or by
+opening its link, is saved by itself from the original request: no dialog and
+no second request, also while the panel is hidden. It goes to the project's
+folder (by default `Downloads\Ayo\<project name>`; a session without a project
+uses `Downloads\Ayo`) and never overwrites: a second `report.csv` becomes
+`report (1).csv`. Ayo never opens a saved file, and keeps the Windows
+mark-of-the-web on it.
+
+- The result of the click (or `open`) that started a download lists it. Opening
+  a link that is itself a download reports the download instead of an empty page.
+- `ao browser wait --download [--timeout <ms>]` waits for the download that
+  started after your last action and prints the full path. It fails clearly when
+  the download failed or was cancelled, when it waits for the user's approval,
+  when none started, or when the timeout ends.
+- `ao browser downloads` lists this session's downloads only (id, file, full
+  path, size, status, and the reason when one failed or waits). It never shows
+  another session's files.
+- A file type that can run code (for example `.exe`, `.msi`, `.bat`, `.ps1`,
+  `.js`, `.lnk`, `.jar`, `.iso`, also behind a second extension), a tab that
+  starts many files in a short time, and a very large file wait in the panel's
+  Downloads list for the user to allow. Do not try to get around that; tell the
+  user which file is waiting.
+- Only the user chooses a project's download folder, or switches it back to
+  asking first, in the project's Settings. No `ao browser` command or page can
+  change it. Show only the file name and folder to the user; logs and CLI output
+  carry the host of the download, never its full URL or query.
+- In Chrome mode (`ao browser target chrome|brave`) both commands fail with a
+  clear message: downloads are only handled in the Ayo Browser panel.
 
 Network capture is optional and disabled by default. Use it only when the user
 explicitly asks to inspect requests, or when diagnosing loading, API, CORS,

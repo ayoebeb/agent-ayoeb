@@ -53,6 +53,21 @@ describe("resolveDaemonLaunch", () => {
 		});
 	});
 
+	it("runs a staged copy of the daemon instead of the one in the install folder when given", () => {
+		const launch = resolveDaemonLaunch(
+			{},
+			true,
+			"C:\\Users\\alice\\AppData\\Local\\Programs\\agent-orchestrator\\resources",
+			"C:\\app",
+			"C:\\Users\\alice",
+			"win32",
+			"C:\\Users\\alice\\.ao\\app-bin\\1.0.0-1-1\\daemon\\ao.exe",
+		);
+		expect(launch?.command).toBe("C:\\Users\\alice\\.ao\\app-bin\\1.0.0-1-1\\daemon\\ao.exe");
+		expect(launch?.source).toBe("bundled");
+		expect(launch?.args).toEqual(["daemon"]);
+	});
+
 	it("uses the bundled daemon binary for packaged macOS/Linux builds", () => {
 		expect(
 			resolveDaemonLaunch(

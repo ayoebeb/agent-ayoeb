@@ -7,6 +7,7 @@ import { rebuild } from "@electron/rebuild";
 import electronPackage from "electron/package.json";
 import appPackage from "./package.json";
 import MakerNSIS from "./makers/maker-nsis";
+import { buildAppUpdateYml, DEFAULT_RELEASE_REPO, parseReleaseRepo } from "./makers/update-feed";
 import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } from "./makers/maker-dmg";
 import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
@@ -18,14 +19,12 @@ import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
 import { PRODUCT_NAME } from "./src/shared/brand";
 
-// Default GitHub release target. Ayo is a fork and no longer takes releases
-// from the original vendor (the runtime updater is switched off, see
-// main.ts); this only names where a packaged build would look. Builds cut by
-// CI must NOT rely on this fallback: the
-// workflows set AO_RELEASE_REPO to the repo they run in, and build-artifacts.yml
-// asserts the baked app-update.yml matches it, so a future org/repo rename
+// The update feed (default GitHub release target, app-update.yml) lives in
+// makers/update-feed.ts. Ayo no longer takes releases from the original vendor
+// (the runtime updater is switched off, see main.ts). Builds cut by CI must NOT
+// rely on the default: the workflows set AO_RELEASE_REPO to the repo they run in,
+// and assert the baked app-update.yml matches it, so a future org/repo rename
 // fails the build instead of stranding the fleet on a redirect (#3523).
-const DEFAULT_RELEASE_REPO = "ayoebeb/agent-ayoeb";
 
 // The packaged binary name (no extension). Single source of truth: the packager
 // names the exe/ELF from this, and the NSIS + deb makers must point their
@@ -157,18 +156,6 @@ export function macSignOptionsForFile(filePath: string): { entitlements?: string
 	return machoHasX86_64Slice(filePath) ? { entitlements: ACP_RUNTIME_NODE_ENTITLEMENTS } : {};
 }
 
-// parseReleaseRepo turns an "owner/repo" string (from AO_RELEASE_REPO) into the
-// publisher-github { owner, name } shape, falling back to the production default
-// when unset or malformed.
-function parseReleaseRepo(value: string | undefined): { owner: string; name: string } {
-	const [owner, name] = (value || DEFAULT_RELEASE_REPO).split("/");
-	if (!owner || !name) {
-		const [defOwner, defName] = DEFAULT_RELEASE_REPO.split("/");
-		return { owner: defOwner, name: defName };
-	}
-	return { owner, name };
-}
-
 const config: ForgeConfig = {
 	packagerConfig: {
 		asar: true,
@@ -259,15 +246,7 @@ const config: ForgeConfig = {
 				if (dictationBuild.error) throw dictationBuild.error;
 				if (dictationBuild.status !== 0) throw new Error("macOS dictation helper build failed");
 			}
-			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
-			const yml = [
-				"provider: github",
-				`owner: ${owner}`,
-				`repo: ${name}`,
-				"updaterCacheDirName: agent-orchestrator-updater",
-				"",
-			].join("\n");
-			writeFileSync("app-update.yml", yml);
+			writeFileSync("app-update.yml", buildAppUpdateYml(process.env.AO_RELEASE_REPO));
 		},
 		packageAfterPrune: async (_forgeConfig, buildPath) => {
 			const nativeModule = path.join(
@@ -385,15 +364,30 @@ const config: ForgeConfig = {
 				appId: "dev.agent-orchestrator.desktop",
 				// The name shown in the installer, the updater, the shortcuts, and
 				// Windows Apps. It matches the app's display name in main.ts.
-				productName: WINDOWS_DISPLAY_NAME,
+				// AO_E2E_LEGACY_PRODUCT is for the installer end-to-end test only
+				// (.github/workflows/windows-installer-e2e.yml): it builds a stand-in for
+				// the previous maker's app, with the old product name, so the in-place
+				// upgrade runs against it. Unset in every real build.
+				productName: process.env.AO_E2E_LEGACY_PRODUCT?.trim() || WINDOWS_DISPLAY_NAME,
 				// Match the packaged binary name so the Start menu shortcut targets
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged: the updater feed and the
-				// `ao start` bootstrapper find release assets by it. electron-builder
-				// names it after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				nsis: {
+					artifactName: "Ayo-Setup-${version}.${ext}",
+					// No folder page: it appends the product name to whatever folder is
+					// pre-filled, so over the previous maker's install (same appId,
+					// folder "agent-orchestrator") it would nest the app inside the old
+					// folder. Without it an upgrade lands in the folder recorded for the
+					// appId and a fresh install in %LOCALAPPDATA%\Programs\Ayo.
+					allowToChangeInstallationDirectory: false,
+					// Creates the Start menu link when an upgrade left none (see the file).
+					include: "assets/windows/installer.nsh",
+					// Uninstalling removes the program only. ~/.ao (data, sessions,
+					// sign-ins) is outside every folder the uninstaller touches, and
+					// this keeps its Roaming app-data cleanup off as well.
+					deleteAppDataOnUninstall: false,
+				},
 			},
 			["win32"],
 		),
@@ -435,7 +429,7 @@ const config: ForgeConfig = {
 					bin: EXECUTABLE_NAME,
 					icon: "assets/icon.png",
 					maintainer: appPackage.author,
-					homepage: "https://github.com/aoagents/agent-orchestrator",
+					homepage: `https://github.com/${DEFAULT_RELEASE_REPO}`,
 				},
 			},
 		},
@@ -446,7 +440,7 @@ const config: ForgeConfig = {
 					icon: "assets/icon.png",
 					// rpmbuild rejects a spec with an empty License field.
 					license: "MIT",
-					homepage: "https://github.com/aoagents/agent-orchestrator",
+					homepage: `https://github.com/${DEFAULT_RELEASE_REPO}`,
 				},
 			},
 		},

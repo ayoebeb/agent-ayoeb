@@ -1,10 +1,11 @@
-package deepseekharness
+package binaryutil
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func writeShim(t *testing.T, dir, content string) string {
 
 const dshShimBody = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js\" %*\r\n"
 
-func TestResolveWindowsShimArgvStartsNodeEntryPointDirectly(t *testing.T) {
+func TestResolveNpmShimArgvStartsNodeEntryPointDirectly(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the shim body below uses Windows path separators; the rewrite only fires for a .cmd binary, which the binary resolver only produces on Windows")
 	}
@@ -39,7 +40,7 @@ func TestResolveWindowsShimArgvStartsNodeEntryPointDirectly(t *testing.T) {
 	}
 	shim := writeShim(t, dir, dshShimBody)
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "long task"}, exec.LookPath)
+	got := ResolveNpmShimArgv([]string{shim, "--profile", "headless", "long task"}, exec.LookPath)
 	want := []string{node, entry, "--profile", "headless", "long task"}
 	if len(got) != len(want) {
 		t.Fatalf("rewritten argv = %#v, want %#v", got, want)
@@ -51,7 +52,7 @@ func TestResolveWindowsShimArgvStartsNodeEntryPointDirectly(t *testing.T) {
 	}
 }
 
-func TestResolveWindowsShimArgvFallsBackToPathNode(t *testing.T) {
+func TestResolveNpmShimArgvFallsBackToPathNode(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the shim body below uses Windows path separators; the rewrite only fires for a .cmd binary, which the binary resolver only produces on Windows")
 	}
@@ -76,13 +77,13 @@ func TestResolveWindowsShimArgvFallsBackToPathNode(t *testing.T) {
 		return "", os.ErrNotExist
 	}
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, lookPath)
+	got := ResolveNpmShimArgv([]string{shim, "--profile", "headless", "task"}, lookPath)
 	if len(got) != 5 || got[0] != pathNode || got[1] != entry {
 		t.Fatalf("rewritten argv = %#v, want node %q then entry %q first", got, pathNode, entry)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsArgvWhenEntryIsMissing(t *testing.T) {
+func TestResolveNpmShimArgvKeepsArgvWhenEntryIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	node := filepath.Join(dir, "node.exe")
 	if err := os.WriteFile(node, nil, 0o644); err != nil {
@@ -91,32 +92,32 @@ func TestResolveWindowsShimArgvKeepsArgvWhenEntryIsMissing(t *testing.T) {
 	shim := writeShim(t, dir, dshShimBody)
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveNpmShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged so the original path fails with its own error", got)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsArgvWhenInterpreterIsNotNode(t *testing.T) {
+func TestResolveNpmShimArgvKeepsArgvWhenInterpreterIsNotNode(t *testing.T) {
 	dir := t.TempDir()
 	shim := writeShim(t, dir, strings.ReplaceAll(dshShimBody, `SET "_prog=node"`, `SET "_prog=bun"`))
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveNpmShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged for a non-Node shim", got)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsArgvWhenShimIsUnparseable(t *testing.T) {
+func TestResolveNpmShimArgvKeepsArgvWhenShimIsUnparseable(t *testing.T) {
 	dir := t.TempDir()
 	shim := writeShim(t, dir, "@ECHO off\r\nGOTO start\r\n")
 
 	original := []string{shim, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
+	if got := ResolveNpmShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != shim {
 		t.Fatalf("argv = %#v, want it unchanged for an unparseable shim", got)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsArgvForNativeBinary(t *testing.T) {
+func TestResolveNpmShimArgvKeepsArgvForNativeBinary(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the shim body below uses Windows path separators; the rewrite only fires for a .cmd binary, which the binary resolver only produces on Windows")
 	}
@@ -130,13 +131,13 @@ func TestResolveWindowsShimArgvKeepsArgvForNativeBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := resolveWindowsShimArgv([]string{shim, "--profile", "headless", "task"}, exec.LookPath)
+	got := ResolveNpmShimArgv([]string{shim, "--profile", "headless", "task"}, exec.LookPath)
 	if len(got) != 4 || got[0] != payload {
 		t.Fatalf("argv = %#v, want the native payload %q started directly", got, payload)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsNativeBinaryArgv(t *testing.T) {
+func TestResolveNpmShimArgvKeepsNativeBinaryArgv(t *testing.T) {
 	dir := t.TempDir()
 	native := filepath.Join(dir, "dsh.exe")
 	if err := os.WriteFile(native, nil, 0o644); err != nil {
@@ -144,13 +145,62 @@ func TestResolveWindowsShimArgvKeepsNativeBinaryArgv(t *testing.T) {
 	}
 
 	original := []string{native, "--profile", "headless", "task"}
-	if got := resolveWindowsShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != native {
+	if got := ResolveNpmShimArgv(original, exec.LookPath); len(got) != 4 || got[0] != native {
 		t.Fatalf("argv = %#v, want it unchanged for a native .exe", got)
 	}
 }
 
-func TestResolveWindowsShimArgvKeepsEmptyArgv(t *testing.T) {
-	if got := resolveWindowsShimArgv(nil, exec.LookPath); got != nil {
+func TestResolveNpmShimArgvKeepsEmptyArgv(t *testing.T) {
+	if got := ResolveNpmShimArgv(nil, exec.LookPath); got != nil {
 		t.Fatalf("argv = %#v, want nil unchanged", got)
+	}
+}
+
+func TestResolveNpmShimArgvFollowsManagedLauncher(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("npm writes .cmd shims with Windows path separators only on Windows")
+	}
+	root := t.TempDir()
+	release := filepath.Join(root, "dsh", "current")
+	node := filepath.Join(release, "node.exe")
+	entry := filepath.Join(release, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js")
+	for _, file := range []string{node, entry} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeShim(t, release, dshShimBody)
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := writeShim(t, binDir, "@\"%~dp0..\\dsh\\current\\dsh.cmd\" %*\r\n")
+
+	got := ResolveNpmShimArgv([]string{launcher, "task"}, exec.LookPath)
+	if want := []string{node, entry, "task"}; !slices.Equal(got, want) {
+		t.Fatalf("argv = %#v, want %#v", got, want)
+	}
+}
+
+func TestResolveNpmShimArgvKeepsArgvItCannotStartDirectly(t *testing.T) {
+	for name, line := range map[string]string{
+		"script without its runtime": "@\"%~dp0tool.js\" %*\r\n",
+		"program with own arguments": "@\"%~dp0tool.exe\" \"%~dp0tool.js\" %*\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, file := range []string{"tool.js", "tool.exe"} {
+				if err := os.WriteFile(filepath.Join(dir, file), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := []string{writeShim(t, dir, line), "task"}
+			if got := ResolveNpmShimArgv(original, exec.LookPath); !slices.Equal(got, original) {
+				t.Fatalf("argv = %#v, want it unchanged", got)
+			}
+		})
 	}
 }

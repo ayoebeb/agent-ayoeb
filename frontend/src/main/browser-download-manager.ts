@@ -3,10 +3,25 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
+	BrowserAgentDownload,
 	BrowserDownload,
 	BrowserDownloadActionInput,
+	BrowserDownloadReason,
 	BrowserDownloadsState,
 } from "../shared/browser-downloads";
+import {
+	cleanDownloadFileName,
+	createAutoSaveLimiter,
+	reclaimPlaceholder,
+	createUniqueFile,
+	downloadHost,
+	ensureMarkOfTheWeb,
+	isInsideDirectory,
+	isRiskyDownloadName,
+	isSameDirectory,
+	removeEmptyPlaceholder,
+} from "./browser-download-policy";
+import type { BrowserDownloadSettings } from "./browser-download-settings";
 
 type DownloadItemLike = Pick<
 	DownloadItem,
@@ -27,8 +42,18 @@ type DownloadItemLike = Pick<
 >;
 
 type DownloadSessionLike = Pick<Session, "on" | "removeListener" | "downloadURL">;
-type DownloadWebContentsLike = Pick<WebContents, "downloadURL" | "isDestroyed">;
+type DownloadWebContentsLike = Pick<WebContents, "downloadURL" | "isDestroyed"> & { id?: number };
 type DownloadEventLike = { preventDefault: () => void };
+
+// Who a tab belongs to: the Ayo session whose Browser panel it is in, and that
+// session's project (which decides the folder).
+export type DownloadOwner = {
+	sessionId: string;
+	project?: { id: string; name: string };
+	// The session's project could not be looked up (yet). Its settings are not
+	// known, so nothing is saved by itself.
+	projectUnknown?: boolean;
+};
 
 // A blocked download keeps only what is needed to request it again after the
 // user allows it. Nothing has been written to disk for it.
@@ -36,6 +61,7 @@ type BlockedRequest = {
 	url: string;
 	session: DownloadSessionLike;
 	webContents?: DownloadWebContentsLike;
+	owner?: DownloadOwner;
 };
 
 type DownloadShell = {
@@ -44,15 +70,33 @@ type DownloadShell = {
 	trashItem: (filePath: string) => Promise<void>;
 };
 
-type StoredDownload = Omit<BrowserDownload, "fileRemovable"> & { savePath: string; superseded?: boolean };
+type StoredDownload = Omit<BrowserDownload, "fileRemovable" | "folderName"> & {
+	savePath: string;
+	superseded?: boolean;
+	// The Ayo session that owns the download. The CLI only ever lists its own.
+	ownerSessionId?: string;
+	projectId?: string;
+	// The folder the file was saved in; history rows are checked against it.
+	rootDir?: string;
+	// Plain words for a download that failed, shown to the agent.
+	failure?: string;
+	markOfTheWeb?: string;
+};
 
 type BrowserDownloadManagerOptions = {
+	// The Windows Downloads folder: where downloads went before projects had
+	// their own, and where rows saved there still resolve.
 	downloadsDirectory: string;
 	historyPath: string;
 	shell: DownloadShell;
 	notify: (state: BrowserDownloadsState) => void;
 	now?: () => number;
 	createId?: () => string;
+	// Together these turn on saving by itself. Without them every download
+	// waits for the user, as it always did.
+	settings?: BrowserDownloadSettings;
+	ownerOf?: (webContents: DownloadWebContentsLike | undefined) => DownloadOwner | undefined;
+	platform?: NodeJS.Platform;
 };
 
 const MAX_DOWNLOAD_HISTORY = 200;
@@ -61,6 +105,7 @@ const MAX_DOWNLOAD_HISTORY = 200;
 const MAX_BLOCKED_DOWNLOADS = 20;
 const DOWNLOAD_DESTINATION_ERROR = "Could not prepare the Downloads folder.";
 const DOWNLOAD_DELETE_ERROR = "Could not delete the downloaded file.";
+const DOWNLOAD_RESUME_BLOCKED_ERROR = "A file with this name appeared in the folder, so the download was not resumed. Download it again.";
 const DOWNLOAD_UNAVAILABLE_ERROR = "This download is no longer available. Open the link again.";
 // How long an explicit approval waits for Chromium to request the file again.
 const DOWNLOAD_APPROVAL_TTL_MS = 60_000;
@@ -69,36 +114,25 @@ function requestedURL(item: DownloadItemLike): string {
 	return item.getURLChain()[0] || item.getURL();
 }
 
-function downloadSource(url: string): string {
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol === "blob:") return new URL(parsed.pathname).host;
-		return parsed.host;
-	} catch {
-		return "";
-	}
-}
-
 function publicDownload(download: StoredDownload): BrowserDownload {
-	const { savePath, superseded, ...safe } = download;
-	return { ...safe, fileRemovable: download.status === "completed" && superseded !== true && existsSync(savePath) };
+	const { savePath, superseded, ownerSessionId, projectId, rootDir, failure, markOfTheWeb, ...safe } = download;
+	void ownerSessionId; void projectId; void failure; void markOfTheWeb;
+	return {
+		...safe,
+		...(rootDir && download.status !== "blocked" ? { folderName: path.basename(rootDir) } : {}),
+		fileRemovable: download.status === "completed" && superseded !== true && existsSync(savePath),
+	};
 }
 
-function safeFilename(value: string): string {
-	const fileName = path.basename(value.trim()).replace(/[. ]+$/u, "");
-	return fileName && fileName !== "." && fileName !== ".." ? fileName : "download";
-}
+const INTERRUPTED_MESSAGE = "The download did not finish: the server stopped sending the file or refused the request.";
 
-function collisionSafePath(directory: string, fileName: string, unavailable: Set<string>): string {
-	const parsed = path.parse(fileName);
-	let candidate = path.join(directory, fileName);
-	let suffix = 1;
-	while (existsSync(candidate) || unavailable.has(candidate.toLowerCase())) {
-		candidate = path.join(directory, `${parsed.name} (${suffix})${parsed.ext}`);
-		suffix += 1;
-	}
-	return candidate;
-}
+const REASON_TEXT: Record<BrowserDownloadReason, string> = {
+	"risky-type": "This type of file can run code, so it waits for the user to allow it in the Downloads list.",
+	"too-many": "This tab started many downloads in a short time, so this one waits for the user to allow it.",
+	"too-large": "This file is large, or this tab downloaded a lot lately, so it waits for the user to allow it.",
+	"ask-first": "This project is set to ask before saving a download, so it waits for the user to allow it.",
+	"no-folder": "No safe folder is set for this project, so the download waits for the user to allow it.",
+};
 
 // Expects newest first, and keeps the newest of each kind.
 function withinLimits(downloads: StoredDownload[]): StoredDownload[] {
@@ -106,11 +140,6 @@ function withinLimits(downloads: StoredDownload[]): StoredDownload[] {
 	let history = 0;
 	return downloads.filter((download) =>
 		download.status === "blocked" ? ++blocked <= MAX_BLOCKED_DOWNLOADS : ++history <= MAX_DOWNLOAD_HISTORY);
-}
-
-function isInsideDirectory(directory: string, candidate: string): boolean {
-	const relative = path.relative(path.resolve(directory), path.resolve(candidate));
-	return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function isStoredDownload(value: unknown): value is StoredDownload {
@@ -152,9 +181,28 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 	}>();
 	const reservedPaths = new Set<string>();
 	const removingItems = new Set<string>();
+	// The last time (per Ayo session) the agent did something in its browser:
+	// "wait --download" only looks at downloads that began after it.
+	const lastActionAt = new Map<string, number>();
+	const limiter = createAutoSaveLimiter();
+	const platform = options.platform ?? process.platform;
+	const clock = (): number => (options.now ?? Date.now)();
+	let ownerOf = options.ownerOf;
 	let disposed = false;
 	let downloads: StoredDownload[] = [];
 	let error = "";
+
+	// A row's file belongs to the folder it was saved in. That folder has to be
+	// one the app saved into (the old Downloads folder, Downloads\Ayo, or a
+	// project folder the user chose), and the file has to be inside it, so a
+	// row can never lead to deleting or opening something elsewhere.
+	const rowRoot = (download: Pick<StoredDownload, "rootDir">): string => download.rootDir ?? options.downloadsDirectory;
+	const fileBelongsToRow = (download: Pick<StoredDownload, "rootDir" | "savePath">): boolean => {
+		const root = rowRoot(download);
+		const knownRoot = isSameDirectory(root, options.downloadsDirectory) ||
+			(options.settings?.isKnownFolder(root, options.downloadsDirectory) ?? false);
+		return knownRoot && isInsideDirectory(root, download.savePath);
+	};
 
 	try {
 		const parsed = JSON.parse(readFileSync(options.historyPath, "utf8")) as unknown;
@@ -162,7 +210,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			const seenPaths = new Set<string>();
 			downloads = parsed
 				.filter((download): download is StoredDownload =>
-					isStoredDownload(download) && isInsideDirectory(options.downloadsDirectory, download.savePath))
+					isStoredDownload(download) && fileBelongsToRow(download))
 				.map((download) => {
 					const key = download.savePath;
 					const superseded = download.superseded === true || seenPaths.has(key);
@@ -259,28 +307,33 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		event: DownloadEventLike,
 		item: DownloadItemLike,
 		session: DownloadSessionLike,
-		webContents?: DownloadWebContentsLike,
+		webContents: DownloadWebContentsLike | undefined,
+		reason: BrowserDownloadReason,
+		owner: DownloadOwner | undefined,
 	): void => {
 		event.preventDefault();
 		const url = requestedURL(item);
-		const now = (options.now ?? Date.now)();
+		const now = clock();
 		// Only a repeat from the same tab is the same request. Another profile or
 		// tab asking for this URL gets its own row, so the file a row shows is
 		// always the one that row's Download fetches.
 		const existing = [...blockedRequests].find(([, request]) =>
 			request.url === url && request.session === session && request.webContents === webContents)?.[0];
 		if (existing) {
-			downloads = downloads.map((download) => download.id === existing ? { ...download, updatedAt: now } : download);
+			downloads = downloads.map((download) => download.id === existing ? { ...download, reason, updatedAt: now } : download);
 			publish();
 			return;
 		}
 		const id = (options.createId ?? randomUUID)();
-		blockedRequests.set(id, { url, session, webContents });
+		blockedRequests.set(id, { url, session, webContents, owner });
 		const download: StoredDownload = {
 			id,
-			fileName: safeFilename(item.getFilename()),
+			fileName: cleanDownloadFileName(item.getFilename()),
 			savePath: "",
-			source: downloadSource(url),
+			source: downloadHost(url),
+			reason,
+			...(owner ? { ownerSessionId: owner.sessionId } : {}),
+			...(owner?.project ? { projectId: owner.project.id } : {}),
 			receivedBytes: 0,
 			totalBytes: Math.max(0, item.getTotalBytes()),
 			status: "blocked",
@@ -299,42 +352,59 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		publish();
 	};
 
-	const begin = (item: DownloadItemLike, id: string): void => {
-		// The replayed request can report a different name than the one the user
-		// approved (a blob link loses its download attribute), so the approved
-		// row's name is the one that is saved.
-		const approved = downloads.find((download) => download.id === id);
-		const source = approved?.source;
-		const fileName = approved?.fileName ?? safeFilename(item.getFilename());
-		blockedRequests.delete(id);
-		downloads = downloads.filter((download) => download.id !== id);
+	type StartOptions = {
+		id: string;
+		fileName: string;
+		folder: string;
+		source?: string;
+		owner?: DownloadOwner;
+		// Set when the app is saving by itself, so a file that turns out to be
+		// larger than allowed can be put back to wait for the user.
+		auto?: { session: DownloadSessionLike; webContents?: DownloadWebContentsLike; tabKey: string; sizeKnown: boolean };
+	};
+
+	// Gives the download its file and starts tracking it. The same request
+	// Chromium made keeps going, so a POST, a one-time link or a blob works.
+	const start = (item: DownloadItemLike, startOptions: StartOptions): boolean => {
+		const { id, fileName, folder, source, owner, auto } = startOptions;
 		let savePath: string;
 		try {
-			mkdirSync(options.downloadsDirectory, { recursive: true });
-			savePath = collisionSafePath(options.downloadsDirectory, fileName, reservedPaths);
-			item.setSavePath(savePath);
-		} catch {
+			mkdirSync(folder, { recursive: true });
+			savePath = createUniqueFile(folder, fileName, reservedPaths);
 			try {
-				item.cancel();
-			} catch {
-				// The destination failure remains the useful error for the user.
+				item.setSavePath(savePath);
+			} catch (setSavePathError) {
+				removeEmptyPlaceholder(savePath);
+				throw setSavePathError;
 			}
-			error = DOWNLOAD_DESTINATION_ERROR;
-			publish();
-			return;
+		} catch {
+			if (!auto) {
+				try {
+					item.cancel();
+				} catch {
+					// The destination failure remains the useful error for the user.
+				}
+				error = DOWNLOAD_DESTINATION_ERROR;
+				publish();
+			}
+			return false;
 		}
 		error = "";
-		const now = (options.now ?? Date.now)();
+		const now = clock();
 		reservedPaths.add(savePath.toLowerCase());
 		downloads = downloads.map((download) => download.savePath === savePath
 			? { ...download, superseded: true }
 			: download);
 		activeItems.set(id, item);
+		options.settings?.remember(folder);
 		const download: StoredDownload = {
 			id,
 			fileName: path.basename(savePath),
 			savePath,
+			rootDir: folder,
 			...(source ? { source } : {}),
+			...(owner ? { ownerSessionId: owner.sessionId } : {}),
+			...(owner?.project ? { projectId: owner.project.id } : {}),
 			receivedBytes: Math.max(0, item.getReceivedBytes()),
 			totalBytes: Math.max(0, item.getTotalBytes()),
 			status: "progressing",
@@ -345,7 +415,17 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		};
 		downloads = withinLimits([download, ...downloads]);
 		publish(true);
+		let tooLarge = false;
 		const updated = (_event: unknown, updateState: "progressing" | "interrupted") => {
+			// An interrupted download can stay resumable for a long time, and Chromium
+			// keeps what it received in its own temporary file, so the empty file made
+			// for it is not left behind in the folder.
+			if (updateState === "interrupted") removeEmptyPlaceholder(savePath);
+			// A file whose size was not announced is checked while it arrives.
+			if (auto && !auto.sizeKnown && !tooLarge && item.getReceivedBytes() > limiter.maxFileBytes) {
+				tooLarge = true;
+				item.cancel();
+			}
 			updateItem(id, item, updateState === "interrupted" ? "interrupted" : undefined);
 			publish();
 		};
@@ -354,12 +434,104 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			activeItemListeners.delete(id);
 			reservedPaths.delete(savePath.toLowerCase());
 			updateItem(id, item, doneState);
+			if (doneState !== "completed") removeEmptyPlaceholder(savePath);
+			if (tooLarge && auto) {
+				// Too large for saving by itself: it waits for the user instead.
+				downloads = downloads.filter((candidate) => candidate.id !== id);
+				block({ preventDefault: () => undefined }, item, auto.session, auto.webContents, "too-large", owner);
+				publish(true);
+				return;
+			}
+			const markOfTheWeb = doneState === "completed" ? ensureMarkOfTheWeb(savePath, platform) : undefined;
+			if (doneState === "completed" && auto && !auto.sizeKnown) limiter.addBytes(auto.tabKey, clock(), item.getReceivedBytes(), owner?.sessionId);
+			const failure = doneState === "interrupted" ? INTERRUPTED_MESSAGE : doneState === "cancelled" ? "The download was cancelled." : undefined;
+			downloads = downloads.map((candidate) => candidate.id === id
+				? { ...candidate, ...(failure ? { failure } : {}), ...(markOfTheWeb ? { markOfTheWeb } : {}) }
+				: candidate);
 			publish(true);
 		};
 		activeItemListeners.set(id, { item, updated, done });
 		item.on("updated", updated);
 		item.once("done", done);
+		return true;
 	};
+
+	// The user allowed a blocked download, and Chromium asked for it again.
+	const begin = (item: DownloadItemLike, id: string): void => {
+		// The replayed request can report a different name than the one the user
+		// approved (a blob link loses its download attribute), so the approved
+		// row's name is the one that is saved.
+		const approved = downloads.find((download) => download.id === id);
+		const owner = blockedRequests.get(id)?.owner;
+		blockedRequests.delete(id);
+		downloads = downloads.filter((download) => download.id !== id);
+		start(item, {
+			id,
+			fileName: approved?.fileName ?? cleanDownloadFileName(item.getFilename()),
+			folder: options.settings?.approvedFolder(owner?.project) ?? options.downloadsDirectory,
+			source: approved?.source,
+			owner,
+		});
+	};
+
+	// A download nobody approved yet: saved by itself when the project's
+	// settings, the file type and the limits all allow it, otherwise it waits.
+	const decide = (
+		event: DownloadEventLike,
+		item: DownloadItemLike,
+		session: DownloadSessionLike,
+		tab: DownloadWebContentsLike | undefined,
+	): void => {
+		const owner = ownerOf?.(tab);
+		const settings = options.settings;
+		if (!settings || !owner) return block(event, item, session, tab, "ask-first", owner);
+		// Fail closed: the project's own choice (a folder, or asking first) cannot be read.
+		if (owner.projectUnknown) return block(event, item, session, tab, "no-folder", owner);
+		const target = settings.resolve(owner.project);
+		if (target.mode === "ask") return block(event, item, session, tab, target.reason, owner);
+		const fileName = cleanDownloadFileName(item.getFilename());
+		if (isRiskyDownloadName(fileName)) return block(event, item, session, tab, "risky-type", owner);
+		const tabKey = `${owner.sessionId}:${tab?.id ?? 0}`;
+		const totalBytes = Math.max(0, item.getTotalBytes());
+		const claimedAt = clock();
+		const refusal = limiter.acquire(tabKey, claimedAt, totalBytes, owner.sessionId);
+		if (refusal) return block(event, item, session, tab, refusal, owner);
+		const saved = start(item, {
+			id: (options.createId ?? randomUUID)(),
+			fileName,
+			folder: target.folder,
+			source: downloadHost(requestedURL(item)),
+			owner,
+			auto: { session, webContents: tab, tabKey, sizeKnown: totalBytes > 0 },
+		});
+		if (!saved) {
+			limiter.release(tabKey, claimedAt, totalBytes, owner.sessionId);
+			block(event, item, session, tab, "no-folder", owner);
+		}
+	};
+
+	const agentStatus = (download: StoredDownload): BrowserAgentDownload["status"] =>
+		download.status === "blocked" ? "waiting"
+			: download.status === "progressing" || download.status === "paused" ? "downloading"
+			: download.status === "completed" ? "completed"
+			: download.status === "cancelled" ? "cancelled"
+			: "failed";
+	const agentDownload = (download: StoredDownload): BrowserAgentDownload => {
+		const hasFile = download.status === "completed" || download.status === "progressing" || download.status === "paused";
+		const reason = download.status === "blocked" && download.reason ? REASON_TEXT[download.reason] : download.failure;
+		return {
+			id: download.id,
+			file: download.fileName,
+			path: hasFile ? download.savePath : "",
+			size: download.status === "completed" ? download.receivedBytes : Math.max(download.totalBytes, download.receivedBytes),
+			status: agentStatus(download),
+			...(reason ? { reason } : {}),
+			...(download.source ? { host: download.source } : {}),
+		};
+	};
+	const downloadError = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+	const ownDownloads = (sessionId: string): StoredDownload[] =>
+		downloads.filter((download) => download.ownerSessionId === sessionId);
 
 	return {
 		attach(session: DownloadSessionLike | undefined): void {
@@ -369,7 +541,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 				const tab = webContents ?? undefined;
 				const approvedId = takeApproval(item, session, tab);
 				if (approvedId) begin(item, approvedId);
-				else block(event, item, session, tab);
+				else decide(event, item, session, tab);
 			};
 			attachedSessions.set(session, listener);
 			session.on("will-download", listener);
@@ -399,6 +571,47 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			}
 		},
 		list: state,
+		// The browser host says which Ayo session (and project) a tab belongs to.
+		setOwnerResolver(resolver: typeof ownerOf): void {
+			ownerOf = resolver;
+		},
+		// The agent's view: only this Ayo session's own downloads, oldest first.
+		listForSession(sessionId: string): BrowserAgentDownload[] {
+			return ownDownloads(sessionId).slice().reverse().map(agentDownload);
+		},
+		// Called when the agent does something in its browser. Downloads that
+		// begin after this belong to that action.
+		markAction(sessionId: string): number {
+			const now = clock();
+			lastActionAt.set(sessionId, now);
+			return now;
+		},
+		startedSince(sessionId: string, since: number): BrowserAgentDownload[] {
+			return ownDownloads(sessionId).filter((download) => download.startedAt >= since).reverse().map(agentDownload);
+		},
+		// Waits for the download the last action started and returns it once the
+		// file is saved. Fails in plain words when it cannot be.
+		async waitForDownload(sessionId: string, timeoutMs: number, signal?: AbortSignal): Promise<BrowserAgentDownload> {
+			const since = lastActionAt.get(sessionId) ?? 0;
+			const deadline = Date.now() + timeoutMs;
+			for (;;) {
+				if (signal?.aborted) throw downloadError("BROWSER_COMMAND_CANCELED", "The browser command was cancelled.");
+				const latest = ownDownloads(sessionId).filter((download) => download.startedAt >= since)[0];
+				if (latest?.status === "completed") return agentDownload(latest);
+				if (latest?.status === "blocked") {
+					throw downloadError("DOWNLOAD_WAITING_FOR_APPROVAL", `The download of ${latest.fileName} is waiting for the user's approval. ${latest.reason ? REASON_TEXT[latest.reason] : ""}`.trim());
+				}
+				if (latest?.status === "interrupted") throw downloadError("DOWNLOAD_FAILED", `The download of ${latest.fileName} failed. ${latest.failure ?? INTERRUPTED_MESSAGE}`);
+				if (latest?.status === "cancelled") throw downloadError("DOWNLOAD_CANCELLED", `The download of ${latest.fileName} was cancelled.`);
+				if (Date.now() >= deadline) {
+					throw downloadError(
+						latest ? "DOWNLOAD_TIMEOUT" : "DOWNLOAD_NOT_STARTED",
+						latest ? `The download of ${latest.fileName} did not finish in time.` : "No download started after the last browser action.",
+					);
+				}
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+		},
 		async action(input: BrowserDownloadActionInput): Promise<BrowserDownloadsState> {
 			if (!input || typeof input.id !== "string") throw new Error("Invalid download action");
 			const download = downloads.find((candidate) => candidate.id === input.id);
@@ -432,6 +645,12 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 					return publish(true);
 				case "resume":
 					if (!item) throw new Error("Download is no longer active");
+					// The empty file was removed when the download broke off. Make it
+					// again, and never resume over a file someone else put there.
+					if (!reclaimPlaceholder(download.savePath)) {
+						item.cancel();
+						throw new Error(DOWNLOAD_RESUME_BLOCKED_ERROR);
+					}
 					item.resume();
 					updateItem(input.id, item, "progressing");
 					return publish(true);
@@ -440,13 +659,13 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 					item.cancel();
 					return state();
 				case "open": {
-					if (download.status !== "completed" || !existsSync(download.savePath)) throw new Error("Downloaded file is unavailable");
+					if (download.status !== "completed" || !existsSync(download.savePath) || !fileBelongsToRow(download)) throw new Error("Downloaded file is unavailable");
 					const error = await options.shell.openPath(download.savePath);
 					if (error) throw new Error(error);
 					return state();
 				}
 				case "show":
-					if (download.status !== "completed" || !existsSync(download.savePath)) throw new Error("Downloaded file is unavailable");
+					if (download.status !== "completed" || !existsSync(download.savePath) || !fileBelongsToRow(download)) throw new Error("Downloaded file is unavailable");
 					options.shell.showItemInFolder(download.savePath);
 					return state();
 				case "remove": {
@@ -457,7 +676,8 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 					removingItems.add(input.id);
 					try {
 						if (download.status === "completed" && download.superseded !== true && !reservedPaths.has(key) && existsSync(download.savePath)) {
-							if (!isInsideDirectory(options.downloadsDirectory, download.savePath)) {
+							// Only inside the folder this row was saved in, never elsewhere.
+							if (!fileBelongsToRow(download)) {
 								throw new Error(DOWNLOAD_DELETE_ERROR);
 							}
 							const file = lstatSync(download.savePath);

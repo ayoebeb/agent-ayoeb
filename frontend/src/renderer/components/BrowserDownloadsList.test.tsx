@@ -5,6 +5,31 @@ import { BrowserDownloadsList } from "./BrowserDownloadsList";
 
 describe("BrowserDownloadsList", () => {
 	it.each([
+		["risky-type", "Can run code · waiting for your approval"],
+		["too-many", "Many downloads at once · waiting for your approval"],
+		["too-large", "Large file · waiting for your approval"],
+		["ask-first", "This project asks first · waiting for your approval"],
+		["no-folder", "No safe folder yet · waiting for your approval"],
+	] as const)("says why a %s download waits", (reason, text) => {
+		render(<BrowserDownloadsList downloads={[{
+			id: "d1", fileName: "setup.exe", receivedBytes: 0, totalBytes: 0, status: "blocked", reason,
+			startedAt: 1, updatedAt: 1,
+		}]} onAction={vi.fn()} />);
+		expect(screen.getByText(text)).toBeInTheDocument();
+	});
+
+	it("shows the folder a file was saved in, with a way to open it", async () => {
+		const onAction = vi.fn();
+		render(<BrowserDownloadsList downloads={[{
+			id: "d1", fileName: "report.csv", receivedBytes: 10, totalBytes: 10, status: "completed", active: false,
+			folderName: "Demo Shop", fileRemovable: true, startedAt: 1, updatedAt: 2,
+		}]} onAction={onAction} />);
+		expect(screen.getByText("Saved in Demo Shop")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Show report.csv in File Explorer" }));
+		expect(onAction).toHaveBeenCalledExactlyOnceWith("d1", "show");
+	});
+
+	it.each([
 		["progressing", true, true, "Cancel report.txt", "cancel"],
 		["paused", true, true, "Cancel report.txt", "cancel"],
 		["interrupted", true, false, "Cancel report.txt", "cancel"],

@@ -254,6 +254,8 @@ export const aoBridge: AoBridge =
 				list: async () => ({ downloads: [] }),
 				action: async () => ({ downloads: [] }),
 				clear: async () => ({ downloads: [] }),
+				getProjectSettings: async (input) => ({ projectId: input.projectId, folder: null, defaultFolder: "", effectiveFolder: null, askFirst: false }),
+				setProjectSettings: async (input) => ({ projectId: input.projectId, folder: input.folder ?? null, defaultFolder: "", effectiveFolder: null, askFirst: input.askFirst ?? false }),
 				onChanged: () => () => { /* preview has no native download events */ },
 			},
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),

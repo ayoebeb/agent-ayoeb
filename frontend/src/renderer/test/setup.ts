@@ -345,6 +345,8 @@ if (typeof window !== "undefined") {
 				list: async () => ({ downloads: [] }),
 				action: async () => ({ downloads: [] }),
 				clear: async () => ({ downloads: [] }),
+				getProjectSettings: async (input: { projectId: string }) => ({ projectId: input.projectId, folder: null, defaultFolder: '', effectiveFolder: null, askFirst: false }),
+				setProjectSettings: async (input: { projectId: string }) => ({ projectId: input.projectId, folder: null, defaultFolder: '', effectiveFolder: null, askFirst: false }),
 				onChanged: () => () => { /* no-op test subscription */ },
 			},
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),

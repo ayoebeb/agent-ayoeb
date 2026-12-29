@@ -23,7 +23,7 @@ var browserTelemetryActions = map[string]struct{}{
 	"tab-select": {}, "tab-close": {}, "scroll": {}, "select": {}, "check": {}, "uncheck": {}, "get": {}, "wait": {},
 	"screenshot": {}, "network-start": {}, "network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {}, "devtools-open": {}, "devtools-close": {},
-	"target": {},
+	"target": {}, "downloads": {},
 }
 
 // BrowserService authorizes and executes session-scoped browser operations.
@@ -200,7 +200,7 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 		case "STALE_REFERENCE", "TAB_NOT_FOUND", "BROWSER_TARGET_MISMATCH":
 			status = http.StatusConflict
 			typeName = "conflict"
-		case "AGENT_BROWSER_TIMEOUT":
+		case "AGENT_BROWSER_TIMEOUT", "DOWNLOAD_TIMEOUT":
 			status = http.StatusGatewayTimeout
 			typeName = "timeout"
 		case "BROWSER_TARGET_UNAVAILABLE", "BROWSER_AUTOMATION_UNAVAILABLE", "AGENT_BROWSER_NOT_INSTALLED",

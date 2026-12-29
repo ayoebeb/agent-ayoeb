@@ -6009,6 +6009,37 @@ func TestACPDriverUnsupportedAdditionalDirectoriesStillFail(t *testing.T) {
 	}
 }
 
+func TestQwenBareModelResolvesToTheAuthSuffixedID(t *testing.T) {
+	choices := []ports.ChatConfigOptionChoice{
+		{Value: "qwen4-35b(openai)"},
+		{Value: "qwen4-35b-instruct(openai)"},
+		{Value: "shared(openai)"},
+		{Value: "shared(anthropic)"},
+		{Value: "exact"},
+		{Value: "exact(openai)"},
+		{Value: "tuned(v2)(openai)"},
+	}
+	for requested, want := range map[string]string{
+		"qwen4-35b":         "qwen4-35b(openai)",
+		"qwen4-35b(openai)": "qwen4-35b(openai)",
+		"exact":             "exact",
+		"tuned(v2)":         "tuned(v2)(openai)",
+		"shared(anthropic)": "shared(anthropic)",
+		"shared":            "", // several auth types
+		"tuned":             "",
+		"qwen4":             "",
+		"":                  "",
+	} {
+		got, ok := resolveModelChoice(domain.HarnessQwen, choices, requested)
+		if got != want || ok != (want != "") {
+			t.Errorf("resolveModelChoice(%q) = %q, %v; want %q", requested, got, ok, want)
+		}
+	}
+	if got, ok := resolveModelChoice(domain.HarnessKimi, choices, "qwen4-35b"); ok {
+		t.Errorf("another harness resolved the bare id to %q", got)
+	}
+}
+
 func TestProviderPrefixedModelAliasesStayHermesOnly(t *testing.T) {
 	choices := []ports.ChatConfigOptionChoice{{Value: "openrouter:model"}}
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessCursor, domain.HarnessCline} {

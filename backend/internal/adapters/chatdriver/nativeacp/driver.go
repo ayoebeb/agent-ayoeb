@@ -7,10 +7,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -82,6 +86,10 @@ type Config struct {
 	VersionProbe VersionProbe
 	// QuickStop: see acpdriver.Config.QuickStop.
 	QuickStop bool
+	// BypassNpmShim starts the program behind a Windows npm `.cmd` launcher
+	// directly. Set it when Configure can pass more than the 8,191 characters
+	// cmd.exe accepts, such as a system prompt. See binaryutil.ResolveNpmShimArgv.
+	BypassNpmShim bool
 }
 
 // New creates a Chat driver that launches the exact executable resolved by the
@@ -158,9 +166,13 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			for key, value := range overrides {
 				env[key] = value
 			}
+			argv := append([]string{binary}, args...)
+			if cfg.BypassNpmShim {
+				argv = binaryutil.ResolveNpmShimArgv(argv, lookPathIn(env))
+			}
 			return acpdriver.Launch{
-				Command: binary,
-				Args:    append([]string(nil), args...),
+				Command: argv[0],
+				Args:    argv[1:],
 				Env:     env,
 			}, nil
 		},
@@ -184,5 +196,26 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		EncodeProviderConversationID: cfg.EncodeProviderConversationID,
 		DecodeProviderConversationID: cfg.DecodeProviderConversationID,
 		QuickStop:                    cfg.QuickStop,
+	}
+}
+
+// lookPathIn searches the PATH the agent is launched with, as its npm launcher
+// would, and falls back to the daemon's own when env sets none.
+func lookPathIn(env map[string]string) func(string) (string, error) {
+	return func(name string) (string, error) {
+		for key, value := range env {
+			if !strings.EqualFold(key, "PATH") {
+				continue
+			}
+			for _, dir := range filepath.SplitList(value) {
+				if !filepath.IsAbs(dir) {
+					continue
+				}
+				if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+					return path, nil
+				}
+			}
+		}
+		return exec.LookPath(name)
 	}
 }

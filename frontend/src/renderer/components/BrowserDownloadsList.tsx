@@ -1,8 +1,16 @@
 import { Ban, Folder, FolderOpen, Pause, Play, Trash2, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import type { BrowserDownload, BrowserDownloadAction } from "../../shared/browser-downloads";
+import type { BrowserDownload, BrowserDownloadAction, BrowserDownloadReason } from "../../shared/browser-downloads";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
+
+const REASON_KEYS = {
+	"risky-type": "browser.downloads.reasonRisky",
+	"too-many": "browser.downloads.reasonTooMany",
+	"too-large": "browser.downloads.reasonTooLarge",
+	"ask-first": "browser.downloads.reasonAskFirst",
+	"no-folder": "browser.downloads.reasonNoFolder",
+} as const satisfies Record<BrowserDownloadReason, string>;
 
 function formatBytes(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -55,9 +63,11 @@ export function BrowserDownloadsList({
 				);
 				const blocked = download.status === "blocked";
 				const terminalStatus = blocked
-					? t(download.source ? "browser.downloads.blockedFrom" : "browser.downloads.blocked", { source: download.source })
+					? download.reason && REASON_KEYS[download.reason]
+						? t(REASON_KEYS[download.reason])
+						: t(download.source ? "browser.downloads.blockedFrom" : "browser.downloads.blocked", { source: download.source })
 					: download.status === "completed"
-					? t("browser.downloads.completed")
+					? download.folderName ? t("browser.downloads.savedIn", { folder: download.folderName }) : t("browser.downloads.completed")
 					: download.status === "cancelled"
 						? t("browser.downloads.cancelled")
 						: t("browser.downloads.interrupted");

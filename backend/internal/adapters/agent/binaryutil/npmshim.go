@@ -1,25 +1,4 @@
-// Windows npm shim resolution: AO resolves the dsh binary to the `.cmd` batch
-// shim npm installs into its global bin directory. Windows cannot start a batch
-// file directly — CreateProcess hands it to cmd.exe, whose `/c` input line is
-// capped near 8,191 characters — so the standing-instructions prepend (which
-// puts the whole role prompt in argv) dies with "The command line is too long."
-// before the harness reads any instruction.
-//
-// resolveWindowsShimArgv parses that shim and rewrites the argv to start the
-// program the shim would have run: a Node runtime plus the package entry
-// point. That launch goes through CreateProcess directly, which allows 32,767
-// characters, and keeps prompts containing `<`, `>`, `&`, `|`, and newlines out
-// of cmd.exe's parser.
-//
-// The rewrite is conservative and mirrors the semantics of the generic
-// agentlaunch shim resolver (see PR #6239): argv is returned unchanged unless
-// the shim parses to a Node-backed npm invocation whose entry point exists and
-// a Node runtime can be located. An unrecognized or broken install therefore
-// still fails through the original cmd.exe path with its own error. Native
-// `.exe` binaries are never touched, and once the generic resolver ships at the
-// session-manager boundary this package-local rewrite stays a no-op there —
-// the resolver will find no batch file in an already-rewritten argv.
-package deepseekharness
+package binaryutil
 
 import (
 	"os"
@@ -39,22 +18,50 @@ type npmShimProgram struct {
 	Target string
 }
 
-// resolveWindowsShimArgv rewrites a launch argv whose program is a Windows npm
-// command shim so the shim's own target is started directly. It returns argv
-// unchanged when it is not a batch shim, when the shim cannot be parsed, or
-// when its target or a Node runtime is missing.
-func resolveWindowsShimArgv(argv []string, lookPath func(string) (string, error)) []string {
-	if len(argv) == 0 || !isWindowsBatchFile(argv[0]) {
-		return argv
+// maxShimDepth bounds how many shims ResolveNpmShimArgv follows. AO's managed
+// launcher is a shim that starts npm's shim, so one step is not enough.
+const maxShimDepth = 3
+
+// ResolveNpmShimArgv rewrites a launch argv whose program is a Windows npm
+// command shim so the shim's own target, a Node runtime plus the package entry
+// point, is started directly.
+//
+// Windows cannot start a batch file itself: it hands it to cmd.exe, whose
+// input line is capped near 8,191 characters, so a system prompt in argv dies
+// with "The command line is too long." before the agent runs. A direct launch
+// gets CreateProcess's 32,767 characters and keeps `<`, `>`, `&`, `|`, `%` and
+// newlines out of cmd.exe's parser.
+//
+// It is conservative: argv is returned unchanged when it is not a batch shim,
+// when the shim cannot be parsed, or when its target or a Node runtime is
+// missing, so a broken install still fails with its own error. lookPath finds
+// Node when none sits beside the shim; nil means exec.LookPath.
+func ResolveNpmShimArgv(argv []string, lookPath func(string) (string, error)) []string {
+	resolved := argv
+	for range maxShimDepth {
+		if len(resolved) == 0 || !isWindowsBatchFile(resolved[0]) {
+			return resolved
+		}
+		next := resolveShimOnce(resolved, lookPath)
+		if next == nil {
+			return argv
+		}
+		resolved = next
 	}
+	return argv
+}
+
+// resolveShimOnce replaces the shim in argv[0] with what it starts, or returns
+// nil when that cannot be told for certain.
+func resolveShimOnce(argv []string, lookPath func(string) (string, error)) []string {
 	shim := argv[0]
 	content, err := os.ReadFile(shim) //nolint:gosec // path is the resolved harness binary
 	if err != nil {
-		return argv
+		return nil
 	}
 	program, ok := npmShimInvocation(filepath.Dir(shim), string(content))
 	if !ok {
-		return argv
+		return nil
 	}
 
 	target := ""
@@ -64,7 +71,7 @@ func resolveWindowsShimArgv(argv []string, lookPath func(string) (string, error)
 		// back to PATH, but a shim whose entry point was removed or moved must
 		// stay untouched so the original launch still reports its own failure.
 		if !isRegularFile(program.Target) {
-			return argv
+			return nil
 		}
 		target = program.Target
 		executable = resolveNodeRuntime(filepath.Dir(shim), lookPath)
@@ -72,7 +79,7 @@ func resolveWindowsShimArgv(argv []string, lookPath func(string) (string, error)
 		executable = program.Target
 	}
 	if executable == "" || !isRegularFile(executable) {
-		return argv
+		return nil
 	}
 
 	rewritten := make([]string, 0, len(argv)+1)
@@ -93,6 +100,12 @@ func isWindowsBatchFile(path string) bool {
 	default:
 		return false
 	}
+}
+
+// isWindowsProgram reports whether path names something Windows can start: an
+// executable, or another batch shim for ResolveNpmShimArgv to follow.
+func isWindowsProgram(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".exe") || isWindowsBatchFile(path)
 }
 
 // npmShimInvocation parses an npm shim body and reports the program it runs.
@@ -183,8 +196,10 @@ func npmShimProgramFromTokens(dir string, tokens []string, interpreter string) (
 		}
 		return npmShimProgram{UsesInterpreter: true, Target: target}, true
 	}
+	// Only a program Windows can start with no arguments of its own is safe to
+	// swap in: a `.js` file would not start, and dropped arguments change it.
 	target := expandShimPath(tokens[0], dir)
-	if target == "" {
+	if target == "" || len(tokens) > 1 || !isWindowsProgram(target) {
 		return npmShimProgram{}, false
 	}
 	return npmShimProgram{Target: target}, true
@@ -204,7 +219,8 @@ func quotedTokens(line string) []string {
 	// The separator is the last `&` outside quoted tokens: a quoted npm entry
 	// path may itself contain `&` (e.g. `R&D.js`), and slicing at it would
 	// leave a half-understood shim on the cmd.exe path.
-	line = invocationSegment(line)
+	// A leading `@` only keeps cmd.exe from echoing the line.
+	line = strings.TrimPrefix(strings.TrimSpace(invocationSegment(line)), "@")
 	var tokens []string
 	var current strings.Builder
 	inQuotes := false

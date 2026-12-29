@@ -123,7 +123,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // channel that reaches the model on this path.
 // The resolved binary may be the npm `.cmd` batch shim on Windows, which
 // cmd.exe caps near 8,191 characters — shorter than a task that carries the
-// standing instructions. resolveWindowsShimArgv rewrites that argv to start the
+// standing instructions. ResolveNpmShimArgv rewrites that argv to start the
 // shim's Node target directly so the longer CreateProcess limit applies.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	if err := ctx.Err(); err != nil {
@@ -141,7 +141,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, task}, exec.LookPath), nil
+	return binaryutil.ResolveNpmShimArgv([]string{binary, "--profile", headlessProfile, task}, exec.LookPath), nil
 }
 
 // GetRestoreCommand rebuilds the argv that continues a persisted DeepSeek
@@ -174,7 +174,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, "--session-id", agentSessionID, task}, exec.LookPath), true, nil
+	return binaryutil.ResolveNpmShimArgv([]string{binary, "--profile", headlessProfile, "--session-id", agentSessionID, task}, exec.LookPath), true, nil
 }
 
 // SessionInfo surfaces the standard hook-derived session metadata. DeepSeek

@@ -14,7 +14,7 @@ describe("daemon spawn environment on Windows", () => {
 	it("passes the launcher's AO_GOCACHE on to the daemon", () => {
 		const context = vm.createContext({
 			process: { env: { AO_GOCACHE: "C:\\ao\\tools\\gocache" }, platform: "win32" },
-			path, keepDaemonAlive: () => true, stagedBundledTmuxBinary: null, desktopDataDir: "C:\\ao\\data",
+			path, keepDaemon: () => true, stagedBundledTmuxBinary: null, desktopDataDir: "C:\\ao\\data",
 			appRunId: "test-app", app: { isPackaged: false, getAppPath: () => "C:\\ao\\app" },
 			devAcpRuntimeDir: () => "C:\\ao\\acp", isDev: false, telemetryOverrides: () => ({}), cachedShellEnv: null,
 		});

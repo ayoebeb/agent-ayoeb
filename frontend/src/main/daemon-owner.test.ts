@@ -1,6 +1,36 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { keepDaemonAlive, shouldLinkOnAttach } from "./daemon-owner";
+import { keepDaemonAlive, keepDaemonByDefault, resolveKeepDaemon, shouldLinkOnAttach } from "./daemon-owner";
+
+describe("keepDaemonByDefault", () => {
+	it("is on for the packaged Windows app only", () => {
+		expect(keepDaemonByDefault("win32", true)).toBe(true);
+		expect(keepDaemonByDefault("win32", false)).toBe(false);
+		expect(keepDaemonByDefault("darwin", true)).toBe(false);
+		expect(keepDaemonByDefault("linux", true)).toBe(false);
+	});
+});
+
+describe("resolveKeepDaemon", () => {
+	it("uses the build default when AO_KEEP_DAEMON is unset, empty or unrecognized", () => {
+		for (const value of [undefined, "", "  ", "random", "2"]) {
+			expect(resolveKeepDaemon({ AO_KEEP_DAEMON: value }, true)).toBe(true);
+			expect(resolveKeepDaemon({ AO_KEEP_DAEMON: value }, false)).toBe(false);
+		}
+	});
+
+	it("lets an explicit off value stop the daemon with the app, even by default", () => {
+		for (const value of ["0", "false", "OFF", "no", " 0 "]) {
+			expect(resolveKeepDaemon({ AO_KEEP_DAEMON: value }, true)).toBe(false);
+		}
+	});
+
+	it("keeps the daemon for an explicit on value whatever the default", () => {
+		for (const value of ["1", "true", "yes", "on"]) {
+			expect(resolveKeepDaemon({ AO_KEEP_DAEMON: value }, false)).toBe(true);
+		}
+	});
+});
 
 describe("shouldLinkOnAttach", () => {
 	it('returns true when owner is "app"', () => {

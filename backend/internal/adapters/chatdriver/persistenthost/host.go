@@ -178,6 +178,32 @@ func descriptorPath(dataDir, sessionID string) (string, error) {
 	return filepath.Join(dir, "host.json"), nil
 }
 
+// maxStartupStderr bounds the provider stderr kept to explain a failed start.
+const maxStartupStderr = 4 << 10
+
+func startupStderrPath(dataDir, sessionID string) (string, error) {
+	dir, err := hostDir(dataDir, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "startup-stderr.log"), nil
+}
+
+// StartupStderr returns the end of what an ACP provider wrote to stderr when it
+// ended before opening a session, or "" when it left nothing. Read it after the
+// host is gone: the host writes it last, before releasing its lock.
+func StartupStderr(dataDir, sessionID string) string {
+	path, err := startupStderrPath(dataDir, sessionID)
+	if err != nil {
+		return ""
+	}
+	content, err := os.ReadFile(path) //nolint:gosec // path is AO-owned host state
+	if err != nil {
+		return ""
+	}
+	return string(content)
+}
+
 func lockPath(dataDir, sessionID string) (string, error) {
 	dir, err := hostDir(dataDir, sessionID)
 	if err != nil {
@@ -369,6 +395,10 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	}
 	if len(cfg.Argv) == 0 {
 		return nil, errors.New("chat host start requires provider argv")
+	}
+	// Drop what an earlier start left, so StartupStderr only explains this one.
+	if path, pathErr := startupStderrPath(cfg.DataDir, cfg.SessionID); pathErr == nil {
+		_ = os.Remove(path)
 	}
 	if err := spawnDetached(ctx, cfg); err != nil {
 		return nil, err
@@ -663,7 +693,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	child.Stderr = io.Discard
+	stderr := &aoprocess.TailBuffer{Limit: maxStartupStderr}
+	child.Stderr = stderr
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
 		return err
@@ -781,6 +812,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
 	_ = wait()
+	h.saveStartupStderr(cfg, stderr.String())
 	return runErr
 }
 
@@ -809,6 +841,23 @@ type host struct {
 type pendingRequest struct {
 	frame    []byte
 	buffered bool
+}
+
+// saveStartupStderr leaves a provider's last words for StartupStderr when it
+// ended before opening a session: the daemon only sees the connection close.
+func (h *host) saveStartupStderr(cfg Config, stderr string) {
+	if h.acp == nil || stderr == "" {
+		return
+	}
+	h.mu.Lock()
+	opened := h.acp.snapshot().SessionID != ""
+	h.mu.Unlock()
+	if opened {
+		return
+	}
+	if path, err := startupStderrPath(cfg.DataDir, cfg.SessionID); err == nil {
+		_ = os.WriteFile(path, []byte(stderr), 0o600)
+	}
 }
 
 func (h *host) accept() error {

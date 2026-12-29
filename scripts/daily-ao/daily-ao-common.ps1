@@ -1009,7 +1009,10 @@ function Get-CurrentDaemon($cfg) {
 	if (-not $run -or -not $run.port) { return $null }
 	$h = Get-DaemonHealth ([int]$run.port)
 	if (-not $h -or [int]$h.pid -ne [int]$run.pid) { return $null }
+	# The installed app runs its daemon from a copy under <AO home>\app-bin (so an
+	# update or uninstall never kills agents); the in-place binary is the old maker's.
 	$kind = if (Test-SamePath $h.executablePath $cfg.InstalledAo) { 'installed' }
+		elseif (Test-PathInside $h.executablePath (Join-Path $cfg.AoHome 'app-bin')) { 'installed' }
 		elseif (Test-PathInside $h.executablePath (Join-Path $cfg.Frontend 'daemon')) { 'daily' }
 		else { 'other' }
 	# A headless daemon (`ao daemon`) writes no owner; never assume optional fields.
@@ -1357,6 +1360,37 @@ function ConvertTo-RepointedTaskXml($cfg, [string]$Xml) {
 		$n++
 	}
 	if ($n -eq 0) { throw 'No action in this task starts the installed app.' }
+	return $doc.OuterXml
+}
+
+# The reverse of the repoint, for the switch to the new installed Ayo (see
+# scripts/windows-installer/switch-to-installed.ps1): the action that starts the
+# daily boot launcher (start-daily-ao.ps1 -Boot) becomes "<exe> --daemon-only"
+# (through conhost --headless, so no window opens). Everything else in the
+# definition stays. Returns $null when no action starts the daily boot launcher.
+function ConvertTo-InstalledBootTaskXml([string]$Xml, [string]$ExePath) {
+	$doc = [xml]$Xml
+	$ns = New-TaskXmlNs $doc
+	$n = 0
+	foreach ($e in @($doc.SelectNodes('//t:Actions/t:Exec', $ns))) {
+		$argNode = $e.SelectSingleNode('t:Arguments', $ns)
+		$argText = if ($argNode) { $argNode.InnerText } else { '' }
+		if ($argText -notmatch 'start-daily-ao\.ps1' -or $argText -notmatch '(^|\s)-Boot(\s|$)') { continue }
+		foreach ($child in @($e.ChildNodes)) { [void]$e.RemoveChild($child) }
+		# The schema wants Command, Arguments, WorkingDirectory in this order.
+		$values = [ordered]@{
+			Command          = (Join-Path $env:SystemRoot 'System32\conhost.exe')
+			Arguments        = "--headless `"$ExePath`" --daemon-only"
+			WorkingDirectory = (Split-Path $ExePath -Parent)
+		}
+		foreach ($name in $values.Keys) {
+			$node = $doc.CreateElement($name, $script:TaskNs)
+			$node.InnerText = $values[$name]
+			[void]$e.AppendChild($node)
+		}
+		$n++
+	}
+	if ($n -eq 0) { return $null }
 	return $doc.OuterXml
 }
 
@@ -1757,14 +1791,14 @@ public delegate bool EnumProc(IntPtr h, IntPtr l);
 	return $false
 }
 
-function Show-Notice([string]$Text) {
+function Show-Notice([string]$Text, [string]$Title = 'Ayo (daily)', [int]$LingerSeconds = 16) {
 	try {
 		Add-Type -AssemblyName System.Windows.Forms
 		$n = New-Object System.Windows.Forms.NotifyIcon
 		$n.Icon = [System.Drawing.SystemIcons]::Information
 		$n.Visible = $true
-		$n.ShowBalloonTip(15000, 'Ayo (daily)', $Text, [System.Windows.Forms.ToolTipIcon]::Info)
-		Start-Sleep -Seconds 16
+		$n.ShowBalloonTip(15000, $Title, $Text, [System.Windows.Forms.ToolTipIcon]::Info)
+		Start-Sleep -Seconds $LingerSeconds
 		$n.Dispose()
 	} catch { }
 }
