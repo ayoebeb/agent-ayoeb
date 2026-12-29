@@ -471,7 +471,7 @@ async function run(): Promise<void> {
 			return open?.code?.phase === "self" ? open : undefined;
 		}, "the fallback field");
 		assert.equal(fallbackCard.code?.fallback, "no_code");
-		await sleep(400);
+		await sleep(2_500); // the agent's command polls again meanwhile: the card and the permission stay
 		await signIn.answer({ id: fallbackCard.id, action: "code", code: CODE });
 		assert.deepEqual(await notFound, { outcome: "signed_in" });
 		pass("code from email, no code found");

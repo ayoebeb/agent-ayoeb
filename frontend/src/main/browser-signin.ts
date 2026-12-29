@@ -206,6 +206,8 @@ type CodeEntry = Target & {
 	final: Deferred<CodeResult>;
 	busy: boolean;
 	timer: ReturnType<typeof setTimeout>;
+	/** How many agent calls are waiting on this card right now. */
+	waiters?: number;
 };
 
 type Pending = {
@@ -239,6 +241,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const now = deps.now ?? Date.now;
 	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const lastResults = new Map<string, { tabId: string; contentsId: number; origin: string; outcome: BrowserSignInOutcome; reason?: string; at: number }>();
+	const lastCodeResults = new Map<string, { tabId: string; contentsId: number; result: CodeResult; at: number }>();
 	const pending = new Map<string, Pending>();
 	const bySession = new Map<string, string>();
 	const recentRequests = new Map<string, number[]>();
@@ -768,6 +771,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		codeEntries.delete(entry.id);
 		if (entry.ctx.entry === entry) entry.ctx.entry = undefined;
 		const result: CodeResult = { outcome, ...(reason ? { reason } : {}) };
+		// The owner typed the code (or answered) while no agent call was waiting: keep what
+		// happened for the agent's next call, as a password answer is kept.
+		if (!(entry.waiters && entry.waiters > 0) && (outcome === "signed_in" || outcome === "wrong_code" || outcome === "declined")) {
+			lastCodeResults.set(entry.ctx.sessionId, { tabId: entry.tab.tabId, contentsId: entry.tab.contents.id, result, at: now() });
+		}
 		entry.decision.resolve(result);
 		entry.final.resolve(result);
 		if (keepContext && (outcome === "signed_in" || outcome === "needs_browser")) dropContext(entry.ctx, outcome, reason);
@@ -844,10 +852,17 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		result === "pending" ? { pending: true } : { outcome: result.outcome, ...(result.reason ? { reason: result.reason } : {}) };
 
 	const waitCode = async (entry: CodeEntry, input: { waitMs: number; signal?: AbortSignal }): Promise<BrowserSignInResult> => {
-		let result = await raceTimeout(entry.decision.promise, input);
-		// The owner types the code: the agent hears how that went.
-		if (result === "owner_types") result = await raceTimeout(entry.final.promise, input);
-		return answerToAgent(result);
+		entry.waiters = (entry.waiters ?? 0) + 1;
+		try {
+			let result = await raceTimeout(entry.decision.promise, input);
+			// The owner types the code: the agent hears how that went.
+			if (result === "owner_types") result = await raceTimeout(entry.final.promise, input);
+			// Answered just as this poll ran out: give the result now.
+			if (result === "pending" && entry.finished) result = await entry.final.promise;
+			return answerToAgent(result);
+		} finally {
+			entry.waiters = Math.max(0, (entry.waiters ?? 1) - 1);
+		}
 	};
 
 	const allowGrant = (entry: CodeEntry): void => {
@@ -860,6 +875,27 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		entry.decision.resolve({ outcome: "code_allowed" });
 	};
 
+	/** Waits only for the end of the card (the owner types the code); the earlier permission answer is not repeated. */
+	const waitFinal = async (entry: CodeEntry, input: { waitMs: number; signal?: AbortSignal }): Promise<BrowserSignInResult> => {
+		entry.waiters = (entry.waiters ?? 0) + 1;
+		try {
+			let result = await raceTimeout(entry.final.promise, input);
+			if (result === "pending" && entry.finished) result = await entry.final.promise;
+			return answerToAgent(result);
+		} finally {
+			entry.waiters = Math.max(0, (entry.waiters ?? 1) - 1);
+		}
+	};
+
+	/** An answer given while no call was waiting: once, for the same tab, for a minute. */
+	const claimCodeResult = (sessionId: string, tab: SignInTab): BrowserSignInResult | undefined => {
+		const kept = lastCodeResults.get(sessionId);
+		if (!kept) return undefined;
+		lastCodeResults.delete(sessionId);
+		if (now() - kept.at >= RESULT_MEMORY_MS || kept.tabId !== tab.tabId || kept.contentsId !== tab.contents.id) return undefined;
+		return answerToAgent(kept.result);
+	};
+
 	/** The agent asks to read the sign-in code from the owner's email. Needs the owner's answer. */
 	async function requestCode(input: {
 		sessionId: string;
@@ -870,7 +906,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		noEmail?: boolean;
 	}): Promise<BrowserSignInResult> {
 		const ctx = codeContextFor(input.sessionId, input.tab);
-		if (!ctx) return { outcome: "needs_browser", reason: "no_code_step" };
+		if (!ctx) return claimCodeResult(input.sessionId, input.tab) ?? { outcome: "needs_browser", reason: "no_code_step" };
 		if (ctx.entry && !ctx.entry.finished) return waitCode(ctx.entry, input);
 		throttle(input.sessionId);
 
@@ -925,8 +961,14 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	}): Promise<BrowserSignInResult> {
 		const ctx = codeContextFor(input.sessionId, input.tab);
 		const entry = ctx?.entry;
-		if (!ctx || !entry || entry.finished) return { outcome: "no_permission" };
+		if (!ctx || !entry || entry.finished) {
+			// The owner may have typed the code between two polls of the agent's command.
+			return (input.notFound ? claimCodeResult(input.sessionId, input.tab) : undefined) ?? { outcome: "no_permission" };
+		}
 		if (input.notFound) {
+			// The card is already the owner's field (an earlier call turned it, or the owner chose
+			// to type): this call only waits for what the owner does.
+			if (entry.card.code?.phase === "self") return waitFinal(entry, input);
 			// No email access, or no code in it: the card turns into the field for the owner.
 			if (!entry.grant) return { outcome: "no_permission" };
 			entry.grant = undefined;
@@ -935,7 +977,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			delete entry.card.code!.expiresAt;
 			entry.card.createdAt = now();
 			publish();
-			return answerToAgent(await raceTimeout(entry.final.promise, input));
+			return waitFinal(entry, input);
 		}
 		const grant = entry.grant;
 		if (!grant || grant.used) return { outcome: "no_permission" };

@@ -582,6 +582,36 @@ describe("the sign-in code from email", () => {
 		expect(page.typedFor("code")).toEqual([CODE]);
 	});
 
+	it("a second --not-found poll keeps waiting for the owner instead of losing the permission", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		// The agent's command polls: the first poll turns the card into the field, then times out.
+		expect(await signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 20 })).toEqual({ pending: true });
+		expect(codeCard()?.code).toMatchObject({ phase: "self", fallback: "no_code" });
+		const second = signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 5_000 });
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code", code: CODE });
+		expect(await second).toEqual({ outcome: "signed_in" });
+		expect(page.typedFor("code")).toEqual([CODE]);
+	});
+
+	it("an owner who typed the code between two polls is heard once by the next call", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { card, ask } = await askForCode(signIn, tab);
+		await signIn.answer({ id: card.id, action: "code-allow" });
+		await ask;
+		expect(await signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 20 })).toEqual({ pending: true });
+		clock += 1_000;
+		await signIn.answer({ id: card.id, action: "code", code: CODE });
+		expect(page.typedFor("code")).toEqual([CODE]);
+		expect(await signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 50 })).toEqual({ outcome: "signed_in" });
+		expect(await signIn.enterCode({ sessionId: "s1", tab, notFound: true, waitMs: 50 })).toEqual({ outcome: "no_permission" });
+	});
+
 	it("\"Type the code myself\" takes the permission away", async () => {
 		const signIn = build();
 		const { page, tab } = await reachCodeStep(signIn);
