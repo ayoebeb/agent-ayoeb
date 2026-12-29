@@ -47,6 +47,7 @@ import {
 	type FrameInspection,
 } from "./browser-signin-policy";
 import {
+	isQrImage,
 	parseQrScan,
 	QR_REFRESH_SCRIPT,
 	QR_SCAN_SCRIPT,
@@ -1227,6 +1228,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			if (value === undefined) delete next[key];
 			else next[key] = value;
 		}
+		// Only a small PNG picture ever reaches the card; anything else is dropped and the card says it refreshes.
+		if (next.image !== undefined && !isQrImage(next.image)) {
+			delete next.image;
+			next.status = "refreshing";
+		}
 		if (JSON.stringify(next) === JSON.stringify(before)) return;
 		entry.card = { ...entry.card, qr: next as BrowserSignInQr };
 		publish();
@@ -1398,6 +1404,14 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			setQr(entry, { status: "confirm", image: undefined, pairingCode: undefined, pageCode: page.token, canRefresh: false, passwordAvailable, route });
 			return;
 		}
+		// On the phone-number or code route (or after one failed) the code is gone from the page because the
+		// owner chose another way, so "nothing readable" does not mean the sign-in worked. Only a move of the
+		// page after that route started counts. Otherwise the card stays and says that this did not work.
+		if ((route !== "scan" || qr.routeError) && !watch.navigated) {
+			watch.goneSince = undefined;
+			if (route === "code") setQr(entry, { route: "phone", routeError: "failed", status: "ready", image: undefined, pairingCode: undefined, pageCode: undefined, canRefresh: false, passwordAvailable });
+			return;
+		}
 		if (tab.contents.isLoading()) watch.goneSince = t;
 		else watch.goneSince = watch.goneSince ?? t;
 		setQr(entry, { status: "refreshing", image: undefined, pairingCode: undefined, pageCode: undefined, canRefresh: false, passwordAvailable, route });
@@ -1448,6 +1462,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		const adapter = watch?.adapter;
 		if (!watch || !adapter) return;
 		entry.busy = true;
+		// Pressing the page's own button may move or redraw the page: only a move after this counts as the page moving on.
+		watch.navigated = false;
 		let typed = false;
 		try {
 			if (!pageStillMatches(entry)) {

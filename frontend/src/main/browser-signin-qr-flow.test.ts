@@ -36,6 +36,8 @@ class QrFrame implements SignInFrame {
 	onPhonePage = false;
 	codeShown = false;
 	pairing: string | null = "ABCD1234";
+	/** The page takes its picture away when the phone-number route is started, as WhatsApp does. */
+	dropsCodeOnStart = false;
 	constructor(
 		readonly page: QrPage,
 		public url: string,
@@ -57,6 +59,7 @@ class QrFrame implements SignInFrame {
 		if (code === WA.offered) return this.offered ? "yes" : "no";
 		if (code === WA.start) {
 			this.onPhonePage = true;
+			if (this.dropsCodeOnStart) this.candidates = [];
 			return "pressed";
 		}
 		if (code === WA.focusPhone) {
@@ -551,6 +554,72 @@ describe("the code route (WhatsApp)", () => {
 		expect(opened).toEqual(["s1"]);
 		await answer(signIn, { id, action: "decline" });
 		await result;
+		signIn.dispose();
+	});
+
+	it("never says signed_in when the picture left because the owner chose the phone route and it failed", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		page.top.pairing = null;
+		page.top.dropsCodeOnStart = true;
+		const { result } = await open(signIn, page);
+		let settled: unknown;
+		void result.then((value) => (settled = value));
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		await until(() => (card()?.qr?.routeError ? card()!.qr : undefined), "the failure");
+		// Far longer than the time a vanished code needs to count as signed in.
+		for (let round = 0; round < 6; round += 1) {
+			clock += 5_000;
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		}
+		expect(settled).toBeUndefined();
+		expect(card()?.qr?.routeError).toBe("failed");
+		expect(published.some((state) => state.notices.some((notice) => notice.kind === "signed_in"))).toBe(false);
+		await answer(signIn, { id, action: "open-browser" });
+		expect(opened).toEqual(["s1"]);
+		await answer(signIn, { id, action: "decline" });
+		expect(await result).toEqual({ outcome: "declined" });
+		signIn.dispose();
+	});
+
+	it("keeps the card with an error when the shown code stops being readable", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		page.top.dropsCodeOnStart = true;
+		const { result } = await open(signIn, page);
+		let settled: unknown;
+		void result.then((value) => (settled = value));
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		await until(() => (card()?.qr?.route === "code" ? card()!.qr : undefined), "the code");
+		page.top.pairing = null; // the page layout changed: nothing matches any more
+		await until(() => (card()?.qr?.routeError ? card()!.qr : undefined), "the error");
+		for (let round = 0; round < 6; round += 1) {
+			clock += 5_000;
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		}
+		expect(settled).toBeUndefined();
+		expect(card()?.qr?.route).toBe("phone");
+		await answer(signIn, { id, action: "decline" });
+		await result;
+		signIn.dispose();
+	});
+
+	it("still ends the card when the page moves on after the owner typed the code on the phone", async () => {
+		const signIn = build();
+		const page = whatsappPage();
+		page.top.dropsCodeOnStart = true;
+		const { result } = await open(signIn, page);
+		const id = card()!.id;
+		await answer(signIn, { id, action: "qr-use-code" });
+		await answer(signIn, { id, action: "qr-phone", phone: PHONE });
+		await until(() => (card()?.qr?.route === "code" ? card()!.qr : undefined), "the code");
+		page.top.pairing = null;
+		page.navigate(`${WHATSAPP_ORIGIN}/chats`);
+		expect(await result).toEqual({ outcome: "signed_in" });
 		signIn.dispose();
 	});
 
