@@ -39,6 +39,7 @@ import {
 	parseInspection,
 	parseSignInOrigin,
 	SCRUB_SCRIPT,
+	SUBMIT_SCRIPT,
 	sameOrigin,
 	type FieldRole,
 	type FrameInspection,
@@ -120,6 +121,8 @@ export type BrowserSignInDeps = {
 	ownerPresent?: () => boolean;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
+	/** How long a script in a page may take before the page counts as not answering. */
+	scriptTimeoutMs?: number;
 };
 
 const REQUEST_LIFETIME_MS = 10 * 60_000;
@@ -132,11 +135,20 @@ const MIN_ANSWER_AGE_MS = 250;
 const FAILURE_MEMORY_MS = 10 * 60_000;
 const MAX_REQUESTS_PER_MINUTE = 6;
 const MAX_NOTICES = 5;
+const SCRIPT_TIMEOUT_MS = 4_000;
+const LOAD_WAIT_MS = 3_000;
+/** An outcome nobody was waiting for is kept this long for the agent's next call. */
+const RESULT_MEMORY_MS = 60_000;
 const MAX_PASSWORD_LENGTH = 1024;
 const MAX_ACCOUNT_LENGTH = 256;
 const MAX_CODE_LENGTH = 32;
 const CODE_PERMISSION_MS = 10 * 60_000;
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 -]{2,31}$/;
+
+class ScriptTimeout extends Error {}
+
+/** Results worth giving to the agent's next call when nobody was waiting for them. */
+const REMEMBERED_OUTCOMES = new Set<BrowserSignInOutcome>(["signed_in", "wrong_password", "needs_code", "declined"]);
 
 /** What the typing helpers need to know: a password request and a code card both are one. */
 type Target = {
@@ -213,6 +225,8 @@ type Pending = {
 	busy: boolean;
 	disposers: Array<() => void>;
 	timer: ReturnType<typeof setTimeout>;
+	/** How many agent calls are waiting on this card right now. */
+	waiters?: number;
 };
 
 type Inspection = { frame: SignInFrame; inspection: FrameInspection };
@@ -224,6 +238,7 @@ function emptyState(): BrowserSignInState {
 export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const now = deps.now ?? Date.now;
 	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const lastResults = new Map<string, { tabId: string; contentsId: number; origin: string; outcome: BrowserSignInOutcome; reason?: string; at: number }>();
 	const pending = new Map<string, Pending>();
 	const bySession = new Map<string, string>();
 	const recentRequests = new Map<string, number[]>();
@@ -269,22 +284,53 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 
 	const tabAlive = (tab: SignInTab): boolean => !tab.contents.isDestroyed();
 
-	/** Looks at the top frame and every same-origin frame. Other origins are never entered. */
-	const inspectPage = async (tab: SignInTab, origin: string): Promise<Inspection[]> => {
+	/** Runs a page script with a time limit: a page that never answers must not hang a sign-in. */
+	const runScript = (frame: SignInFrame, code: string): Promise<unknown> =>
+		new Promise<unknown>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new ScriptTimeout()), deps.scriptTimeoutMs ?? SCRIPT_TIMEOUT_MS);
+			timer.unref?.();
+			frame.executeJavaScript(code).then(
+				(value) => {
+					clearTimeout(timer);
+					resolve(value);
+				},
+				(error: unknown) => {
+					clearTimeout(timer);
+					reject(error);
+				},
+			);
+		});
+
+	/** Gives a page that is still loading a moment to finish before it is looked at. */
+	const waitForLoad = async (tab: SignInTab): Promise<void> => {
+		const until = now() + LOAD_WAIT_MS;
+		while (tabAlive(tab) && tab.contents.isLoading() && now() < until) await sleep(100);
+	};
+
+	/**
+	 * Looks at the top frame and every same-origin frame. Other origins are never
+	 * entered. `failed` says that a script threw or timed out, so "nothing found"
+	 * is not mistaken for "no login page".
+	 */
+	const inspectPageChecked = async (tab: SignInTab, origin: string): Promise<{ found: Inspection[]; failed: boolean }> => {
 		const found: Inspection[] = [];
+		let failed = false;
 		for (const frame of tab.contents.frames()) {
 			if (!sameOrigin(frame.url, origin)) continue;
 			let raw: unknown;
 			try {
-				raw = await frame.executeJavaScript(INSPECT_SCRIPT);
+				raw = await runScript(frame, INSPECT_SCRIPT);
 			} catch {
+				failed = true;
 				continue;
 			}
 			const inspection = parseInspection(raw);
 			if (inspection) found.push({ frame, inspection });
+			else failed = true;
 		}
-		return found;
+		return { found, failed };
 	};
+	const inspectPage = async (tab: SignInTab, origin: string): Promise<Inspection[]> => (await inspectPageChecked(tab, origin)).found;
 
 	const topOrigin = (tab: SignInTab): string | null => parseSignInOrigin(tab.contents.getURL())?.origin ?? null;
 
@@ -303,9 +349,10 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		let clean = true;
 		for (const frame of tab.contents.frames()) {
 			try {
-				if ((await frame.executeJavaScript(SCRUB_SCRIPT)) === true) clean = false;
-			} catch {
-				// A frame that is gone holds nothing.
+				if ((await runScript(frame, SCRUB_SCRIPT)) === true) clean = false;
+			} catch (error) {
+				// A frame that is gone holds nothing; one that does not answer may still hold it.
+				if (error instanceof ScriptTimeout) clean = false;
 			}
 		}
 		return clean;
@@ -315,16 +362,22 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		if (!tabAlive(tab)) return false;
 		for (const frame of tab.contents.frames()) {
 			try {
-				if ((await frame.executeJavaScript(HOLDS_SECRET_SCRIPT)) === true) return true;
-			} catch {
-				// A frame that is gone holds nothing.
+				if ((await runScript(frame, HOLDS_SECRET_SCRIPT)) === true) return true;
+			} catch (error) {
+				// A frame that is gone holds nothing; one that does not answer may still hold it.
+				if (error instanceof ScriptTimeout) return true;
 			}
 		}
 		return false;
 	};
 
-	/** Keeps a tab sealed after a fill until the page has moved on or no field holds text. */
-	const releaseSealLater = (tab: SignInTab): void => {
+	/**
+	 * After a fill the tab stays sealed until the page has moved on or no field
+	 * holds text. The check is finished before the agent hears the outcome, so its
+	 * next snapshot is not refused for no reason. Resolves once the check is done;
+	 * if a field still holds text the seal stays until the page navigates.
+	 */
+	const releaseSealAfterFill = async (tab: SignInTab): Promise<void> => {
 		let released = false;
 		const release = () => {
 			if (released) return;
@@ -335,9 +388,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		};
 		const stopNav = tab.contents.onNavigation(release);
 		const stopDestroyed = tab.contents.onDestroyed(release);
-		void (async () => {
+		try {
 			if (!(await holdsSecret(tab))) release();
-		})();
+		} catch {
+			// Stay sealed until the page moves on.
+		}
 	};
 
 	const settle = (entry: Pending, outcome: BrowserSignInOutcome, reason?: string): void => {
@@ -346,10 +401,27 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		dispose(entry);
 		pending.delete(entry.id);
 		if (bySession.get(entry.request.sessionId) === entry.id) bySession.delete(entry.request.sessionId);
-		if (entry.filled) releaseSealLater(entry.tab);
-		else entry.tab.unseal();
-		entry.finish(outcome, reason);
 		publish();
+		const deliver = (): void => {
+			// An outcome nobody is waiting for (the owner answered between two polls of the
+			// agent's command, or the call was aborted) is kept for the next call.
+			if (!(entry.waiters && entry.waiters > 0) && REMEMBERED_OUTCOMES.has(outcome)) {
+				lastResults.set(entry.request.sessionId, {
+					tabId: entry.tab.tabId,
+					contentsId: entry.tab.contents.id,
+					origin: entry.origin,
+					outcome,
+					...(reason ? { reason } : {}),
+					at: now(),
+				});
+			}
+			entry.finish(outcome, reason);
+		};
+		if (entry.filled) void releaseSealAfterFill(entry.tab).finally(deliver);
+		else {
+			entry.tab.unseal();
+			deliver();
+		}
 	};
 
 	const addNotice = (
@@ -383,8 +455,16 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			await entry.request.hooks.clickRef(submitRef);
 			return;
 		}
-		void frame;
-		entry.tab.contents.pressEnter();
+		// The form's own submit button runs the page's validation and handlers; a typed
+		// Enter did not reach every page. Checked again right before, never with a secret.
+		if (!pageStillMatches(entry) || !sameOrigin(frame.url, entry.origin)) return;
+		let submitted = false;
+		try {
+			submitted = (await runScript(frame, SUBMIT_SCRIPT)) === "submitted";
+		} catch {
+			submitted = false;
+		}
+		if (!submitted && pageStillMatches(entry)) entry.tab.contents.pressEnter();
 	};
 
 	/** Focuses a field of a role in this frame (or the one an agent ref names) and types into it. */
@@ -397,13 +477,15 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			focused = await focusActive(entry, role);
 		} else {
 			try {
-				focused = (await frame.executeJavaScript(focusFieldScript(role))) === true;
+				focused = (await runScript(frame, focusFieldScript(role))) === true;
 			} catch {
 				focused = false;
 			}
 		}
 		// Focus work is asynchronous: the page may have moved while it ran.
 		if (!focused || !pageStillMatches(entry) || !sameOrigin(frame.url, entry.origin)) return false;
+		// The page can still move between this check and the typing; the field was focused
+		// a moment ago in a frame of this origin, and nothing is typed into any other.
 		await entry.tab.contents.insertText(text);
 		entry.filled = true;
 		return true;
@@ -413,6 +495,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const focusActive = async (entry: Target, role: FieldRole): Promise<boolean> => {
 		const script = `(() => {
   const field = document.activeElement;
+  if (!document.hasFocus()) return false;
   if (!field || field.tagName !== 'INPUT') return false;
   const type = (field.getAttribute('type') || 'text').toLowerCase();
   const role = ${JSON.stringify(role)};
@@ -425,7 +508,7 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		for (const frame of entry.tab.contents.frames()) {
 			if (!sameOrigin(frame.url, entry.origin)) continue;
 			try {
-				if ((await frame.executeJavaScript(script)) === true) return true;
+				if ((await runScript(frame, script)) === true) return true;
 			} catch {
 				// Try the next frame.
 			}
@@ -445,6 +528,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			const origin = topOrigin(entry.tab);
 			const seen = origin ? await inspectPage(entry.tab, origin) : [];
 			const loading = entry.tab.contents.isLoading();
+			// Another site (an identity provider, say) with its own form is not this site's answer:
+			// no wrong password, no failure, no change to saved logins.
+			if (origin !== entry.origin && seen.some((item) => item.inspection.password > 0 || item.inspection.code > 0 || item.inspection.captcha)) {
+				return "needs_browser";
+			}
 			if (seen.some((item) => item.inspection.captcha)) return "needs_browser";
 			if (seen.some((item) => item.inspection.code > 0)) return "needs_code";
 			const password = seen.some((item) => item.inspection.password > 0);
@@ -710,7 +798,16 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		ctx.disposers.push(
 			tab.contents.onNavigation(() => {
 				// Our own submit, a reload or a late event for the same address changes nothing; a new page does.
-				if (ctx.busy || tab.contents.getURL() === ctx.url) return;
+				if (ctx.busy || tab.contents.getURL() === ctx.url) {
+					// A navigation starts before the address changes: look again a moment later.
+					const recheck = setTimeout(() => {
+						if (contexts.get(sessionId) === ctx && !ctx.busy && tabAlive(tab) && tab.contents.getURL() !== ctx.url) {
+							dropContext(ctx, "needs_browser", "page_changed");
+						}
+					}, 300);
+					recheck.unref?.();
+					return;
+				}
 				dropContext(ctx, "needs_browser", "page_changed");
 			}),
 			tab.contents.onDestroyed(() => dropContext(ctx, "needs_browser", "tab_closed")),
@@ -722,7 +819,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 	const codeContextFor = (sessionId: string, tab: SignInTab): CodeContext | undefined => {
 		const ctx = contexts.get(sessionId);
 		if (!ctx || !sameTab(ctx.tab, tab) || !tabAlive(tab)) return undefined;
-		if (topOrigin(tab) !== ctx.origin) {
+		// Another origin, or another page of this one, is not the page the question was about.
+		if (topOrigin(tab) !== ctx.origin || (!ctx.busy && tab.contents.getURL() !== ctx.url)) {
 			dropContext(ctx, "needs_browser", "page_changed");
 			return undefined;
 		}
@@ -887,6 +985,8 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			return { outcome: "signed_in" };
 		}
 		if (result.outcome === "wrong_code") {
+			// The site may have answered on a slightly different address (an error query): still this code page.
+			if (topOrigin(entry.tab) === entry.ctx.origin) entry.ctx.url = entry.tab.contents.getURL();
 			if (entry.card.code?.phase === "self" && !entry.finished) {
 				// The owner typed it: the card stays for another try.
 				entry.busy = false;
@@ -965,14 +1065,34 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 			}, { once: true });
 			void entry.result.finally(() => clearTimeout(timer));
 		});
-		const first = await Promise.race([entry.result, timeout]);
-		if (first === "pending") return { pending: true };
-		return { outcome: first.outcome, ...(first.reason ? { reason: first.reason } : {}) };
+		entry.waiters = (entry.waiters ?? 0) + 1;
+		try {
+			let first = await Promise.race([entry.result, timeout]);
+			// The card was answered just as this poll ran out: give the result now, not the next call.
+			if (first === "pending" && entry.finished) first = await entry.result;
+			if (first === "pending") return { pending: true };
+			return { outcome: first.outcome, ...(first.reason ? { reason: first.reason } : {}) };
+		} finally {
+			entry.waiters = Math.max(0, (entry.waiters ?? 1) - 1);
+		}
 	};
 
 	async function request(input: BrowserSignInRequest): Promise<BrowserSignInResult> {
 		const existingId = bySession.get(input.sessionId);
 		const existing = existingId ? pending.get(existingId) : undefined;
+		const remembered = lastResults.get(input.sessionId);
+		if (remembered) {
+			lastResults.delete(input.sessionId);
+			if (
+				!existing &&
+				now() - remembered.at < RESULT_MEMORY_MS &&
+				remembered.tabId === input.tab.tabId &&
+				remembered.contentsId === input.tab.contents.id &&
+				(remembered.outcome === "signed_in" || topOrigin(input.tab) === remembered.origin)
+			) {
+				return { outcome: remembered.outcome, ...(remembered.reason ? { reason: remembered.reason } : {}) };
+			}
+		}
 		if (existing && existing.tab.tabId === input.tab.tabId && existing.tab.contents.id === input.tab.contents.id && pageStillMatches(existing)) {
 			// The agent's command is polling: the same card, no second one.
 			return wait(existing, input);
@@ -985,8 +1105,11 @@ export function createBrowserSignIn(deps: BrowserSignInDeps) {
 		if (!parsed) return { outcome: "needs_browser", reason: "unsupported_page" };
 		const { origin, host } = parsed;
 
-		const seen = await inspectPage(input.tab, origin);
+		await waitForLoad(input.tab);
+		const checked = await inspectPageChecked(input.tab, origin);
+		const seen = checked.found;
 		if (!tabAlive(input.tab) || topOrigin(input.tab) !== origin) return { outcome: "needs_browser", reason: "page_changed" };
+		if (seen.length === 0 && checked.failed) return { outcome: "needs_browser", reason: "page_script_failed" };
 		const hasPassword = seen.some((item) => item.inspection.password > 0);
 		const hasCode = seen.some((item) => item.inspection.code > 0);
 		const hasText = seen.some((item) => item.inspection.text > 0 && item.frame.isTop);

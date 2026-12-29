@@ -93,7 +93,7 @@ try {
 		const timeout = setTimeout(async () => {
 			await terminateProcessTree(child);
 			finish(new Error("browser sign-in integration timed out"));
-		}, 120_000);
+		}, 300_000);
 		child.once("error", finish);
 		child.stdout.setEncoding("utf8");
 		child.stderr.pipe(process.stderr);

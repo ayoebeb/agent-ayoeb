@@ -37,13 +37,14 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
 
-	// A card that comes back after a wrong password starts empty and asks again.
+	// A card that comes back after a wrong password, or that turns from a password into a
+	// code question, starts empty and answerable again.
 	useEffect(() => {
 		setPassword("");
 		setCode("");
 		setShown(false);
 		setBusy(false);
-	}, [card.id, card.error]);
+	}, [card.id, card.kind, card.error, card.code?.phase]);
 	// Never leave a typed password in memory once the card is gone.
 	useEffect(
 		() => () => {
@@ -67,12 +68,14 @@ export function SignInCard({ card, onAnswer }: Props) {
 	const canSubmit =
 		!busy && (saved ? Boolean(loginId) : typed ? account.trim() !== "" && password !== "" : codeAsk ? true : codeField ? code.trim() !== "" : false);
 
-	async function send(answer: BrowserSignInAnswer, keepOpen = false) {
+	async function send(answer: BrowserSignInAnswer) {
 		setBusy(true);
 		setFailed(false);
 		try {
 			await onAnswer(answer);
-			if (keepOpen) setBusy(false);
+			// The answer is done: the card is gone, or the main process left it open (an answer
+			// that came too soon, or Ayo not in front), and it must stay answerable.
+			setBusy(false);
 		} catch {
 			setFailed(true);
 			setBusy(false);
@@ -153,7 +156,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 						className="block max-w-full truncate text-left text-caption text-muted-foreground hover:text-foreground"
 						title={card.origin}
 						aria-label={t("browser.signIn.openPage", { host: card.host })}
-						onClick={() => void send({ id: card.id, action: "open-browser" }, true)}
+						onClick={() => void send({ id: card.id, action: "open-browser" })}
 					>
 						{card.origin}
 					</Pressable>
@@ -317,7 +320,7 @@ export function SignInCard({ card, onAnswer }: Props) {
 							variant="secondary"
 							size="sm"
 							disabled={busy}
-							onClick={() => void send({ id: card.id, action: "open-browser" }, true)}
+							onClick={() => void send({ id: card.id, action: "open-browser" })}
 						>
 							{t("browser.signIn.openBrowser")}
 						</Button>

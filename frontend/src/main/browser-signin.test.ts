@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserSignInCard, BrowserSignInState } from "../shared/browser-signin";
 import { createBrowserLoginStore, type BrowserLoginStore } from "./browser-login-store";
 import { BrowserSignInError, createBrowserSignIn, type SignInContents, type SignInFrame, type SignInTab } from "./browser-signin";
-import { focusFieldScript, HOLDS_SECRET_SCRIPT, INSPECT_SCRIPT, SCRUB_SCRIPT, type FieldRole, type FrameInspection } from "./browser-signin-policy";
+import { focusFieldScript, HOLDS_SECRET_SCRIPT, INSPECT_SCRIPT, SCRUB_SCRIPT, SUBMIT_SCRIPT, type FieldRole, type FrameInspection } from "./browser-signin-policy";
 import type { PasswordCipher } from "./remotes-store";
 
 const SECRET = "made-up-Passw0rd!";
@@ -21,6 +21,12 @@ const SIGNED_IN: FrameInspection = { password: 0, code: 0, text: 0, captcha: fal
 class FakeFrame implements SignInFrame {
 	holds = false;
 	scripts: string[] = [];
+	/** What the page's own submit does: "submitted" or "no_form". */
+	submitResult = "no_form";
+	submits = 0;
+	/** Scripts that never answer, or throw. */
+	hangOn = new Set<string>();
+	throwOn = new Set<string>();
 	constructor(
 		readonly page: FakePage,
 		public url: string,
@@ -30,6 +36,13 @@ class FakeFrame implements SignInFrame {
 	) {}
 	async executeJavaScript(code: string): Promise<unknown> {
 		this.scripts.push(code);
+		if (this.hangOn.has(code)) return new Promise(() => undefined);
+		if (this.throwOn.has(code)) throw new Error("Script failed to execute");
+		if (code === SUBMIT_SCRIPT) {
+			this.submits += 1;
+			if (this.submitResult === "submitted") this.page.onEnter();
+			return this.submitResult;
+		}
 		if (code === INSPECT_SCRIPT) return JSON.stringify(this.inspection);
 		if (code === SCRUB_SCRIPT) {
 			this.holds = false;
@@ -129,8 +142,9 @@ let project: { id: string; name: string } | undefined;
 let opened: string[] = [];
 let present = true;
 
-function build() {
+function build(extra: { scriptTimeoutMs?: number } = {}) {
 	return createBrowserSignIn({
+		...extra,
 		store,
 		lookupProject: async () => project,
 		publish: (state) => published.push(JSON.parse(JSON.stringify(state))),
@@ -640,6 +654,32 @@ describe("the sign-in code from email", () => {
 		expect(page.typedFor("code")).toEqual([]);
 	});
 
+	it("a navigation while the permission question is still open ends the question", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { ask } = await askForCode(signIn, tab);
+		page.navigate("https://login.example.test/signin", { ...LOGIN });
+		const result = await Promise.race([ask, new Promise((resolve) => setTimeout(() => resolve("hung"), 500))]);
+		expect(result).not.toBe("hung");
+		expect(result).not.toEqual({ outcome: "code_allowed" });
+		expect(codeCard()).toBeUndefined();
+		// A new poll of the command does not bring the question back on a page without a code field.
+		expect(await signIn.requestCode({ sessionId: "s1", tab, waitMs: 50 })).toMatchObject({ outcome: "needs_browser" });
+		expect(codeCard()).toBeUndefined();
+	});
+
+	it("a navigation that starts before the address changes still ends the question", async () => {
+		const signIn = build();
+		const { page, tab } = await reachCodeStep(signIn);
+		const { ask } = await askForCode(signIn, tab);
+		// The event fires while the old address is still shown, on the same origin.
+		for (const listener of [...page.navigationListeners]) listener();
+		page.url = "https://login.example.test/signin";
+		expect(await signIn.requestCode({ sessionId: "s1", tab, waitMs: 50 })).toMatchObject({ outcome: "needs_browser" });
+		expect(await ask).toMatchObject({ outcome: "needs_browser" });
+		expect(codeCard()).toBeUndefined();
+	});
+
 	it("a page of another origin never receives the code", async () => {
 		const signIn = build();
 		const { page, tab } = await reachCodeStep(signIn);
@@ -1017,5 +1057,143 @@ describe("agent refs", () => {
 		expect(focused).toContain("e4");
 		expect(outcome).toMatchObject({ outcome: "needs_browser" });
 		expect(page.typedFor("password")).toEqual([]);
+	});
+});
+
+describe("what a real page does", () => {
+	const ann = { action: "submit", account: "ann", password: SECRET, save: false, auto: false } as const;
+
+	it("submits with the form's own submit button and presses Enter only when there is no form", async () => {
+		const signIn = build();
+		const page = loginPage();
+		page.frameList[0]!.submitResult = "submitted";
+		const { card, result } = await startCard(signIn, page);
+		await signIn.answer({ id: card.id, ...ann });
+		expect(await result).toEqual({ outcome: "signed_in" });
+		expect(page.frameList[0]?.submits).toBe(1);
+		expect(page.enters).toBe(0);
+
+		clock += 60_000;
+		const second = loginPage();
+		const again = await startCard(signIn, second, makeTab(second), "s2");
+		await signIn.answer({ id: again.card.id, ...ann });
+		expect(await again.result).toEqual({ outcome: "signed_in" });
+		expect(second.enters).toBe(1);
+	});
+
+	it("never puts the password into a script", async () => {
+		const signIn = build();
+		const page = loginPage();
+		const { card, result } = await startCard(signIn, page);
+		await signIn.answer({ id: card.id, ...ann });
+		await result;
+		expect(page.frameList.flatMap((frame) => frame.scripts).some((script) => script.includes(SECRET))).toBe(false);
+	});
+
+	it("says a page script failed instead of claiming there is no login page", async () => {
+		const signIn = build();
+		const page = loginPage();
+		page.frameList[0]!.throwOn.add(INSPECT_SCRIPT);
+		expect(await signIn.request({ sessionId: "s1", tab: makeTab(page), waitMs: 50 })).toMatchObject({ outcome: "needs_browser", reason: "page_script_failed" });
+		expect(published.flatMap((state) => state.cards)).toEqual([]);
+	});
+
+	it("does not hang on a page that never answers a script", async () => {
+		const signIn = build({ scriptTimeoutMs: 20 });
+		const page = loginPage();
+		page.frameList[0]!.hangOn.add(INSPECT_SCRIPT);
+		expect(await signIn.request({ sessionId: "s1", tab: makeTab(page), waitMs: 50 })).toMatchObject({ outcome: "needs_browser", reason: "page_script_failed" });
+	});
+
+	it("waits a moment for a page that is still loading", async () => {
+		const signIn = build();
+		const page = loginPage();
+		page.loading = true;
+		const started = clock;
+		const result = signIn.request({ sessionId: "s1", tab: makeTab(page), waitMs: 5_000 });
+		await until(() => (clock > started ? true : undefined));
+		page.loading = false;
+		const card = await waitForCard();
+		expect(card.kind).toBe("password");
+		await signIn.answer({ id: card.id, action: "decline" });
+		await result;
+	});
+
+	it("keeps the tab sealed when a field cannot be checked, and unseals before the agent hears signed_in when it can", async () => {
+		const signIn = build({ scriptTimeoutMs: 20 });
+		const page = loginPage();
+		const tab = makeTab(page);
+		const { card, result } = await startCard(signIn, page, tab);
+		await signIn.answer({ id: card.id, ...ann });
+		expect(await result).toEqual({ outcome: "signed_in" });
+		expect(tab.sealed, "no field holds a secret: unsealed before the outcome was given").toBe(false);
+
+		clock += 60_000;
+		const stuck = loginPage();
+		const stuckTab = makeTab(stuck);
+		stuck.onEnter = () => stuck.navigate("https://login.example.test/home", { ...SIGNED_IN });
+		const second = await startCard(signIn, stuck, stuckTab, "s2");
+		// After the page moved on the check does not answer: it may still hold the secret.
+		stuck.frameList[0]!.hangOn.add(HOLDS_SECRET_SCRIPT);
+		stuck.frameList[0]!.hangOn.add(SCRUB_SCRIPT);
+		await signIn.answer({ id: second.card.id, ...ann });
+		expect(await second.result).toEqual({ outcome: "signed_in" });
+		expect(stuckTab.sealed).toBe(true);
+	});
+
+	it("gives an outcome to the next call when the owner answered between two polls", async () => {
+		const signIn = build();
+		const page = loginPage();
+		const tab = makeTab(page);
+		const first = signIn.request({ sessionId: "s1", tab, waitMs: 20 });
+		const card = await waitForCard();
+		clock += 1_000;
+		expect(await first).toEqual({ pending: true });
+		await signIn.answer({ id: card.id, ...ann });
+		// Nobody was waiting; the page is now logged in. The next poll still hears the result, once.
+		expect(await signIn.request({ sessionId: "s1", tab, waitMs: 50 })).toEqual({ outcome: "signed_in" });
+		expect(await signIn.request({ sessionId: "s1", tab, waitMs: 50 })).toMatchObject({ outcome: "needs_browser" });
+	});
+
+	it("forgets an unclaimed outcome after a minute and for another tab", async () => {
+		const signIn = build();
+		const page = loginPage();
+		const tab = makeTab(page);
+		const first = signIn.request({ sessionId: "s1", tab, waitMs: 20 });
+		const card = await waitForCard();
+		clock += 1_000;
+		await first;
+		await signIn.answer({ id: card.id, ...ann });
+		clock += 61_000;
+		expect(await signIn.request({ sessionId: "s1", tab, waitMs: 50 })).toMatchObject({ outcome: "needs_browser" });
+
+		clock += 60_000;
+		const other = loginPage();
+		const otherTab = makeTab(other);
+		const again = signIn.request({ sessionId: "s3", tab: otherTab, waitMs: 20 });
+		const otherCard = await until(() => latestState()?.cards.find((item) => item.sessionId === "s3"));
+		clock += 1_000;
+		await again;
+		await signIn.answer({ id: otherCard.id, ...ann });
+		const elsewhere = loginPage();
+		(elsewhere as { id: number }).id = 99;
+		expect(await signIn.request({ sessionId: "s3", tab: makeTab(elsewhere), waitMs: 50 })).not.toEqual({ outcome: "signed_in" });
+	});
+
+	it("a redirect to another site with its own password field is not a wrong password", async () => {
+		const signIn = build();
+		const page = loginPage();
+		page.onEnter = () => page.navigate("https://sso.example.test/login", { ...LOGIN });
+		const { card, result } = await startCard(signIn, page);
+		await signIn.answer({ id: card.id, ...ann });
+		expect(await result).toMatchObject({ outcome: "needs_browser" });
+		expect(page.reloads, "the other site's page was not reloaded").toBe(0);
+
+		// No failure was recorded for the first site: its next card has no wrong-password mark.
+		const back = loginPage();
+		const next = await startCard(signIn, back, makeTab(back), "s9");
+		expect(next.card.error).toBeUndefined();
+		await signIn.answer({ id: next.card.id, action: "decline" });
+		await next.result;
 	});
 });

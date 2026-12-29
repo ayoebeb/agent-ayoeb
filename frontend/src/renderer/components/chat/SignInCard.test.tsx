@@ -179,6 +179,36 @@ describe("SignInCard", () => {
 	});
 });
 
+describe("SignInCard keeps working when the card changes", () => {
+	it("is answerable again when the same card turns from a password into a code", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		const { rerender } = render(<SignInCard card={card()} onAnswer={onAnswer} />);
+		await user.type(screen.getByPlaceholderText("Account name"), "ann");
+		await user.type(screen.getByPlaceholderText("Password"), PASSWORD);
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(onAnswer).toHaveBeenCalledTimes(1);
+		// Same id, new kind: the site now asks for a code.
+		rerender(<SignInCard card={card({ kind: "code", code: { phase: "self", canAlways: false } })} onAnswer={onAnswer} />);
+		const field = screen.getByPlaceholderText("Code");
+		expect(field).toBeEnabled();
+		await user.type(field, "424242");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(onAnswer).toHaveBeenLastCalledWith({ id: "card-1", action: "code", code: "424242" });
+	});
+
+	it("is answerable again when the main process left the card open", async () => {
+		const user = userEvent.setup();
+		const onAnswer = vi.fn().mockResolvedValue(undefined);
+		render(<SignInCard card={card()} onAnswer={onAnswer} />);
+		await user.type(screen.getByPlaceholderText("Account name"), "ann");
+		await user.type(screen.getByPlaceholderText("Password"), PASSWORD);
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(await screen.findByPlaceholderText("Account name")).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Not now" })).toBeEnabled();
+	});
+});
+
 describe("SignInCard for the sign-in code from email", () => {
 	const ask = (overrides: Partial<NonNullable<BrowserSignInCard["code"]>> = {}) =>
 		card({ kind: "code", code: { phase: "ask", canAlways: true, ...overrides } });

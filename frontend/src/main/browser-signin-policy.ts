@@ -102,9 +102,9 @@ export const INSPECT_SCRIPT = `(() => {
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !el.disabled;
   };
   const all = (sel) => Array.from(document.querySelectorAll(sel)).filter(visible);
-  const password = all('input[type=password]');
-  const code = all('input[autocomplete=one-time-code], input[name*=otp i], input[id*=otp i], input[name*=totp i], input[name*=2fa i], input[name=code i], input[id=code i], input[name=token i]');
-  const text = all('input:not([type]), input[type=text], input[type=email], input[type=tel]').filter((el) => !code.includes(el));
+  const password = all('input[type="password"]');
+  const code = all('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="totp" i], input[name*="2fa" i], input[name="code" i], input[id="code" i], input[name="token" i]');
+  const text = all('input:not([type]), input[type="text"], input[type="email"], input[type="tel"]').filter((el) => !code.includes(el));
   const captcha = !!document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]');
   const form = password[0] && password[0].form;
   const method = form && form.getAttribute('method');
@@ -129,13 +129,13 @@ export function focusFieldScript(role: FieldRole): string {
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !el.disabled;
   };
   const all = (sel) => Array.from(document.querySelectorAll(sel)).filter(visible);
-  const codeSel = 'input[autocomplete=one-time-code], input[name*=otp i], input[id*=otp i], input[name*=totp i], input[name*=2fa i], input[name=code i], input[id=code i], input[name=token i]';
+  const codeSel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="totp" i], input[name*="2fa" i], input[name="code" i], input[id="code" i], input[name="token" i]';
   let field = null;
-  if (role === 'password') field = all('input[type=password]')[0] || null;
+  if (role === 'password') field = all('input[type="password"]')[0] || null;
   else if (role === 'code') field = all(codeSel)[0] || null;
   else {
-    const password = all('input[type=password]')[0] || null;
-    const candidates = all('input:not([type]), input[type=text], input[type=email], input[type=tel]').filter((el) => !el.matches(codeSel));
+    const password = all('input[type="password"]')[0] || null;
+    const candidates = all('input:not([type]), input[type="text"], input[type="email"], input[type="tel"]').filter((el) => !el.matches(codeSel));
     if (password) {
       const before = candidates.filter((el) => el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING);
       field = before[before.length - 1] || null;
@@ -151,6 +151,33 @@ export function focusFieldScript(role: FieldRole): string {
 })()`;
 }
 
+/**
+ * Submits the form of the field this module just filled, with the form's own
+ * submit button (requestSubmit runs the page's validation and submit handlers,
+ * which a synthetic Enter does not). Answers "submitted", or "no_form" when the
+ * field has no form, so the caller can fall back to Enter. Contains no secret.
+ */
+export const SUBMIT_SCRIPT = `(() => {
+  const fields = window.__aoSignIn || [];
+  const field = fields[fields.length - 1];
+  if (!field || !field.isConnected) return 'no_form';
+  const form = field.form;
+  if (!form) return 'no_form';
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && !el.disabled;
+  };
+  const buttons = Array.from(form.querySelectorAll('button, input[type="submit"], input[type="image"]'))
+    .filter((el) => (el.tagName === 'BUTTON' ? (el.getAttribute('type') || 'submit').toLowerCase() === 'submit' : true) && visible(el));
+  try {
+    if (buttons[0]) form.requestSubmit(buttons[0]);
+    else form.requestSubmit();
+    return 'submitted';
+  } catch (error) {
+    return 'no_form';
+  }
+})()`;
+
 /** Empties the fields this module filled and says whether any of them still holds text. */
 export const SCRUB_SCRIPT = `(() => {
   const fields = window.__aoSignIn || [];
@@ -162,7 +189,7 @@ export const SCRUB_SCRIPT = `(() => {
     field.dispatchEvent(new Event('input', { bubbles: true }));
     if (field.value !== '') held = true;
   }
-  for (const field of Array.from(document.querySelectorAll('input[type=password]'))) {
+  for (const field of Array.from(document.querySelectorAll('input[type="password"]'))) {
     if (field.value !== '') held = true;
   }
   window.__aoSignIn = [];
@@ -172,7 +199,7 @@ export const SCRUB_SCRIPT = `(() => {
 /** Whether a field this module filled, or any password field, still holds text. */
 export const HOLDS_SECRET_SCRIPT = `(() => {
   for (const field of window.__aoSignIn || []) if (field.isConnected && field.value !== '') return true;
-  return Array.from(document.querySelectorAll('input[type=password]')).some((field) => field.value !== '');
+  return Array.from(document.querySelectorAll('input[type="password"]')).some((field) => field.value !== '');
 })()`;
 
 export type FrameInspection = {

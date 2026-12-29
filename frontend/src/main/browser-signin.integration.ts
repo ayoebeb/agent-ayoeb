@@ -186,6 +186,7 @@ async function run(): Promise<void> {
 				return {};
 			}
 			if (action === "tab-select") return {};
+			if (action === "snapshot") return { snapshot: "- document" };
 			// Any other action reaching here means the page could be read.
 			return {};
 		},
@@ -278,6 +279,7 @@ async function run(): Promise<void> {
 	};
 	/** Signs in with the typed password up to the page that asks for a one-time code. */
 	const reachCodeStep = async (sessionId: string) => {
+		clockSkew += 61_000; // a minute passes: the per-minute request limit starts again
 		await logout(sessionId, other.base);
 		await open(sessionId, `${other.base}/login?code=1`);
 		const first = agentSignIn(sessionId);
@@ -484,7 +486,7 @@ async function run(): Promise<void> {
 		assert.equal(codePosts(), wrongBefore + 1);
 		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" });
 		assert.equal(codePosts(), wrongBefore + 1, "the second try was not posted");
-		pass("code from email, wrongAsk code");
+		pass("code from email, wrong code");
 
 		// 13. An expired permission (more than ten minutes) enters nothing.
 		await reachCodeStep("session-a");
@@ -508,7 +510,7 @@ async function run(): Promise<void> {
 		const allowedThenMoved = agentCode("session-a", "code-ask");
 		await ownerAnswers("session-a", (id) => ({ id, action: "code-allow" }));
 		await allowedThenMoved;
-		await open("session-a", `${other.base}/code`);
+		await open("session-a", `${other.base}/login`);
 		const movedBefore = codePosts();
 		assert.deepEqual(await agentCode("session-a", "code-enter", { code: CODE, waitMs: 50 }), { outcome: "no_permission" });
 		assert.equal(codePosts(), movedBefore);
@@ -543,6 +545,8 @@ async function run(): Promise<void> {
 		pass("frame of the same origin");
 
 		// 11. The panel opens for the owner from the card, and only a card does that.
+		// No saved login may sign in by itself here, or there would be no card to answer.
+		for (const login of store.list()) store.update({ id: login.id, removeAutoProjectIds: login.autoProjects.map((project) => project.id) });
 		await logout("session-a", main.base);
 		await contentsOf("session-a").session.clearStorageData();
 		const opening = agentSignIn("session-a");
