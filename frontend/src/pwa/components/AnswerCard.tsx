@@ -1,13 +1,15 @@
 import { useMemo, useRef, useState } from "react";
 import { isStandQuestion, standCategory, standItemKey, type StandAutoItem, type StandItem } from "../../renderer/lib/stand-model";
 import { copyText } from "../lib/clipboard";
-import { replyDraftKey, useDraft } from "../lib/drafts";
+import { clearDraft, replyDraftKey, useDraft } from "../lib/drafts";
 import { autoLabel, autoTitle, firstLine } from "../lib/labels";
 import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
 import { hasChat, isUsagePrompt } from "../lib/limit-prompts";
 import { useNav } from "../lib/nav";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useAnswering, type Answer } from "../lib/answering";
+import { NOT_REACHABLE, useReach } from "../lib/reach";
+import { showToast } from "../lib/toast";
 import { useSendFailure } from "../lib/undo-send";
 import { pasteImages, usePhotos } from "../lib/use-photos";
 import { ago } from "../lib/time";
@@ -25,7 +27,7 @@ export function primaryOption(item: StandItem): number {
 	return recommended >= 0 ? recommended : 0;
 }
 
-type Sheeted = { kind: "own" } | { kind: "sure"; answer: Answer; label: string; photos: PreparedImage[] } | { kind: "limit" };
+type Sheeted = { kind: "own" } | { kind: "sure"; answer: Answer; label: string; photos: PreparedImage[]; done?: () => void } | { kind: "limit" };
 
 /**
  * Eén kaart van wat op jou wacht: het project, de vraag, de uitleg, de link, de antwoordknoppen met de
@@ -46,6 +48,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const primary = primaryOption(item);
 	const quiet = standItemKey(item);
 	const failure = useSendFailure(quiet);
+	// De foto's blijven bij de kaart, ook als het blad dichtgaat: ze zijn pas weg als het antwoord echt is verstuurd.
+	const photos = usePhotos();
 
 	const closeSheet = () => {
 		setSheet(undefined);
@@ -55,9 +59,9 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	};
 
 	/** Een antwoord: eerst "Weet je het zeker?" als de kaart dat vraagt, dan 5 seconden vasthouden. */
-	function answer(value: Answer, label: string, photos: PreparedImage[] = []) {
-		if (item.confirm) setSheet({ kind: "sure", answer: value, label, photos });
-		else ask(item, value, { label, photos });
+	function answer(value: Answer, label: string, shots: PreparedImage[] = [], done?: () => void) {
+		if (item.confirm) setSheet({ kind: "sure", answer: value, label, photos: shots, done });
+		else ask(item, value, { label, photos: shots, done });
 	}
 
 	return (
@@ -160,9 +164,15 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 				<OwnAnswerSheet
 					item={item}
 					onClose={closeSheet}
-					onSend={(text, photos) => {
-						after.current = () => answer({ kind: "text", text: text || "(foto)" }, text || "foto", photos);
+					onSend={(text) => {
+						// Wat je typte en de foto's gaan pas weg als het antwoord echt is verstuurd, niet als je het blad sluit.
+						after.current = () =>
+							answer({ kind: "text", text: text || "(foto)" }, text || "foto", photos.photos, () => {
+								clearDraft(replyDraftKey(quiet));
+								photos.clear();
+							});
 					}}
+					photos={photos}
 				/>
 			) : null}
 			{sheet?.kind === "sure" ? (
@@ -176,7 +186,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 									className="pwa-bt"
 									data-r
 									onClick={() => {
-										after.current = () => ask(item, sheet.answer, { label: sheet.label, photos: sheet.photos });
+										after.current = () => ask(item, sheet.answer, { label: sheet.label, photos: sheet.photos, done: sheet.done });
 										close();
 									}}
 									type="button"
@@ -196,9 +206,9 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 }
 
 /** Je eigen woorden als antwoord, met foto's. Wat je typt blijft bewaard tot het is verstuurd. */
-function OwnAnswerSheet({ item, onSend, onClose }: { item: StandItem; onSend: (text: string, photos: PreparedImage[]) => void; onClose: () => void }) {
+function OwnAnswerSheet({ item, photos, onSend, onClose }: { item: StandItem; photos: ReturnType<typeof usePhotos>; onSend: (text: string) => void; onClose: () => void }) {
 	const draft = useDraft(replyDraftKey(standItemKey(item)));
-	const photos = usePhotos();
+	const { online } = useReach();
 	const box = useRef<HTMLTextAreaElement>(null);
 	const empty = !draft.text.trim() && photos.photos.length === 0;
 	return (
@@ -217,9 +227,12 @@ function OwnAnswerSheet({ item, onSend, onClose }: { item: StandItem; onSend: (t
 							data-p
 							onClick={() => {
 								if (empty) return box.current?.focus();
-								const text = draft.text.trim();
-								draft.clear();
-								onSend(text, photos.photos);
+								// Is je pc niet bereikbaar, dan blijft het blad open met alles erin.
+								if (!online) {
+									showToast(NOT_REACHABLE, { tone: "error" });
+									return;
+								}
+								onSend(draft.text.trim());
 								close();
 							}}
 							type="button"

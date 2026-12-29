@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hideToast, toastNow } from "./toast";
+import { resetToasts, showToast, toastNow } from "./toast";
 import { flushHeld, hasHeld, holdSend, resetUndoSend, UNDO_MS, watchBackground } from "./undo-send";
 
 beforeEach(() => {
@@ -9,7 +9,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	resetUndoSend();
-	hideToast();
+	resetToasts();
 	vi.useRealTimers();
 });
 
@@ -89,5 +89,20 @@ describe("een antwoord ongedaan maken", () => {
 		toast?.action?.run();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it("laat een andere melding wachten tot Ongedaan maken klaar is, en laat hem dan zien", async () => {
+		hold("a");
+		showToast("Voor later bewaard");
+		expect(toastNow()?.action?.label).toBe("Ongedaan maken");
+		toastNow()?.action?.run();
+		expect(toastNow()?.text).toBe("Voor later bewaard");
+	});
+
+	it("toont de wachtende melding ook als het antwoord weggaat zonder ongedaan te maken", async () => {
+		hold("a");
+		showToast("Voor later bewaard");
+		await vi.advanceTimersByTimeAsync(5001);
+		expect(toastNow()?.text).toBe("Voor later bewaard");
 	});
 });

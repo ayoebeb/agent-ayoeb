@@ -21,7 +21,7 @@ export function useAnswering() {
 	const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: ["stand"] }), [queryClient]);
 
 	const ask = useCallback(
-		(item: StandItem, answer: Answer, { label, photos = [] }: { label: string; photos?: PreparedImage[] }): boolean => {
+		(item: StandItem, answer: Answer, { label, photos = [], done }: { label: string; photos?: PreparedImage[]; done?: () => void }): boolean => {
 			if (!online) {
 				showToast(NOT_REACHABLE, { tone: "error" });
 				return false;
@@ -33,6 +33,7 @@ export function useAnswering() {
 				label: [label, photoText].filter(Boolean).join(" met "),
 				send: async () => {
 					await api.post(standPath(item, "answer"), { ...answer, ...(attachments.length ? { attachments } : {}), revision: item.revision }, attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
+					done?.();
 					await refresh();
 				},
 			});

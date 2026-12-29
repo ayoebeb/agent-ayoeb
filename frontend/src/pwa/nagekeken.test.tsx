@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { baseRoutes, cleanPhone, signedIn } from "./test-app";
-import { errorReply, fakePc, renderApp } from "./test-pc";
+import { errorReply, fakePc, renderApp, standItem } from "./test-pc";
+import { readDraft, replyDraftKey } from "./lib/drafts";
 import { hideToast, showToast, toastNow } from "./lib/toast";
 
 cleanPhone();
@@ -25,7 +26,9 @@ describe("de hoofdschermen", () => {
 		await screen.findByRole("button", { name: /Kassa/ }, SLOW);
 		await userEvent.click(within(bar).getByRole("button", { name: /Voor jou/ }));
 		await new Promise((resolve) => setTimeout(resolve, 600));
-		expect(error.mock.calls.map((call) => String(call[0]).slice(0, 160))).toEqual([]);
+		// Alleen echte fouten tellen: de act()-waarschuwing van React voor een los ingeladen onderdeel hoort bij de test, niet bij de app.
+		const real = error.mock.calls.map((call) => String(call[0]).slice(0, 160)).filter((line) => !line.includes('not wrapped in act'));
+		expect(real).toEqual([]);
 		error.mockRestore();
 	});
 });
@@ -46,14 +49,15 @@ describe("een melding", () => {
 });
 
 describe("een antwoord dat niet aankomt", () => {
-	it("staat bij de kaart zelf, met Opnieuw en een kruisje, en niet als melding over de knoppen", async () => {
+	it("staat bij de kaart zelf, met Opnieuw en een kruisje, en ook als melding die je kunt sluiten", async () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, [ANSWER]: () => errorReply(500, "BOOM", "kapot") });
 		renderApp();
 		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }, SLOW));
 		const alert = await screen.findByRole("alert", {}, { timeout: 9000 });
 		expect(alert).toHaveTextContent("Versturen is niet gelukt: Mollie");
-		expect(toastNow()).toBeUndefined();
+		// Of je de kaart ziet weten we niet (je kunt in een chat zitten): daarom zegt ook een melding het.
+		expect(toastNow()?.tone).toBe("error");
 		// De kaart is er weer, met zijn knoppen.
 		expect(screen.getByRole("button", { name: "Later" })).toBeInTheDocument();
 		await userEvent.click(within(alert).getByRole("button", { name: "Sluit deze melding" }));
@@ -82,4 +86,71 @@ describe("de lijst met chats", () => {
 		await userEvent.click(within(bar).getByRole("button", { name: /Chats/ }));
 		expect(await screen.findByText("Nog geen berichten", {}, SLOW)).toBeInTheDocument();
 	});
+});
+
+const ownItem = (over: Record<string, unknown> = {}) => standItem({ projectId: "kas", projectName: "Kassa", sessionId: "kas-orch", id: "q1", title: "Welke provider?", options: [{ label: "Mollie", recommended: true }], ...over });
+const withStand = (items: unknown[]) => ({ ...baseRoutes, "GET /api/v1/stand": { items, auto: [] } });
+
+describe("je eigen antwoord gaat niet verloren", () => {
+	it("blijft staan met zijn foto's als je op 'Nee, terug' tikt, en is pas weg als het echt is verstuurd", async () => {
+		signedIn();
+		const calls = fakePc({ ...withStand([ownItem({ confirm: true })]), [ANSWER]: {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		let sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Liever Stripe");
+		await userEvent.upload(within(sheet).getByLabelText("Foto toevoegen"), new File(["a"], "een.png", { type: "image/png" }));
+		await waitFor(() => expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1));
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		const sure = await screen.findByRole("dialog", { name: "Weet je het zeker?" }, SLOW);
+		await userEvent.click(within(sure).getByRole("button", { name: "Nee, terug" }));
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Weet je het zeker?" })).toBeNull());
+
+		// Alles staat er nog: de tekst én de foto.
+		await userEvent.click(screen.getByRole("button", { name: "Zelf typen" }));
+		sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		expect(within(sheet).getByLabelText("Jouw antwoord")).toHaveValue("Liever Stripe");
+		expect(within(sheet).getAllByRole("button", { name: /verwijderen/ })).toHaveLength(1);
+		expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(false);
+
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: "Weet je het zeker?" }, SLOW)).getByRole("button", { name: /^Ja,/ }));
+		// Tijdens het wachten (Ongedaan maken) staat de tekst nog bewaard; pas na het versturen is hij weg.
+		expect(readDraft(replyDraftKey("local:kas:q1"))).toBe("Liever Stripe");
+		await waitFor(() => expect(calls.filter((call) => call.path.endsWith("/answer"))).toHaveLength(1), { timeout: 7000 });
+		await waitFor(() => expect(readDraft(replyDraftKey("local:kas:q1"))).toBe(""));
+	}, 20000);
+
+	it("laat het blad open met alles erin als je pc niet bereikbaar is", async () => {
+		signedIn();
+		const calls = fakePc({ ...withStand([ownItem()]), "GET /api/v1/projects": () => errorReply(503, "DOWN", "x"), [ANSWER]: {} });
+		renderApp();
+		await screen.findByText(/Je pc is niet bereikbaar/, {}, SLOW);
+		await userEvent.click(await screen.findByRole("button", { name: "Zelf typen" }, SLOW));
+		const sheet = await screen.findByRole("dialog", { name: "Jouw antwoord" });
+		await userEvent.type(within(sheet).getByLabelText("Jouw antwoord"), "Wacht even");
+		await userEvent.click(within(sheet).getByRole("button", { name: "Verstuur" }));
+		expect(await screen.findByText("Je pc is niet bereikbaar. Er is niets verstuurd.")).toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Jouw antwoord" })).toBeInTheDocument();
+		expect(within(screen.getByRole("dialog", { name: "Jouw antwoord" })).getByLabelText("Jouw antwoord")).toHaveValue("Wacht even");
+		expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(false);
+	}, 20000);
+});
+
+describe("Ongedaan maken blijft staan", () => {
+	it("ook als een andere melding komt, zolang het antwoord nog wacht", async () => {
+		signedIn();
+		const calls = fakePc({ ...withStand([ownItem(), ownItem({ id: "q2", title: "Logo vervangen?", options: [] })]), [ANSWER]: {}, "POST /api/v1/stand/projects/kas/items/q2/keep": {} });
+		renderApp();
+		await userEvent.click(await screen.findByRole("button", { name: "Mollie" }, SLOW));
+		expect(await screen.findByRole("button", { name: "Ongedaan maken" })).toBeInTheDocument();
+		// Een tweede kaart zet op Later: dat meldt "Voor later bewaard", maar het Ongedaan maken blijft.
+		await userEvent.click(await screen.findByRole("button", { name: "Later" }));
+		await waitFor(() => expect(calls.some((call) => call.path.endsWith("/q2/keep"))).toBe(true));
+		expect(screen.getByRole("button", { name: "Ongedaan maken" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Ongedaan maken" }));
+		// Daarna komt de wachtende melding alsnog, en het antwoord is nooit verstuurd.
+		expect(await screen.findByText("Voor later bewaard")).toBeInTheDocument();
+		expect(calls.some((call) => call.path.endsWith("/q1/answer"))).toBe(false);
+	}, 20000);
 });

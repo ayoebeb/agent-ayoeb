@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { standItemKey } from "../../renderer/lib/stand-model";
 import { AutoCard, ItemCard } from "../components/AnswerCard";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -125,6 +125,8 @@ export function VoorJou() {
 function FirstCard({ wait, now }: { wait: Wait | undefined; now: number }) {
 	const previous = useRef<Wait | undefined>(undefined);
 	const [leaving, setLeaving] = useState<Wait>();
+	// Eén vaste functie: een nieuwe bij elke render zou het wegkrimpen steeds opnieuw laten beginnen.
+	const done = useCallback(() => setLeaving(undefined), []);
 	useEffect(() => {
 		const before = previous.current;
 		previous.current = wait;
@@ -132,7 +134,7 @@ function FirstCard({ wait, now }: { wait: Wait | undefined; now: number }) {
 	}, [wait]);
 	return (
 		<>
-			{leaving ? <Leaving key={leaving.key} now={now} onDone={() => setLeaving(undefined)} wait={leaving} /> : null}
+			{leaving ? <Leaving key={leaving.key} now={now} onDone={done} wait={leaving} /> : null}
 			{wait ? <CardOf key={wait.key} now={now} wait={wait} /> : null}
 		</>
 	);

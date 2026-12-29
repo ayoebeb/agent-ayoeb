@@ -1,6 +1,7 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { resetSeen } from "./lib/seen";
+import { resetToasts } from "./lib/toast";
 import { resetUndoSend } from "./lib/undo-send";
 import { message, project, session, snapshot, standItem } from "./test-pc";
 
@@ -17,6 +18,7 @@ beforeEach(() => {
 	window.sessionStorage.clear();
 	resetSeen();
 	resetUndoSend();
+	resetToasts();
 });
 
 afterEach(() => {
