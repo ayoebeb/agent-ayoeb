@@ -35,7 +35,7 @@ const flushTimeout = 5 * time.Second
 
 // Store is the persistence the manager needs.
 type Store interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	SelectRestorableShellTerminals(ctx context.Context, appRunID string) ([]shellterm.ShellTerminalRecord, error)
 	UpsertSessionTerminalTitle(ctx context.Context, id domain.SessionID, title string, updatedAt time.Time) error
 	UpdateShellTerminalAppTitle(ctx context.Context, handleID, title string) error
@@ -106,7 +106,7 @@ func (m *Manager) stopAll(ctx context.Context) {
 }
 
 func (m *Manager) reconcile(ctx context.Context) {
-	sessions, err := m.store.ListAllSessions(ctx)
+	sessions, err := m.store.ListLiveSessions(ctx)
 	if err != nil {
 		m.log.Warn("terminal titles: list sessions failed", "err", err)
 		return

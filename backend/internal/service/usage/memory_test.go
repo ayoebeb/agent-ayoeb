@@ -18,7 +18,7 @@ type memStore struct{ recs []domain.SessionRecord }
 func (s memStore) ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error) {
 	return s.recs, nil
 }
-func (s memStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (s memStore) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return s.recs, nil
 }
 

@@ -23,7 +23,7 @@ type Config struct {
 }
 
 type sessionSource interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
 type outputTypeSink interface {
@@ -76,7 +76,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 // poll is what notices artifact additions and removals. Version capture runs
 // after the reconcile, outside the lifecycle reconcile lock.
 func (o *Observer) Poll(ctx context.Context) error {
-	sessions, err := o.sessions.ListAllSessions(ctx)
+	sessions, err := o.sessions.ListLiveSessions(ctx)
 	if err != nil {
 		return err
 	}
