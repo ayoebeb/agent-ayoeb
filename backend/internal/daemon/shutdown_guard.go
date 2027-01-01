@@ -69,7 +69,8 @@ const (
 	// closes that had no limit before (usage-limit resume, startup reconcile,
 	// managed preview close, preview poller, usage pipeline, usage pricing, the
 	// lifecycle stack, the CDC pipeline) and the deferred cleanups (store close,
-	// terminal manager, agent auth, awake, report delivery, usage pricing).
+	// terminal manager, agent auth, awake, report delivery, and usage pricing, which
+	// is both a shutdown step and a deferred cleanup, so it counts twice).
 	waitSteps = 14
 	// ctxStages are the stages with a context of T and stepGrace on top:
 	// computer use, session background workers, interface recovery workers,
