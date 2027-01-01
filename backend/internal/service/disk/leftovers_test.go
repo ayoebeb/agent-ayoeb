@@ -91,6 +91,13 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	if err := os.Truncate(oldLog, daemonLogListBytes); err != nil {
 		t.Fatal(err)
 	}
+	// The older log the desktop app keeps after a rotation is listed too, so a
+	// big log from before the size limit stays visible.
+	olderLog := oldLog + daemonLogOlderSuffix
+	writeFile(t, olderLog, 1)
+	if err := os.Truncate(olderLog, daemonLogListBytes+5); err != nil {
+		t.Fatal(err)
+	}
 
 	leftBehind := filepath.Join(f.data, "temp", "proj-1")
 	writeFile(t, filepath.Join(leftBehind, "f"), 10)
@@ -133,7 +140,7 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 			t.Errorf("%s: kind = %q, want %q", path, got[path].Kind, kind)
 		}
 	}
-	if len(got) != 8 {
+	if len(got) != 9 {
 		t.Fatalf("leftovers = %+v", report.Leftovers)
 	}
 	// What a cleanup would do: every check passes only for the scratch folder; each
@@ -150,7 +157,8 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 		withEnv:                     {CleanupKept, ".env"},
 		foreignTemp:                 {CleanupKept, "did not create it"},
 		chatTemp:                    {CleanupKept, "does not record that the session's agent stopped"},
-		oldLog:                      {CleanupKept, "neither rotates nor removes"},
+		oldLog:                      {CleanupKept, "never removes its daemon logs"},
+		olderLog:                    {CleanupKept, "never removes its daemon logs"},
 	} {
 		item, ok := got[path]
 		if !ok {
@@ -169,6 +177,9 @@ func TestReportListsOldLeftoversAndChangesNothing(t *testing.T) {
 	}
 	if item := got[oldLog]; item.Bytes != daemonLogListBytes {
 		t.Fatalf("daemon.log = %+v", item)
+	}
+	if item := got[olderLog]; item.Bytes != daemonLogListBytes+5 || item.Kind != LeftoverDaemonLog || item.Cleanup != CleanupKept {
+		t.Fatalf("daemon.log.1 = %+v", item)
 	}
 	if item := got[ended]; item.SessionID != "proj-1" || item.Bytes != 100 {
 		t.Fatalf("scratch = %+v", item)

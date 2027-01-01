@@ -16,8 +16,12 @@ import (
 // with it, and why it would keep it. Of these, only the Go build cache is in the
 // cleanup that exists (clean.go); the temp folders and the log are not.
 
-// daemonLogListBytes is the size from which daemon.log is listed.
+// daemonLogListBytes is the size from which daemon.log and daemon.log.1 are listed.
 const daemonLogListBytes = 50 << 20
+
+// daemonLogOlderSuffix names the one older daemon log the desktop app keeps
+// (frontend/src/main/daemon-log-rotation.ts).
+const daemonLogOlderSuffix = ".1"
 
 // leftoverAge is how long a leftover must have been untouched to be listed.
 const leftoverAge = 7 * 24 * time.Hour
@@ -207,15 +211,21 @@ func (s *Service) measureLeftovers(ctx context.Context, walk *walker, report *Re
 		})
 	}
 
-	// Nothing rotates daemon.log, so it only grows. It is listed once it is
-	// large, with its size; only the user removes or trims it.
+	// The desktop app keeps daemon.log under a size limit by moving it to
+	// daemon.log.1 (one older log, replaced at the next rotation). Either file is
+	// listed once it is large, with its size, so a big log from before the limit
+	// (now daemon.log.1) stays visible; only the user removes or trims them.
 	logPath := s.daemonLogPath()
-	if info, err := os.Lstat(logPath); err == nil && info.Mode().IsRegular() && info.Size() >= daemonLogListBytes {
-		changed := info.ModTime()
-		found = append(found, Leftover{
-			Kind: LeftoverDaemonLog, Path: logPath, Bytes: info.Size(), LastChanged: &changed,
-			Reason: "daemon.log is never rotated and only grows; AO does not remove it. Stop AO and remove it yourself if you do not need the old lines",
-		})
+	for _, log := range []struct{ path, reason string }{
+		{logPath, "daemon.log is larger than the desktop app's size limit; it is moved aside the next time the daemon starts. AO does not remove it. Stop AO and remove it yourself if you do not need the old lines"},
+		{logPath + daemonLogOlderSuffix, "daemon.log.1 is the older daemon log the desktop app keeps when daemon.log grows past its size limit; the next rotation replaces it. AO does not remove it. Remove it yourself if you do not need the old lines"},
+	} {
+		if info, err := os.Lstat(log.path); err == nil && info.Mode().IsRegular() && info.Size() >= daemonLogListBytes {
+			changed := info.ModTime()
+			found = append(found, Leftover{
+				Kind: LeftoverDaemonLog, Path: log.path, Bytes: info.Size(), LastChanged: &changed, Reason: log.reason,
+			})
+		}
 	}
 
 	if cache, ok := s.goCacheLeftover(ctx, report); ok {
@@ -249,7 +259,7 @@ func (s *Service) judge(ctx context.Context, found []Leftover) {
 		case l.Kind == LeftoverCloneOrCache:
 			l.KeptBecause = "an agent made it and AO cannot tell what still uses it"
 		case l.Kind == LeftoverDaemonLog:
-			l.KeptBecause = "AO neither rotates nor removes daemon.log"
+			l.KeptBecause = "AO never removes its daemon logs; the desktop app only moves daemon.log aside"
 		case filepath.Base(l.Path) == "ao-*":
 			l.KeptBecause = "small folders and files summed together, not checked one by one"
 		case l.Kind == LeftoverSessionTemp && !diskguard.OwnedBy(l.Path, l.SessionID):

@@ -85,6 +85,7 @@ import { createDiagnosticsLog, diagnosticsLogDir } from "./main/window-diagnosti
 import { createChildProcessMonitor, createReloadBudget, installWindowRecovery } from "./main/window-recovery";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { rotateDaemonLog, watchDaemonLogSize } from "./main/daemon-log-rotation";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -1719,6 +1720,9 @@ function stagedDaemonCommand(): string | undefined {
 	return windowsDaemonStage.command;
 }
 
+/** Stops the timer that keeps ~/.ao/daemon.log under its size limit. */
+let daemonLogWatchStop: (() => void) | undefined;
+
 // AO_KEEP_DAEMON, with the installed Windows app keeping its daemon by default
 // (see keepDaemonByDefault). An explicit AO_KEEP_DAEMON=0 still opts out.
 function keepDaemon(): boolean {
@@ -2223,6 +2227,14 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 		return daemonStatus;
 	}
 
+	// A keep-alive daemon writes to ~/.ao/daemon.log for as long as it lives, also
+	// one this app adopts instead of spawning, so watch the size from the first start.
+	if (keepDaemon()) {
+		daemonLogWatchStop ??= watchDaemonLogSize(path.join(os.homedir(), ".ao", "daemon.log"), {
+			onRotated: (result) => console.info(`AO: daemon.log passed its size limit; rotation result: ${result}`),
+		});
+	}
+
 	await repairDevAcpRuntime();
 	if (startCancelled()) {
 		return daemonStatus;
@@ -2500,6 +2512,10 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 	let stdio: "pipe" | "ignore" | ["pipe", number | "ignore", number | "ignore"] = "pipe";
 	if (keep) {
 		const logPath = path.join(os.homedir(), ".ao", "daemon.log");
+		// A big log from earlier runs becomes the one kept older log (daemon.log.1)
+		// before the new daemon starts appending, so the file cannot grow forever.
+		const rotated = rotateDaemonLog(logPath);
+		if (rotated !== "unneeded") console.info(`AO: daemon.log was large; rotation result: ${rotated}`);
 		try {
 			keepDaemonLogFd = openSync(logPath, "a");
 			stdio = ["pipe", keepDaemonLogFd, keepDaemonLogFd];
