@@ -772,11 +772,25 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 }
 
 func (m *sideManager) failOpen(side domain.SideConversation, err error) {
+	m.failOpenReleasing(side, err, nil)
+}
+
+// failOpenReleasing records the failure and, in the same critical section,
+// gives up the restore slot the caller holds (release may be nil). A retry can
+// only start once the slot is free, and the failure is what tells the user to
+// retry: publishing the failure first would let that retry find the slot still
+// taken and be dropped without starting anything.
+func (m *sideManager) failOpenReleasing(side domain.SideConversation, err error, release func()) {
 	m.service.log.Warn("side chat opening failed", "side", side.ID, "error", err)
 	if side.ProviderForkID == "" && errors.Is(err, ports.ErrChatRecoveryInconclusive) && !errors.Is(err, ErrSidePolicyRecreate) {
 		err = fmt.Errorf("%w: %w", ErrSidePolicyRecreate, err)
 	}
+	m.mu.Lock()
 	_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation, err.Error(), m.service.now())
+	if release != nil {
+		release()
+	}
+	m.mu.Unlock()
 	m.announce(side.ID)
 }
 
@@ -832,18 +846,30 @@ func (s *Service) RetrySideConnection(ctx context.Context, session domain.Sessio
 }
 
 func (m *sideManager) restore(ctx context.Context, side domain.SideConversation) {
-	defer func() {
-		m.mu.Lock()
+	// The slot in m.restoring is released exactly once, by whichever of the
+	// failure paths or the final defer comes first. A failure is therefore never
+	// visible while the slot is still taken, and a late release never frees a
+	// newer attempt's slot. Callers of release hold m.mu.
+	slotHeld := true
+	release := func() {
+		if !slotHeld {
+			return
+		}
+		slotHeld = false
 		if cancel := m.restoring[side.ID]; cancel != nil {
 			cancel()
 		}
 		delete(m.restoring, side.ID)
+	}
+	defer func() {
+		m.mu.Lock()
+		release()
 		m.mu.Unlock()
 	}()
 	connected := false
 	defer func() {
 		if !connected && m.ctx.Err() == nil {
-			m.failOpen(side, errors.New("side provider could not resume; retry the connection"))
+			m.failOpenReleasing(side, errors.New("side provider could not resume; retry the connection"), release)
 		}
 	}()
 	var source *Controller
@@ -881,7 +907,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 	}
 	if err := m.reconcileRestoredTurns(ctx, side, conv); err != nil {
 		_ = conv.Close()
-		m.failOpen(side, err)
+		m.failOpenReleasing(side, err, release)
 		connected = true
 		return
 	}
@@ -896,10 +922,10 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		}
 		if err := activator.ActivateLiveReconnect(ctx, activeProviderID); err != nil {
 			_ = conv.Close()
+			// The deferred failure below records the state and frees the slot
+			// together. Writing a failure here first would show it while the
+			// slot is taken, and that handler overwrites it anyway.
 			m.service.log.Warn("side provider replay activation failed", "side", side.ID, "error", err)
-			_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation,
-				"Side provider could not resume; close and reopen the side chat.", m.service.now())
-			m.announce(side.ID)
 			return
 		}
 	}
