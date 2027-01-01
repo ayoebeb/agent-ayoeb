@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -32,7 +33,17 @@ const (
 	defaultReadinessWorkers    = 4
 )
 
-var defaultReadinessRetryDelays = []time.Duration{15 * time.Second, time.Minute, 5 * time.Minute}
+// defaultReadinessRetryDelays is the wait after the 1st, 2nd, ... failed check of
+// an agent that keeps failing in the same way; the last delay repeats. A check
+// that hangs until its timeout (a Node CLI that never starts) used to come back
+// every 5 minutes for ever. Anything real that changes (an install, a login,
+// the binary on disk, a forced refresh) starts the ladder again at once, and a
+// launch never waits: see ensureOne.
+var defaultReadinessRetryDelays = []time.Duration{15 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour}
+
+// binaryStampRecheckInterval bounds how often a display request looks at the
+// binary of an agent that is waiting out a retry delay.
+const binaryStampRecheckInterval = 30 * time.Second
 
 type readinessInvalidation uint8
 
@@ -56,6 +67,10 @@ type readinessCoordinatorConfig struct {
 	RetryDelays         []time.Duration
 	Workers             int
 	AuthenticationCheck func(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentAuthenticationObservation, bool)
+	// BinaryStamp names the agent's executable on disk (path, size, modified
+	// time) without starting it; "" means it cannot tell. Nil uses the adapter's
+	// process-free presence resolver.
+	BinaryStamp func(context.Context, agentregistry.HarnessAgent) string
 	// OnAuthenticationRecovered runs (asynchronously) when a check observes an
 	// agent that was signed out become signed in or configured, however the
 	// login happened: AO's login terminal, the agent's own CLI, or a renewed
@@ -72,6 +87,13 @@ type readinessEntry struct {
 	failures        int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// failureCode is the reason of the last failed check: a different reason
+	// restarts the retry ladder. failureStamp is the binary stamp the first
+	// display request inside the wait took, and stampCheckedAt when the binary
+	// was last looked at.
+	failureCode    string
+	failureStamp   string
+	stampCheckedAt time.Time
 }
 
 type readinessCall struct {
@@ -100,6 +122,7 @@ type readinessCoordinator struct {
 	retryDelays         []time.Duration
 	workers             int
 	authenticationCheck func(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentAuthenticationObservation, bool)
+	binaryStamp         func(context.Context, agentregistry.HarnessAgent) string
 	onAuthRecovered     func(agentID string)
 
 	mu      sync.Mutex
@@ -141,6 +164,9 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 	if cfg.Workers <= 0 {
 		cfg.Workers = defaultReadinessWorkers
 	}
+	if cfg.BinaryStamp == nil {
+		cfg.BinaryStamp = presenceBinaryStamp
+	}
 	if cfg.Factory == nil {
 		stable := append([]agentregistry.HarnessAgent(nil), cfg.Agents...)
 		cfg.Factory = func() []agentregistry.HarnessAgent {
@@ -154,6 +180,7 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		installTimeout: cfg.InstallTimeout, authTimeout: cfg.AuthTimeout,
 		retryDelays: cfg.RetryDelays, workers: cfg.Workers,
 		authenticationCheck: cfg.AuthenticationCheck,
+		binaryStamp:         cfg.BinaryStamp,
 		onAuthRecovered:     cfg.OnAuthenticationRecovered,
 		entries:             make(map[string]*readinessEntry, len(cfg.Agents)), calls: make(map[readinessCallKey]*readinessCall),
 	}
@@ -332,6 +359,21 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		return snapshot, nil
 	}
 	if purpose == domain.AgentReadinessPurposeDisplay && !entry.nextRetryAt.IsZero() && c.now().Before(entry.nextRetryAt) {
+		// Only a display request waits out a retry delay; a launch never does.
+		if recorded, due := c.binaryStampDueLocked(entry); due {
+			// Compare the binary on disk with the one that failed. The read is
+			// local (no process), and the claim above makes it at most one per
+			// interval, so the second pass falls through to the delay.
+			c.mu.Unlock()
+			if current := c.currentBinaryStamp(id); current != "" {
+				if recorded == "" {
+					c.rememberFailureStamp(id, current)
+				} else if current != recorded {
+					c.Invalidate(id, readinessInvalidateAll)
+				}
+			}
+			return c.ensureOne(ctx, id, purpose, requested, presenceOnly)
+		}
 		snapshot := c.snapshotLocked(entry, purpose)
 		nextRetry := entry.nextRetryAt
 		c.mu.Unlock()
@@ -511,19 +553,30 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	entry.checking = 0
 	failureCode := ""
 	if installFailed || authFailed {
-		entry.failures++
-		delay := c.retryDelays[min(entry.failures-1, len(c.retryDelays)-1)]
-		entry.nextRetryAt = c.now().Add(delay)
-		entry.retryGeneration++
-		generation := entry.retryGeneration
 		if installFailed {
 			failureCode = entry.snapshot.Installation.ReasonCode
 		} else {
 			failureCode = entry.snapshot.Authentication.ReasonCode
 		}
+		if failureCode != entry.failureCode {
+			// A different failure is news: start the ladder again.
+			entry.failures = 0
+		}
+		entry.failures++
+		entry.failureCode = failureCode
+		// The binary is stamped lazily, by the first display request inside the
+		// wait: the presence resolver is for start-up and display reads, never for
+		// the check itself.
+		entry.failureStamp = ""
+		entry.stampCheckedAt = time.Time{}
+		delay := c.retryDelays[min(entry.failures-1, len(c.retryDelays)-1)]
+		entry.nextRetryAt = c.now().Add(delay)
+		entry.retryGeneration++
+		generation := entry.retryGeneration
 		go c.scheduleRetry(id, generation, delay)
 	} else {
 		entry.failures = 0
+		entry.failureCode, entry.failureStamp = "", ""
 		entry.nextRetryAt = time.Time{}
 		entry.retryGeneration++
 	}
@@ -686,7 +739,60 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 		entry.authVersion++
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}
+	// Something real changed, so the next failure counts from the first again.
+	entry.failures = 0
+	entry.failureCode, entry.failureStamp = "", ""
 	entry.nextRetryAt = time.Time{}
+}
+
+// binaryStampDueLocked claims a look at the binary on disk while the agent waits
+// out a retry delay: it returns the stamp recorded for the failure ("" before
+// the first look) when the last look is older than binaryStampRecheckInterval.
+func (c *readinessCoordinator) binaryStampDueLocked(entry *readinessEntry) (string, bool) {
+	if !entry.stampCheckedAt.IsZero() && c.now().Sub(entry.stampCheckedAt) < binaryStampRecheckInterval {
+		return "", false
+	}
+	entry.stampCheckedAt = c.now()
+	return entry.failureStamp, true
+}
+
+// rememberFailureStamp records the binary the wait is for, unless the wait ended
+// or a newer failure already has one.
+func (c *readinessCoordinator) rememberFailureStamp(id, stamp string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry := c.entries[id]; entry != nil && !entry.nextRetryAt.IsZero() && entry.failureStamp == "" {
+		entry.failureStamp = stamp
+	}
+}
+
+func (c *readinessCoordinator) currentBinaryStamp(id string) string {
+	item, ok := c.freshAgent(id)
+	if !ok {
+		return ""
+	}
+	return c.binaryStamp(c.ctx, item)
+}
+
+// presenceBinaryStamp names an agent's executable as "path|size|mtime" through
+// the adapter's process-free presence resolver. It returns "" for an adapter
+// without one, or when the file cannot be found or read.
+func presenceBinaryStamp(ctx context.Context, item agentregistry.HarnessAgent) string {
+	resolver, ok := item.Agent.(ports.AgentBinaryPresenceResolver)
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	path, err := resolver.ResolveBinaryPresence(ctx)
+	if err != nil || path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s|%d|%d", path, info.Size(), info.ModTime().UnixNano())
 }
 
 func (c *readinessCoordinator) Warm() <-chan struct{} {
