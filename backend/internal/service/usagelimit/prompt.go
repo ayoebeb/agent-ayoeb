@@ -205,8 +205,46 @@ func (s *Service) openPromptSessions(ctx context.Context, p domain.UsageLimitPro
 	return sessions, nil
 }
 
+// promptStale reports whether nothing can be done with a question any more: its
+// limit has reset, or it has no reset time and is too old for AO to act on (the
+// same rule that stops AO continuing an old stop).
+func promptStale(p domain.UsageLimitPrompt, now time.Time) bool {
+	if p.ResetsAt != nil && !p.ResetsAt.After(now) {
+		return true
+	}
+	return domain.UsageLimitStopExpired(p.CreatedAt, p.ResetsAt, now)
+}
+
+// answerablePrompt is the one rule for whether the owner still has a question to
+// answer: the limit is current, a session is still stopped on it, and another
+// account could take it. The answer screen and the Stand both use it, so neither
+// shows a question the other does not know. It reads no account until a session
+// is found.
+func (s *Service) answerablePrompt(ctx context.Context, p domain.UsageLimitPrompt, now time.Time) (Prompt, bool, error) {
+	if promptStale(p, now) {
+		return Prompt{}, false, nil
+	}
+	sessions, err := s.openPromptSessions(ctx, p)
+	if err != nil || len(sessions) == 0 {
+		return Prompt{}, false, err
+	}
+	options, byID, err := s.switchTargets(ctx, p.Provider, p.AccountKey)
+	if err != nil || len(options) == 0 {
+		return Prompt{}, false, err
+	}
+	prompt := Prompt{
+		ID: p.ID, Provider: p.Provider, WindowLabel: p.WindowLabel, AccountID: p.AccountKey,
+		ResetsAt: p.ResetsAt, CreatedAt: p.CreatedAt, Sessions: sessions, Options: options,
+	}
+	if v, ok := byID[p.AccountKey]; ok {
+		prompt.AccountEmail = v.Account.Email
+	}
+	return prompt, true, nil
+}
+
 // ListPrompts returns the questions waiting for the owner. A prompt whose
-// sessions all moved on, or that has no other account to offer, is not shown.
+// sessions all moved on, that is out of date, or that has no other account to
+// offer, is not shown.
 func (s *Service) ListPrompts(ctx context.Context) ([]Prompt, error) {
 	if s.lister == nil {
 		return nil, nil
@@ -216,45 +254,53 @@ func (s *Service) ListPrompts(ctx context.Context) ([]Prompt, error) {
 		return nil, err
 	}
 	var out []Prompt
+	now := s.now()
 	for _, p := range open {
-		sessions, err := s.openPromptSessions(ctx, p)
+		prompt, ok, err := s.answerablePrompt(ctx, p, now)
 		if err != nil {
 			return nil, err
 		}
-		if len(sessions) == 0 {
-			continue
+		if ok {
+			out = append(out, prompt)
 		}
-		options, byID, err := s.switchTargets(ctx, p.Provider, p.AccountKey)
-		if err != nil {
-			return nil, err
-		}
-		if len(options) == 0 {
-			continue
-		}
-		prompt := Prompt{
-			ID: p.ID, Provider: p.Provider, WindowLabel: p.WindowLabel, AccountID: p.AccountKey,
-			ResetsAt: p.ResetsAt, CreatedAt: p.CreatedAt, Sessions: sessions, Options: options,
-		}
-		if v, ok := byID[p.AccountKey]; ok {
-			prompt.AccountEmail = v.Account.Email
-		}
-		out = append(out, prompt)
 	}
 	return out, nil
 }
 
-// closeResetPrompts closes the open questions whose limit has reset. Once the
-// window is over there is nothing left to switch away from, so the question is
-// answered as "wait" (what the sessions do anyway); without this a question the
-// owner never answered stayed open, and on the Stand, for good.
+// promptSweepEvery bounds how often the watcher looks for open questions nobody
+// waits on any more; that look reads each question's sessions.
+const promptSweepEvery = time.Minute
+
+// closeResetPrompts closes the open questions nobody can act on any more: the
+// limit has reset, the question is too old, or every session behind it is
+// terminated or moved on. The question is answered as "wait" (what the sessions
+// do anyway), which only records the answer: it never resumes or messages a
+// session. Without this a question the owner never answered stayed open, and on
+// the Stand, for good. The reset and age checks cost nothing; the session check
+// runs at most once per promptSweepEvery, and only while a question is open.
 func (s *Service) closeResetPrompts(ctx context.Context, now time.Time) error {
 	open, err := s.store.ListOpenUsageLimitPrompts(ctx)
-	if err != nil {
+	if err != nil || len(open) == 0 {
 		return err
 	}
+	s.mu.Lock()
+	sweep := now.Sub(s.promptSweepAt) >= promptSweepEvery
+	if sweep {
+		s.promptSweepAt = now
+	}
+	s.mu.Unlock()
 	for _, p := range open {
-		if p.ResetsAt == nil || p.ResetsAt.After(now) {
-			continue
+		if !promptStale(p, now) {
+			if !sweep {
+				continue
+			}
+			sessions, err := s.openPromptSessions(ctx, p)
+			if err != nil {
+				return err
+			}
+			if len(sessions) > 0 {
+				continue
+			}
 		}
 		if _, err := s.store.DecideUsageLimitPrompt(ctx, p.ID, domain.UsageLimitPromptWaiting, "", now); err != nil {
 			return err

@@ -37,6 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/usagelimit"
 )
 
 // Limits on what an orchestrator may put on the Stand. It is read at a glance
@@ -84,8 +85,6 @@ type Store interface {
 
 	ListRunningReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
 	ListPausedReviewRuns(ctx context.Context) ([]domain.ReviewRun, error)
-	ListOpenUsageLimitPrompts(ctx context.Context) ([]domain.UsageLimitPrompt, error)
-	ListUsageLimitPromptStops(ctx context.Context, windowKey string) ([]domain.UsageLimitStop, error)
 	ListAllOpenParkedAutopilotEvents(ctx context.Context) ([]domain.AutopilotEvent, []domain.ProjectID, error)
 	ListOpenAutopilotRuns(ctx context.Context) ([]domain.AutopilotRun, error)
 }
@@ -98,6 +97,12 @@ type Sessions interface {
 	// StageAttachments writes the owner's pasted files into the session's
 	// workspace, as a chat message's attachments are, and returns their paths.
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
+}
+
+// UsagePrompts lists the switch-or-wait questions the owner can still answer.
+// *usagelimit.Service satisfies it.
+type UsagePrompts interface {
+	ListPrompts(ctx context.Context) ([]usagelimit.Prompt, error)
 }
 
 // Learner hears the owner's decisions on cards, so Autopilot can learn from
@@ -114,6 +119,8 @@ type Service struct {
 	mu       sync.RWMutex
 	sessions Sessions
 	learner  Learner
+	// usagePrompts is built after this service, so it is bound by SetUsagePrompts.
+	usagePrompts UsagePrompts
 }
 
 // Deps configures a Service.
@@ -144,6 +151,14 @@ func (s *Service) SetLearner(learner Learner) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.learner = learner
+}
+
+// SetUsagePrompts binds where the open usage-limit questions come from. Without
+// it the Stand shows none.
+func (s *Service) SetUsagePrompts(prompts UsagePrompts) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usagePrompts = prompts
 }
 
 // learn records a sent answer that decided something: a picked option or the

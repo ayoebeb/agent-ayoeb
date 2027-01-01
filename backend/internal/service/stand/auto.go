@@ -137,24 +137,28 @@ func (s *Service) reviewStates(ctx context.Context) (map[domain.SessionID]domain
 
 // autoUsagePrompts adds the open switch-or-wait questions: each one waits on
 // the owner. A question belongs to an account, so it shows for every project
-// with a session stopped on it, once in the all-projects view.
+// with a session stopped on it, once in the all-projects view. It asks the
+// usage-limit service which questions can still be answered, so the Stand never
+// shows one the answer screen does not know.
 func (s *Service) autoUsagePrompts(ctx context.Context, project domain.ProjectID, add func(domain.StandAutoItem)) error {
-	prompts, err := s.store.ListOpenUsageLimitPrompts(ctx)
+	s.mu.RLock()
+	source := s.usagePrompts
+	s.mu.RUnlock()
+	if source == nil {
+		return nil
+	}
+	prompts, err := source.ListPrompts(ctx)
 	if err != nil {
 		return fmt.Errorf("stand: usage-limit prompts: %w", err)
 	}
 	for _, prompt := range prompts {
-		stops, err := s.store.ListUsageLimitPromptStops(ctx, prompt.WindowKey)
-		if err != nil {
-			return fmt.Errorf("stand: usage-limit stops: %w", err)
-		}
-		for _, stop := range stops {
-			if project != "" && stop.ProjectID != project {
+		for _, session := range prompt.Sessions {
+			if project != "" && session.ProjectID != project {
 				continue
 			}
 			add(domain.StandAutoItem{
-				Kind: domain.StandAutoUsagePrompt, Group: domain.StandGroupYou, ProjectID: stop.ProjectID,
-				Key: prompt.ID, Title: limitTitle(prompt),
+				Kind: domain.StandAutoUsagePrompt, Group: domain.StandGroupYou, ProjectID: session.ProjectID,
+				Key: prompt.ID, Title: limitTitle(prompt.Provider, prompt.WindowLabel),
 				ResumesAt: prompt.ResetsAt, Since: prompt.CreatedAt,
 			})
 			break
@@ -178,12 +182,11 @@ func (s *Service) autoParked(ctx context.Context, add func(domain.StandAutoItem)
 }
 
 // limitTitle names a limit as "Claude 5-hour".
-func limitTitle(prompt domain.UsageLimitPrompt) string {
-	provider := prompt.Provider
+func limitTitle(provider, windowLabel string) string {
 	if provider != "" {
 		provider = strings.ToUpper(provider[:1]) + provider[1:]
 	}
-	return strings.TrimSpace(provider + " " + prompt.WindowLabel)
+	return strings.TrimSpace(provider + " " + windowLabel)
 }
 
 func sessionTitle(view domain.Session) string {

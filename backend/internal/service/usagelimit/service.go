@@ -174,6 +174,8 @@ type Service struct {
 	// parkedKnown and parked remember the setting last applied to pending stops.
 	parkedKnown bool
 	parked      bool
+	// promptSweepAt is when open questions were last checked for live sessions.
+	promptSweepAt time.Time
 }
 
 // New builds the watcher.

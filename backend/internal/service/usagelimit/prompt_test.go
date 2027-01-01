@@ -372,3 +372,167 @@ func TestUnansweredPromptClosesAfterTheLimitResets(t *testing.T) {
 		t.Fatalf("open prompts after the reset = %d, want 0", openCount())
 	}
 }
+
+const noResetMessage = "You've hit your usage limit."
+
+// noResetHarness has one worker stopped on a limit the provider gave no reset
+// time for, with another account to switch to: the question Codex produces.
+func noResetHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.store.addStop("w1", domain.KindWorker, noResetMessage)
+	h.svc.lister = &fakeAccountLister{views: []agentaccounts.AccountView{
+		claudeView("acct-1", "limited@example.com", true, 100, 40),
+		claudeView("acct-light", "light@example.com", true, 10, 20),
+	}}
+	h.svc.mover = &fakeMover{errs: map[domain.SessionID]error{}}
+	h.sweep()
+	return h
+}
+
+func (h *harness) openPromptCount() int {
+	h.t.Helper()
+	open, err := h.store.ListOpenUsageLimitPrompts(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return len(open)
+}
+
+func (h *harness) listedPrompts() int {
+	h.t.Helper()
+	prompts, err := h.svc.ListPrompts(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return len(prompts)
+}
+
+// A question without a reset time is current while its stop is young, and closes
+// once it is older than the horizon AO acts on a stop for: nobody can act on it.
+func TestPromptWithoutResetTimeClosesWhenTooOld(t *testing.T) {
+	h := noResetHarness(t)
+	if h.openPromptCount() != 1 || h.listedPrompts() != 1 {
+		t.Fatalf("open = %d, listed = %d, want the fresh question open and listed", h.openPromptCount(), h.listedPrompts())
+	}
+	h.now = failedAt.Add(domain.UsageLimitResumeHorizon - time.Hour)
+	h.sweep()
+	if h.openPromptCount() != 1 || h.listedPrompts() != 1 {
+		t.Fatalf("open = %d, listed = %d, want it kept inside the horizon", h.openPromptCount(), h.listedPrompts())
+	}
+	h.now = failedAt.Add(domain.UsageLimitResumeHorizon + 2*time.Hour)
+	// The session is still alive and another account exists, yet the question is
+	// gone from the answer screen before the watcher has even closed it.
+	if h.listedPrompts() != 0 {
+		t.Fatalf("an out-of-date question is still listed")
+	}
+	h.sweep()
+	if h.openPromptCount() != 0 {
+		t.Fatalf("open prompts = %d, want the old question closed", h.openPromptCount())
+	}
+}
+
+// A question nobody waits on any more (every session terminated) disappears on
+// its own, without any session being continued or messaged.
+func TestPromptClosesWhenEverySessionIsTerminated(t *testing.T) {
+	h, _, mover := promptHarness(t)
+	for _, id := range []domain.SessionID{"orch", "w1", "w2"} {
+		h.store.setSession(id, func(r *domain.SessionRecord) { r.IsTerminated = true })
+	}
+	if h.listedPrompts() != 0 {
+		t.Fatalf("a question with no live session is still listed")
+	}
+	sentBefore := len(h.sender.sent)
+	h.now = h.now.Add(2 * promptSweepEvery)
+	h.sweep()
+	if h.openPromptCount() != 0 {
+		t.Fatalf("open prompts = %d, want the abandoned question closed", h.openPromptCount())
+	}
+	if len(h.sender.sent) != sentBefore || len(mover.moved) != 0 {
+		t.Fatalf("closing touched sessions: sent %v, moved %v", h.sender.ids(), mover.moved)
+	}
+}
+
+// One live session is enough to keep the question: only the terminated ones drop out.
+func TestPromptStaysWhileOneSessionIsStillStopped(t *testing.T) {
+	h, _, _ := promptHarness(t)
+	h.store.setSession("orch", func(r *domain.SessionRecord) { r.IsTerminated = true })
+	h.store.setSession("w1", func(r *domain.SessionRecord) { r.IsTerminated = true })
+	h.now = h.now.Add(2 * promptSweepEvery)
+	h.sweep()
+	prompts, err := h.svc.ListPrompts(context.Background())
+	if err != nil || len(prompts) != 1 || len(prompts[0].Sessions) != 1 || prompts[0].Sessions[0].ID != "w2" || h.openPromptCount() != 1 {
+		t.Fatalf("prompts = %+v, err = %v, open = %d, want one question with w2 only", prompts, err, h.openPromptCount())
+	}
+}
+
+// The look at a question's sessions runs at most once a minute, so the 5-second
+// watcher does not read every stop and session on each tick.
+func TestPromptSessionCheckIsThrottled(t *testing.T) {
+	h, _, _ := promptHarness(t)
+	h.now = h.now.Add(2 * promptSweepEvery)
+	h.sweep() // the look happens here: all sessions are alive
+	for _, id := range []domain.SessionID{"orch", "w1", "w2"} {
+		h.store.setSession(id, func(r *domain.SessionRecord) { r.IsTerminated = true })
+	}
+	h.now = h.now.Add(10 * time.Second)
+	h.sweep()
+	if h.openPromptCount() != 1 {
+		t.Fatalf("open prompts = %d, want the session check skipped inside the interval", h.openPromptCount())
+	}
+	h.now = h.now.Add(promptSweepEvery)
+	h.sweep()
+	if h.openPromptCount() != 0 {
+		t.Fatalf("open prompts = %d, want it closed at the next check", h.openPromptCount())
+	}
+}
+
+// A current limit with a live session and another account keeps its question,
+// also when the limit is weekly and resets in days.
+func TestCurrentWeeklyPromptStaysOpenAndListed(t *testing.T) {
+	h, _, _ := promptHarness(t)
+	weekly := h.now.Add(5 * 24 * time.Hour)
+	if _, err := h.store.InsertUsageLimitPrompt(context.Background(), domain.UsageLimitPrompt{
+		ID: "weekly", WindowKey: "acct-1|weekly", AccountKey: "acct-1", Provider: "claude", WindowLabel: "weekly",
+		ResetsAt: &weekly, CreatedAt: h.now.Add(-20 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.stops["turn-weekly"] = &domain.UsageLimitStop{TurnID: "turn-weekly", SessionID: "w1", ProjectID: "proj", AccountKey: "acct-1", WindowKey: "acct-1|weekly", ResumeState: domain.UsageLimitStopPending, ResetsAt: &weekly}
+	h.store.mu.Unlock()
+	h.now = h.now.Add(2 * promptSweepEvery)
+	if err := h.svc.closeResetPrompts(context.Background(), h.now); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	prompts, err := h.svc.ListPrompts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range prompts {
+		ids[p.ID] = true
+	}
+	if !ids["weekly"] || h.openPromptCount() != 2 {
+		t.Fatalf("listed = %v, open = %d, want the weekly question open and listed", ids, h.openPromptCount())
+	}
+}
+
+// With no open question the watcher reads no session and no account.
+func TestNoOpenPromptMeansNoSessionOrAccountReads(t *testing.T) {
+	h := newHarness(t)
+	lister := &countingLister{}
+	h.svc.lister = lister
+	h.now = h.now.Add(time.Hour)
+	h.sweep()
+	if lister.calls != 0 {
+		t.Fatalf("account lookups = %d, want none", lister.calls)
+	}
+}
+
+type countingLister struct{ calls int }
+
+func (l *countingLister) List(context.Context, bool) ([]agentaccounts.AccountView, error) {
+	l.calls++
+	return nil, nil
+}
