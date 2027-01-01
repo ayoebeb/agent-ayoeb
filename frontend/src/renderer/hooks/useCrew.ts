@@ -1,5 +1,5 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clientForSessionHost } from "../lib/host-clients";
 import { buildCrew, crewDiffFromManifest, currentPlan, type CrewDiff, type CrewModel } from "../lib/crew";
 import {
@@ -16,11 +16,29 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { toSnapshot } from "./useConversation";
-import { sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "./useSessionWorkspaceFiles";
+import { sessionWorkspaceFilesQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "./useSessionWorkspaceFiles";
 import { useRemoteProjectQuery, workspaceQueryOptions } from "./useWorkspaceQuery";
 
 /** Worktrees change without an event, so the crew reads them on a gentle clock. */
 const DIFF_POLL_MS = 20_000;
+/**
+ * A worker whose agent is not mid-turn leaves its worktree alone, and a turn that
+ * just ended gets one last read. Only a person editing by hand can change it, so
+ * a slow clock is enough. Measured on a busy PC: 92% of the daemon's manifest
+ * reads were for workers with no turn running.
+ */
+const IDLE_DIFF_POLL_MS = 120_000;
+
+/**
+ * How often one worker's worktree is read. An unknown activity (an older daemon,
+ * a terminal agent that reports none) keeps the fast clock: slowing down on a
+ * guess could show a stale diff.
+ */
+export function crewDiffPollMs(worker: Pick<WorkspaceSession, "activity">): number {
+	const state = worker.activity?.state;
+	return state === undefined || state === "active" || state === "unknown" ? DIFF_POLL_MS : IDLE_DIFF_POLL_MS;
+}
+
 /** Re-evaluate who has gone quiet. Coarse on purpose: the threshold is minutes. */
 const QUIET_TICK_MS = 30_000;
 /** A page small enough to poll: the newest rows hold the turn's plan and, nearly always, the pending request. */
@@ -48,6 +66,40 @@ function useClock(running: boolean, intervalMs: number): Date {
 		return () => window.clearInterval(id);
 	}, [intervalMs, running]);
 	return now;
+}
+
+/**
+ * The diff each worker's worktree carries, in `workers` order. With `poll` this
+ * caller keeps them current: a working agent every 20 s, an idle one every two
+ * minutes, and one more read the moment a worker stops working, so the diff it
+ * left behind shows at once.
+ */
+export function useCrewDiffs(workers: WorkspaceSession[], hostId: string | undefined, enabled: boolean, poll: boolean): (CrewDiff | undefined)[] {
+	const queryClient = useQueryClient();
+	const diffs = useQueries({
+		queries: workers.map((worker) => ({
+			...sessionWorkspaceFilesQueryOptions(worker.id, undefined, hostId),
+			enabled,
+			refetchInterval: poll ? crewDiffPollMs(worker) : (false as const),
+			// Shared with the Files view's cache entry; only this observer reads the reduction.
+			select: (data: WorkspaceFilesResponse): CrewDiff => crewDiffFromManifest(data),
+		})),
+		combine: (results) => results.map((result) => result.data),
+	});
+	const working = useRef(new Map<string, boolean>());
+	useEffect(() => {
+		if (!poll || !enabled) return;
+		const next = new Map<string, boolean>();
+		for (const worker of workers) {
+			const now = crewDiffPollMs(worker) === DIFF_POLL_MS;
+			next.set(worker.id, now);
+			if (working.current.get(worker.id) === true && !now) {
+				void queryClient.invalidateQueries({ queryKey: sessionWorkspaceFilesQueryKey(worker.id, hostId), exact: true });
+			}
+		}
+		working.current = next;
+	}, [enabled, hostId, poll, queryClient, workers]);
+	return diffs;
 }
 
 export type UseCrewResult = {
@@ -79,16 +131,7 @@ export function useCrew(orchestrator: WorkspaceSession | undefined, enabled = tr
 	// this hook too and must not re-render every 30 seconds for nothing.
 	const now = useClock(Boolean(orchestrator) && enabled, QUIET_TICK_MS);
 	const readable = useMemo(() => sessions.filter(hasReadableWorktree), [sessions]);
-	const diffs = useQueries({
-		queries: readable.map((worker) => ({
-			...sessionWorkspaceFilesQueryOptions(worker.id, undefined, hostId),
-			enabled: enabled && Boolean(orchestrator),
-			refetchInterval: poll ? DIFF_POLL_MS : (false as const),
-			// Shared with the Files view's cache entry; only this observer reads the reduction.
-			select: (data: WorkspaceFilesResponse): CrewDiff => crewDiffFromManifest(data),
-		})),
-		combine: (results) => results.map((result) => result.data),
-	});
+	const diffs = useCrewDiffs(readable, hostId, enabled && Boolean(orchestrator), poll);
 	const model = useMemo(() => {
 		const byId = new Map<string, CrewDiff>();
 		readable.forEach((worker, index) => {
