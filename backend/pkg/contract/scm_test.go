@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -123,11 +122,13 @@ func TestProductUISCMVocabulariesMatchGo(t *testing.T) {
 
 func scmRepoRoot(t *testing.T) string {
 	t.Helper()
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate test file")
+	// go test runs in the package directory. runtime.Caller would give a
+	// module-relative path under -trimpath, which is not a directory on disk.
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return filepath.Join(filepath.Dir(currentFile), "..", "..", "..")
+	return filepath.Join(dir, "..", "..", "..")
 }
 
 func typescriptStringArray(t *testing.T, data []byte, name string) []string {

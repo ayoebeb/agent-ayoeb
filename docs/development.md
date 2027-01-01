@@ -126,6 +126,12 @@ go test -race ./...        # with race detection
 go test -v ./internal/cli/ # a specific package
 ```
 
+For local checks, prefix the Go commands with `npm run go --` (for example
+`npm run go -- test ./internal/cli/`). It adds `-trimpath` to that command only,
+so the Go build cache is shared between worktree folders instead of compiling our
+own packages again in every folder. See "Go build cache across worktrees" in
+`AGENTS.md`.
+
 ### Lint
 
 ```bash
