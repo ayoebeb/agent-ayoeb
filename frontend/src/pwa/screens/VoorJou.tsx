@@ -37,6 +37,13 @@ export function VoorJou() {
 			<Offline />
 			{stand.isError && !data && online ? <ErrorNotice error={stand.error} onRetry={() => void stand.refetch()} retrying={stand.isFetching} /> : null}
 			{unknown && !stand.isError ? <Skeleton /> : null}
+			{!unknown && model.waits.length >= 2 ? (
+				<button className="pwa-dk-go" onClick={nav.openDeck} type="button">
+					<span className="pwa-dk-go-t">Loop ze door</span>
+					<span className="pwa-dk-go-n">{model.waits.length}</span>
+					<Icon name="go" small />
+				</button>
+			) : null}
 			{!unknown ? <FirstCard now={now} wait={first} /> : null}
 			{empty && !first ? (
 				<Leeg title="Niets wacht op jou">Je agents werken door. Ayo laat het hier zien als er iets voor je is.</Leeg>

@@ -25,8 +25,12 @@ type parityItem struct {
 	Unconfirmed bool                 `json:"unconfirmed"`
 }
 
+// parityNow is the moment a case is counted at when it names none. The cases are written in UTC.
+const parityNow = "2027-01-01T13:00:00Z"
+
 type parityCase struct {
 	Name         string       `json:"name"`
+	Now          string       `json:"now"`
 	Items        []parityItem `json:"items"`
 	DerivedWaits int          `json:"derivedWaits"`
 	Expected     int          `json:"expected"`
@@ -58,7 +62,15 @@ func TestWaitingCountAgreesWithThePhone(t *testing.T) {
 					Unconfirmed: in.Unconfirmed,
 				})
 			}
-			if got := CountWaiting(items, c.DerivedWaits); got != c.Expected {
+			at := c.Now
+			if at == "" {
+				at = parityNow
+			}
+			now, err := time.Parse(time.RFC3339, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := CountWaiting(items, c.DerivedWaits, now); got != c.Expected {
 				t.Fatalf("CountWaiting = %d, want %d", got, c.Expected)
 			}
 		})

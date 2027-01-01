@@ -2015,3 +2015,250 @@ html[data-kb] .pwa-sb {
 .pwa-fi[data-me] {
 	align-self: flex-end;
 }
+
+/* ------------------------------------------------------------------ Doorlopen: de kaarten één voor één */
+
+.pwa-dk-go {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: calc(100% - 32px);
+	min-height: 52px;
+	margin: 4px 16px 14px;
+	padding: 0 18px;
+	border-radius: 16px;
+	background: var(--acb);
+	color: var(--aci);
+	font-weight: 600;
+}
+
+.pwa-dk-go-t {
+	flex: 1;
+	text-align: left;
+}
+
+.pwa-dk-go-n {
+	min-width: 26px;
+	padding: 2px 9px;
+	border: 1.5px solid currentColor;
+	border-radius: 999px;
+	font-size: 0.92rem;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+
+.pwa-dk {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	/* Links en rechts meer dan de rand van iOS (20px): een veeg van de rand is altijd "terug". */
+	padding: 58px 22px var(--sb);
+}
+
+.pwa-dk-pos {
+	margin: 0;
+	text-align: center;
+	color: var(--mu);
+	font-size: 0.9rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.pwa-dk-stack {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+}
+
+.pwa-dk-slot {
+	position: absolute;
+	inset: 0 0 26px;
+	transition:
+		transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+		opacity 0.32s;
+}
+
+.pwa-dk-slot[data-i="0"] {
+	z-index: 3;
+}
+
+.pwa-dk-slot[data-i="1"] {
+	z-index: 2;
+	transform: translate3d(0, 12px, 0) scale(0.95);
+	opacity: 0.85;
+}
+
+.pwa-dk-slot[data-i="2"] {
+	z-index: 1;
+	transform: translate3d(0, 24px, 0) scale(0.9);
+	opacity: 0.55;
+}
+
+.pwa-dk-card {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+	padding: 18px 20px;
+	border-radius: 26px;
+	background: var(--gr);
+	box-shadow:
+		0 0 0 1px var(--ln),
+		0 12px 32px #00000026;
+	touch-action: pan-y;
+	outline: none;
+}
+
+.pwa-dk-card:focus-visible {
+	outline: 2px solid var(--ac);
+	outline-offset: 3px;
+}
+
+.pwa-dk-card h2 {
+	margin: 12px 0 8px;
+	font-size: 1.5rem;
+	line-height: 1.15;
+	letter-spacing: -0.015em;
+	font-weight: 700;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+}
+
+/* Een lange uitleg scrolt in de kaart; een tik erop opent de kaart, ook op een link. */
+.pwa-dk-d {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	touch-action: pan-y;
+}
+
+.pwa-dk-d a {
+	pointer-events: none;
+}
+
+.pwa-dk-gone {
+	margin: 10px 0 0;
+}
+
+.pwa-dk-tag {
+	position: absolute;
+	top: 18px;
+	max-width: 62%;
+	padding: 6px 12px;
+	border: 2px solid currentColor;
+	border-radius: 12px;
+	background: var(--gr);
+	font-size: 1.05rem;
+	font-weight: 700;
+	line-height: 1.15;
+	text-align: center;
+	overflow-wrap: anywhere;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.pwa-dk-tag small {
+	display: block;
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	opacity: 0.8;
+}
+
+.pwa-dk-tag[data-side="right"] {
+	right: 16px;
+	color: var(--ok);
+}
+
+.pwa-dk-tag[data-side="left"] {
+	left: 16px;
+	color: var(--wa);
+}
+
+.pwa-dk-ops {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+}
+
+.pwa-dk-bt {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 60px;
+	padding: 8px 12px;
+	border-radius: 18px;
+	background: var(--gr2);
+	font-weight: 600;
+	line-height: 1.15;
+	text-align: center;
+	overflow-wrap: anywhere;
+	transition:
+		transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1),
+		opacity 0.14s;
+}
+
+.pwa-dk-bt[data-p] {
+	background: var(--acb);
+	color: var(--aci);
+}
+
+.pwa-dk-bt:disabled {
+	opacity: 0.5;
+}
+
+.pwa-dk-all {
+	min-height: 44px;
+	color: var(--ac);
+	font-weight: 600;
+}
+
+.pwa-dk-end {
+	display: grid;
+	gap: 14px;
+	margin: auto 0;
+	padding: 0 6px;
+	text-align: center;
+}
+
+.pwa-dk-end h2 {
+	margin: 0;
+	font-size: 1.5rem;
+	line-height: 1.2;
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+
+.pwa-dk-bt[data-pressed],
+.pwa-dk-go[data-pressed] {
+	transform: scale(0.965);
+}
+
+/* Minder beweging: de kaarten schuiven niet, ze vervagen kort. De kaart volgt je vinger nog wel: dat is aanraking, geen animatie. */
+@media (prefers-reduced-motion: reduce) {
+	.pwa-dk-slot {
+		transition: opacity 0.16s;
+	}
+}
+
+/* ------------------------------------------------------------------ Uitleg op de kaart */
+
+.pwa-uitleg-box {
+	padding: 14px 18px 8px;
+}
+
+.pwa-uitleg-t {
+	max-height: 14rem;
+	overflow: hidden;
+}
+
+.pwa-uitleg-t[data-full] {
+	max-height: none;
+}

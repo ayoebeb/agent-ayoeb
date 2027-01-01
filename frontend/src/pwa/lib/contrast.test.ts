@@ -36,4 +36,14 @@ describe("de kleuren halen WCAG AA (4,5 : 1) in donker en licht", () => {
 	it("houdt de strook onder de statusbalk donker, ook in licht", () => {
 		expect(luminance(light.strip ?? dark.strip!)).toBeLessThan(0.05);
 	});
+
+	it("laat de labels op de kaarten van Doorlopen alleen de geteste kleuren gebruiken, in donker en licht", () => {
+		const tag = (side: string) => new RegExp(`\\.pwa-dk-tag\\[data-side="${side}"\\] \\{[^}]*color: var\\(--(\\w+)\\)`).exec(css)?.[1];
+		expect(tag("right")).toBe("ok");
+		expect(tag("left")).toBe("wa");
+		for (const theme of [dark, light]) {
+			expect(ratio(theme.ok!, theme.gr!)).toBeGreaterThanOrEqual(4.5);
+			expect(ratio(theme.wa!, theme.gr!)).toBeGreaterThanOrEqual(4.5);
+		}
+	});
 });

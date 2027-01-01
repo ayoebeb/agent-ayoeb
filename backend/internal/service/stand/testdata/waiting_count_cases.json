@@ -1,5 +1,5 @@
 {
-  "_about": "Read by backend/internal/service/stand (Go) and frontend/src/pwa/lib/waiting-count.test.ts. Both must give `expected`: the number on the phone's Voor jou tab and on the app icon.",
+  "_about": "A case may set `now` (default 2027-01-01T13:00:00Z; days are UTC days). Read by backend/internal/service/stand (Go) and frontend/src/pwa/lib/waiting-count.test.ts. Both must give `expected`: the number on the phone's Voor jou tab and on the app icon.",
   "cases": [
     {
       "name": "one decision, one test, one thing to do count; later, info and others do not",
@@ -85,6 +85,25 @@
       ],
       "derivedWaits": 2,
       "expected": 3
+    },
+    {
+      "name": "an item put off earlier the same day stays under Later",
+      "now": "2027-01-01T23:30:00Z",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "keptAt": "2027-01-01T12:00:00Z", "updatedAt": "2027-01-01T10:00:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 0
+    },
+    {
+      "name": "an item put off yesterday waits again today, with nothing stored",
+      "now": "2027-01-02T00:30:00Z",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "keptAt": "2027-01-01T23:50:00Z", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "do", "title": "Renew the domain", "keptAt": "2027-01-02T00:10:00Z", "updatedAt": "2027-01-01T10:00:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 1
     },
     {
       "name": "nothing waiting",

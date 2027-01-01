@@ -25,8 +25,8 @@ describe("wat er op Voor jou komt", () => {
 
 	it("laat een weggezet ding onder Later staan, tot er iets nieuws komt", () => {
 		const aside = item({ id: "a", keptAt: "2026-12-22T11:30:00Z" });
-		expect(isSetAside(aside)).toBe(true);
-		expect(isSetAside(item({ id: "b", keptAt: "2026-12-22T10:00:00Z" }))).toBe(false);
+		expect(isSetAside(aside, NOW)).toBe(true);
+		expect(isSetAside(item({ id: "b", keptAt: "2026-12-22T10:00:00Z" }), NOW)).toBe(false);
 		const board = buildVoorJou({ data: data([aside]), now: NOW, hidden: new Set() });
 		expect(board.waits).toHaveLength(0);
 		expect(board.later.map((entry) => entry.id)).toEqual(["a"]);
@@ -112,5 +112,25 @@ describe("gelezen en ongelezen", () => {
 		expect(isNewSince(after, "c", baseline + 1000)).toBe(false);
 		expect(isNewSince(after, "andere", baseline + 1000)).toBe(true);
 		resetSeen();
+	});
+});
+
+describe("een kaart voor de volgende keer", () => {
+	it("komt de volgende dag vanzelf terug onder wat wacht, zonder dat er iets bij is opgeslagen", () => {
+		process.env.TZ = "UTC";
+		const kept = item({ id: "a", keptAt: "2026-12-22T11:30:00Z" });
+		const sameDay = Date.parse("2026-12-22T23:59:00Z");
+		const nextDay = Date.parse("2026-12-23T00:01:00Z");
+		expect(isSetAside(kept, sameDay)).toBe(true);
+		expect(isSetAside(kept, nextDay)).toBe(false);
+		expect(buildVoorJou({ data: data([kept]), now: sameDay, hidden: new Set() }).waits).toHaveLength(0);
+		const back = buildVoorJou({ data: data([kept]), now: nextDay, hidden: new Set() });
+		expect(back.waits.map((wait) => wait.type === "item" && wait.item.id)).toEqual(["a"]);
+		expect(back.later).toHaveLength(0);
+	});
+
+	it("komt ook terug als de kaart veranderd is nadat hij was bewaard", () => {
+		const changed = item({ id: "a", keptAt: "2026-12-22T10:00:00Z", updatedAt: "2026-12-22T11:00:00Z" });
+		expect(isSetAside(changed, NOW)).toBe(false);
 	});
 });
