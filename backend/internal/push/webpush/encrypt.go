@@ -30,9 +30,14 @@ const (
 	// recordSize is the RFC 8188 record size we announce. A push service accepts
 	// 4096 bytes of body, so a message is always one record.
 	recordSize = 4096
-	// MaxPayload is the longest plaintext one message can carry: the record minus
-	// the delimiter byte and the 16-byte authentication tag.
-	MaxPayload = recordSize - 1 - 16
+	// headerSize is what precedes the ciphertext (RFC 8188 section 2.1, RFC 8291
+	// section 4): salt, record size, key id length and the 65-byte sender key.
+	headerSize = saltSize + 4 + 1 + p256PointSize
+	// MaxPayload is the longest plaintext one message can carry. The push
+	// service's 4096 bytes cover the whole body, so the header, the delimiter
+	// byte and the 16-byte authentication tag come off it: 4096 - 86 - 1 - 16 =
+	// 3993 (RFC 8291 section 4).
+	MaxPayload = recordSize - headerSize - 1 - 16
 )
 
 // ErrPayloadTooLarge is returned for a payload that does not fit one record.
