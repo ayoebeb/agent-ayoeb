@@ -1752,6 +1752,12 @@ func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.Session
 	if d.chat == nil {
 		return reportsvc.ErrReportDeliveryModeUnsupported
 	}
+	if rec.HibernatedAt != nil {
+		// A sleeping Chat session runs no turn, so there is nothing to cancel.
+		// The message that follows wakes it; failing here would hold back a stuck
+		// report for as long as the session sleeps.
+		return nil
+	}
 	err = d.chat.Interrupt(ctx, id)
 	if errors.Is(err, chatsvc.ErrNoActiveTurn) {
 		return nil

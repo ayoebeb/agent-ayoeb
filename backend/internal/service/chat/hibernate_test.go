@@ -190,26 +190,120 @@ func TestHibernationGateKeepsCompletedIdleProviderWarmUntilEnabled(t *testing.T)
 	}
 }
 
-func TestHibernateChatKeepsOrchestratorAwake(t *testing.T) {
-	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+// setOrchestratorQuiet makes the harness session an orchestrator whose last
+// activity is the given time ago.
+func setOrchestratorQuiet(t *testing.T, h *harness, quiet time.Duration) {
+	t.Helper()
 	ctx := context.Background()
 	rec, found, err := h.st.GetSession(ctx, testSession)
 	if err != nil || !found {
 		t.Fatalf("get orchestrator = %v, %v", found, err)
 	}
 	rec.Kind = domain.KindOrchestrator
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-quiet)}
 	if err := h.st.UpdateSession(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestHibernateChatHoldsOrchestratorToALongQuietTime(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	// A worker's 90 s is not enough for an orchestrator.
+	setOrchestratorQuiet(t, h, domain.OrchestratorIdleBeforeHibernate-time.Second)
 	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || slept || conv.calls.Load() != 0 || !h.svc.HasLiveChatController(testSession) {
 		t.Fatalf("orchestrator hibernation: slept=%v err=%v stops=%d live=%v", slept, err, conv.calls.Load(), h.svc.HasLiveChatController(testSession))
 	}
 	if got := conv.backgroundChecks.Load(); got != 0 {
-		t.Fatalf("orchestrator background inventory calls = %d, want 0", got)
+		t.Fatalf("a quiet-enough check asked the provider for background work %d times, want 0", got)
 	}
-	rec, _, err = h.st.GetSession(ctx, testSession)
+	rec, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil || rec.HibernatedAt != nil {
 		t.Fatalf("orchestrator shutdown intent: at=%v err=%v", rec.HibernatedAt, err)
+	}
+	setOrchestratorQuiet(t, h, domain.OrchestratorIdleBeforeHibernate)
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept || conv.calls.Load() != 1 {
+		t.Fatalf("quiet orchestrator: slept=%v err=%v stops=%d", slept, err, conv.calls.Load())
+	}
+}
+
+func TestHibernateChatKeepsOrchestratorWithBackgroundWorkAwake(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	conv.backgroundRunning = true
+	setOrchestratorQuiet(t, h, 2*domain.OrchestratorIdleBeforeHibernate)
+	if slept, err := h.svc.HibernateChat(context.Background(), testSession); err != nil || slept || conv.calls.Load() != 0 {
+		t.Fatalf("orchestrator with a running background task: slept=%v err=%v stops=%d", slept, err, conv.calls.Load())
+	}
+	if conv.backgroundChecks.Load() == 0 {
+		t.Fatal("the provider was never asked about background work")
+	}
+}
+
+// What an orchestrator is awake for arrives as a relayed message: a worker's
+// report (batched under one idempotency key), an Autopilot turn, a usage-limit
+// resume, a lifecycle nudge. Each goes through the relay path, so one test of a
+// sleeping orchestrator covers them: the message is accepted at once, wakes the
+// session natively, and reaches the provider exactly once however often the
+// sender retries it.
+func TestSleepingOrchestratorWakesOnRelayedReportAndGetsItOnce(t *testing.T) {
+	h, old := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	setOrchestratorQuiet(t, h, domain.OrchestratorIdleBeforeHibernate)
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+
+	resumed := newFakeConversation()
+	resumed.turnSeq = 1
+	var resumeConfig ports.ChatResumeConfig
+	var nextID atomic.Int32
+	wakeService := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
+		Drivers:  fakeRegistry{driver: fakeDriver{conv: resumed, resumeCfg: &resumeConfig}},
+		Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
+		NewID: func() string { return fmt.Sprintf("orchestrator-wake-%d", nextID.Add(1)) },
+	})
+	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
+	var wakes atomic.Int32
+	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		wakes.Add(1)
+		rec, found, err := h.st.GetSession(ctx, id)
+		if err != nil || !found || rec.HibernatedAt == nil {
+			return fmt.Errorf("read hibernated session: found=%v, marker=%v, err=%w", found, rec.HibernatedAt, err)
+		}
+		if cleared, err := h.st.SetSessionHibernated(ctx, id, rec.Revision, nil); err != nil || !cleared {
+			return fmt.Errorf("clear hibernation: applied=%v, err=%w", cleared, err)
+		}
+		_, err = wakeService.Start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: t.TempDir(), ProviderConversationID: rec.Metadata.ProviderConversationID,
+		})
+		return err
+	})
+
+	const key = "report-batch:abc123"
+	for range 3 { // the coordinator retries a batch it could not confirm
+		if _, err := wakeService.RelayChatTurnWithID(ctx, testSession, "Reports since your previous turn: done", key); err != nil {
+			t.Fatalf("relay to a sleeping orchestrator: %v", err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(resumed.sentTexts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // a duplicate would arrive right behind the first
+	if resumeConfig.ProviderConversationID != old.ProviderConversationID() {
+		t.Fatalf("native resume id = %q, want %q", resumeConfig.ProviderConversationID, old.ProviderConversationID())
+	}
+	if messages := resumed.sentMessages(); len(messages) != 1 || messages[0].ClientMessageID != key {
+		t.Fatalf("provider received %+v, want the report exactly once", messages)
+	}
+	if got := wakes.Load(); got != 1 {
+		t.Fatalf("wake callbacks = %d, want 1", got)
+	}
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil || rec.HibernatedAt != nil {
+		t.Fatalf("session after wake: marker=%v err=%v", rec.HibernatedAt, err)
 	}
 }
 

@@ -3437,8 +3437,56 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 	if err != nil || active {
 		return err
 	}
+	if quiet, err := m.orchestratorProjectQuiet(operationCtx, id); err != nil || !quiet {
+		return err
+	}
 	_, err = hibernator.HibernateChat(operationCtx, id)
 	return err
+}
+
+// orchestratorProjectQuiet reports whether a project orchestrator may sleep: no
+// worker of its project is still awake and no Autopilot run is open, so nothing
+// is about to report to it or to be driven by it. A worker or orchestrator
+// session passes at once. The chat service holds the orchestrator to its long
+// quiet time; this only keeps the sweep from reading the project before then.
+// The checks decide when sleeping is worth it, not whether it is safe: a
+// message or report to a sleeping orchestrator wakes it like any Chat session.
+func (m *Manager) orchestratorProjectQuiet(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	if rec.Kind != domain.KindOrchestrator {
+		return true, nil
+	}
+	if m.clock().Sub(rec.Activity.LastActivityAt) < domain.OrchestratorIdleBeforeHibernate {
+		return false, nil
+	}
+	siblings, err := m.store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	for _, other := range siblings {
+		if other.ID == id || other.Kind == domain.KindOrchestrator || other.IsTerminated || other.IsTaskPreparation ||
+			other.HibernatedAt != nil || other.Activity.State == domain.ActivityExited {
+			continue
+		}
+		return false, nil
+	}
+	if runs, ok := m.store.(interface {
+		ListOpenAutopilotRuns(context.Context) ([]domain.AutopilotRun, error)
+	}); ok {
+		open, err := runs.ListOpenAutopilotRuns(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, run := range open {
+			if run.ProjectID == rec.ProjectID {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // WakeHibernatedChat waits for an in-flight hibernation or wake, then resumes
