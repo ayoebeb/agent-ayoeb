@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -148,7 +149,7 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, msg Message) (Outco
 		if ctx.Err() != nil {
 			return Failed, ctx.Err()
 		}
-		return Failed, errors.New("webpush: the push service could not be reached")
+		return Failed, &SendError{msg: "webpush: the push service could not be reached"}
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing to do when closing a response body fails
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -161,6 +162,55 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, msg Message) (Outco
 		}
 		return Gone, nil
 	default:
-		return Failed, fmt.Errorf("webpush: the push service answered %d", resp.StatusCode)
+		return Failed, &SendError{
+			Status:     resp.StatusCode,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), s.now()),
+			msg:        fmt.Sprintf("webpush: the push service answered %d", resp.StatusCode),
+		}
 	}
+}
+
+// SendError is a failed send that says whether trying again can help. It never
+// names the endpoint or a key.
+type SendError struct {
+	// Status is the push service's HTTP status, or 0 when it could not be reached.
+	Status int
+	// RetryAfter is what the push service asked for in Retry-After, if anything.
+	RetryAfter time.Duration
+	msg        string
+}
+
+func (e *SendError) Error() string { return e.msg }
+
+// Transient reports whether the same message may work later: the push service
+// could not be reached, was busy (408, 425, 429) or broke (5xx). Any other 4xx
+// (400, 401, 403, 413) says this message will never be accepted.
+func (e *SendError) Transient() bool {
+	return e.Status == 0 || e.Status == http.StatusRequestTimeout || e.Status == http.StatusTooEarly || e.Status == http.StatusTooManyRequests || e.Status >= 500
+}
+
+// RetryPlan says whether a failed send is worth repeating, and how long the push
+// service asked to wait. An error that is not a SendError (a refused endpoint, a
+// broken key, a payload that is too large) is permanent.
+func RetryPlan(err error) (after time.Duration, retry bool) {
+	var send *SendError
+	if !errors.As(err, &send) || !send.Transient() {
+		return 0, false
+	}
+	return send.RetryAfter, true
+}
+
+// parseRetryAfter reads the header as seconds or as an HTTP date.
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return max(time.Duration(seconds), 0) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(at.Sub(now), 0)
+	}
+	return 0
 }

@@ -61,6 +61,10 @@ func (s *Service) Lookup(endpoint string) (Subscription, bool) { return s.store.
 // Subscriptions lists every subscription.
 func (s *Service) Subscriptions() []Subscription { return s.store.List() }
 
+// MarkSettled records that everything waiting for a subscription, up to at, was
+// sent or dropped on purpose.
+func (s *Service) MarkSettled(id string, at time.Time) error { return s.store.MarkSettled(id, at) }
+
 // ErrUnknownSubscription is returned for an endpoint that has no subscription.
 var ErrUnknownSubscription = errors.New("webpush: unknown subscription")
 

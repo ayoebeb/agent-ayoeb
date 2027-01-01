@@ -75,12 +75,34 @@ func (w *StandWatcher) ItemClosed(project domain.ProjectID, id string) {
 	w.engine.Closed(itemKey(project, id))
 }
 
-// Rehydrate schedules the due-day messages of items stored before the daemon
-// started. It reads nothing itself: the caller passes the items it read once.
+// Rehydrate picks up what was stored before the daemon started, once, from the
+// items the caller read (it reads nothing itself, and nothing polls):
+//
+//   - a "later" item is scheduled for its due day only when that day is still to
+//     come. A day that has started was announced by the run before, at its 00:00;
+//   - an open decision, test or action is offered again, but only to a phone that
+//     had not settled everything since the item arose (a message held for the
+//     quiet hours is lost with the old process and is built again here, while
+//     what a phone already heard is not repeated).
 func (w *StandWatcher) Rehydrate(items []domain.StandItem) {
 	for _, item := range items {
-		if item.Group == domain.StandGroupYou && !item.Answered() && item.EffectiveCategory() == domain.StandCategoryLater && item.Due != "" {
-			w.ItemSet(item, false)
+		if item.Group != domain.StandGroupYou || item.Answered() {
+			continue
+		}
+		c := w.candidate(item)
+		switch item.EffectiveCategory() {
+		case domain.StandCategoryLater:
+			if item.Due != "" {
+				w.engine.ScheduleDueAhead(c, item.Due)
+			}
+		case domain.StandCategoryDecide, domain.StandCategoryTest, domain.StandCategoryDo:
+			c.Since = item.CreatedAt
+			if c.Since.IsZero() {
+				c.Since = item.UpdatedAt
+			}
+			if !c.Since.IsZero() {
+				w.engine.Offer(c)
+			}
 		}
 	}
 }

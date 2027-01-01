@@ -96,25 +96,57 @@ type sent struct {
 	notice webpush.Notice
 }
 
+type result struct {
+	outcome webpush.Outcome
+	err     error
+}
+
 type fakeSender struct {
 	mu    sync.Mutex
 	subs  []webpush.Subscription
 	sent  []sent
 	gone  bool
 	fails bool
+	// script is what the next sends answer, in order; when it is empty a send is delivered.
+	script []result
+	// settled is what the engine recorded as dealt with, per subscription (like the store does).
+	settled map[string]time.Time
 }
 
 func (f *fakeSender) Subscriptions() []webpush.Subscription {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]webpush.Subscription(nil), f.subs...)
+	out := append([]webpush.Subscription(nil), f.subs...)
+	for i := range out {
+		if at, ok := f.settled[out[i].ID]; ok {
+			out[i].SettledAt = at
+		}
+	}
+	return out
 }
 
 func (f *fakeSender) Deliver(_ context.Context, sub webpush.Subscription, n webpush.Notice) (webpush.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, sent{sub, n})
+	if len(f.script) > 0 {
+		next := f.script[0]
+		f.script = f.script[1:]
+		return next.outcome, next.err
+	}
 	return webpush.Delivered, nil
+}
+
+func (f *fakeSender) MarkSettled(id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.settled == nil {
+		f.settled = map[string]time.Time{}
+	}
+	if at.After(f.settled[id]) {
+		f.settled[id] = at
+	}
+	return nil
 }
 
 func (f *fakeSender) messages() []webpush.Notice {
