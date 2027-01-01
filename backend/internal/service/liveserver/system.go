@@ -18,11 +18,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// SystemListeners lists listening TCP sockets with their owning pids by
-// running the platform's own tool: netstat on Windows, lsof (or ss on Linux)
-// elsewhere. It only reads; it never opens a connection.
+// SystemListeners lists listening TCP sockets with their owning pids. Windows
+// reads its TCP table directly and falls back to netstat if that fails; lsof
+// (or ss on Linux) is used elsewhere. It only reads; it never opens a
+// connection.
 func SystemListeners(ctx context.Context) ([]Listener, error) {
 	if runtime.GOOS == "windows" {
+		if listeners, ok := nativeListeners(); ok {
+			return listeners, nil
+		}
 		out, err := process.CommandContext(ctx, "netstat", "-ano", "-p", "TCP").Output()
 		if err != nil {
 			return nil, err
