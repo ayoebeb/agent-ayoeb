@@ -173,6 +173,34 @@ func TestACPDeleteForkProtectsParentAndDecodesChild(t *testing.T) {
 	}
 }
 
+func TestACPDeleteForkTreatsMissingProviderSessionAsDeleted(t *testing.T) {
+	cases := map[string]struct {
+		err     error
+		wantErr bool
+	}{
+		"session not found in any project": {err: &acpsdk.RequestError{Code: -32603, Message: "Internal error",
+			Data: map[string]any{"details": "Session 41077896 not found in any project directory"}}},
+		"other internal error": {err: &acpsdk.RequestError{Code: -32603, Message: "Internal error",
+			Data: map[string]any{"details": "disk full"}}, wantErr: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			agent := &fakeAgent{deleteErr: tc.err, capabilities: &acpsdk.AgentCapabilities{
+				SessionCapabilities: acpsdk.SessionCapabilities{Delete: &acpsdk.SessionDeleteCapabilities{}},
+			}}
+			parent, err := forkTestDriver(agent).Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = parent.Close() }()
+			err = parent.(ports.ChatForkDeleter).DeleteFork(t.Context(), "owned:child")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("DeleteFork error = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestACPForkReleasesSourceBeforeLoadingChild(t *testing.T) {
 	var held atomic.Bool
 	agent := &fakeAgent{forkID: "child", blockLoadCall: 1, loadStarted: make(chan struct{}), capabilities: &acpsdk.AgentCapabilities{

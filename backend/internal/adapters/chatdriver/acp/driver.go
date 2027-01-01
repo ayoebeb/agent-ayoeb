@@ -1103,6 +1103,18 @@ func isACPResourceNotFound(err error) bool {
 	return errors.As(err, &requestErr) && requestErr.Code == acpResourceNotFound
 }
 
+// isACPSessionGone reports whether err says the provider no longer has the
+// session at all. Claude Code answers session/delete for a session it cannot
+// find with a generic -32603 whose details read "Session <id> not found in any
+// project directory", so it is not covered by isACPResourceNotFound.
+func isACPSessionGone(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+		return false
+	}
+	return strings.Contains(fmt.Sprint(requestErr.Data), "not found in any project directory")
+}
+
 // isACPMethodNotFound reports whether err is a JSON-RPC -32601 "Method not
 // found" from the ACP agent. Agents that implement a subset of the protocol
 // (e.g. no session/set_mode or session/set_config_option) return this code;

@@ -38,6 +38,43 @@ func TestSideCleanupRetiresUnsupportedDeletion(t *testing.T) {
 	}
 }
 
+func TestSideCleanupBacksOffFailingDeletionAndFinishesOnce(t *testing.T) {
+	now := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	svc := New(Options{AppRunID: "run", Now: func() time.Time { return now }})
+	conv := &sideCleanupTestConversation{deleteErr: errors.New("provider busy")}
+	svc.controllers["session"] = &Controller{conv: conv}
+	store := svc.sides.store.(*memorySideStore)
+	store.cleanup["fork"] = domain.SideProviderCleanup{ForkID: "fork", SessionID: "session"}
+
+	svc.sides.retryCleanup()
+	for range 10 { // the 30 second ticker fires again before the wait is over
+		now = now.Add(time.Second)
+		svc.sides.retryCleanup()
+	}
+	if len(conv.deleted) != 1 {
+		t.Fatalf("failing deletion retried inside its wait: %d attempts", len(conv.deleted))
+	}
+	now = now.Add(time.Minute) // the first wait (30 s) is over, the next one is 60 s
+	svc.sides.retryCleanup()
+	svc.sides.retryCleanup()
+	if len(conv.deleted) != 2 {
+		t.Fatalf("attempts after first wait = %d, want 2", len(conv.deleted))
+	}
+	for failures, want := range map[int]time.Duration{1: 30 * time.Second, 2: time.Minute, 3: 2 * time.Minute, 20: time.Hour} {
+		if got := forkRetryWait(failures); got != want {
+			t.Fatalf("forkRetryWait(%d) = %v, want %v", failures, got, want)
+		}
+	}
+
+	conv.deleteErr = nil
+	now = now.Add(2 * time.Minute)
+	svc.sides.retryCleanup()
+	svc.sides.retryCleanup()
+	if len(conv.deleted) != 3 || len(store.cleanup) != 0 {
+		t.Fatalf("cleanup did not finish: %d attempts, %v left", len(conv.deleted), store.cleanup)
+	}
+}
+
 type failedSideRegistration struct{ SideStore }
 
 func (*failedSideRegistration) RegisterSideFork(context.Context, string, string, string, time.Time) error {

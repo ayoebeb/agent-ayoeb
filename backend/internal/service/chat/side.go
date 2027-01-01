@@ -119,6 +119,54 @@ type sideManager struct {
 	restoring   map[string]context.CancelFunc
 	subscribers map[string]map[chan struct{}]struct{}
 	wake        chan struct{}
+	// forkRetry holds the growing wait of provider fork deletions that keep
+	// failing, keyed by provider fork id. It lives only in memory: a restart
+	// retries once straight away and then backs off again.
+	forkRetry map[string]forkRetryState
+}
+
+// forkRetryState is the wait before the cleanup loop tries a failing fork again.
+type forkRetryState struct {
+	failures int
+	nextAt   time.Time
+}
+
+const (
+	forkRetryBase = 30 * time.Second
+	forkRetryMax  = time.Hour
+)
+
+// forkRetryWait doubles from 30 seconds up to one hour.
+func forkRetryWait(failures int) time.Duration {
+	wait := forkRetryBase
+	for i := 1; i < failures && wait < forkRetryMax; i++ {
+		wait *= 2
+	}
+	return min(wait, forkRetryMax)
+}
+
+func (m *sideManager) forkRetryDue(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, ok := m.forkRetry[id]
+	return !ok || !m.service.now().Before(state.nextAt)
+}
+
+func (m *sideManager) noteForkRetry(id string, failed bool) (failures int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !failed {
+		delete(m.forkRetry, id)
+		return 0
+	}
+	if m.forkRetry == nil {
+		m.forkRetry = make(map[string]forkRetryState)
+	}
+	state := m.forkRetry[id]
+	state.failures++
+	state.nextAt = m.service.now().Add(forkRetryWait(state.failures))
+	m.forkRetry[id] = state
+	return state.failures
 }
 
 func (m *sideManager) launchID() string {
@@ -1908,9 +1956,11 @@ func (m *sideManager) deleteRegisteredFork(ctx context.Context, side domain.Side
 			}
 			return
 		}
-		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "error", err)
+		failures := m.noteForkRetry(id, true)
+		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "failures", failures, "retry_in", forkRetryWait(failures).String(), "error", err)
 		return
 	}
+	m.noteForkRetry(id, false)
 	if err := m.removeForkRecord(ctx, side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
 		return
@@ -1958,6 +2008,9 @@ func (m *sideManager) retryCleanup() {
 		return
 	}
 	for _, item := range items {
+		if !m.forkRetryDue(item.ForkID) {
+			continue
+		}
 		m.deleteRegisteredFork(ctx, domain.SideConversation{SessionID: item.SessionID, Harness: item.Harness}, item.ForkID)
 	}
 }
