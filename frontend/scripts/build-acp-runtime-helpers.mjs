@@ -253,7 +253,7 @@ export function patchClaudeHibernationCheck(adapterPath) {
                 const recordedAt = new Date(crons.at);
                 let fire = new Date(recordedAt.getFullYear(), month - 1, day, hour, minute);
                 if (fire < recordedAt) fire = new Date(recordedAt.getFullYear() + 1, month - 1, day, hour, minute);
-                return now < fire.getTime() + 600000;
+                return now < fire.getTime() + 600000 && now - crons.at < 8 * 86400000;
             });
             return { canHibernate: sdkIdle && !cyclePending && !wakeupPending && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
         })

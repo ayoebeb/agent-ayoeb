@@ -196,6 +196,13 @@ describe("patchClaudeHibernationCheck", () => {
 			Date.now = () => fireAt.getTime() + 11 * 60000;
 			expect(check(ctx)).toEqual({ canHibernate: true });
 			Date.now = realNow;
+			// A one-shot already overdue when recorded rolls to next year; the 8 day bound still frees the session.
+			const past = new Date(start - 3600000);
+			await stop([{ id: "o", recurring: false, prompt: "x", schedule: ` ${past.getHours()} ${past.getDate()} ${past.getMonth() + 1} *` }]);
+			expect(check(ctx)).toEqual({ canHibernate: false });
+			Date.now = () => start + 9 * 86400000;
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			Date.now = realNow;
 			// A cancelled wake-up leaves the next list, and the session may sleep.
 			await stop([]);
 			expect(check(ctx)).toEqual({ canHibernate: true });
