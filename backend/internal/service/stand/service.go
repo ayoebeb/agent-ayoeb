@@ -111,6 +111,17 @@ type Learner interface {
 	RecordCard(answer autopilotlearn.CardAnswer)
 }
 
+// Observer hears about changes to stored items, so something that reacts to the
+// Stand (a phone notification) needs no loop that reads it. Both calls happen
+// after the change is stored and must return quickly and never fail the change.
+type Observer interface {
+	// ItemSet reports an item that was written. created is true for a new item
+	// and for one set again after the owner answered it, false for an edit.
+	ItemSet(item domain.StandItem, created bool)
+	// ItemClosed reports an item that is answered, dismissed or removed.
+	ItemClosed(project domain.ProjectID, id string)
+}
+
 // Service stores, derives and answers Stand items.
 type Service struct {
 	store Store
@@ -119,6 +130,7 @@ type Service struct {
 	mu       sync.RWMutex
 	sessions Sessions
 	learner  Learner
+	observer Observer
 	// usagePrompts is built after this service, so it is bound by SetUsagePrompts.
 	usagePrompts UsagePrompts
 }
@@ -151,6 +163,22 @@ func (s *Service) SetLearner(learner Learner) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.learner = learner
+}
+
+// SetObserver binds who hears about changes to stored items. Optional.
+func (s *Service) SetObserver(observer Observer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observer = observer
+}
+
+func (s *Service) observe(f func(Observer)) {
+	s.mu.RLock()
+	observer := s.observer
+	s.mu.RUnlock()
+	if observer != nil {
+		f(observer)
+	}
 }
 
 // SetUsagePrompts binds where the open usage-limit questions come from. Without
@@ -260,6 +288,7 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 			if !ok {
 				return domain.StandItem{}, "", apierr.Conflict("STAND_ITEM_CHANGED", "This item is changing; try again", nil)
 			}
+			s.observe(func(o Observer) { o.ItemSet(stored, false) })
 			return stored, SetUpdated, nil
 		}
 		if existing.SessionID != item.SessionID {
@@ -297,6 +326,10 @@ func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.Sta
 	if err != nil {
 		return domain.StandItem{}, "", err
 	}
+	// A new item, or one set again after the owner answered it, is a new ask.
+	// Setting an open item again is an edit and asks nothing new.
+	created := !found || existing.Answered()
+	s.observe(func(o Observer) { o.ItemSet(stored, created) })
 	if found {
 		return stored, SetUpdated, nil
 	}
@@ -356,6 +389,7 @@ func (s *Service) Remove(ctx context.Context, sessionID domain.SessionID, id str
 			return false, err
 		}
 		if removed {
+			s.observe(func(o Observer) { o.ItemClosed(rec.ProjectID, id) })
 			return true, nil
 		}
 	}
@@ -381,7 +415,11 @@ func (s *Service) WaitWithdrawn(ctx context.Context, rec domain.SessionRecord) (
 	if err != nil || !found {
 		return false, err
 	}
-	return s.store.DeleteStandItem(ctx, rec.ProjectID, id, item.Revision)
+	deleted, err := s.store.DeleteStandItem(ctx, rec.ProjectID, id, item.Revision)
+	if err == nil && deleted {
+		s.observe(func(o Observer) { o.ItemClosed(rec.ProjectID, id) })
+	}
+	return deleted, err
 }
 
 // AnswerKind says which control the owner used.
@@ -492,6 +530,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		return domain.StandItem{}, changedItem()
 	}
 
+	// The owner answered: nothing about this item is sent to a phone any more.
+	s.observe(func(o Observer) { o.ItemClosed(project, id) })
+
 	// Delivered the way `ao send` delivers, not as a typed user message, so no
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
@@ -541,6 +582,9 @@ func (s *Service) Dismiss(ctx context.Context, project domain.ProjectID, id, rev
 		return apierr.Invalid("STAND_REVISION_REQUIRED", "Say which version of the item is dismissed", nil)
 	}
 	deleted, err := s.store.DeleteStandItem(ctx, project, id, revision)
+	if err == nil && deleted {
+		s.observe(func(o Observer) { o.ItemClosed(project, id) })
+	}
 	if err != nil || deleted {
 		return err
 	}

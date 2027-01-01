@@ -17095,6 +17095,44 @@ paths:
       summary: Send a test notification to the phone web app
       tags:
       - push
+  /api/v1/webpush/viewing:
+    post:
+      operationId: setWebPushViewing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebPushViewingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebPushViewingResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Tell the daemon which card the phone web app has open, so it is not
+        announced
+      tags:
+      - push
 components:
   schemas:
     APIError:
@@ -29402,6 +29440,39 @@ components:
           type: string
       required:
       - outcome
+      type: object
+    WebPushViewingRequest:
+      properties:
+        endpoint:
+          description: The push service address of the subscription.
+          type: string
+        id:
+          description: The card's id or the derived item's key. Empty means no card
+            is open.
+          type: string
+        kind:
+          description: 'What is open: a Stand card (item) or a derived item.'
+          enum:
+          - item
+          - orchestrator_input
+          - autopilot_parked
+          - usage_prompt
+          - autonomous
+          - worker
+          type: string
+        projectId:
+          type: string
+      required:
+      - endpoint
+      type: object
+    WebPushViewingResponse:
+      properties:
+        subscribed:
+          description: False when this phone has no subscription, so the phone can
+            subscribe again.
+          type: boolean
+      required:
+      - subscribed
       type: object
     WorkspaceBranchResponse:
       properties:

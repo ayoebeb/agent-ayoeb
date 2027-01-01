@@ -58,6 +58,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push"
+	"github.com/aoagents/agent-orchestrator/backend/internal/push/standalerts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push/webpush"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
@@ -1198,7 +1199,29 @@ func Run(buildVersion string) error {
 	if wp, wpErr := webpush.Open(cfg.DataDir, webpush.Options{Subject: os.Getenv("AO_WEBPUSH_SUBJECT"), Log: log}); wpErr != nil {
 		log.Warn("phone web notifications disabled", "err", wpErr)
 	} else {
-		webPush = wp
+		// What decides that the phone is told (a new Stand item, an orchestrator
+		// waiting, a parked Autopilot item) hooks onto events that already exist:
+		// the Stand service's writes and the notification hub. Nothing polls.
+		alerts := standalerts.New(standalerts.Config{
+			Deliver: wp, Log: log, Badge: standSvc.WaitingCount,
+			ProjectName: func(ctx context.Context, id domain.ProjectID) string {
+				project, ok, err := store.GetProject(ctx, string(id))
+				if err != nil || !ok {
+					return ""
+				}
+				return project.DisplayName
+			},
+		})
+		watcher := standalerts.NewStandWatcher(alerts, store)
+		standSvc.SetObserver(watcher)
+		// One read at start, so an item set aside until a day still announces that day.
+		if items, listErr := store.ListStandItems(ctx); listErr != nil {
+			log.Warn("phone notifications: read the Stand at start", "err", listErr)
+		} else {
+			watcher.Rehydrate(items)
+		}
+		go alerts.RunNotifications(ctx, notificationHub)
+		webPush = standalerts.NewPhone(wp, alerts)
 	}
 
 	// One presence tracker instance shared by APIDeps.Presence (the

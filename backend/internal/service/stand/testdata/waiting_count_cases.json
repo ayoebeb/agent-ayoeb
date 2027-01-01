@@ -1,0 +1,96 @@
+{
+  "_about": "Read by backend/internal/service/stand (Go) and frontend/src/pwa/lib/waiting-count.test.ts. Both must give `expected`: the number on the phone's Voor jou tab and on the app icon.",
+  "cases": [
+    {
+      "name": "one decision, one test, one thing to do count; later, info and others do not",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "test", "title": "Try the login", "updatedAt": "2027-01-01T10:01:00Z" },
+        { "id": "c", "group": "you", "category": "do", "title": "Renew the domain", "updatedAt": "2027-01-01T10:02:00Z" },
+        { "id": "d", "group": "you", "category": "later", "title": "Think about pricing", "due": "2027-02-01", "updatedAt": "2027-01-01T10:03:00Z" },
+        { "id": "e", "group": "you", "category": "info", "title": "A worker finished", "updatedAt": "2027-01-01T10:04:00Z" },
+        { "id": "f", "group": "others", "title": "Worker is running", "updatedAt": "2027-01-01T10:05:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 3
+    },
+    {
+      "name": "two decisions with the same title are two cards",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "decide", "title": "Pick a colour", "updatedAt": "2027-01-01T10:01:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 2
+    },
+    {
+      "name": "tests that say the same thing, apart from punctuation and case, are one card",
+      "items": [
+        { "id": "a", "group": "you", "category": "test", "title": "Try: the  login!", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "test", "title": "try the login", "updatedAt": "2027-01-01T10:01:00Z" },
+        { "id": "c", "group": "you", "category": "do", "title": "try the login", "updatedAt": "2027-01-01T10:02:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 2
+    },
+    {
+      "name": "items with the same link, apart from a trailing slash, are one card",
+      "items": [
+        { "id": "a", "group": "you", "category": "do", "title": "Open the page", "link": "https://example.org/x/", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "do", "title": "Check the page", "link": "https://example.org/x", "updatedAt": "2027-01-01T10:01:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 1
+    },
+    {
+      "name": "an answered item does not wait, an answer not known to have arrived does",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "answeredAt": "2027-01-01T11:00:00Z", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "decide", "title": "Pick a size", "answeredAt": "2027-01-01T11:00:00Z", "unconfirmed": true, "updatedAt": "2027-01-01T10:01:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 1
+    },
+    {
+      "name": "an item the owner kept, unchanged since, is under Later; one changed after being kept waits again",
+      "items": [
+        { "id": "a", "group": "you", "category": "decide", "title": "Pick a colour", "keptAt": "2027-01-01T12:00:00Z", "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "category": "decide", "title": "Pick a size", "keptAt": "2027-01-01T09:00:00Z", "updatedAt": "2027-01-01T10:00:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 1
+    },
+    {
+      "name": "without a category, choices are a decision, a command is something to do, the rest is information",
+      "items": [
+        { "id": "a", "group": "you", "title": "Which one?", "options": [{ "label": "Red" }, { "label": "Blue" }], "updatedAt": "2027-01-01T10:00:00Z" },
+        { "id": "b", "group": "you", "title": "Run this", "command": "npm test", "updatedAt": "2027-01-01T10:01:00Z" },
+        { "id": "c", "group": "you", "title": "Just so you know", "updatedAt": "2027-01-01T10:02:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 2
+    },
+    {
+      "name": "an orchestrator's question card is a decision",
+      "items": [
+        { "id": "waiting.ses_1", "group": "you", "title": "Should I continue?", "updatedAt": "2027-01-01T10:00:00Z" }
+      ],
+      "derivedWaits": 0,
+      "expected": 1
+    },
+    {
+      "name": "waits AO derives itself are counted with the cards",
+      "items": [
+        { "id": "a", "group": "you", "category": "test", "title": "Try the login", "updatedAt": "2027-01-01T10:00:00Z" }
+      ],
+      "derivedWaits": 2,
+      "expected": 3
+    },
+    {
+      "name": "nothing waiting",
+      "items": [],
+      "derivedWaits": 0,
+      "expected": 0
+    }
+  ]
+}

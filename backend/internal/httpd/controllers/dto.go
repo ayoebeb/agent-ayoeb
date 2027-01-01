@@ -3088,6 +3088,19 @@ type WebPushTestResponse struct {
 	Outcome string `json:"outcome" enum:"delivered,gone,failed" description:"What the push service said: delivered, gone (the subscription no longer exists and was removed) or failed."`
 }
 
+// WebPushViewingRequest is the body of POST /api/v1/webpush/viewing.
+type WebPushViewingRequest struct {
+	Endpoint  string `json:"endpoint" description:"The push service address of the subscription."`
+	Kind      string `json:"kind,omitempty" enum:"item,orchestrator_input,autopilot_parked,usage_prompt,autonomous,worker" description:"What is open: a Stand card (item) or a derived item."`
+	ProjectID string `json:"projectId,omitempty"`
+	ID        string `json:"id,omitempty" description:"The card's id or the derived item's key. Empty means no card is open."`
+}
+
+// WebPushViewingResponse is the body of POST /api/v1/webpush/viewing.
+type WebPushViewingResponse struct {
+	Subscribed bool `json:"subscribed" description:"False when this phone has no subscription, so the phone can subscribe again."`
+}
+
 /* ---- chat conversations ------------------------------------------------ */
 
 // ConversationPromptSuggestionRequest identifies the latest completed turn.

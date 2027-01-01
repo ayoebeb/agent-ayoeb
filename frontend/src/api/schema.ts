@@ -5635,6 +5635,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webpush/viewing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tell the daemon which card the phone web app has open, so it is not announced */
+        post: operations["setWebPushViewing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10446,6 +10463,22 @@ export interface components {
              * @enum {string}
              */
             outcome: "delivered" | "gone" | "failed";
+        };
+        WebPushViewingRequest: {
+            /** @description The push service address of the subscription. */
+            endpoint: string;
+            /** @description The card's id or the derived item's key. Empty means no card is open. */
+            id?: string;
+            /**
+             * @description What is open: a Stand card (item) or a derived item.
+             * @enum {string}
+             */
+            kind?: "item" | "orchestrator_input" | "autopilot_parked" | "usage_prompt" | "autonomous" | "worker";
+            projectId?: string;
+        };
+        WebPushViewingResponse: {
+            /** @description False when this phone has no subscription, so the phone can subscribe again. */
+            subscribed: boolean;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -31914,6 +31947,57 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setWebPushViewing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPushViewingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushViewingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

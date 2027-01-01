@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push/webpush"
 )
 
@@ -18,6 +19,34 @@ type fakeWebPush struct {
 	testOut webpush.Outcome
 	testErr error
 	removed bool
+	// viewed is what SetViewing was last called with.
+	viewed     []string
+	subscribed bool
+}
+
+func TestWebPushViewingPassesTheOpenCardOn(t *testing.T) {
+	svc := &fakeWebPush{subscribed: true}
+	h := webPushRouter(svc, allowAll)
+	rec := doWebPush(h, http.MethodPost, "/api/v1/webpush/viewing", `{"endpoint":"https://web.push.apple.com/x","kind":"item","projectId":"p1","id":"card"}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"subscribed":true`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if strings.Join(svc.viewed, "|") != "https://web.push.apple.com/x|item|p1|card" {
+		t.Fatalf("viewed %v", svc.viewed)
+	}
+	// A phone that lost its subscription is told, so it can subscribe again.
+	svc.subscribed = false
+	if rec := doWebPush(h, http.MethodPost, "/api/v1/webpush/viewing", `{"endpoint":"x"}`); !strings.Contains(rec.Body.String(), `"subscribed":false`) {
+		t.Fatalf("%s", rec.Body)
+	}
+	if rec := doWebPush(webPushRouter(nil, allowAll), http.MethodPost, "/api/v1/webpush/viewing", `{}`); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("without a service: %d", rec.Code)
+	}
+}
+
+func (f *fakeWebPush) SetViewing(endpoint, kind string, project domain.ProjectID, id string) bool {
+	f.viewed = []string{endpoint, kind, string(project), id}
+	return f.subscribed
 }
 
 func (f *fakeWebPush) PublicKey() string { return "PUBLIC" }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push/webpush"
@@ -20,6 +21,9 @@ type WebPushService interface {
 	Subscribe(in webpush.Input) (webpush.Subscription, error)
 	Unsubscribe(endpoint string) (bool, error)
 	SendTest(ctx context.Context, endpoint string) (webpush.Outcome, error)
+	// SetViewing records which card a phone has open (none when id is empty) and
+	// reports whether the endpoint is subscribed.
+	SetViewing(endpoint, kind string, project domain.ProjectID, id string) bool
 }
 
 // WebPushController owns the /webpush routes: the phone web app subscribes to
@@ -39,6 +43,23 @@ func (c *WebPushController) Register(r chi.Router) {
 	r.Post("/webpush/subscription", c.userClient(c.subscribe))
 	r.Post("/webpush/subscription/remove", c.userClient(c.remove))
 	r.Post("/webpush/test", c.userClient(c.test))
+	r.Post("/webpush/viewing", c.userClient(c.viewing))
+}
+
+// viewing tells the daemon which card the phone has open, so it does not
+// announce that card. The phone renews it while the card stays open; it lapses
+// on its own after a couple of minutes.
+func (c *WebPushController) viewing(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/webpush/viewing")
+		return
+	}
+	var req WebPushViewingRequest
+	if !decodeWebPush(w, r, &req) {
+		return
+	}
+	known := c.Svc.SetViewing(req.Endpoint, req.Kind, domain.ProjectID(req.ProjectID), req.ID)
+	envelope.WriteJSON(w, http.StatusOK, WebPushViewingResponse{Subscribed: known})
 }
 
 func (c *WebPushController) userClient(h http.HandlerFunc) http.HandlerFunc {

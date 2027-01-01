@@ -783,6 +783,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWebPushEndpointRequest":      "WebPushEndpointRequest",
 	"ControllersWebPushRemoveResponse":       "WebPushRemoveResponse",
 	"ControllersWebPushTestResponse":         "WebPushTestResponse",
+	"ControllersWebPushViewingRequest":       "WebPushViewingRequest",
+	"ControllersWebPushViewingResponse":      "WebPushViewingResponse",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -3233,6 +3235,17 @@ func webPushOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webpush/viewing", id: "setWebPushViewing", tag: "push",
+			summary: "Tell the daemon which card the phone web app has open, so it is not announced",
+			reqBody: controllers.WebPushViewingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushViewingResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
