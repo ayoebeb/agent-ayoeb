@@ -1080,6 +1080,40 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
+// ListLiveSessions returns every session that is not terminated, in the same
+// order as ListAllSessions. Periodic loops that skip terminated sessions use it
+// so the terminated history is never read.
+func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListLiveSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list live sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, listAllSessionsRowToRecord(gen.ListAllSessionsRow(r)))
+	}
+	return out, nil
+}
+
+// ListLivePreviewSessions returns the preview facts of the live worker
+// sessions, served from a covering index without reading any table row.
+func (s *Store) ListLivePreviewSessions(ctx context.Context) ([]domain.PreviewSessionFacts, error) {
+	rows, err := s.qr.ListLivePreviewSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list live preview sessions: %w", err)
+	}
+	out := make([]domain.PreviewSessionFacts, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.PreviewSessionFacts{
+			ID:              r.ID,
+			WorkspacePath:   r.WorkspacePath,
+			PreviewURL:      r.PreviewURL,
+			PreviewRevision: r.PreviewRevision,
+		})
+	}
+	return out, nil
+}
+
 // ListChatHibernationCandidates avoids decoding inactive sessions and activity JSON.
 func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListChatHibernationCandidates(ctx)

@@ -16,7 +16,7 @@ import (
 
 type memorySessionStore interface {
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 }
 
 // memoryReviewerStore names live reviewer panes independent of session rows:
@@ -96,7 +96,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 		err  error
 	)
 	if projectID == "" {
-		recs, err = r.deps.Store.ListAllSessions(ctx)
+		recs, err = r.deps.Store.ListLiveSessions(ctx)
 	} else {
 		recs, err = r.deps.Store.ListSessions(ctx, projectID)
 	}
@@ -238,7 +238,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
 		return domain.AppMemory{}, fmt.Errorf("session memory reader is unavailable")
 	}
-	recs, err := r.deps.Store.ListAllSessions(ctx)
+	recs, err := r.deps.Store.ListLiveSessions(ctx)
 	if err != nil {
 		return domain.AppMemory{}, err
 	}

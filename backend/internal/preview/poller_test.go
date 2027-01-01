@@ -22,8 +22,20 @@ type previewSet struct {
 	url string
 }
 
-func (f *fakePreviewSessions) ListAllSessions(_ context.Context) ([]domain.SessionRecord, error) {
-	return append([]domain.SessionRecord(nil), f.sessions...), nil
+func (f *fakePreviewSessions) ListLivePreviewSessions(_ context.Context) ([]domain.PreviewSessionFacts, error) {
+	var out []domain.PreviewSessionFacts
+	for _, sess := range f.sessions {
+		if sess.IsTerminated || sess.Kind != domain.KindWorker {
+			continue
+		}
+		out = append(out, domain.PreviewSessionFacts{
+			ID:              sess.ID,
+			WorkspacePath:   sess.Metadata.WorkspacePath,
+			PreviewURL:      sess.Metadata.PreviewURL,
+			PreviewRevision: sess.Metadata.PreviewRevision,
+		})
+	}
+	return out, nil
 }
 
 func (f *fakePreviewSessions) SetPreview(_ context.Context, id domain.SessionID, previewURL string) (domain.Session, error) {
