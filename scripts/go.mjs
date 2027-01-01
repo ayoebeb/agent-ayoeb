@@ -13,6 +13,7 @@
 //   node scripts/go.mjs test ./internal/cli/...
 //   npm run go -- test ./internal/cli/...     (runs in backend/)
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export function withTrimpath(env) {
@@ -30,6 +31,20 @@ export function runGo(args, { env = process.env, cwd = process.cwd() } = {}) {
 	return result.status ?? 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// True when this file is the script node was started with. Both sides go
+// through realpath: import.meta.url is already resolved, process.argv[1] is
+// not, so through a symlinked checkout a plain comparison is false, the
+// script would do nothing and exit 0, and `npm run lint` would pass without
+// running a single check.
+function isEntryPoint() {
+	if (!process.argv[1]) return false;
+	try {
+		return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+}
+
+if (isEntryPoint()) {
 	process.exit(runGo(process.argv.slice(2)));
 }

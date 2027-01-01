@@ -17,7 +17,6 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) before choosing an issue or starting w
 From the repo root unless noted:
 
 ```bash
-npm run go -- test ./internal/cli/...  # any go command with -trimpath added (see "Go build cache" below)
 npm run lint                         # backend go test ./... + golangci-lint v2.13.2
 npm run frontend:typecheck           # frontend TypeScript check
 npm run sqlc                         # regenerate backend/internal/storage/sqlite/gen from queries/schema
