@@ -100,6 +100,8 @@ var lanControlBlockedPrefixes = []string{
 	// Setting and removing Stand items is for this computer's orchestrators;
 	// isLANStandRouteAllowed lets reading and answering through.
 	"/api/v1/stand",
+	// The assistant's own chat reads and writes through these; only this computer may.
+	"/api/v1/assistant-sessions",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

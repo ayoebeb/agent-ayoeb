@@ -48,6 +48,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
@@ -64,6 +65,7 @@ import (
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	assistantsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/assistant"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -641,6 +643,30 @@ func Run(buildVersion string) error {
 		binder.SetProjectPermissionApplier(permissionMemory)
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	assistantSvc := assistantsvc.New(assistantsvc.Deps{
+		Store: store, Sessions: sessionSvc, Stand: standSvc, Limits: assistantLimits{readings: store, now: time.Now},
+		Logf: func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) },
+	})
+	if err := assistantSvc.Load(ctx); err != nil {
+		log.Warn("assistant: read settings", "err", err)
+	}
+	standSvc.SetAssistant(assistantSvc)
+	chatSvc.SetSwitchGuard(func(ctx context.Context, id domain.SessionID) error {
+		rec, ok, err := store.GetSession(ctx, id)
+		if err == nil && ok && assistantSvc.IsAssistant(rec) {
+			return apierr.Conflict("ASSISTANT_STAYS_ON_CLAUDE", "The assistant stays on Claude Code: its limits belong to that one harness", nil)
+		}
+		return nil
+	})
+	// What a closed-toolset session reports it can use is checked against the
+	// allowlist on every start, resume and turn. Off the reader goroutine: ending
+	// the session waits for that goroutine.
+	chatdriveracp.SetToolsetReporter(func(id domain.SessionID, tools, servers []string) {
+		go assistantSvc.ToolsetReport(context.WithoutCancel(ctx), id, tools, servers)
+	})
+	if binder, ok := wiredSessMgr.(assistantHooksBinder); ok {
+		binder.SetAssistantHooks(assistantSvc)
+	}
 	standSvc.Bind(sessionSvc)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
@@ -876,6 +902,7 @@ func Run(buildVersion string) error {
 		autopilotLearningAPI = autopilotLearning
 		orchestratorWaiting.SetAnswerRecorder(autopilotLearning)
 		standSvc.SetLearner(autopilotLearning)
+		assistantSvc.SetDecisions(assistantDecisions{svc: autopilotLearning})
 		chatSvc.SetInputAnswerRecorder(autopilotLearning)
 	}
 	autopilotSvc := autopilot.New(autopilot.Deps{
@@ -1363,6 +1390,7 @@ func Run(buildVersion string) error {
 		Notifications:          notifier,
 		OrchestratorWaiting:    orchestratorWaiting,
 		Stand:                  standSvc,
+		Assistant:              assistantSvc,
 		Autopilot:              autopilotSvc,
 		AutopilotLearning:      autopilotLearningAPI,
 		Reports:                reportSvc,

@@ -1903,6 +1903,466 @@ paths:
       summary: Refresh the cached local agent adapter catalog
       tags:
       - agents
+  /api/v1/assistant:
+    get:
+      operationId: getAssistant
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The personal assistant: its switch, settings, use of the day and what
+        it remembers'
+      tags:
+      - notifications
+    put:
+      operationId: updateAssistant
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAssistantRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn the personal assistant on or off and change its settings
+      tags:
+      - notifications
+  /api/v1/assistant-sessions/{sessionId}/cards/{cardId}:
+    delete:
+      operationId: removeAssistantCard
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: cardId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove one of the assistant's own Stand cards
+      tags:
+      - notifications
+    put:
+      operationId: setAssistantCard
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: cardId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAssistantCardRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetStandItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Put or update one of the assistant's own Stand cards
+      tags:
+      - notifications
+  /api/v1/assistant-sessions/{sessionId}/context:
+    get:
+      operationId: getAssistantContext
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantContextResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'What the assistant may read: all projects, sessions, Stand cards,
+        learned decisions'
+      tags:
+      - notifications
+  /api/v1/assistant-sessions/{sessionId}/notes:
+    post:
+      operationId: rememberAssistantNote
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddAssistantNoteRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantNoteResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Let the assistant remember one short line
+      tags:
+      - notifications
+  /api/v1/assistant-sessions/{sessionId}/read:
+    get:
+      operationId: readAssistantPath
+      parameters:
+      - description: A file or folder in the memory folder or the assistant's own
+          folder. A relative path starts in the memory folder.
+        in: query
+        name: path
+        schema:
+          description: A file or folder in the memory folder or the assistant's own
+            folder. A relative path starts in the memory folder.
+          type: string
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantReadResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a file or list a folder inside the memory folder or the assistant's
+        own folder
+      tags:
+      - notifications
+  /api/v1/assistant/notes:
+    delete:
+      operationId: forgetAssistantNotes
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make the assistant forget everything it remembers
+      tags:
+      - notifications
+  /api/v1/assistant/notes/{noteId}:
+    delete:
+      operationId: forgetAssistantNote
+      parameters:
+      - in: path
+        name: noteId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make the assistant forget one line
+      tags:
+      - notifications
+    patch:
+      operationId: correctAssistantNote
+      parameters:
+      - in: path
+        name: noteId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorrectAssistantNoteRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Correct one line the assistant remembers
+      tags:
+      - notifications
   /api/v1/automations:
     get:
       operationId: listAutomations
@@ -17188,6 +17648,15 @@ components:
       required:
       - activeBranchId
       type: object
+    AddAssistantNoteRequest:
+      properties:
+        source:
+          type: string
+        text:
+          type: string
+      required:
+      - text
+      type: object
     AddProjectInput:
       properties:
         asWorkspace:
@@ -18172,6 +18641,171 @@ components:
       - source
       - fileFingerprint
       - createdAt
+      type: object
+    AssistantContextCard:
+      properties:
+        ageDays:
+          type: integer
+        answered:
+          type: boolean
+        category:
+          type: string
+        group:
+          type: string
+        id:
+          type: string
+        project:
+          type: string
+        projectName:
+          type: string
+        title:
+          type: string
+      required:
+      - project
+      - projectName
+      - id
+      - title
+      - group
+      - answered
+      - ageDays
+      type: object
+    AssistantContextProject:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    AssistantContextResponse:
+      properties:
+        cards:
+          items:
+            $ref: '#/components/schemas/AssistantContextCard'
+          type: array
+        decisions:
+          items:
+            type: string
+          type: array
+        memoryFolder:
+          type: string
+        notes:
+          items:
+            type: string
+          type: array
+        projects:
+          items:
+            $ref: '#/components/schemas/AssistantContextProject'
+          type: array
+        sessions:
+          items:
+            $ref: '#/components/schemas/AssistantContextSession'
+          type: array
+      required:
+      - projects
+      - sessions
+      - cards
+      - decisions
+      - notes
+      type: object
+    AssistantContextSession:
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        project:
+          type: string
+        state:
+          type: string
+      required:
+      - id
+      - kind
+      - state
+      type: object
+    AssistantNoteResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        source:
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - text
+      - createdAt
+      type: object
+    AssistantReadResponse:
+      properties:
+        text:
+          type: string
+      required:
+      - text
+      type: object
+    AssistantResponse:
+      properties:
+        dailyRunCap:
+          type: integer
+        effort:
+          type: string
+        enabled:
+          type: boolean
+        memoryFolder:
+          type: string
+        model:
+          type: string
+        notes:
+          items:
+            $ref: '#/components/schemas/AssistantNoteResponse'
+          type: array
+        running:
+          type: boolean
+        sessionId:
+          type: string
+        use:
+          $ref: '#/components/schemas/AssistantUseResponse'
+      required:
+      - enabled
+      - running
+      - memoryFolder
+      - model
+      - effort
+      - dailyRunCap
+      - use
+      - notes
+      type: object
+    AssistantUseResponse:
+      properties:
+        automatic:
+          description: Runs started by an event or the schedule. These count against
+            the cap.
+          type: integer
+        cap:
+          type: integer
+        day:
+          description: Local calendar day, YYYY-MM-DD.
+          type: string
+        nearLimit:
+          description: 'The plan''s usage limit is nearly reached: only urgent runs
+            go on.'
+          type: boolean
+        owner:
+          description: Runs the owner asked for. Never capped.
+          type: integer
+      required:
+      - day
+      - automatic
+      - owner
+      - cap
+      - nearLimit
       type: object
     AttachmentInput:
       properties:
@@ -21851,6 +22485,13 @@ components:
       - outputTokens
       - cachedTokens
       - totalTokens
+      type: object
+    CorrectAssistantNoteRequest:
+      properties:
+        text:
+          type: string
+      required:
+      - text
       type: object
     CreateAutomationRequest:
       properties:
@@ -26635,6 +27276,40 @@ components:
       - sessionId
       - state
       type: object
+    SetAssistantCardRequest:
+      properties:
+        category:
+          enum:
+          - decide
+          - test
+          - do
+          - later
+          - info
+          type: string
+        detail:
+          type: string
+        due:
+          type: string
+        group:
+          enum:
+          - you
+          - others
+          type: string
+        handoffProject:
+          description: Send a task to this project's orchestrator once the owner answers
+            yes. Needs handoffTask.
+          type: string
+        handoffTask:
+          type: string
+        options:
+          items:
+            type: string
+          type: array
+        title:
+          type: string
+      required:
+      - title
+      type: object
     SetBrowserRemoteAccessRequest:
       properties:
         enabled:
@@ -28630,6 +29305,29 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateAssistantRequest:
+      properties:
+        dailyRunCap:
+          type:
+          - "null"
+          - integer
+        effort:
+          type:
+          - "null"
+          - string
+        enabled:
+          type:
+          - "null"
+          - boolean
+        memoryFolder:
+          type:
+          - "null"
+          - string
+        model:
+          type:
+          - "null"
+          - string
       type: object
     UpdateAutomationRequest:
       properties:

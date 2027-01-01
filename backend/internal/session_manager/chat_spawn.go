@@ -267,7 +267,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
-		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env),
+		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env, m.isAssistantChat(in.record)),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -359,7 +359,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
-func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string, assistant bool) []ports.ChatMCPServerConfig {
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
 		return nil
@@ -377,6 +377,15 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
+	}
+	if assistant {
+		// The assistant's chat gets this server and no other tool: the same
+		// binary, told to offer only the assistant's tools (cli/mcp_assistant.go),
+		// and marked so the harness starts with an empty built-in tool list.
+		serverEnv[envAssistant] = "1"
+		return []ports.ChatMCPServerConfig{{
+			Name: "ao", Type: "stdio", Command: executable, Args: []string{"mcp"}, Env: serverEnv, ClosedToolset: true,
+		}}
 	}
 	if m.computerUseEnabled(ctx) {
 		serverEnv[envComputerUse] = "1"
@@ -587,7 +596,7 @@ func (m *Manager) resumeChatController(
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env),
+		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env, m.isAssistantChat(rec)),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {
@@ -857,4 +866,9 @@ func (m *Manager) restoredWorkspaceProjectDirectories(
 		directories = append(directories, row.WorktreePath)
 	}
 	return directories, nil
+}
+
+// isAssistantChat says whether a session is the personal assistant's chat.
+func (m *Manager) isAssistantChat(rec domain.SessionRecord) bool {
+	return m.assistantHooks != nil && m.assistantHooks.IsAssistant(rec)
 }

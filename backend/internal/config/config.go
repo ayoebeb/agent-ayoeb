@@ -23,6 +23,10 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvAssistant is set to "1" on the personal assistant's `ao mcp` server. The server
+// then offers only the assistant's tools (cli/mcp_assistant.go).
+const EnvAssistant = "AO_ASSISTANT"
+
 const (
 	// LoopbackHost is the only host the daemon ever binds. There is deliberately
 	// no AO_HOST env var: the daemon has no auth/CORS/TLS and a stray

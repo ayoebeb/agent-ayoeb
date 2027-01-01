@@ -177,6 +177,11 @@ func (m *Manager) StartInterfaceTransition(
 	policy domain.SessionInterfaceTransitionPolicy,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) (domain.SessionInterfaceTransition, error) {
+	if rec, found, err := m.store.GetSession(ctx, id); err == nil && found && m.isAssistantChat(rec) {
+		// A terminal session runs the agent with its own tools and settings, which
+		// would drop the assistant's closed toolset.
+		return domain.SessionInterfaceTransition{}, ErrAssistantStaysInChat
+	}
 	if !target.Valid() {
 		return domain.SessionInterfaceTransition{}, fmt.Errorf("target mode %q is invalid", target)
 	}
@@ -2121,3 +2126,7 @@ func transitionDetail(transition domain.SessionInterfaceTransition, code, detail
 	}
 	return detail
 }
+
+// ErrAssistantStaysInChat refuses to move the personal assistant to a terminal:
+// only its chat has the closed toolset.
+var ErrAssistantStaysInChat = errors.New("the assistant stays in chat mode: only there is its set of tools closed")

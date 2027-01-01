@@ -53,18 +53,20 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
-	findMu                 sync.Mutex
-	findCache              map[string]cachedFind
-	store                  Store
-	reader                 SnapshotReader
-	pageReader             SnapshotPageReader
-	sessions               SessionReader
-	drivers                ports.ChatDriverRegistry
-	activity               ActivityRecorder
-	log                    *slog.Logger
-	newID                  IDFactory
-	now                    Clock
-	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
+	findMu           sync.Mutex
+	findCache        map[string]cachedFind
+	store            Store
+	reader           SnapshotReader
+	pageReader       SnapshotPageReader
+	sessions         SessionReader
+	drivers          ports.ChatDriverRegistry
+	activity         ActivityRecorder
+	log              *slog.Logger
+	newID            IDFactory
+	now              Clock
+	onAccountChanged func(domain.SessionID, string, domain.AgentHarness)
+	// switchGuard refuses a provider switch for a session that must stay where it is.
+	switchGuard            func(context.Context, domain.SessionID) error
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)

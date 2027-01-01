@@ -118,6 +118,11 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
+		if assistantMCPMode() {
+			// The assistant's chat sees its own tools and none of the others.
+			resp.Result = map[string]any{"tools": assistantTools()}
+			break
+		}
 		tools := append(append([]map[string]any{}, mcpTools...), c.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
@@ -126,6 +131,14 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 			Arguments json.RawMessage `json:"arguments"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		if assistantMCPMode() {
+			if !slices.Contains(assistantToolNames, p.Name) {
+				resp.Error = &mcpError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", p.Name)}
+				break
+			}
+			resp.Result = c.callAssistant(ctx, p.Name, p.Arguments)
+			break
+		}
 		switch p.Name {
 		case "html_preview":
 			resp.Result = c.callHTMLPreview(ctx, p.Arguments)

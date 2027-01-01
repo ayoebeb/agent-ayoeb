@@ -20,6 +20,7 @@ import { watchBackground } from "./lib/undo-send";
 import { useNotifications } from "./lib/use-notifications";
 import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
+import { Assistent } from "./screens/Assistent";
 import { Chats } from "./screens/Chats";
 import { ChatPage } from "./screens/ChatPage";
 import { DeckPage } from "./screens/DeckPage";
@@ -90,7 +91,7 @@ function Shell() {
 	const [tab, setTab] = useState<Tab>(saved.tab);
 	const [pages, setPages] = useState<PageSpec[]>(() => (saved.chat ? [{ id: 0, kind: "chat", sessionId: saved.chat.sessionId, title: saved.chat.title }] : []));
 	const [sheet, setSheet] = useState<SheetSpec>();
-	const [tops, setTops] = useState<Record<Tab, number>>({ voorjou: 0, chats: 0, projecten: 0 });
+	const [tops, setTops] = useState<Record<Tab, number>>({ voorjou: 0, chats: 0, assistent: 0, projecten: 0 });
 	const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["voorjou", saved.tab]));
 	if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
 	const { api } = useAppSession();
@@ -116,7 +117,7 @@ function Shell() {
 	useEffect(() => {
 		if (shownTab.current === tab) return;
 		shownTab.current = tab;
-		const keys = tab === "voorjou" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["workers"], ["last-message"]] : [["projects"], ["workers"], ["agent-accounts"]];
+		const keys = tab === "voorjou" ? [["stand"], ["autopilot"]] : tab === "chats" ? [["orchestrators"], ["workers"], ["last-message"]] : tab === "assistent" ? [["assistant"], ["stand"]] : [["projects"], ["workers"], ["agent-accounts"]];
 		for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
 	}, [tab, queryClient]);
 
@@ -245,6 +246,11 @@ function Shell() {
 						{visited.has("chats") ? (
 							<Root active={tab === "chats"} onNew={newTask} title="Chats" top={tops.chats}>
 								<Chats />
+							</Root>
+						) : null}
+						{visited.has("assistent") ? (
+							<Root active={tab === "assistent"} onNew={newTask} title="Assistent" top={tops.assistent}>
+								<Assistent />
 							</Root>
 						) : null}
 						{visited.has("projecten") ? (

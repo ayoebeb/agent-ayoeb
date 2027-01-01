@@ -122,6 +122,16 @@ type Observer interface {
 	ItemClosed(project domain.ProjectID, id string)
 }
 
+// Assistant is the personal assistant as the Stand sees it: its chat owns the
+// cards under domain.AssistantProjectID, and it hears the owner's answers on them.
+// *assistant.Service satisfies it.
+type Assistant interface {
+	// SessionID is the assistant's chat, empty while it has none.
+	SessionID() domain.SessionID
+	// CardAnswered is told about a card answer that was sent.
+	CardAnswered(ctx context.Context, item domain.StandItem)
+}
+
 // Service stores, derives and answers Stand items.
 type Service struct {
 	store Store
@@ -133,6 +143,7 @@ type Service struct {
 	observer Observer
 	// usagePrompts is built after this service, so it is bound by SetUsagePrompts.
 	usagePrompts UsagePrompts
+	assistant    Assistant
 }
 
 // Deps configures a Service.
@@ -195,7 +206,7 @@ func (s *Service) learn(item domain.StandItem, owner domain.SessionID, kind Answ
 	s.mu.RLock()
 	learner := s.learner
 	s.mu.RUnlock()
-	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
+	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou || item.ProjectID == domain.AssistantProjectID {
 		return
 	}
 	card := autopilotlearn.CardAnswer{
@@ -209,6 +220,24 @@ func (s *Service) learn(item domain.StandItem, owner domain.SessionID, kind Answ
 		}
 	}
 	learner.RecordCard(card)
+}
+
+// SetAssistant binds the personal assistant, which is built after this service.
+func (s *Service) SetAssistant(a Assistant) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assistant = a
+}
+
+// assistantSession is the assistant's chat, or empty.
+func (s *Service) assistantSession() domain.SessionID {
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a == nil {
+		return ""
+	}
+	return a.SessionID()
 }
 
 func (s *Service) bound() Sessions {
@@ -565,6 +594,7 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Only a sent answer is learned. The card may have been replaced meanwhile:
 	// item is still the version that was answered.
 	s.learn(item, owner, in.Kind, answer)
+	s.tellAssistant(ctx, item)
 	item.Unconfirmed = false
 	if owner != item.SessionID {
 		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {
@@ -573,6 +603,20 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		item.SessionID = owner
 	}
 	return item, nil
+}
+
+// tellAssistant lets the assistant act on an answer to one of its own cards. The
+// owner's answer is the only thing that can trigger what the card asked for.
+func (s *Service) tellAssistant(ctx context.Context, item domain.StandItem) {
+	if item.ProjectID != domain.AssistantProjectID {
+		return
+	}
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a != nil {
+		a.CardAnswered(context.WithoutCancel(ctx), item)
+	}
 }
 
 // Dismiss removes the version of an item the owner saw. It sends nothing and
@@ -640,6 +684,14 @@ func (s *Service) liveOwner(ctx context.Context, item domain.StandItem) (domain.
 	if err != nil {
 		return "", fmt.Errorf("stand: list sessions: %w", err)
 	}
+	if item.ProjectID == domain.AssistantProjectID {
+		if id := s.assistantSession(); id != "" {
+			if rec, ok, err := s.store.GetSession(ctx, id); err == nil && ok && !rec.IsTerminated {
+				return id, nil
+			}
+		}
+		return "", apierr.Conflict("STAND_NO_ORCHESTRATOR", "The assistant is not running; turn it on first", nil)
+	}
 	if id, ok := currentOrchestrators(all)[item.ProjectID]; ok {
 		return id, nil
 	}
@@ -701,6 +753,9 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 			return View{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 		}
 		filter.ProjectID = rec.ProjectID
+		if assistant := s.assistantSession(); assistant != "" && rec.ID == assistant {
+			filter.ProjectID = domain.AssistantProjectID
+		}
 	}
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
@@ -713,6 +768,9 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 			name = p.ID
 		}
 		names[domain.ProjectID(p.ID)] = name
+	}
+	if s.assistantSession() != "" {
+		names[domain.AssistantProjectID] = domain.AssistantDisplayName
 	}
 	all, err := s.store.ListAllSessions(ctx)
 	if err != nil {
@@ -739,6 +797,9 @@ func (s *Service) listItems(ctx context.Context, project domain.ProjectID, names
 		live[rec.ID] = !rec.IsTerminated
 	}
 	current := currentOrchestrators(all)
+	if assistant := s.assistantSession(); assistant != "" && live[assistant] {
+		current[domain.AssistantProjectID] = assistant
+	}
 	now := s.now()
 	out := make([]Item, 0, len(stored))
 	for _, item := range stored {
@@ -785,6 +846,13 @@ func (s *Service) orchestrator(ctx context.Context, id domain.SessionID) (domain
 	}
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if assistant := s.assistantSession(); assistant != "" && rec.ID == assistant {
+		if rec.IsTerminated {
+			return domain.SessionRecord{}, apierr.Conflict("SESSION_TERMINATED", "The assistant session has ended", nil)
+		}
+		rec.ProjectID = domain.AssistantProjectID
+		return rec, nil
 	}
 	if rec.Kind != domain.KindOrchestrator {
 		return domain.SessionRecord{}, apierr.Invalid("NOT_AN_ORCHESTRATOR",

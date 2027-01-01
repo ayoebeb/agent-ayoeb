@@ -57,6 +57,8 @@ type Query = Record<string, string | number | boolean | undefined>;
 export type Api = {
 	get<T>(path: string, query?: Query): Promise<T>;
 	post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T>;
+	/** PUT, PATCH or DELETE, for the few routes that are not a GET or a POST (the assistant's settings). */
+	send<T>(method: "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T>;
 	/**
 	 * A file as it is, for showing from a blob. It carries the password in the
 	 * Authorization header like every other call, never in the address. A file
@@ -87,7 +89,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 	const send = options.fetch ?? ((input, init) => fetch(input, init));
 	const base = (options.baseUrl ?? apiBaseUrl()).replace(/\/+$/, "");
 
-	async function request<T>(method: "GET" | "POST", path: string, query?: Query, body?: unknown, extra?: Record<string, string>): Promise<T> {
+	async function request<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, query?: Query, body?: unknown, extra?: Record<string, string>): Promise<T> {
 		const url = new URL(base + path);
 		for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
 		const headers: Record<string, string> = { Authorization: `Bearer ${password}`, Accept: "application/json", ...extra };
@@ -149,6 +151,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 	return {
 		get: (path, query) => request("GET", path, query),
 		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
+		send: (method, path, body) => request(method, path, undefined, body),
 		getBlob: blob,
 		probe: () => probePc(base, send, password, options.onUnauthorized),
 	};

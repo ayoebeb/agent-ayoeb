@@ -45,6 +45,9 @@ type providerSwitchActivityDetail struct {
 // canonical AO conversation and publishes a new provider branch only after the
 // target has started successfully.
 func (s *Service) SwitchProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) error {
+	if err := s.checkSwitchGuard(ctx, id); err != nil {
+		return err
+	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
 		return err
@@ -58,6 +61,9 @@ func (s *Service) SwitchProvider(ctx context.Context, id domain.SessionID, reque
 // switched for again, so its retry cannot take the chat back from a later
 // switch. switched says the chat is on the target, so a failure is the send's.
 func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (turn domain.ConversationTurn, switched bool, err error) {
+	if err := s.checkSwitchGuard(ctx, id); err != nil {
+		return turn, false, err
+	}
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
 		return turn, false, err
 	}
@@ -444,4 +450,18 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 		}
 		return
 	}
+}
+
+// SetSwitchGuard completes daemon wiring before sessions start. The guard
+// returns an error for a session that must not change provider: the personal
+// assistant's chat, whose limits belong to one harness.
+func (s *Service) SetSwitchGuard(guard func(context.Context, domain.SessionID) error) {
+	s.switchGuard = guard
+}
+
+func (s *Service) checkSwitchGuard(ctx context.Context, id domain.SessionID) error {
+	if s.switchGuard == nil {
+		return nil
+	}
+	return s.switchGuard(ctx, id)
 }

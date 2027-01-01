@@ -128,6 +128,11 @@ type conversation struct {
 	requireAdvertised bool
 	permissionMode    ports.PermissionMode
 	permissionFor     PermissionPolicy
+	// closedToolset: the session may use only the tools AO gave it. Anything the
+	// provider asks permission for is outside that list and is refused, and what
+	// the session reports it can use goes to the toolset reporter.
+	closedToolset     bool
+	aoSessionID       domain.SessionID
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler

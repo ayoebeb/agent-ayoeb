@@ -412,6 +412,8 @@ type Manager struct {
 	store       Store
 	// projectPermissions is late-bound by SetProjectPermissionApplier.
 	projectPermissions ProjectPermissionApplier
+	// assistantHooks is late-bound by SetAssistantHooks.
+	assistantHooks AssistantHooks
 	// agentReadiness is late-bound by SetAgentReadiness.
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
@@ -672,6 +674,20 @@ type ProjectPermissionApplier interface {
 // begins. Nil leaves workspaces with only what the agent wrote itself.
 func (m *Manager) SetProjectPermissionApplier(applier ProjectPermissionApplier) {
 	m.projectPermissions = applier
+}
+
+// AssistantHooks gives the personal assistant's chat its own standing
+// instructions and its closed toolset. Both are empty for every other session.
+type AssistantHooks interface {
+	PromptSection(ctx context.Context, rec domain.SessionRecord) string
+	// IsAssistant says whether a session is the assistant's chat. That chat gets
+	// the closed toolset, and no change that would loosen it.
+	IsAssistant(rec domain.SessionRecord) bool
+}
+
+// SetAssistantHooks completes daemon wiring before request handling begins.
+func (m *Manager) SetAssistantHooks(hooks AssistantHooks) {
+	m.assistantHooks = hooks
 }
 
 // BackgroundTaskUsage counts the provider calls AO makes on a session's behalf.
@@ -6352,6 +6368,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPromptFor(claude))
+	}
+	if m.assistantHooks != nil && projectID == "" && kind == domain.KindWorker {
+		if rec, ok, err := m.store.GetSession(ctx, sessionID); err == nil && ok {
+			if section := strings.TrimSpace(m.assistantHooks.PromptSection(ctx, rec)); section != "" {
+				cfg.AdditionalSections = append(cfg.AdditionalSections, section)
+			}
+		}
 	}
 	return buildSystemPromptText(cfg), nil
 }
