@@ -40,6 +40,13 @@ const (
 	// closed PR whose head SHA is unchanged can otherwise read stale. This caps
 	// how long that inference can persist.
 	DefaultPRMaxAge = 5 * time.Minute
+	// QuietChecksGuardInterval is how often the CI guard of a quiet PR runs: one
+	// whose session is idle or ended, has not been active for QuietAfter, and
+	// whose CI is not pending. Every other PR is guarded on every tick.
+	QuietChecksGuardInterval = 5 * time.Minute
+	// QuietAfter is how long a session must have been inactive before its PRs
+	// count as quiet.
+	QuietAfter = 5 * time.Minute
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
 	// DefaultLifecycleTimeout bounds one open PR's lifecycle reaction.
@@ -286,12 +293,15 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds each lifecycle notification.
 	lifecycleTimeout time.Duration
+	// checksGuardedAt records when each tracked PR's CI guard last ran, so the
+	// guard of a quiet PR can wait QuietChecksGuardInterval.
+	checksGuardedAt map[string]time.Time
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
 // values in cfg.
 func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Observer {
-	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
+	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, checksGuardedAt: map[string]time.Time{}, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
 	}
@@ -1432,6 +1442,9 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		commitETags:   map[string]pendingCacheString{},
 		candidateKeys: map[string]bool{},
 	}
+	if o.checksGuardedAt == nil {
+		o.checksGuardedAt = map[string]time.Time{}
+	}
 	for _, s := range subjects {
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
@@ -1459,7 +1472,8 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		// A poll forced by a session's local signal must not wait on one serial
 		// guard request per other tracked PR; the next regular tick checks them.
 		deferChecksGuard := len(forcedSessions) > 0 && !forcedSessions[s.session.ID]
-		if s.known.HeadSHA != "" && !deferChecksGuard {
+		if s.known.HeadSHA != "" && !deferChecksGuard && o.checksGuardDue(s, key, forcedFor(forced, s.known) || forcedSessions[s.session.ID], now) {
+			o.checksGuardedAt[key] = now
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()
@@ -1513,7 +1527,45 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			selection.candidateKeys[key] = true
 		}
 	}
+	for key := range o.checksGuardedAt {
+		if _, tracked := selection.subjectsByPR[key]; !tracked {
+			delete(o.checksGuardedAt, key)
+		}
+	}
 	return selection
+}
+
+// checksGuardDue reports whether the CI guard of a tracked PR should run on
+// this poll. It asked GitHub about every open PR on every tick, also for the
+// PRs of idle sessions that nothing touched for days (14 requests and ~6 s per
+// poll with 15 such PRs). A merged or closed PR has no CI left to watch, and a
+// quiet PR only needs its guard every QuietChecksGuardInterval: a push or other
+// change to the PR still shows up at once through the repository listing guard,
+// and a session that becomes active again is no longer quiet.
+func (o *Observer) checksGuardDue(s *subject, key string, forced bool, now time.Time) bool {
+	if s.known.Merged || s.known.Closed {
+		return false
+	}
+	if forced || !quietSubject(s, now) {
+		return true
+	}
+	last, ok := o.checksGuardedAt[key]
+	return !ok || now.Sub(last) >= QuietChecksGuardInterval
+}
+
+// quietSubject is true for a PR nobody is working on: the session is idle or
+// ended, was last active QuietAfter ago or more, and CI is not pending. Sessions
+// waiting for the user, blocked, or with no activity reading yet are not quiet.
+func quietSubject(s *subject, now time.Time) bool {
+	switch s.session.Activity.State {
+	case domain.ActivityIdle, domain.ActivityExited:
+	default:
+		return false
+	}
+	if s.known.CI == domain.CIPending {
+		return false
+	}
+	return now.Sub(s.session.Activity.LastActivityAt) >= QuietAfter
 }
 
 // reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation

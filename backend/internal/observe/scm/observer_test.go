@@ -149,6 +149,7 @@ type fakeProvider struct {
 	credentialErr    error
 	credentialChecks int
 	repoGuardCalls   int
+	commitGuardCalls int
 	listCalls        int
 	fetchBatches     [][]ports.SCMPRRef
 	logCalls         int
@@ -216,6 +217,9 @@ func (p *fakeProvider) ListPRsByRepo(_ context.Context, repo ports.SCMRepo, _ ti
 	return p.openPRs[prKey(repo, 0)], nil
 }
 func (p *fakeProvider) CommitChecksGuard(_ context.Context, repo ports.SCMRepo, sha, _ string) (ports.SCMGuardResult, error) {
+	p.mu.Lock()
+	p.commitGuardCalls++
+	p.mu.Unlock()
 	return p.checkGuards[commitKey(repo, sha)], nil
 }
 
@@ -3793,5 +3797,141 @@ func TestPoll_RequestedReviewRefreshRespectsRateLimitCooldown(t *testing.T) {
 	}
 	if provider.reviewCalls != 0 || len(provider.fetchBatches) != 0 {
 		t.Fatalf("forced refresh called a cooled-down provider: reviews=%d batches=%d", provider.reviewCalls, len(provider.fetchBatches))
+	}
+}
+
+// quietGuardFixture tracks n open PRs of one session, the state the owner's PC
+// sits in: idle sessions whose PRs nobody touches. It returns the observer, its
+// provider and a clock to advance by one tick.
+func quietGuardFixture(t *testing.T, n int, activity domain.Activity, ci domain.CIState, mutate func(*domain.PullRequest)) (*Observer, *fakeProvider, *time.Time) {
+	t.Helper()
+	store := testStoreWithSession()
+	store.sessions[0].Activity = activity
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{},
+		observations: map[string]ports.SCMObservation{},
+		openPRs:      map[string][]ports.SCMPRObservation{},
+	}
+	for i := 1; i <= n; i++ {
+		pr := knownPR(i)
+		pr.CI = ci
+		if mutate != nil {
+			mutate(&pr)
+		}
+		store.prs["p-1"] = append(store.prs["p-1"], pr)
+		provider.checkGuards[commitKey(testRepo, pr.HeadSHA)] = ports.SCMGuardResult{ETag: "ci", NotModified: true}
+	}
+	now := time.Unix(100000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.clock = func() time.Time { return now }
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo1"
+	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = now.Add(-time.Hour)
+	for i := 1; i <= n; i++ {
+		obs.Cache.CommitChecksETag[commitKey(testRepo, store.prs["p-1"][i-1].HeadSHA)] = "ci"
+	}
+	return obs, provider, &now
+}
+
+// pollTicks polls once per 30 seconds for the given duration and returns the
+// CI guard requests it made.
+func pollTicks(t *testing.T, obs *Observer, provider *fakeProvider, now *time.Time, total time.Duration) int {
+	t.Helper()
+	for elapsed := time.Duration(0); elapsed < total; elapsed += DefaultTickInterval {
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(DefaultTickInterval)
+	}
+	return provider.commitGuardCalls
+}
+
+func TestPoll_QuietPRsAreGuardedEveryFiveMinutesNotEveryTick(t *testing.T) {
+	const prs = 14
+	idleLongAgo := domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Unix(100000, 0).UTC().Add(-2 * time.Hour)}
+	obs, provider, now := quietGuardFixture(t, prs, idleLongAgo, domain.CIFailing, nil)
+	// 10 minutes = 20 ticks. Every tick used to guard every PR: 20*14 = 280.
+	got := pollTicks(t, obs, provider, now, 10*time.Minute)
+	t.Logf("CI guard requests in 10 minutes for %d quiet PRs: %d (was %d)", prs, got, prs*20)
+	if want := prs * 2; got != want {
+		t.Fatalf("guard requests = %d, want %d (first poll, then one round every 5 minutes)", got, want)
+	}
+}
+
+func TestPoll_ActivePRsStayGuardedEveryTick(t *testing.T) {
+	recent := func(state domain.ActivityState) domain.Activity {
+		return domain.Activity{State: state, LastActivityAt: time.Unix(100000, 0).UTC()}
+	}
+	for name, tc := range map[string]struct {
+		activity domain.Activity
+		ci       domain.CIState
+	}{
+		"session is active":            {recent(domain.ActivityActive), domain.CIPassing},
+		"session waits for the user":   {domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: time.Unix(1, 0).UTC()}, domain.CIPassing},
+		"session is blocked":           {domain.Activity{State: domain.ActivityBlocked, LastActivityAt: time.Unix(1, 0).UTC()}, domain.CIPassing},
+		"no activity reading yet":      {domain.Activity{}, domain.CIPassing},
+		"went idle a minute ago":       {recent(domain.ActivityIdle), domain.CIPassing},
+		"idle but CI is still running": {domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Unix(1, 0).UTC()}, domain.CIPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			obs, provider, now := quietGuardFixture(t, 3, tc.activity, tc.ci, nil)
+			if got := pollTicks(t, obs, provider, now, 2*time.Minute); got != 3*4 {
+				t.Fatalf("guard requests = %d, want 12 (3 PRs x 4 ticks)", got)
+			}
+		})
+	}
+}
+
+func TestPoll_QuietPRIsGuardedAgainAtOnceWhenItsSessionBecomesActive(t *testing.T) {
+	idleLongAgo := domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Unix(100000, 0).UTC().Add(-2 * time.Hour)}
+	obs, provider, now := quietGuardFixture(t, 2, idleLongAgo, domain.CIFailing, nil)
+	store := obs.store.(*fakeStore)
+	if got := pollTicks(t, obs, provider, now, 2*time.Minute); got != 2 {
+		t.Fatalf("quiet guard requests = %d, want 2", got)
+	}
+	// The agent works again: the very next poll guards every PR again.
+	store.sessions[0].Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: *now}
+	before := provider.commitGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.commitGuardCalls - before; got != 2 {
+		t.Fatalf("guard requests on the poll after activity = %d, want 2", got)
+	}
+}
+
+func TestPoll_QuietPRIsGuardedAtOnceForARequestedSessionRefresh(t *testing.T) {
+	idleLongAgo := domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Unix(100000, 0).UTC().Add(-2 * time.Hour)}
+	obs, provider, now := quietGuardFixture(t, 2, idleLongAgo, domain.CIFailing, nil)
+	if got := pollTicks(t, obs, provider, now, time.Minute); got != 2 {
+		t.Fatalf("quiet guard requests = %d, want 2", got)
+	}
+	obs.RequestSessionRefresh("p-1")
+	before := provider.commitGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.commitGuardCalls - before; got != 2 {
+		t.Fatalf("guard requests on a requested refresh = %d, want 2", got)
+	}
+}
+
+func TestPoll_MergedAndClosedPRsAreNotGuardedForCI(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].TerminateOnPRMerge = true // keeps merged PRs tracked
+	merged, closed := knownPR(1), knownPR(2)
+	merged.Merged = true
+	closed.Closed = true
+	store.prs["p-1"] = []domain.PullRequest{merged, closed}
+	provider := &fakeProvider{repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo1", NotModified: true}}}
+	now := time.Unix(100000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo1"
+	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = now.Add(-time.Hour)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.commitGuardCalls != 0 {
+		t.Fatalf("merged/closed PRs were guarded %d times", provider.commitGuardCalls)
 	}
 }
