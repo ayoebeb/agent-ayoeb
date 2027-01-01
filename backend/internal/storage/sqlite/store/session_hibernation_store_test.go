@@ -32,7 +32,9 @@ func TestListChatHibernationCandidatesFiltersInSQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 {
+		// The orchestrator is a candidate too; the chat service holds it to a
+		// longer quiet time than a worker.
+		if i <= 1 {
 			want = append(want, created.ID)
 		}
 	}
@@ -40,10 +42,12 @@ func TestListChatHibernationCandidatesFiltersInSQL(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("candidates = %v, %v; want %v", got, err, want)
 	}
-	current, _, _ := s.GetSession(ctx, want[0])
 	now := time.Now().UTC()
-	if applied, err := s.SetSessionHibernated(ctx, current.ID, current.Revision, &now); err != nil || !applied {
-		t.Fatalf("mark asleep = %v, %v", applied, err)
+	for _, id := range want {
+		current, _, _ := s.GetSession(ctx, id)
+		if applied, err := s.SetSessionHibernated(ctx, current.ID, current.Revision, &now); err != nil || !applied {
+			t.Fatalf("mark asleep = %v, %v", applied, err)
+		}
 	}
 	if got, err := s.ListChatHibernationCandidates(ctx); err != nil || len(got) != 0 {
 		t.Fatalf("already sleeping candidates = %v, %v", got, err)

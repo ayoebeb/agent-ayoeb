@@ -123,9 +123,21 @@ describe("patchClaudeHibernationCheck", () => {
 		"agent.endTask = (session, message) => { session.liveBackgroundTasks.delete(message.task_id); };",
 		"// session.liveBackgroundTasks.delete(message.task_id);",
 		"connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));",
+		// The bridge's hook options: the Stop hook exists only when file-change audit is on.
+		`const hookOptions = {
+                ...(fileChangeAuditSupport
+                    ? {
+                        Stop: [
+                            ...(userProvidedOptions?.hooks?.Stop || []),
+                            { hooks: [fileChangeAuditSupport.stopHook] },
+                        ],
+                    }
+                    : {}),
+            };
+            agent.hookOptions = hookOptions;`,
 	];
 
-	it("keeps live native tasks awake and allows sleep after they settle", () => {
+	it("keeps live native tasks and planned wake-ups awake and allows sleep after they settle", async () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, anchors.join("\n"));
 		expect(patchClaudeHibernationCheck(adapterPath)).toBe(true);
@@ -139,8 +151,9 @@ describe("patchClaudeHibernationCheck", () => {
 		} };
 		const tasks = new Map();
 		const agent = { sessions: { native: { liveBackgroundTasks: tasks } } };
-		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
-			connection, agent, "goal", params => params, { invalidParams: () => new Error("invalid session") },
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", "fileChangeAuditSupport", "userProvidedOptions", "sessionId", readFileSync(adapterPath, "utf8")).call(
+			agent, connection, agent, "goal", params => params, { invalidParams: () => new Error("invalid session") },
+			undefined, { hooks: {} }, "native",
 		);
 		const check = handlers.get("_ao/session/can_hibernate");
 		const ctx = { params: { sessionId: "native" } };
@@ -164,6 +177,53 @@ describe("patchClaudeHibernationCheck", () => {
 		expect(check(ctx)).toEqual({ canHibernate: false });
 		agent.sessions.native.aoTaskEndedAt -= 10000;
 		expect(check(ctx)).toEqual({ canHibernate: true });
+		// A wake-up the session planned for itself dies with the process, so it
+		// holds the session awake. The SDK lists them on every Stop hook, and the
+		// hook is there whether or not file-change audit is on.
+		const [stopHook] = agent.hookOptions.Stop.at(-1).hooks;
+		const stop = (crons) => stopHook(crons === undefined ? {} : { session_crons: crons });
+		const start = Date.now();
+		const realNow = Date.now;
+		try {
+			await expect(stop([])).resolves.toEqual({});
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			// ScheduleWakeup / one-shot CronCreate: pending until its fire time has passed.
+			const fireAt = new Date(start + 3600000);
+			const oneShot = { id: "w", recurring: false, prompt: "check the deploy", schedule: `${fireAt.getMinutes()} ${fireAt.getHours()} ${fireAt.getDate()} ${fireAt.getMonth() + 1} *` };
+			await stop([oneShot]);
+			expect(check(ctx)).toEqual({ canHibernate: false });
+			Date.now = () => fireAt.getTime() + 11 * 60000;
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			Date.now = realNow;
+			// A one-shot already overdue when recorded rolls to next year; the 8 day bound still frees the session.
+			const past = new Date(start - 3600000);
+			await stop([{ id: "o", recurring: false, prompt: "x", schedule: `${past.getMinutes()} ${past.getHours()} ${past.getDate()} ${past.getMonth() + 1} *` }]);
+			expect(check(ctx)).toEqual({ canHibernate: false });
+			Date.now = () => start + 9 * 86400000;
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			Date.now = realNow;
+			// A cancelled wake-up leaves the next list, and the session may sleep.
+			await stop([]);
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			// A recurring cron (CronCreate, the loop skill) holds while the list holds it.
+			await stop([{ id: "r", recurring: true, prompt: "poll", schedule: "*/5 * * * *" }]);
+			expect(check(ctx)).toEqual({ canHibernate: false });
+			Date.now = () => start + 9 * 86400000;
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			Date.now = realNow;
+			// A time AO cannot read holds for a day, not for ever.
+			await stop([{ id: "u", recurring: false, prompt: "x", schedule: "@reboot" }]);
+			expect(check(ctx)).toEqual({ canHibernate: false });
+			Date.now = () => start + 2 * 86400000;
+			expect(check(ctx)).toEqual({ canHibernate: true });
+			Date.now = realNow;
+			// A Stop without the field (an older CLI) records nothing pending.
+			await stop([oneShot]);
+			await stop(undefined);
+			expect(check(ctx)).toEqual({ canHibernate: true });
+		} finally {
+			Date.now = realNow;
+		}
 		for (const sessionId of [undefined, "missing", "__proto__"]) {
 			expect(() => check({ params: { sessionId } })).toThrow("invalid session");
 		}

@@ -845,6 +845,83 @@ func TestHibernateIdleChatsSkipsUnfinishedAndUnavailableSessions(t *testing.T) {
 	}
 }
 
+// An orchestrator sleeps only once nothing in its project is awake to report to
+// it or be driven by it. The sweep leaves the decision about quiet time to the
+// chat service; this covers the project conditions.
+func TestHibernateIdleChatsLetsAnOrchestratorSleepOnlyWhenItsProjectIsQuiet(t *testing.T) {
+	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	quiet := now.Add(-domain.OrchestratorIdleBeforeHibernate)
+	cases := []struct {
+		name   string
+		mutate func(*fakeStore)
+		sleeps bool
+	}{
+		{"nothing else awake", func(*fakeStore) {}, true},
+		{"worker awake", func(st *fakeStore) {
+			w := st.sessions["orch"]
+			w.ID, w.Kind, w.Activity.State = "worker", domain.KindWorker, domain.ActivityActive
+			st.sessions[w.ID] = w
+		}, false},
+		{"idle terminal worker awake", func(st *fakeStore) {
+			w := st.sessions["orch"]
+			w.ID, w.Kind, w.Mode = "worker", domain.KindWorker, domain.SessionModeTUI
+			st.sessions[w.ID] = w
+		}, false},
+		{"worker asleep", func(st *fakeStore) {
+			w := st.sessions["orch"]
+			w.ID, w.Kind, w.HibernatedAt = "worker", domain.KindWorker, &now
+			st.sessions[w.ID] = w
+		}, true},
+		{"worker ended", func(st *fakeStore) {
+			w := st.sessions["orch"]
+			w.ID, w.Kind, w.IsTerminated = "worker", domain.KindWorker, true
+			st.sessions[w.ID] = w
+		}, true},
+		{"worker of another project awake", func(st *fakeStore) {
+			w := st.sessions["orch"]
+			w.ID, w.Kind, w.ProjectID = "worker", domain.KindWorker, "other"
+			st.sessions[w.ID] = w
+		}, true},
+		{"autopilot run open", func(st *fakeStore) {
+			st.openAutopilotRuns = []domain.AutopilotRun{{ID: "run", ProjectID: chatTestProject}}
+		}, false},
+		{"autopilot run of another project", func(st *fakeStore) {
+			st.openAutopilotRuns = []domain.AutopilotRun{{ID: "run", ProjectID: "other"}}
+		}, true},
+		{"provider cannot report background work", func(st *fakeStore) {
+			o := st.sessions["orch"]
+			o.Harness = domain.HarnessOpenCode
+			st.sessions[o.ID] = o
+		}, false},
+		{"not quiet long enough", func(st *fakeStore) {
+			o := st.sessions["orch"]
+			o.Activity.LastActivityAt = now.Add(-time.Minute)
+			st.sessions[o.ID] = o
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hibernator := &recordingHibernator{recordingLauncher: &recordingLauncher{live: true}}
+			mgr, store, _ := newChatManager(hibernator)
+			mgr.clock = func() time.Time { return now }
+			seedChatResumeSession(store, domain.ActivityIdle)
+			orch := store.sessions["mer-1"]
+			delete(store.sessions, orch.ID)
+			orch.ID, orch.Kind = "orch", domain.KindOrchestrator
+			orch.Activity.LastActivityAt = quiet
+			store.sessions[orch.ID] = orch
+			tc.mutate(store)
+			if err := mgr.HibernateIdleChats(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			slept := slices.Contains(hibernator.calls, domain.SessionID("orch"))
+			if slept != tc.sleeps {
+				t.Fatalf("orchestrator asked to sleep = %v, want %v (calls %v)", slept, tc.sleeps, hibernator.calls)
+			}
+		})
+	}
+}
+
 func TestWakeHibernatedChatClearsMarkerBeforeNativeResume(t *testing.T) {
 	launcher := &recordingLauncher{}
 	mgr, store, _ := newChatManager(launcher)

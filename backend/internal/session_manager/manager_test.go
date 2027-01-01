@@ -48,6 +48,7 @@ func TestSeedRecordPreservesAutomationRunIdentity(t *testing.T) {
 type fakeStore struct {
 	// agentStopMarks are the sessions whose agent AO stopped on purpose.
 	agentStopMarks                     []domain.SessionID
+	openAutopilotRuns                  []domain.AutopilotRun
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -406,6 +407,11 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// openAutopilotRuns are the runs ListOpenAutopilotRuns reports.
+func (f *fakeStore) ListOpenAutopilotRuns(context.Context) ([]domain.AutopilotRun, error) {
+	return f.openAutopilotRuns, nil
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := f.ListAllSessions(ctx)

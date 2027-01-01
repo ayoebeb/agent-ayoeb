@@ -206,14 +206,19 @@ func (o hibernateOptions) enabled(s *Service) bool {
 // eligible is the durable-fact check, read before and again after the
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
-	candidate := rec
-	if (o.forUpdate || o.versionRefresh) && candidate.Kind == domain.KindOrchestrator {
-		// Idle hibernation keeps orchestrators running. An update or a move to
-		// a new release stops them only to start them again, so they go too,
-		// under the same turn, queue and approval checks.
-		candidate.Kind = ""
+	minIdle := o.minIdle
+	if rec.Kind == domain.KindOrchestrator && !o.forUpdate && !o.versionRefresh {
+		// Idle hibernation holds an orchestrator to a much longer quiet time than
+		// a worker: it is the user's main contact and its workers report to it. An
+		// update or a move to a new release stops it only to start it again, so
+		// those go at their own idle time, under the same turn, queue and
+		// approval checks.
+		minIdle = max(minIdle, domain.OrchestratorIdleBeforeHibernate)
+		if !domain.HibernationSeesBackgroundWork(rec.Harness) {
+			return false
+		}
 	}
-	if !candidate.EligibleForChatHibernation() || rec.Activity.LastActivityAt.Add(o.minIdle).After(s.now()) {
+	if !rec.EligibleForChatHibernation() || rec.Activity.LastActivityAt.Add(minIdle).After(s.now()) {
 		return false
 	}
 	return !o.versionRefresh || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt == nil)

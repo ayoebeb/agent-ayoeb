@@ -488,11 +488,26 @@ type SessionProvisionStep struct {
 	EndedAt   *time.Time                 `json:"endedAt,omitempty"`
 }
 
+// OrchestratorIdleBeforeHibernate is how long a project orchestrator must have
+// been quiet before idle hibernation may stop its provider. A worker sleeps
+// after 90 s; an orchestrator is the user's main contact and is messaged by its
+// workers, so it waits far longer. Any message or worker report wakes it again.
+const OrchestratorIdleBeforeHibernate = 30 * time.Minute
+
+// HibernationSeesBackgroundWork reports whether a harness's Chat provider can
+// say that background work (a shell, a monitor, a subagent) is still running
+// after its turn ended. Stopping a provider that cannot say so could silently
+// kill work an orchestrator started, so only these harnesses let an
+// orchestrator sleep.
+func HibernationSeesBackgroundWork(harness AgentHarness) bool {
+	return harness == HarnessClaudeCode || harness == HarnessCodex
+}
+
 // EligibleForChatHibernation is the cheap durable-fact filter. The chat service
-// still checks live provider work and view leases under its controller gate.
+// still checks live provider work and view leases under its controller gate,
+// and holds an orchestrator to OrchestratorIdleBeforeHibernate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&

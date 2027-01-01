@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -54,6 +56,34 @@ func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
 	}
 	if sessions.interrupted != "ao-1" {
 		t.Fatalf("interrupted = %q", sessions.interrupted)
+	}
+}
+
+func TestReportSemanticDeliveryInterruptOfASleepingChatIsANoOp(t *testing.T) {
+	// A stuck report interrupts its orchestrator before the report is sent. A
+	// sleeping Chat orchestrator has no controller to interrupt (the lookup fails
+	// with ErrNoController), which used to fail the delivery and hold the report
+	// back for as long as it slept. It now passes, and the send wakes the session.
+	asleep := time.Now().UTC()
+	sessions := &reportDeliverySession{}
+	delivery := reportSemanticDelivery{
+		chat:     &chatsvc.Service{},
+		sessions: sessions,
+		store: reportDeliveryStore{rec: domain.SessionRecord{
+			ID: "ao-1", Mode: domain.SessionModeChat, Kind: domain.KindOrchestrator, HibernatedAt: &asleep,
+		}},
+	}
+	if err := delivery.Interrupt(context.Background(), "ao-1"); err != nil {
+		t.Fatalf("Interrupt of a sleeping chat = %v, want nil", err)
+	}
+	if sessions.interrupted != "" {
+		t.Fatalf("a sleeping chat was interrupted as a terminal: %q", sessions.interrupted)
+	}
+	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.sentID != "ao-1" || sessions.sentKey != "report-batch:abc123" {
+		t.Fatalf("report was not handed to the session send path: %+v", sessions)
 	}
 }
 
