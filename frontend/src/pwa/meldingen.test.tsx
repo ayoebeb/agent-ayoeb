@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseRoutes, cleanPhone, PASSWORD, signedIn } from "./test-app";
 import { ENDPOINT, installPhone, SERVER_KEY_TEXT, type FakePhone } from "./test-push";
-import { fakePc, renderApp, standItem } from "./test-pc";
+import { errorReply, fakePc, renderApp, standItem } from "./test-pc";
 
 cleanPhone();
 
@@ -22,14 +25,71 @@ afterEach(() => {
 	phone?.restore();
 });
 
-async function openSheet() {
+async function toProjecten() {
 	const bar = await screen.findByRole("navigation", { name: "Hoofdmenu" });
 	await userEvent.click(within(bar).getByRole("button", { name: /Projecten/ }));
+}
+
+/** Projecten, dan de rij Meldingen: het eigen kleine scherm met de schakelaar. */
+async function openMeldingen() {
+	await toProjecten();
+	await userEvent.click(await screen.findByRole("button", { name: /^Meldingen/ }));
+	return screen.findByRole("dialog", { name: "Meldingen" });
+}
+
+async function openVerbinding() {
+	await toProjecten();
 	await userEvent.click(await screen.findByRole("button", { name: /Verbonden met je pc/ }));
 	return screen.findByRole("dialog", { name: "Verbinding" });
 }
 
-const meldingen = (sheet: HTMLElement) => within(sheet).findByRole("switch", { name: "Meldingen" });
+const schakelaar = (sheet: HTMLElement) => within(sheet).findByRole("switch", { name: "Meldingen" });
+
+describe("de rij Meldingen bij Projecten", () => {
+	it("staat boven Verbinding en zegt Uit of Aan", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		await toProjecten();
+
+		const row = await screen.findByRole("button", { name: /^Meldingen/ });
+		await waitFor(() => expect(row).toHaveTextContent("Uit"));
+		const connection = screen.getByRole("button", { name: /Verbonden met je pc/ });
+		expect(row.compareDocumentPosition(connection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("zegt Aan als meldingen aanstaan", async () => {
+		phone = installPhone({ permission: "granted", subscribed: true });
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		await toProjecten();
+		await waitFor(() => expect(screen.getByRole("button", { name: /^Meldingen/ })).toHaveTextContent("Aan"));
+	});
+
+	it("de schakelaar staat alleen hier, niet meer bij Verbinding", async () => {
+		phone = installPhone({ permission: "granted", subscribed: true });
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		const connection = await openVerbinding();
+		expect(within(connection).queryByRole("switch")).toBeNull();
+		expect(within(connection).getByRole("button", { name: "Uitloggen" })).toBeInTheDocument();
+	});
+
+	it("de rij verandert meteen in Aan als je de schakelaar omzet", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		const sheet = await openMeldingen();
+		await userEvent.click(await schakelaar(sheet));
+		await waitFor(() => expect(phone.subscription).not.toBeNull());
+		await userEvent.click(within(sheet).getByRole("button", { name: "Sluiten" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: /^Meldingen/ })).toHaveTextContent("Aan"));
+	});
+});
 
 describe("de schakelaar voor meldingen", () => {
 	it("zegt dat Ayo eerst op het beginscherm moet staan, en vraagt nergens toestemming", async () => {
@@ -37,9 +97,9 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
+		const sheet = await openMeldingen();
 
-		const toggle = await meldingen(sheet);
+		const toggle = await schakelaar(sheet);
 		expect(toggle).toBeDisabled();
 		expect(within(sheet).getByText(/pas als Ayo op je beginscherm staat/)).toBeInTheDocument();
 		expect(phone.asked).toBe(0);
@@ -50,9 +110,9 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
+		const sheet = await openMeldingen();
 
-		expect(await meldingen(sheet)).toBeDisabled();
+		expect(await schakelaar(sheet)).toBeDisabled();
 		expect(within(sheet).getByText(/staan uit in de instellingen van je telefoon/)).toBeInTheDocument();
 	});
 
@@ -61,8 +121,8 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
-		const toggle = await meldingen(sheet);
+		const sheet = await openMeldingen();
+		const toggle = await schakelaar(sheet);
 		expect(toggle).toHaveAttribute("aria-checked", "false");
 		expect(within(sheet).getByText(/^Uit\./)).toBeInTheDocument();
 		// Openen van het scherm vraagt niets.
@@ -88,9 +148,9 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
+		const sheet = await openMeldingen();
 
-		await userEvent.click(await meldingen(sheet));
+		await userEvent.click(await schakelaar(sheet));
 
 		await waitFor(() => expect(within(sheet).getByText(/staan uit in de instellingen van je telefoon/)).toBeInTheDocument());
 		expect(phone.subscribeCalls).toHaveLength(0);
@@ -102,8 +162,8 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
-		expect(await meldingen(sheet)).toHaveAttribute("aria-checked", "true");
+		const sheet = await openMeldingen();
+		expect(await schakelaar(sheet)).toHaveAttribute("aria-checked", "true");
 
 		await userEvent.click(within(sheet).getByRole("button", { name: "Stuur een proefmelding" }));
 
@@ -116,8 +176,8 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
-		const toggle = await meldingen(sheet);
+		const sheet = await openMeldingen();
+		const toggle = await schakelaar(sheet);
 		const subscription = phone.subscription!;
 
 		await userEvent.click(toggle);
@@ -132,8 +192,8 @@ describe("de schakelaar voor meldingen", () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
-		await meldingen(sheet);
+		const sheet = await openMeldingen();
+		await schakelaar(sheet);
 		calls.length = 0;
 
 		fireEvent.change(within(sheet).getByLabelText("Van"), { target: { value: "22:15" } });
@@ -142,13 +202,179 @@ describe("de schakelaar voor meldingen", () => {
 		expect(window.localStorage.getItem("ayo-quiet-hours")).toBe(JSON.stringify({ from: "22:15", to: "07:30" }));
 	});
 
-	it("uitloggen haalt de telefoon van de lijst van je pc", async () => {
+	it("de invulvelden hebben de eigen stijl van de app en zijn minstens 16 pixels groot", async () => {
+		const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "pwa.css"), "utf8");
+		const rule = /\.pwa-quiet input \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/appearance: none/);
+		expect(rule).toMatch(/border: 0/);
+		expect(rule).toMatch(/font-size: max\(16px, 1rem\)/);
+	});
+});
+
+describe("als je pc de telefoon niet aanneemt", () => {
+	it("blijft de schakelaar uit, het abonnement in de telefoon wordt teruggedraaid en de melding is Nederlands", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({
+			...baseRoutes,
+			...pushRoutes,
+			"POST /api/v1/webpush/subscription": errorReply(400, "WEBPUSH_INVALID_SUBSCRIPTION", "This subscription is not valid"),
+		});
+		renderApp();
+		const sheet = await openMeldingen();
+		const toggle = await schakelaar(sheet);
+
+		await userEvent.click(toggle);
+
+		await screen.findByText(/accepteert deze telefoon niet voor meldingen/);
+		expect(screen.queryByText(/This subscription is not valid/)).toBeNull();
+		await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+		expect(phone.subscription).toBeNull();
+		expect(within(sheet).getByText(/^Uit\./)).toBeInTheDocument();
+	});
+
+	it("blijft de schakelaar ook uit als je pc niet te bereiken is", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		const pc = globalThis.fetch;
+		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith("/webpush/subscription") ? Promise.reject(new TypeError("offline")) : pc(input, init)));
+		renderApp();
+		const sheet = await openMeldingen();
+		const toggle = await schakelaar(sheet);
+
+		await userEvent.click(toggle);
+
+		await screen.findByText(/Je pc is niet bereikbaar/);
+		await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+		expect(phone.subscription).toBeNull();
+	});
+
+	it("een pc die de telefoon kwijt is, krijgt hem bij de proefmelding vanzelf opnieuw en het lukt dan", async () => {
+		phone = installPhone({ permission: "granted", subscribed: true });
+		signedIn();
+		let tests = 0;
+		const calls = fakePc({
+			...baseRoutes,
+			...pushRoutes,
+			"POST /api/v1/webpush/test": () => (++tests === 1 ? errorReply(404, "WEBPUSH_NOT_SUBSCRIBED", "This phone is not subscribed") : { outcome: "delivered" }),
+		});
+		renderApp();
+		const sheet = await openMeldingen();
+		await schakelaar(sheet);
+
+		await userEvent.click(within(sheet).getByRole("button", { name: "Stuur een proefmelding" }));
+
+		await screen.findByText(/De proefmelding is verstuurd/);
+		expect(screen.queryByText(/not subscribed/)).toBeNull();
+		const order = calls.filter((call) => call.path.startsWith("/api/v1/webpush/") && call.method === "POST").map((call) => call.path);
+		expect(order.slice(-3)).toEqual(["/api/v1/webpush/test", "/api/v1/webpush/subscription", "/api/v1/webpush/test"]);
+	});
+
+	it("zegt in gewoon Nederlands wat er mis is als de pc de telefoon ook na opnieuw aanmelden niet kent", async () => {
+		phone = installPhone({ permission: "granted", subscribed: true });
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes, "POST /api/v1/webpush/test": () => errorReply(404, "WEBPUSH_NOT_SUBSCRIBED", "This phone is not subscribed") });
+		renderApp();
+		const sheet = await openMeldingen();
+		await schakelaar(sheet);
+
+		await userEvent.click(within(sheet).getByRole("button", { name: "Stuur een proefmelding" }));
+
+		await screen.findByText(/Je pc kent deze telefoon niet meer\. Zet meldingen uit en weer aan\./);
+		expect(screen.queryByText(/This phone is not subscribed/)).toBeNull();
+	});
+});
+
+describe("de uitnodiging op Voor jou", () => {
+	async function voorJou() {
+		await screen.findByRole("navigation", { name: "Hoofdmenu" });
+		return screen.findByRole("heading", { name: "Welke provider?" });
+	}
+
+	it("vraagt één keer rustig of het mag, en Zet aan vraagt direct om toestemming", async () => {
+		phone = installPhone();
+		signedIn();
+		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		await voorJou();
+
+		const invite = await screen.findByRole("region", { name: "Meldingen aanzetten" });
+		expect(within(invite).getByText("Zal ik het melden als er iets op je wacht?")).toBeInTheDocument();
+		expect(phone.asked).toBe(0);
+
+		await userEvent.click(within(invite).getByRole("button", { name: "Zet aan" }));
+
+		await waitFor(() => expect(phone.asked).toBe(1));
+		await waitFor(() => expect(calls.some((call) => call.path === "/api/v1/webpush/subscription")).toBe(true));
+		expect(screen.queryByRole("region", { name: "Meldingen aanzetten" })).toBeNull();
+		expect(phone.permission).toBe("granted");
+	});
+
+	it("Niet nu verbergt hem voorgoed en vraagt niets", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		const first = renderApp();
+		await voorJou();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Meldingen aanzetten" })).getByRole("button", { name: "Niet nu" }));
+		expect(screen.queryByRole("region", { name: "Meldingen aanzetten" })).toBeNull();
+		expect(phone.asked).toBe(0);
+
+		// Een volgende keer dat de app opent: niet opnieuw.
+		first.unmount();
+		renderApp();
+		await voorJou();
+		await act(async () => undefined);
+		expect(screen.queryByRole("region", { name: "Meldingen aanzetten" })).toBeNull();
+	});
+
+	it("komt ook na Zet aan niet terug", async () => {
+		phone = installPhone({ answer: "denied" });
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		const first = renderApp();
+		await voorJou();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Meldingen aanzetten" })).getByRole("button", { name: "Zet aan" }));
+		await waitFor(() => expect(phone.asked).toBe(1));
+		first.unmount();
+		renderApp();
+		await voorJou();
+		await act(async () => undefined);
+		expect(screen.queryByRole("region", { name: "Meldingen aanzetten" })).toBeNull();
+	});
+
+	it.each([
+		["geblokkeerd in de instellingen", () => installPhone({ permission: "denied" })],
+		["niet op het beginscherm", () => installPhone({ installed: false })],
+		[
+			"een browser zonder meldingen",
+			() => {
+				const made = installPhone({ ios: false });
+				Reflect.deleteProperty(window, "PushManager");
+				return made;
+			},
+		],
+		["al aan", () => installPhone({ permission: "granted", subscribed: true })],
+	])("laat hem niet zien bij %s", async (_name, install) => {
+		phone = install();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes });
+		renderApp();
+		await voorJou();
+		await act(async () => undefined);
+		await waitFor(() => expect(window.localStorage.getItem("ayo-notify-invite")).toBeNull());
+		expect(screen.queryByRole("region", { name: "Meldingen aanzetten" })).toBeNull();
+	});
+});
+
+describe("uitloggen", () => {
+	it("haalt de telefoon van de lijst van je pc", async () => {
 		phone = installPhone({ permission: "granted", subscribed: true });
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, ...pushRoutes });
 		renderApp();
-		const sheet = await openSheet();
-		await meldingen(sheet);
+		const sheet = await openVerbinding();
 		const subscription = phone.subscription!;
 
 		await userEvent.click(within(sheet).getByRole("button", { name: "Uitloggen" }));
@@ -229,25 +455,66 @@ describe("een melding die je aantikt", () => {
 });
 
 describe("het getal op het app-icoon", () => {
+	const twoCards = {
+		"GET /api/v1/stand": {
+			items: [
+				standItem({ projectId: "kas", projectName: "Kassa", id: "a", title: "Eerste?" }),
+				standItem({ projectId: "kas", projectName: "Kassa", id: "b", title: "Tweede?" }),
+			],
+			auto: [],
+		},
+	};
+
 	it("is het aantal dat ook op het tabblad staat", async () => {
 		phone = installPhone({ permission: "granted", subscribed: true });
 		signedIn();
-		fakePc({
-			...baseRoutes,
-			...pushRoutes,
-			"GET /api/v1/stand": {
-				items: [
-					standItem({ projectId: "kas", projectName: "Kassa", id: "a", title: "Eerste?" }),
-					standItem({ projectId: "kas", projectName: "Kassa", id: "b", title: "Tweede?" }),
-				],
-				auto: [],
-			},
-		});
+		fakePc({ ...baseRoutes, ...pushRoutes, ...twoCards });
 		renderApp();
 
 		const bar = await screen.findByRole("navigation", { name: "Hoofdmenu" });
 		expect(await within(bar).findByLabelText("2 wachten op jou")).toBeInTheDocument();
 		await waitFor(() => expect(phone.badge.at(-1)).toBe(2));
+	});
+
+	it("staat er meteen als je meldingen aanzet, niet pas als het aantal verandert", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes, ...twoCards });
+		renderApp();
+		const bar = await screen.findByRole("navigation", { name: "Hoofdmenu" });
+		await within(bar).findByLabelText("2 wachten op jou");
+		// Zonder toestemming is er niets op het icoon gezet.
+		expect(phone.badge).toEqual([]);
+		const sheet = await openMeldingen();
+
+		await userEvent.click(await schakelaar(sheet));
+
+		await waitFor(() => expect(phone.badge.at(-1)).toBe(2));
+	});
+
+	it("staat er ook meteen na Zet aan op Voor jou", async () => {
+		phone = installPhone();
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes, ...twoCards });
+		renderApp();
+		const invite = await screen.findByRole("region", { name: "Meldingen aanzetten" });
+
+		await userEvent.click(within(invite).getByRole("button", { name: "Zet aan" }));
+
+		await waitFor(() => expect(phone.badge.at(-1)).toBe(2));
+	});
+
+	it("gaat weg als je meldingen uitzet", async () => {
+		phone = installPhone({ permission: "granted", subscribed: true });
+		signedIn();
+		fakePc({ ...baseRoutes, ...pushRoutes, ...twoCards });
+		renderApp();
+		const sheet = await openMeldingen();
+		await waitFor(() => expect(phone.badge.at(-1)).toBe(2));
+
+		await userEvent.click(await schakelaar(sheet));
+
+		await waitFor(() => expect(phone.badge.at(-1)).toBe("clear"));
 	});
 
 	it("verdwijnt als er niets meer wacht", async () => {

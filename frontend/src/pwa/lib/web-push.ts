@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { PlainError, type Api } from "./api";
+import { ApiError, PlainError, type Api } from "./api";
 
 // Notifications on this phone. Ayo sends standard Web Push from the PC to the
 // push service of the phone's maker; this file is the phone's half: asking
@@ -162,8 +162,15 @@ export async function enablePush(api: Api, quiet: QuietHours): Promise<void> {
 		await subscription.unsubscribe();
 		subscription = null;
 	}
+	const fresh = subscription === null;
 	subscription ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-	await announce(api, subscription, quiet);
+	try {
+		await announce(api, subscription, quiet);
+	} catch (error) {
+		// The PC knows nothing of this phone, so it must not look switched on: undo the new subscription.
+		if (fresh) await subscription.unsubscribe().catch(() => undefined);
+		throw error;
+	}
 }
 
 /** Tells the PC again about this phone: new quiet hours, a changed time zone, or a PC that lost it. Does nothing when notifications are off. */
@@ -196,11 +203,18 @@ export async function forgetPush(api: Api, patienceMs = 3000): Promise<void> {
 
 export type TestOutcome = "delivered" | "gone" | "failed";
 
-export async function sendTestPush(api: Api): Promise<TestOutcome> {
+export async function sendTestPush(api: Api, quiet: QuietHours = readQuiet()): Promise<TestOutcome> {
 	const subscription = await currentSubscription();
 	if (!subscription) return "gone";
-	const answer = await api.post<TestResponse>("/api/v1/webpush/test", { endpoint: subscription.endpoint });
-	return answer.outcome;
+	const send = () => api.post<TestResponse>("/api/v1/webpush/test", { endpoint: subscription.endpoint });
+	try {
+		return (await send()).outcome;
+	} catch (error) {
+		// A PC that lost this phone (a new data folder, an old list): tell it again by ourselves, once, and try again.
+		if (!(error instanceof ApiError) || error.code !== "WEBPUSH_NOT_SUBSCRIBED") throw error;
+		await announce(api, subscription, quiet);
+		return (await send()).outcome;
+	}
 }
 
 export function testOutcomeNote(outcome: TestOutcome): string {

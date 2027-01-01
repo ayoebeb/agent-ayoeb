@@ -1845,7 +1845,29 @@ html[data-kb] .pwa-sb {
 }
 
 .pwa-notif {
-	margin-top: 18px;
+	margin-top: 6px;
+}
+
+.pwa-invite {
+	margin: 0 16px 12px;
+	padding: 14px 16px;
+	border-radius: 22px;
+	background: var(--gr);
+}
+
+.pwa-invite p {
+	font-weight: 600;
+}
+
+.pwa-invite-b {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 9px;
+	margin-top: 12px;
+}
+
+.pwa-invite-b .pwa-bt {
+	min-height: 48px;
 }
 
 .pwa-notif-h {
@@ -1853,11 +1875,6 @@ html[data-kb] .pwa-sb {
 	align-items: center;
 	justify-content: space-between;
 	gap: 14px;
-}
-
-.pwa-notif-h h3 {
-	font-size: 1rem;
-	font-weight: 600;
 }
 
 .pwa-notif-sw {
@@ -1904,13 +1921,23 @@ html[data-kb] .pwa-sb {
 	font-size: 0.82rem;
 }
 
+/* The app's own input style (as on the password screen). Under 16px iOS zooms in on a tap. */
 .pwa-quiet input {
-	min-height: 48px;
-	padding: 0 12px;
-	border-radius: 12px;
+	-webkit-appearance: none;
+	appearance: none;
+	min-width: 0;
+	height: 52px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 16px;
 	background: var(--gr2);
 	color: var(--ink);
-	font: inherit;
+	outline: 0;
+	font-size: max(16px, 1rem);
+}
+
+.pwa-quiet input:focus {
+	box-shadow: 0 0 0 2px var(--ac);
 }
 
 .pwa-quiet .pwa-card-d {

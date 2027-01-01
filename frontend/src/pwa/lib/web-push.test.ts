@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApi } from "./api";
+import { ApiError, createApi, describeError } from "./api";
 import { disablePush, forgetPush, normalizeQuiet, pushNote, pushStateOf, readQuiet, saveQuiet, appUrl, DEFAULT_QUIET, type PushEnv } from "./web-push";
 import { installPhone, type FakePhone } from "../test-push";
 
@@ -70,6 +70,21 @@ describe("het adres van de app", () => {
 	it("eindigt op /m/ en houdt een voorvoegsel van een proxy", () => {
 		expect(appUrl({ origin: "https://pc.example", pathname: "/m/" })).toBe("https://pc.example/m/");
 		expect(appUrl({ origin: "https://pc.example", pathname: "/ayo/m/index.html" })).toBe("https://pc.example/ayo/m/");
+	});
+});
+
+describe("wat je pc over meldingen zegt, in gewoon Nederlands", () => {
+	const codes = ["WEBPUSH_INVALID_SUBSCRIPTION", "WEBPUSH_ENDPOINT_NOT_ALLOWED", "WEBPUSH_NOT_SUBSCRIBED", "WEBPUSH_USER_CLIENT_REQUIRED", "WEBPUSH_REMOVE"];
+
+	it.each(codes)("%s wordt een korte zin zonder Engels", (code) => {
+		const text = describeError(new ApiError(400, code, "This is the daemon's English sentence"));
+		expect(text).not.toMatch(/This|subscri|phone is|push service/i);
+		expect(text.length).toBeGreaterThan(20);
+		expect(text.length).toBeLessThan(140);
+	});
+
+	it("een onbekende code houdt de zin van de pc", () => {
+		expect(describeError(new ApiError(400, "SOMETHING_ELSE", "Gewone zin"))).toBe("Gewone zin");
 	});
 });
 

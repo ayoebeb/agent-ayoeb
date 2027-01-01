@@ -25,6 +25,7 @@ import { ChatPage } from "./screens/ChatPage";
 import { ConnectionSheet } from "./screens/ConnectionSheet";
 import { FilePage } from "./screens/FilePage";
 import { ItemPage } from "./screens/ItemPage";
+import { MeldingenSheet } from "./screens/MeldingenSheet";
 import { LocalPageSheet } from "./screens/LocalPageSheet";
 import { LoginScreen } from "./screens/LoginScreen";
 import { NewTaskSheet } from "./screens/NewTaskSheet";
@@ -260,6 +261,7 @@ function Shell() {
 					<div id="pwa-layer" />
 					{sheet?.kind === "new-task" ? <NewTaskSheet onClose={() => setSheet(undefined)} projectId={sheet.projectId} /> : null}
 					{sheet?.kind === "connection" ? <ConnectionSheet onClose={() => setSheet(undefined)} /> : null}
+					{sheet?.kind === "notifications" ? <MeldingenSheet onClose={() => setSheet(undefined)} /> : null}
 					{sheet?.kind === "local-page" ? <LocalPageSheet onClose={() => setSheet(undefined)} url={sheet.url} /> : null}
 					<ToastHost />
 				</div>

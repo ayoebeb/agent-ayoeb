@@ -64,11 +64,20 @@ straight to the push service of the phone's maker (Apple, Google, Mozilla or Mic
 No third-party push company sits in between. Decisions and reasons:
 [ADR 0008](adr/0008-phone-web-push.md).
 
-- **Switch.** **Connection** (header pill) has a **Meldingen** row with a switch, a
-  **Stuur een proefmelding** button and the quiet hours. The phone asks for permission
-  only when the switch is tapped. States in plain Dutch: not on the Home Screen yet,
-  blocked in the phone's settings, on, off. Log out takes the phone off the PC's list.
-  On an iPhone, notifications exist only for the app opened from its Home Screen icon.
+- **Switch.** On the Projecten tab, **Meldingen** is its own row above **Verbinding**,
+  with Aan or Uit on the right. It opens a small sheet with the switch, a **Stuur een
+  proefmelding** button and the quiet hours (the one place for all three). The phone asks
+  for permission only when the switch is tapped. States in plain Dutch: not on the Home
+  Screen yet, blocked in the phone's settings, on, off. Errors are mapped to short Dutch
+  sentences (`KNOWN_CODES` in `lib/api.ts`). If the PC refuses the phone, the browser
+  subscription is undone so the switch stays off; if the PC lost the phone, the test
+  button announces it again once by itself. Turning it on sets the icon badge at once.
+  Log out (in the Verbinding sheet) takes the phone off the PC's list. On an iPhone,
+  notifications exist only for the app opened from its Home Screen icon.
+- **Invitation.** Voor jou shows one quiet question once ("Zal ik het melden als er iets
+  op je wacht?", **Zet aan** / **Niet nu**) when notifications are off and possible;
+  either answer hides it for good, and **Zet aan** asks for permission from that tap. It
+  is not shown when blocked, unsupported or not on the Home Screen.
 - **What notifies.** A new card for you that needs a decision, a test or an action; an
   orchestrator waiting for an answer; a parked Autopilot item. Not info and not "later"
   (a later card notifies on its due day), and not again when a card is edited. A question
