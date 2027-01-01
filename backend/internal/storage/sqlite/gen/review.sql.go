@@ -531,25 +531,23 @@ const listCurrentHeadReviewRunsBySessions = `-- name: ListCurrentHeadReviewRunsB
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
+),
+current_head_run AS (
+    SELECT review_run.rowid AS run_rowid, review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+        ROW_NUMBER() OVER (
+            PARTITION BY review_run.session_id, review_run.pr_url, review_run.target_sha, review_run.harness
+            ORDER BY review_run.created_at DESC, review_run.id DESC
+        ) AS pass_rank
+    FROM review_run
+    JOIN pr ON pr.url = review_run.pr_url
+    WHERE pr.head_sha != ''
+      AND review_run.target_sha = pr.head_sha
+      AND review_run.session_id IN (SELECT session_id FROM wanted_session)
 )
-SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at
-FROM review_run
-JOIN pr ON pr.url = review_run.pr_url
-JOIN wanted_session ON wanted_session.session_id = review_run.session_id
-WHERE pr.head_sha != ''
-  AND review_run.target_sha = pr.head_sha
-  AND NOT EXISTS (
-      SELECT 1
-      FROM review_run newer
-      WHERE newer.session_id = review_run.session_id
-        AND newer.pr_url = review_run.pr_url
-        AND newer.target_sha = review_run.target_sha
-        AND newer.harness = review_run.harness
-        AND (
-            newer.created_at > review_run.created_at
-            OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
-        )
-  )
+SELECT session_id, id, harness, pr_url, status, verdict, created_at
+FROM current_head_run
+WHERE pass_rank = 1
+ORDER BY run_rowid
 `
 
 type ListCurrentHeadReviewRunsBySessionsRow struct {
@@ -564,7 +562,9 @@ type ListCurrentHeadReviewRunsBySessionsRow struct {
 
 // Batch form of ListCurrentHeadReviewRunsBySession for session-list reads.
 // The latest same-head pass per (session, pr, harness) wins, so the board does
-// not read a superseded retry beside the run that replaced it.
+// not read a superseded retry beside the run that replaced it. The passes of
+// each (session, pr, head, harness) are ranked in one sweep, so the read stays
+// linear in the number of passes; rows keep the order they were recorded in.
 func (q *Queries) ListCurrentHeadReviewRunsBySessions(ctx context.Context, jsonEach interface{}) ([]ListCurrentHeadReviewRunsBySessionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCurrentHeadReviewRunsBySessions, jsonEach)
 	if err != nil {
