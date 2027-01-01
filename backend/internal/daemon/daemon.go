@@ -1106,7 +1106,8 @@ func Run(buildVersion string) error {
 		// for seconds by reconcile passes) no longer holds up the agent's tool call.
 		usageHookQueue = usagesvc.NewHookQueue(ctx, usageCollector, log)
 		usageHooks = usageHookQueue
-		lcStack.LCM.SetUsageFinalizer(usageCollector)
+		// Finalizing through the queue first records the session's queued hooks.
+		lcStack.LCM.SetUsageFinalizer(usageHookQueue)
 		if wired, ok := sessMgr.(interface {
 			SetBackgroundTaskUsage(sessionmanager.BackgroundTaskUsage)
 		}); ok {

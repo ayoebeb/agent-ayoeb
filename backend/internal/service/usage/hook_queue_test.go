@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +22,8 @@ type recordingHooks struct {
 	seen    map[domain.SessionID][]string
 	unknown map[domain.SessionID]bool
 	failOn  string
+	entered chan struct{} // receives once per RecordHook call that started
+	order   []string      // "hook:<event>" and "finalize" in execution order
 }
 
 func newRecordingHooks(gated bool) *recordingHooks {
@@ -35,7 +41,21 @@ func (r *recordingHooks) HookSessionKnown(_ context.Context, id domain.SessionID
 	return nil
 }
 
+func (r *recordingHooks) FinalizeSession(_ context.Context, _ domain.SessionID, _ string, _ int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.order = append(r.order, "finalize")
+	return nil
+}
+
+func (r *recordingHooks) ReactivateSession(context.Context, domain.SessionID, string) error {
+	return nil
+}
+
 func (r *recordingHooks) RecordHook(ctx context.Context, id domain.SessionID, s HookSignal) error {
+	if r.entered != nil {
+		r.entered <- struct{}{}
+	}
 	if r.gate != nil {
 		select {
 		case <-r.gate:
@@ -46,6 +66,7 @@ func (r *recordingHooks) RecordHook(ctx context.Context, id domain.SessionID, s 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seen[id] = append(r.seen[id], s.Event)
+	r.order = append(r.order, "hook:"+s.Event)
 	if s.Event == r.failOn {
 		return errors.New("boom")
 	}
@@ -250,4 +271,204 @@ func (c *busyCollector) RecordHook(context.Context, domain.SessionID, HookSignal
 	c.n++
 	c.mu.Unlock()
 	return nil
+}
+
+func (r *recordingHooks) executed() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.order...)
+}
+
+// Break caught: a session-end still queued behind a busy collector ran after
+// the session was terminated and was dropped as "session not live". The
+// finalizer now records the session's queued hooks first, in order.
+func TestHookQueueFinalizeRecordsQueuedHooksFirst(t *testing.T) {
+	rec := newRecordingHooks(true)
+	q := NewHookQueue(context.Background(), rec, nil)
+	mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: "stop"}))
+	mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: "session-end"}))
+	mustNoError(t, q.RecordHook(context.Background(), "other", HookSignal{Event: "stop"}))
+
+	finalized := make(chan error, 1)
+	go func() { finalized <- q.FinalizeSession(context.Background(), "s1", "launch", 3) }()
+	select {
+	case err := <-finalized:
+		t.Fatalf("finalize returned (%v) before the queued hooks were recorded", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(rec.gate)
+	if err := <-finalized; err != nil {
+		t.Fatal(err)
+	}
+	order := rec.executed()
+	finalizeAt := -1
+	for i, entry := range order {
+		if entry == "finalize" {
+			finalizeAt = i
+		}
+	}
+	if finalizeAt < 0 {
+		t.Fatalf("order = %v, finalize never ran", order)
+	}
+	seen := map[string]bool{}
+	for _, entry := range order[:finalizeAt] {
+		seen[entry] = true
+	}
+	if !seen["hook:stop"] || !seen["hook:session-end"] {
+		t.Fatalf("order = %v, want s1's stop and session-end before finalize", order)
+	}
+	mustNoError(t, q.Close(context.Background()))
+}
+
+func TestHookQueueFinalizeDoesNotWaitForOtherSessionsOrAnIdleLane(t *testing.T) {
+	rec := newRecordingHooks(true)
+	q := NewHookQueue(context.Background(), rec, nil)
+	mustNoError(t, q.RecordHook(context.Background(), "busy", HookSignal{Event: "stop"}))
+	done := make(chan error, 1)
+	go func() { done <- q.FinalizeSession(context.Background(), "idle", "launch", 1) }()
+	select {
+	case err := <-done:
+		mustNoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("finalizing a session with nothing queued waited for another session")
+	}
+	close(rec.gate)
+	mustNoError(t, q.Close(context.Background()))
+}
+
+func TestHookQueueFinalizeGivesUpWaitingAtItsDeadlineButStillFinalizes(t *testing.T) {
+	rec := newRecordingHooks(true)
+	q := NewHookQueue(context.Background(), rec, nil)
+	mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: "stop"}))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	mustNoError(t, q.FinalizeSession(ctx, "s1", "launch", 1))
+	if got := rec.executed(); len(got) != 1 || got[0] != "finalize" {
+		t.Fatalf("order = %v, want finalize to have run", got)
+	}
+	close(rec.gate)
+	mustNoError(t, q.Close(context.Background()))
+}
+
+// The same scenario with the real collector: the session is terminated right
+// after finalize returns, yet the queued session-end registered its transcript.
+func TestHookQueueQueuedSessionEndSurvivesTermination(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	const nativeID = "native-session-end"
+	root := t.TempDir()
+	transcript := filepath.Join(root, "project", nativeID+".jsonl")
+	writeUsageFixture(t, transcript, `{"type":"last-prompt","sessionId":"`+nativeID+`"}`+"\n")
+	session := collectorTestSession(t, store, domain.HarnessClaudeCode, nativeID, false)
+	collector := NewCollector(store, SourceRoots{ClaudeProjects: root}, nil)
+	q := NewHookQueue(ctx, collector, nil)
+
+	mustNoError(t, collector.mu.Acquire(ctx, 1)) // a long reconcile pass
+	mustNoError(t, q.RecordHook(ctx, session.ID, HookSignal{
+		Event: "session-end", NativeSessionID: nativeID, TranscriptPath: transcript,
+	}))
+	finalized := make(chan error, 1)
+	go func() { finalized <- q.FinalizeSession(ctx, session.ID, "", session.Revision) }()
+	time.Sleep(30 * time.Millisecond)
+	collector.mu.Release(1)
+	mustNoError(t, <-finalized)
+
+	// Termination follows the finalizer in the lifecycle manager.
+	terminated := session
+	terminated.IsTerminated = true
+	mustNoError(t, store.UpdateSession(ctx, terminated))
+	mustNoError(t, q.Close(ctx))
+
+	bindings, err := store.ListUsageBindingsForSession(ctx, session.ID)
+	mustNoError(t, err)
+	if len(bindings) != 1 || bindings[0].NativeRootID != nativeID {
+		t.Fatalf("bindings = %+v, want the session-end's native session registered", bindings)
+	}
+}
+
+type capturedLogs struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *capturedLogs) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lines = append(c.lines, string(p))
+	return len(p), nil
+}
+
+func (c *capturedLogs) count(substr string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, line := range c.lines {
+		if strings.Contains(line, substr) {
+			n++
+		}
+	}
+	return n
+}
+
+// Break caught: hooks fire on every tool call, so a collector lock that stays
+// held grew a session's lane without limit.
+func TestHookQueueBoundsALaneByDroppingTheOldestNonFinalizingSignals(t *testing.T) {
+	rec := newRecordingHooks(true)
+	rec.entered = make(chan struct{}, 64)
+	logs := &capturedLogs{}
+	q := NewHookQueue(context.Background(), rec, slog.New(slog.NewTextHandler(logs, nil)))
+	q.laneCap = 3
+
+	send := func(event string) { mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: event})) }
+	send("e1")
+	<-rec.entered // e1 is in flight; the lane behind it is empty
+	for _, event := range []string{"e2", "session-end", "e3", "e4", "e5", "e6"} {
+		send(event)
+	}
+	close(rec.gate)
+	mustNoError(t, q.Close(context.Background()))
+
+	want := []string{"e1", "session-end", "e5", "e6"}
+	if got := rec.events("s1"); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("recorded %v, want %v (oldest non-finalizing dropped, session-end kept)", got, want)
+	}
+	if n := logs.count("usage hook queue full"); n != 1 {
+		t.Fatalf("warnings = %d, want exactly 1 for one overflow", n)
+	}
+}
+
+func TestHookQueueNeverDropsFinalizingSignalsEvenOverTheCap(t *testing.T) {
+	rec := newRecordingHooks(true)
+	rec.entered = make(chan struct{}, 64)
+	q := NewHookQueue(context.Background(), rec, nil)
+	q.laneCap = 2
+	mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: "stop"}))
+	<-rec.entered
+	for _, event := range []string{"session-end", "process-exited", "session-end"} {
+		mustNoError(t, q.RecordHook(context.Background(), "s1", HookSignal{Event: event}))
+	}
+	close(rec.gate)
+	mustNoError(t, q.Close(context.Background()))
+	if got := rec.events("s1"); len(got) != 4 {
+		t.Fatalf("recorded %v, want all 4 (finalizing signals are never dropped)", got)
+	}
+}
+
+func TestHookQueueKeepsOrderAcrossManySessionsBelowTheCap(t *testing.T) {
+	rec := newRecordingHooks(false)
+	q := NewHookQueue(context.Background(), rec, nil)
+	const sessions, perSession = 20, 50
+	for i := 0; i < perSession; i++ {
+		for s := 0; s < sessions; s++ {
+			mustNoError(t, q.RecordHook(context.Background(), domain.SessionID(fmt.Sprintf("s%d", s)), HookSignal{Event: fmt.Sprintf("e%03d", i)}))
+		}
+	}
+	mustNoError(t, q.Close(context.Background()))
+	for s := 0; s < sessions; s++ {
+		got := rec.events(domain.SessionID(fmt.Sprintf("s%d", s)))
+		if len(got) != perSession || !sort.StringsAreSorted(got) {
+			t.Fatalf("session %d recorded %d signals, sorted=%v", s, len(got), sort.StringsAreSorted(got))
+		}
+	}
 }
