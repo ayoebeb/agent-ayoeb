@@ -198,26 +198,21 @@ func Run(buildVersion string) error {
 	// a successor reclaims it with no stale-lock bookkeeping.
 	//
 	// A desktop takeover spawns this daemon as soon as the old one's /healthz
-	// goes dark, which happens when its shutdown starts. With T = ShutdownTimeout
-	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+18s
-	// after that drain:
-	//   - the HTTP drain and six stages capped at T each: failure dispatcher,
-	//     background workers, agent-switch workers, Codex account-switch workers,
-	//     chat StopAll, LAN listener; the harness installer gets I;
-	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
-	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
-	// Wait 8T+I+18s (382s by default), one stage of margin.
+	// goes dark, which happens when its shutdown starts. The old daemon's whole
+	// shutdown is a drain of the HTTP listener (T = ShutdownTimeout) followed by
+	// named steps, each with its own cap (shutdown_guard.go counts them all,
+	// with I = installerShutdownTimeout for the harness installer). The wait
+	// below is that drain, the sum of the step caps, one stage of margin and a
+	// short exit reserve, about 10 minutes by default.
 	//
-	// Run's other waits used to have no limit, so a predecessor stuck in one made
-	// this daemon exit 75 and stay down. They are now named steps of the
-	// shutdownGuard (shutdown_guard.go): a step past its limit is logged and
-	// skipped, and a shutdown past its hard limit, deferred cleanups included,
-	// logs the hanging step and all goroutine stacks and ends the process, so the
-	// OS releases this lock. The hard limit and this wait come from the same
-	// newShutdownLimits call: the hard limit always ends before this wait does.
-	// The exception is a predecessor that hangs before shutdown starts, or in
-	// code that runs after Run returns.
+	// Run's waits used to have no limit, so a predecessor stuck in one made this
+	// daemon exit 75 and stay down. Now a step past its cap is logged and
+	// skipped, and a shutdown past the hard limit (the sum of the caps plus one
+	// stage), deferred cleanups included, logs the hanging step and all
+	// goroutine stacks and ends the process, so the OS releases this lock. The
+	// hard limit and this wait come from the same newShutdownLimits call: the
+	// hard limit always ends before this wait does. Not covered: a predecessor
+	// that hangs before shutdown starts, or in code that runs after Run returns.
 	installerShutdownTimeout := max(cfg.ShutdownTimeout, cmp.Or(cfg.InstallerShutdownTimeout, systeminstall.DefaultShutdownTimeout()))
 	limits := newShutdownLimits(cfg.ShutdownTimeout, installerShutdownTimeout)
 	guard := newShutdownGuard(log, limits)
@@ -1686,7 +1681,7 @@ func Run(buildVersion string) error {
 	chatStopTimeout := cfg.ShutdownTimeout
 	stopAgents := srv.StopAgentsRequested()
 	if stopAgents {
-		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
+		chatStopTimeout = max(chatStopTimeout, desktopQuitChatStop)
 	}
 	guard.StepCtx("chat stop", chatStopTimeout, func(ctx context.Context) {
 		if stopAgents {
@@ -1740,19 +1735,6 @@ func Run(buildVersion string) error {
 	})
 	return runErr
 }
-
-const (
-	// telemetryCloseTimeout bounds the final telemetry flush.
-	telemetryCloseTimeout = 5 * time.Second
-	// usageHookDrainTimeout bounds recording the usage signals hooks were told
-	// were accepted.
-	usageHookDrainTimeout = 10 * time.Second
-	// localSharesCloseTimeout bounds withdrawing shared localhost pages.
-	localSharesCloseTimeout = 10 * time.Second
-	// bridgeStepLimit bounds one mobile-bridge teardown: two 3s tailscale calls,
-	// the closed-lid lease release, and the keep-awake exit, with margin.
-	bridgeStepLimit = 16 * time.Second
-)
 
 func telemetryAppVersion(configured, buildVersion string) string {
 	if configured != "" {

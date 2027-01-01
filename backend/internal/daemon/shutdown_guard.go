@@ -60,22 +60,69 @@ type shutdownLimits struct {
 	TakeoverWait time.Duration
 }
 
-// newShutdownLimits derives the limits. Capped shutdown takes at most one HTTP
-// drain (T), six stages capped at T, the harness installer (I) and 18s of fixed
-// caps. TakeoverWait is that plus one stage of margin, counted from the moment
-// the old daemon's /healthz goes dark, which is when the drain starts. Hard
-// starts after the drain, so it is TakeoverWait minus one drain and the exit
-// reserve: a hung daemon is gone before its successor stops waiting.
+// Step caps. Run's shutdown is a sequence of steps, and the limits below count
+// every one of them, so a slow shutdown that keeps making progress is never cut
+// short by the hard limit. A step that adds a cap must be counted here; the
+// tests compare the counts with the calls in daemon.go.
+const (
+	// waitSteps are the steps capped at the ordinary stage limit T: waits and
+	// closes that had no limit before (usage-limit resume, startup reconcile,
+	// managed preview close, preview poller, usage pipeline, usage pricing, the
+	// lifecycle stack, the CDC pipeline) and the deferred cleanups (store close,
+	// terminal manager, agent auth, awake, report delivery, usage pricing).
+	waitSteps = 14
+	// ctxStages are the stages with a context of T and stepGrace on top:
+	// computer use, session background workers, interface recovery workers,
+	// Codex account switch workers, and the mobile LAN listener.
+	ctxStages = 5
+	// bridgeSteps are the mobile-bridge teardowns capped at bridgeStepLimit:
+	// tailscale serve, the tunnel and keep-awake.
+	bridgeSteps = 3
+
+	// desktopQuitChatStop is the chat stop budget on desktop quit, when agents
+	// are stopped too.
+	desktopQuitChatStop = 30 * time.Second
+	// telemetryCloseTimeout bounds the final telemetry flush.
+	telemetryCloseTimeout = 5 * time.Second
+	// usageHookDrainTimeout bounds recording the usage signals hooks were told
+	// were accepted.
+	usageHookDrainTimeout = 10 * time.Second
+	// localSharesCloseTimeout bounds withdrawing shared localhost pages.
+	localSharesCloseTimeout = 10 * time.Second
+	// bridgeStepLimit bounds one mobile-bridge teardown: two 3s tailscale calls,
+	// the closed-lid lease release, and the keep-awake exit, with margin.
+	bridgeStepLimit = 16 * time.Second
+)
+
+// shutdownStepCaps is the sum of every step cap of a shutdown that takes the
+// slowest path: the installer (I), the ordinary waits and stages (T), and the
+// fixed caps, with the desktop-quit chat stop.
+func shutdownStepCaps(step, installer time.Duration) time.Duration {
+	return waitSteps*step +
+		ctxStages*(step+stepGrace) +
+		installer + stepGrace +
+		max(step, desktopQuitChatStop) + stepGrace +
+		usageHookDrainTimeout + stepGrace +
+		localSharesCloseTimeout + stepGrace +
+		telemetryCloseTimeout + stepGrace +
+		bridgeSteps*bridgeStepLimit
+}
+
+// newShutdownLimits derives the limits. Hard is the sum of every step cap plus
+// one stage of margin, counted from the end of the HTTP drain, so no shutdown
+// that is still making progress reaches it. TakeoverWait is Hard plus that
+// drain (T, counted from the moment the old daemon's /healthz goes dark) plus
+// the exit reserve: a hung daemon is gone before its successor stops waiting.
 func newShutdownLimits(shutdownTimeout, installerShutdownTimeout time.Duration) shutdownLimits {
 	step := shutdownTimeout
 	if step <= 0 {
 		step = defaultShutdownStep
 	}
-	takeover := 8*step + max(step, installerShutdownTimeout) + 18*time.Second
+	hard := shutdownStepCaps(step, max(step, installerShutdownTimeout)) + step
 	return shutdownLimits{
 		Step:         step,
-		Hard:         takeover - step - shutdownExitReserve,
-		TakeoverWait: takeover,
+		Hard:         hard,
+		TakeoverWait: hard + step + shutdownExitReserve,
 	}
 }
 

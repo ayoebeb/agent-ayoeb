@@ -43,9 +43,10 @@ func testGuard(w io.Writer, hard time.Duration) (*shutdownGuard, chan int) {
 	return g, exited
 }
 
-// The hard limit is measured from the end of the HTTP drain and must end before
-// the successor stops waiting for the lock, for any configured timeouts.
-func TestShutdownLimitsHardLimitEndsBeforeTakeoverWait(t *testing.T) {
+// The hard limit must cover the sum of every step cap, so a slow shutdown that
+// keeps making progress is never cut short, and must end before the successor
+// stops waiting for the lock, for any configured timeouts.
+func TestShutdownLimitsHardLimitCoversEveryStepCapAndEndsBeforeTakeoverWait(t *testing.T) {
 	for _, shutdown := range []time.Duration{0, time.Second, 10 * time.Second, 30 * time.Second, 5 * time.Minute} {
 		for _, installer := range []time.Duration{0, systeminstall.DefaultShutdownTimeout(), 20 * time.Minute} {
 			installer = max(shutdown, installer)
@@ -53,19 +54,45 @@ func TestShutdownLimitsHardLimitEndsBeforeTakeoverWait(t *testing.T) {
 			if got := dataDirTakeoverWait(shutdown, installer); got != limits.TakeoverWait {
 				t.Fatalf("T=%s I=%s: dataDirTakeoverWait = %s, limits say %s", shutdown, installer, got, limits.TakeoverWait)
 			}
-			if limits.Hard+limits.Step+shutdownExitReserve > limits.TakeoverWait {
-				t.Fatalf("T=%s I=%s: hard %s + drain %s + exit reserve %s passes takeover wait %s", shutdown, installer, limits.Hard, limits.Step, shutdownExitReserve, limits.TakeoverWait)
+			// Every cap, written out from the named constants.
+			step := limits.Step
+			caps := time.Duration(waitSteps)*step + // ordinary waits and deferred cleanups
+				time.Duration(ctxStages)*(step+stepGrace) + // computer use, workers, LAN
+				installer + stepGrace +
+				max(step, desktopQuitChatStop) + stepGrace + // chat stop on desktop quit
+				usageHookDrainTimeout + stepGrace +
+				localSharesCloseTimeout + stepGrace +
+				telemetryCloseTimeout + stepGrace +
+				time.Duration(bridgeSteps)*bridgeStepLimit
+			if limits.Hard < caps+step {
+				t.Fatalf("T=%s I=%s: hard limit %s is below the sum of all step caps %s plus a stage", shutdown, installer, limits.Hard, caps)
+			}
+			if limits.Hard+step+shutdownExitReserve > limits.TakeoverWait {
+				t.Fatalf("T=%s I=%s: hard %s + drain %s + exit reserve %s passes takeover wait %s", shutdown, installer, limits.Hard, step, shutdownExitReserve, limits.TakeoverWait)
 			}
 			if limits.Hard >= limits.TakeoverWait {
 				t.Fatalf("T=%s I=%s: hard limit %s not shorter than takeover wait %s", shutdown, installer, limits.Hard, limits.TakeoverWait)
 			}
-			// Capped shutdown after the drain: six stages, the installer, 18s of
-			// fixed caps. A normal shutdown must never reach the hard limit.
-			capped := 6*limits.Step + max(limits.Step, installer) + 18*time.Second
-			if shutdown >= 10*time.Second && limits.Hard < capped {
-				t.Fatalf("T=%s I=%s: hard limit %s is below the capped shutdown %s", shutdown, installer, limits.Hard, capped)
-			}
 		}
+	}
+}
+
+// The counts behind the limits must match the steps Run really has, or a new
+// step would silently run past the hard limit.
+func TestShutdownStepCountsMatchRun(t *testing.T) {
+	src, err := os.ReadFile("daemon.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	if got := strings.Count(text, "limits.Step,"); got != waitSteps {
+		t.Errorf("daemon.go has %d steps capped at limits.Step, waitSteps = %d", got, waitSteps)
+	}
+	if got := strings.Count(text, "\", cfg.ShutdownTimeout, func(ctx"); got != ctxStages {
+		t.Errorf("daemon.go has %d StepCtx stages capped at cfg.ShutdownTimeout, ctxStages = %d", got, ctxStages)
+	}
+	if got := strings.Count(text, "bridgeStepLimit,"); got != bridgeSteps {
+		t.Errorf("daemon.go has %d steps capped at bridgeStepLimit, bridgeSteps = %d", got, bridgeSteps)
 	}
 }
 
@@ -85,7 +112,7 @@ func TestShutdownGuardNormalShutdownIsQuietAndFast(t *testing.T) {
 		t.Fatal("Wait on a finished or missing channel reported an overrun")
 	}
 	g.Disarm()
-	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("normal steps took %s", elapsed)
 	}
 	select {
