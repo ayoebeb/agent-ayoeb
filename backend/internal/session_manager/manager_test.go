@@ -408,6 +408,7 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	}
 	return out, nil
 }
+
 // openAutopilotRuns are the runs ListOpenAutopilotRuns reports.
 func (f *fakeStore) ListOpenAutopilotRuns(context.Context) ([]domain.AutopilotRun, error) {
 	return f.openAutopilotRuns, nil
