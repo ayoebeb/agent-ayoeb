@@ -848,7 +848,7 @@ type fakeAgent struct {
 	onFork            func(context.Context) error
 	deletedForks      []string
 	deleteErr         error
-	loadUpdates      []acpsdk.SessionUpdate
+	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
 	loadStarted       chan struct{}
