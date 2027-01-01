@@ -67,11 +67,11 @@ type APIDeps struct {
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// WebPush sends notifications to the phone web app; nil answers 501.
-	WebPush controllers.WebPushService
-	Import            controllers.ImportService
-	SessionImport      controllers.SessionImportService
-	Directories        controllers.DirectoryBrowserService
-	ShellTerminals     controllers.ShellTerminalService
+	WebPush        controllers.WebPushService
+	Import         controllers.ImportService
+	SessionImport  controllers.SessionImportService
+	Directories    controllers.DirectoryBrowserService
+	ShellTerminals controllers.ShellTerminalService
 	// CommandRuns runs commands from Chat's Run button; CommandRunKey is the
 	// key the local desktop presents for them (see DeriveCommandRunKey).
 	CommandRuns   controllers.CommandRunService
