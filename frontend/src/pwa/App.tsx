@@ -6,15 +6,18 @@ import { TabBar } from "./components/TabBar";
 import { ToastHost } from "./components/ToastHost";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { createApi } from "./lib/api";
+import { cardKey, type CardLink } from "./lib/card-link";
 import { watchKeyboard } from "./lib/keyboard";
 import { classifyLink, PC_ONLY_NOTE } from "./lib/links";
 import { openLocalPage } from "./lib/local-page";
 import { NavContext, PageContext, type Nav, type PageSlot, type PageSpec, type SheetSpec, type Tab } from "./lib/nav";
 import { OpenerContext, type LinkScope, type Opener } from "./lib/open-context";
 import { forgetPassword, readPassword, savePassword } from "./lib/password";
+import { LOCAL } from "./lib/queries";
 import { SessionContext, useAppSession } from "./lib/session-context";
 import { showToast } from "./lib/toast";
 import { watchBackground } from "./lib/undo-send";
+import { useNotifications } from "./lib/use-notifications";
 import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
 import { Chats } from "./screens/Chats";
@@ -94,7 +97,7 @@ function Shell() {
 	const baseRef = useRef<HTMLDivElement>(null);
 	const els = useRef(new Map<number, HTMLElement>());
 	const closers = useRef(new Map<number, () => void>());
-	const { model } = useVoorJou();
+	const { model, stand } = useVoorJou();
 
 	useEffect(() => {
 		preloadMarkdown();
@@ -126,6 +129,17 @@ function Shell() {
 	const push = useCallback((page: DistributiveOmit<PageSpec, "id">) => setPages((current) => [...current, { ...page, id: nextId.current++ } as PageSpec]), []);
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
+
+	// Een melding die je aantikt opent precies die kaart. Is hij intussen beantwoord, dan sluit de kaart zichzelf weer.
+	const openCard = useCallback((link: CardLink) => {
+		const key = cardKey(link, LOCAL);
+		setTab("voorjou");
+		setPages((current) => {
+			const top = current.at(-1);
+			return top?.kind === "item" && top.key === key ? current : [...current, { id: nextId.current++, kind: "item", key }];
+		});
+	}, []);
+	useNotifications({ open: openCard, count: model.waits.length, counted: stand.isSuccess });
 
 	const nav = useMemo<Nav>(
 		() => ({

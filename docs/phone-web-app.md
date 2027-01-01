@@ -57,9 +57,54 @@ authenticated requests only when it matches the host the request arrived on.
   `nosniff`, `no-referrer`, `DENY` framing, a Permissions-Policy that turns off camera,
   microphone, location and payment, and `Cross-Origin-Resource-Policy: same-origin`.
 
+## Notifications
+
+The daemon sends standard Web Push (VAPID, encrypted payload, RFC 8030, 8291 and 8292)
+straight to the push service of the phone's maker (Apple, Google, Mozilla or Microsoft).
+No third-party push company sits in between. Decisions and reasons:
+[ADR 0008](adr/0008-phone-web-push.md).
+
+- **Switch.** **Connection** (header pill) has a **Meldingen** row with a switch, a
+  **Stuur een proefmelding** button and the quiet hours. The phone asks for permission
+  only when the switch is tapped. States in plain Dutch: not on the Home Screen yet,
+  blocked in the phone's settings, on, off. Log out takes the phone off the PC's list.
+  On an iPhone, notifications exist only for the app opened from its Home Screen icon.
+- **What notifies.** A new card for you that needs a decision, a test or an action; an
+  orchestrator waiting for an answer; a parked Autopilot item. Not info and not "later"
+  (a later card notifies on its due day), and not again when a card is edited. A question
+  that is both a notification and a card sends one message.
+- **Calm.** Items within 45 seconds become one message ("3 dingen wachten op je"). Quiet
+  hours default to 23:00–07:30 in the phone's own time zone (adjustable on the phone,
+  also across midnight and daylight saving changes); what arrives then is held and sent
+  as one summary. Nothing is sent for a card that was answered, and nothing for the card
+  the owner has open on the phone.
+- **Tapping** a notification opens that exact card (`?kaart=<kind>&p=<project>&i=<id>`),
+  also when the app was closed. The number on the app icon is the number on the Voor jou
+  tab; the daemon counts with the same rules (`service/stand/count.go`), and a shared
+  fixture test keeps the two in step.
+- **Text.** Project name and card title only, or a fixed sentence for an orchestrator or
+  Autopilot item. Never detail, paths, mail content or secrets.
+- **Private data.** The VAPID keys and the subscriptions live under the daemon's data
+  directory (`mobile/webpush-vapid.json`, `mobile/webpush-subscriptions.json`, mode
+  0600), are never logged, and no API returns more than the public key. A subscription
+  is accepted only for an `https` endpoint of a known push service, and removed when the
+  push service answers 404 or 410.
+- **API** (behind the phone password): `GET /api/v1/webpush/config`,
+  `POST /api/v1/webpush/subscription`, `.../subscription/remove`, `.../test` and
+  `.../viewing` (which card is open on the phone).
+- **Service worker.** Besides the offline shell it shows the notification and opens the
+  card. It still stores nothing from `/api/` and nothing from a notification.
+- **Later steps** (mail replies, reminders) send through the same path:
+  `webpush.Service.Deliver(subscription, Notice)`; the Stand rules live in
+  `push/standalerts`.
+
+Limits: the queue that bundles messages is in memory, so a daemon restart forgets what was
+still waiting to be sent; the badge can be stale while the app is closed and a card was
+answered elsewhere, until the app opens; a card in the Voor jou list counts as open only
+when it is opened on its own screen.
+
 ## Not included
 
-- Push notifications.
 - Projects on other computers (the Yoobi PC and other linked hosts). Those links are held
   by the desktop app, not by the daemon, so the phone only sees this PC's projects.
 - Live streaming of chats: the open chat is read again every 2.5 s (a phone browser drops

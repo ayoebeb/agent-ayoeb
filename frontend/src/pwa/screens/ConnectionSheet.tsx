@@ -1,13 +1,15 @@
 import { useState } from "react";
+import { NotificationsRow } from "../components/NotificationsRow";
 import { Sheet } from "../components/Sheet";
 import { usePhoneOnline } from "../lib/app-notices";
 import { usePcOnline } from "../lib/queries";
 import { collectScreenDetails, type Detail } from "../lib/screen-details";
 import { useAppSession } from "../lib/session-context";
+import { forgetPush } from "../lib/web-push";
 
 /** Hoe het met de verbinding gaat, met uitloggen en (voor als iets er raar uitziet) de schermgegevens van deze telefoon. */
 export function ConnectionSheet({ onClose }: { onClose: () => void }) {
-	const { logout } = useAppSession();
+	const { api, logout } = useAppSession();
 	const phoneOnline = usePhoneOnline();
 	const pc = usePcOnline();
 	const online = phoneOnline ? pc : false;
@@ -27,6 +29,7 @@ export function ConnectionSheet({ onClose }: { onClose: () => void }) {
 									: "Je pc antwoordt niet. Kijk of Ayo aan staat en of Verbinden met je telefoon aan staat."}
 					</p>
 					<p className="pwa-mono" style={{ marginTop: 8 }}>{window.location.host}</p>
+						<NotificationsRow />
 					<div className="pwa-ops">
 						<button aria-expanded={details !== undefined} className="pwa-bt" onClick={() => setDetails(details ? undefined : collectScreenDetails())} type="button">
 							Schermgegevens
@@ -43,7 +46,7 @@ export function ConnectionSheet({ onClose }: { onClose: () => void }) {
 						</dl>
 					) : null}
 					<div className="pwa-ops">
-						<button className="pwa-bt" data-r onClick={logout} type="button">
+						<button className="pwa-bt" data-r onClick={() => void forgetPush(api).finally(logout)} type="button">
 							Uitloggen
 						</button>
 						<button className="pwa-bt" onClick={close} type="button">
