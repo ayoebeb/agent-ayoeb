@@ -19,9 +19,10 @@ import (
 // the Stand board it uses; waiting_count_parity_test.go and the phone's own
 // test read the same cases, so the two cannot drift apart unseen.
 //
-// A card the owner put off ("later", or swiped left in Doorlopen) comes back on
-// the next day, counted by the daemon's local calendar: the owner's phone and
-// PC normally share a time zone.
+// A card the owner put off ("later", or swiped left in Doorlopen) comes back
+// when the next day starts, which is 05:00 (a card put off late in the evening
+// must not return at midnight). The days are those of the daemon's local
+// calendar: the owner's phone and PC normally share a time zone.
 func (s *Service) WaitingCount(ctx context.Context) (int, error) {
 	view, err := s.List(ctx, ListFilter{})
 	if err != nil {
@@ -93,14 +94,26 @@ func wantsAnswer(category domain.StandCategory) bool {
 
 // setAside is an item the owner said is still needed, that has not changed
 // since, and whose day is not over: the phone lists it under Later, not under
-// what waits. From the next day on it waits again. Nothing is stored for this:
-// the time it was kept is enough.
+// what waits. Once the next day has started (05:00) it waits again. Nothing is
+// stored for this: the time it was kept is enough.
 func setAside(item domain.StandItem, now time.Time) bool {
 	if item.KeptAt.IsZero() || item.KeptAt.Before(item.UpdatedAt) {
 		return false
 	}
-	kept := item.KeptAt.In(now.Location())
-	return now.Before(time.Date(kept.Year(), kept.Month(), kept.Day()+1, 0, 0, 0, 0, now.Location()))
+	return now.Before(nextDayStart(item.KeptAt, now.Location()))
+}
+
+// dayStartsAtHour is when a new day begins for a put-off card.
+const dayStartsAtHour = 5
+
+// nextDayStart is the first 05:00 after at, in loc.
+func nextDayStart(at time.Time, loc *time.Location) time.Time {
+	local := at.In(loc)
+	start := time.Date(local.Year(), local.Month(), local.Day(), dayStartsAtHour, 0, 0, 0, loc)
+	if local.Before(start) {
+		return start
+	}
+	return start.AddDate(0, 0, 1)
 }
 
 func groupKeys(item domain.StandItem, category domain.StandCategory) []string {

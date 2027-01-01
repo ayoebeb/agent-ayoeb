@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { DeckCard, type DeckCardHandle } from "../components/DeckCard";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { DeckCard, Flyer, type DeckCardHandle, type Flight } from "../components/DeckCard";
 import { SureSheet } from "../components/AnswerCard";
 import { Icon } from "../components/Icon";
 import { Page } from "../components/Page";
@@ -24,6 +24,10 @@ export function DeckPage() {
 	const deck = useDeck();
 	const handle = useRef<DeckCardHandle | null>(null);
 	const { cards, loaded } = deck;
+	// Kaarten die zijn weggegooid vliegen nog even door terwijl de volgende al te pakken is.
+	const [flying, setFlying] = useState<{ id: number; wait: Wait; side: "right" | "left"; flight: Flight }[]>([]);
+	const nextFlight = useRef(0);
+	const landed = useCallback((id: number) => setFlying((current) => current.filter((entry) => entry.id !== id)), []);
 	const top = cards[0];
 	// De eerste kaart krijgt de aandacht van Page zelf; daarna volgt die de kaart die bovenaan komt.
 	const started = useRef(false);
@@ -56,6 +60,11 @@ export function DeckPage() {
 							{position} van {deck.total}
 						</p>
 						<div className="pwa-dk-stack">
+							{flying.map((entry) => (
+								<div className="pwa-dk-slot" data-flying key={entry.id}>
+									<Flyer flight={entry.flight} now={deck.now} onDone={() => landed(entry.id)} side={entry.side} wait={entry.wait} />
+								</div>
+							))}
 							{cards.slice(0, VISIBLE).map((card, index) => (
 								<div className="pwa-dk-slot" data-i={index} key={card.key}>
 									<DeckCard
@@ -64,7 +73,11 @@ export function DeckPage() {
 										handle={handle}
 										index={index}
 										now={deck.now}
-										onFlown={(side) => deck.perform(card.wait, side)}
+										onFlown={(side, flight) => {
+											const sent = deck.perform(card.wait, side);
+											if (sent) setFlying((current) => [...current, { id: nextFlight.current++, wait: card.wait, side, flight }]);
+											return sent;
+										}}
 										onHold={deck.hold}
 										onOpen={() => deck.open(card.wait)}
 										onSwipe={(side) => deck.decide(card.wait, side)}

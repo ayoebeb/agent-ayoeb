@@ -80,6 +80,12 @@ export function labelStrength(offset: number, width: number): number {
 	return Math.max(0, Math.min(1, (fraction - 0.12) / 0.88));
 }
 
+/** Hoeveel graden de kaart kantelt als hij één schermbreedte is versleept. */
+export const TILT = 7;
+
+/** Hoe een kaart getekend wordt als hij `value` px is versleept: meebewegen, een beetje kantelen. Alleen `transform`. */
+export const cardTransform = (value: number, width: number): string => (value === 0 ? "translate3d(0,0,0)" : `translate3d(${value}px,0,0) rotate(${(value / width) * TILT}deg)`);
+
 export type Tally = "done" | "later" | "skipped";
 
 /** De slotregel: wat er is gedaan, rustig, zonder wat je níet deed te tellen. */

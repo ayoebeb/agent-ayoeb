@@ -18,6 +18,8 @@ type Held = {
 	resend?: () => Promise<unknown>;
 	/** De regel van de melding met "Ongedaan maken". Zonder dit: "Verstuurd: {label}". */
 	message?: string;
+	/** De hele zin voor de schermlezer, als `message` kort is. */
+	spoken?: string;
 	/** Gebeurt als je het ongedaan maakt, zodat wie de kaart vasthield hem terug kan zetten. */
 	onUndo?: () => void;
 	/** Gebeurt als versturen mislukt: de kaart komt terug en zegt het zelf. */
@@ -126,6 +128,7 @@ export function holdSend({
 	resend,
 	now = false,
 	message,
+	spoken,
 	onUndo,
 	onFail,
 }: {
@@ -135,6 +138,7 @@ export function holdSend({
 	resend?: () => Promise<unknown>;
 	now?: boolean;
 	message?: string;
+	spoken?: string;
 	onUndo?: () => void;
 	onFail?: () => void;
 }): void {
@@ -143,13 +147,13 @@ export function holdSend({
 	failures.delete(key);
 	hiding.add(key);
 	publish();
-	const entry: Held = { key, label, send, resend, message, onUndo, onFail, state: "held", timer: undefined, toast: 0 };
+	const entry: Held = { key, label, send, resend, message, spoken, onUndo, onFail, state: "held", timer: undefined, toast: 0 };
 	if (now) {
 		void commit(entry);
 		return;
 	}
 	held = entry;
-	entry.toast = showToast(message ?? `Verstuurd: ${label}`, { action: { label: "Ongedaan maken", run: () => undo(entry) }, ms: UNDO_MS, hold: true });
+	entry.toast = showToast(message ?? `Verstuurd: ${label}`, { spoken, action: { label: "Ongedaan maken", run: () => undo(entry) }, ms: UNDO_MS, hold: true });
 	entry.timer = window.setTimeout(() => void commit(entry), UNDO_MS);
 }
 

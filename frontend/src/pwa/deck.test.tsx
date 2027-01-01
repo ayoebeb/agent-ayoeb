@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushHeld, holdSend } from "./lib/undo-send";
 import { LOCAL } from "./lib/queries";
 import { baseRoutes, cleanPhone, signedIn } from "./test-app";
@@ -43,6 +43,25 @@ function swipe(target: Element, fromX: number, toX: number, { y = 300, stepMs = 
 const sent = (calls: Call[]) => calls.filter((call) => call.method === "POST" && /\/items\/[^/]+\/(answer|keep|dismiss)$/.test(call.path));
 /** De bovenste pagina: wat eronder ligt (Voor jou, de stapel) heeft dezelfde knoppen en telt hier niet. */
 const page = () => within(Array.from(document.querySelectorAll<HTMLElement>('section[role="dialog"]')).at(-1)!);
+/** De korte tekst van de melding bovenaan (de hele zin voor de schermlezer staat er apart). */
+const toastShows = (text: string) => waitFor(() => expect(document.querySelector(".pwa-ts span[aria-hidden]")?.textContent).toBe(text));
+const toastSpoken = () => document.querySelector(".pwa-ts .pwa-sr-only")?.textContent;
+
+/** Web Animations bestaan in de testomgeving niet: dit neemt ze waar, zodat te zien is wat de kaart doet, en laat ze niet eindigen. */
+const originalAnimate = (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+function watchAnimations() {
+	const played: { el: Element; keyframes: Record<string, unknown>[]; duration: number }[] = [];
+	vi.stubGlobal("Animation", class {});
+	(HTMLElement.prototype as unknown as { animate: unknown }).animate = function (this: Element, keyframes: Record<string, unknown>[], options: { duration: number }) {
+		played.push({ el: this, keyframes, duration: options.duration });
+		return { onfinish: null, cancel: () => undefined, currentTime: 0 };
+	};
+	return played;
+}
+afterEach(() => {
+	if (originalAnimate) (HTMLElement.prototype as unknown as { animate: unknown }).animate = originalAnimate;
+});
+
 const top = () => document.querySelector<HTMLElement>("[data-active]")!;
 const named = (text: RegExp | string) => screen.findByRole("group", { name: text });
 
@@ -102,12 +121,38 @@ describe("veeg naar rechts", () => {
 		// Het label zegt wat rechts doet.
 		expect(within(first).getByText("Mollie", { selector: ".pwa-dk-tag" })).toBeInTheDocument();
 		swipe(first, 100, 500);
-		expect(await screen.findByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await toastShows("Mollie");
 		expect(posts(calls, answerPath("q1"))).toHaveLength(0);
 		expect(await named(/Kaart 2 van 2: Een andere vraag/)).toBeInTheDocument();
 		act(() => flushHeld());
 		await waitFor(() => expect(posts(calls, answerPath("q1"))).toHaveLength(1));
 		expect(posts(calls, answerPath("q1"))[0]?.body).toMatchObject({ kind: "option", option: 0, revision: "r1" });
+	});
+
+	it("houdt het label rechtop terwijl de kaart kantelt", async () => {
+		signedIn();
+		fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {} });
+		renderApp();
+		await openDeck();
+		const first = await named(/Kaart 1 van 2/);
+		swipe(first, 100, 260, { end: false });
+		const angle = (value: string) => Number(/rotate\((-?[\d.]+)deg\)/.exec(value)?.[1]);
+		const tag = within(first).getByText("Mollie", { selector: ".pwa-dk-tag" });
+		expect(angle(first.style.transform)).toBeGreaterThan(0);
+		expect(angle(tag.style.transform) + angle(first.style.transform)).toBeCloseTo(0, 5);
+	});
+
+	it("toont na het vegen een korte melding zonder kaarttitel, en laat schermlezers de hele zin horen", async () => {
+		signedIn();
+		fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {} });
+		renderApp();
+		await openDeck();
+		swipe(await named(/Kaart 1 van 2/), 100, 500);
+		await toastShows("Mollie");
+		const toast = document.querySelector<HTMLElement>(".pwa-ts")!;
+		expect(toast.querySelector("span[aria-hidden]")!.textContent).not.toMatch(/Welke provider/);
+		expect(within(toast).getByRole("button", { name: /Ongedaan maken/ })).toBeInTheDocument();
+		expect(toastSpoken()).toBe("Verstuurd: Mollie, Welke provider?");
 	});
 
 	it("opent de kaart bij keuzes zonder aanbeveling: er wordt niets geraden", async () => {
@@ -145,7 +190,7 @@ describe("veeg naar rechts", () => {
 		// Eén veeg maakt het nooit af: de vraag staat er, er is niets verstuurd en de kaart ligt nog bovenaan.
 		const sure = await screen.findByRole("dialog", { name: "Weet je het zeker?" });
 		expect(sent(calls)).toHaveLength(0);
-		expect(screen.queryByText(/Verstuurd:/)).toBeNull();
+		expect(document.querySelector(".pwa-ts")).toHaveAttribute("hidden");
 		expect(screen.getByRole("group", { name: /Kaart 1 van 2: Alles wissen/ })).toBeInTheDocument();
 		await userEvent.click(within(sure).getByRole("button", { name: "Nee, terug" }));
 		act(() => flushHeld());
@@ -153,7 +198,7 @@ describe("veeg naar rechts", () => {
 
 		swipe(await named(/Kaart 1 van 2/), 100, 600, { stepMs: 5 });
 		await userEvent.click(await screen.findByRole("button", { name: "Ja, verwijder alles" }));
-		expect(await screen.findByText("Verstuurd: Verwijder alles")).toBeInTheDocument();
+		await toastShows("Verwijder alles");
 		act(() => flushHeld());
 		await waitFor(() => expect(posts(calls, answerPath("c1"))).toHaveLength(1));
 	});
@@ -220,7 +265,7 @@ describe("veeg naar links", () => {
 		const first = await named(/Kaart 1 van 2/);
 		expect(within(first).getByText("Volgende keer", { selector: ".pwa-dk-tag" })).toBeInTheDocument();
 		swipe(first, 500, 100);
-		expect(await screen.findByText("Voor de volgende keer bewaard: Welke provider?")).toBeInTheDocument();
+		await toastShows("Volgende keer");
 		expect(posts(calls, keepPath("q1"))).toHaveLength(0);
 		expect(await named(/Kaart 2 van 2: Een andere vraag/)).toBeInTheDocument();
 		act(() => flushHeld());
@@ -235,7 +280,7 @@ describe("veeg naar links", () => {
 		await openDeck();
 		expect(within(await named(/Kaart 1 van 2/)).getByText("Nu overslaan", { selector: ".pwa-dk-tag" })).toBeInTheDocument();
 		swipe(top(), 500, 100);
-		expect(await screen.findByText("Overgeslagen: Mag de agent doorgaan?")).toBeInTheDocument();
+		await toastShows("Overgeslagen");
 		expect(await named(/Kaart 2 van 2: Nog een vraag/)).toBeInTheDocument();
 		act(() => flushHeld());
 		expect(sent(calls)).toHaveLength(0);
@@ -247,15 +292,15 @@ describe("veeg naar links", () => {
 
 describe("ongedaan maken, mislukken en geen verbinding", () => {
 	it.each([
-		["rechts", 100, 500, answerPath, "Verstuurd: Mollie"],
-		["links", 500, 100, keepPath, "Voor de volgende keer bewaard: Welke provider?"],
+		["rechts", 100, 500, answerPath, "Mollie"],
+		["links", 500, 100, keepPath, "Volgende keer"],
 	])("zet de kaart na een veeg naar %s terug bovenaan met Ongedaan maken, en verstuurt niets", async (_side, from, to, path, toast) => {
 		signedIn();
 		const calls = fakePc({ ...stand([card(), filler()]), [`POST ${path("q1")}`]: {} });
 		renderApp();
 		await openDeck();
 		swipe(await named(/Kaart 1 van 2/), from, to);
-		expect(await screen.findByText(toast)).toBeInTheDocument();
+		await toastShows(toast);
 		await userEvent.click(screen.getByRole("button", { name: "Ongedaan maken" }));
 		expect(await named(/Kaart 1 van 2: Welke provider\?/)).toBeInTheDocument();
 		act(() => flushHeld());
@@ -271,7 +316,7 @@ describe("ongedaan maken, mislukken en geen verbinding", () => {
 		renderApp();
 		await openDeck();
 		swipe(await named(/Kaart 1 van 2/), 100, 500);
-		await screen.findByText("Verstuurd: Mollie");
+		await toastShows("Mollie");
 		act(() => flushHeld());
 		const first = await named(/Kaart 1 van 2: Welke provider\?/);
 		expect(await within(first).findByRole("alert")).toHaveTextContent("Versturen is niet gelukt: Mollie.");
@@ -320,7 +365,7 @@ describe("het gevoel van de veeg", () => {
 		renderApp();
 		await openDeck();
 		swipe(await named(/Kaart 1 van 2/), 100, 160, { stepMs: 6 });
-		expect(await screen.findByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await toastShows("Mollie");
 		act(() => flushHeld());
 		await waitFor(() => expect(posts(calls, answerPath("q1"))).toHaveLength(1));
 	});
@@ -357,10 +402,52 @@ describe("het gevoel van de veeg", () => {
 			touch(first, "touchcancel", to, 300, 110);
 			expect(first.style.transform).toMatch(/translate3d\(0/);
 			act(() => flushHeld());
-			expect(screen.queryByText(/Verstuurd:|bewaard:/)).toBeNull();
+			expect(document.querySelector(".pwa-ts")).toHaveAttribute("hidden");
 		}
 		expect(sent(calls)).toHaveLength(0);
 		expect(screen.getByText("1 van 2")).toBeInTheDocument();
+	});
+
+	it.each([
+		["150px langzaam", 150, 60],
+		["150px snel", 150, 6],
+		["600px snel", 600, 6],
+	])("laat ook een afgebroken %s veeg niets doen", async (_name, distance, stepMs) => {
+		signedIn();
+		const calls = fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {}, [`POST ${keepPath("q1")}`]: {} });
+		renderApp();
+		await openDeck();
+		for (const direction of [1, -1]) {
+			const first = await named(/Kaart 1 van 2/);
+			const from = direction === 1 ? 100 : 700;
+			touch(first, "touchstart", from, 300, 0);
+			for (let i = 1; i <= 8; i++) touch(first, "touchmove", from + (direction * distance * i) / 8, 300, i * stepMs);
+			touch(first, "touchcancel", from + direction * distance, 300, 8 * stepMs + 4);
+			expect(first.style.transform).toMatch(/translate3d\(0/);
+			expect(document.querySelector("[data-flying]")).toBeNull();
+		}
+		act(() => flushHeld());
+		expect(sent(calls)).toHaveLength(0);
+		expect(screen.getByText("1 van 2")).toBeInTheDocument();
+	});
+
+	it("laat een tweede vinger de veeg afbreken: de kaart veert terug en er gebeurt niets", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {} });
+		renderApp();
+		await openDeck();
+		const first = await named(/Kaart 1 van 2/);
+		touch(first, "touchstart", 100, 300, 0);
+		for (let i = 1; i <= 8; i++) touch(first, "touchmove", 100 + i * 50, 300, i * 6);
+		// Een tweede vinger komt erbij.
+		const second = new Event("touchmove", { bubbles: true, cancelable: true });
+		Object.defineProperty(second, "touches", { value: [{ clientX: 520, clientY: 300 }, { clientX: 200, clientY: 400 }] });
+		Object.defineProperty(second, "timeStamp", { value: 60 });
+		act(() => void first.dispatchEvent(second));
+		touch(first, "touchend", 520, 300, 66);
+		expect(first.style.transform).toMatch(/translate3d\(0/);
+		act(() => flushHeld());
+		expect(sent(calls)).toHaveLength(0);
 	});
 
 	it("laat een veeg vanaf de linkerrand aan iOS: de kaart beweegt niet", async () => {
@@ -384,21 +471,25 @@ describe("het gevoel van de veeg", () => {
 		renderApp();
 		await openDeck();
 		swipe(await named(/Kaart 1 van 2/), 100, 500);
-		await screen.findByText("Verstuurd: Mollie");
+		await toastShows("Mollie");
 		expect(screen.getByRole("dialog", { name: "Doorlopen" })).toBeInTheDocument();
 		expect(await named(/Kaart 2 van 2/)).toBeInTheDocument();
 	});
 
-	it("vliegt de kaart met beweging weg, en met minder beweging alleen met een korte fade", async () => {
+	it("laat de kaart met beweging wegvliegen, alleen met transform", async () => {
 		signedIn();
 		fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {} });
 		renderApp();
 		await openDeck();
 		const first = await named(/Kaart 1 van 2/);
+		const played = watchAnimations();
 		swipe(first, 100, 500);
-		// Met beweging rolt de kaart naar buiten het scherm.
-		expect(first.style.transform).toMatch(/translate3d\(1\d{3}/);
-		await screen.findByText("Verstuurd: Mollie");
+		await waitFor(() => expect(played.some((entry) => (entry.el as HTMLElement).dataset.flying === "right")).toBe(true));
+		const flight = played.find((entry) => (entry.el as HTMLElement).dataset.flying === "right");
+		expect(flight).toBeDefined();
+		const last = flight!.keyframes.at(-1)!;
+		expect(String(last.transform)).toMatch(/^translate3d\(1\d{3}/);
+		for (const frame of flight!.keyframes) expect(Object.keys(frame).filter((name) => name !== "offset")).toEqual(["transform"]);
 	});
 
 	it("vervaagt alleen als de eigenaar om minder beweging vroeg", async () => {
@@ -408,10 +499,41 @@ describe("het gevoel van de veeg", () => {
 		renderApp();
 		await openDeck();
 		const first = await named(/Kaart 1 van 2/);
+		const played = watchAnimations();
 		swipe(first, 100, 500);
-		expect(first.style.opacity).toBe("0");
-		expect(first.style.transform).not.toMatch(/translate3d\(1\d{3}/);
-		expect(await screen.findByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await waitFor(() => expect(played.some((entry) => (entry.el as HTMLElement).dataset.flying === "right")).toBe(true));
+		const flight = played.find((entry) => (entry.el as HTMLElement).dataset.flying === "right");
+		expect(flight?.duration).toBeLessThanOrEqual(200);
+		expect(flight!.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+		await toastShows("Mollie");
+	});
+
+	it("laat de volgende kaart meteen te pakken terwijl de vorige nog vliegt, en handelt elke kaart maar één keer af", async () => {
+		signedIn();
+		const calls = fakePc({
+			...stand([card(), filler(), filler({ id: "f2", title: "Nog een vraag", updatedAt: "2026-12-22T08:00:00Z" })]),
+			[`POST ${answerPath("q1")}`]: {},
+			[`POST ${answerPath("f1")}`]: {},
+			[`POST ${keepPath("f2")}`]: {},
+		});
+		renderApp();
+		await openDeck();
+		const first = await named(/Kaart 1 van 3/);
+		watchAnimations();
+		swipe(first, 100, 500);
+		// De eerste kaart vliegt nog (zijn animatie eindigt niet in de test), en de tweede ligt al bovenaan.
+		expect(document.querySelector('[data-flying="right"]')).not.toBeNull();
+		const second = await named(/Kaart 2 van 3: Een andere vraag/);
+		swipe(second, 100, 500);
+		// Nog een worp op de al weggegooide kaart doet niets.
+		swipe(first, 100, 500);
+		await named(/Kaart 3 van 3: Nog een vraag/);
+		swipe(await named(/Kaart 3 van 3/), 500, 100);
+		act(() => flushHeld());
+		await waitFor(() => expect(posts(calls, answerPath("q1"))).toHaveLength(1));
+		await waitFor(() => expect(posts(calls, answerPath("f1"))).toHaveLength(1));
+		await waitFor(() => expect(posts(calls, keepPath("f2"))).toHaveLength(1));
+		expect(sent(calls)).toHaveLength(3);
 	});
 });
 
@@ -470,7 +592,7 @@ describe("de knoppen, het toetsenbord en de schermlezer", () => {
 		const left = screen.getByRole("button", { name: "Volgende keer: Welke provider?" });
 		expect(left).toBeInTheDocument();
 		await userEvent.click(right);
-		expect(await screen.findByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await toastShows("Mollie");
 		// Focus gaat naar de volgende kaart, en zijn naam en plek worden voorgelezen.
 		await waitFor(() => expect(document.activeElement).toHaveAttribute("aria-label", "Kaart 2 van 2: Een andere vraag"));
 		await userEvent.click(screen.getByRole("button", { name: "Volgende keer: Een andere vraag" }));
@@ -485,9 +607,9 @@ describe("de knoppen, het toetsenbord en de schermlezer", () => {
 		await openDeck();
 		(await named(/Kaart 1 van 2/)).focus();
 		await userEvent.keyboard("{ArrowLeft}");
-		expect(await screen.findByText("Voor de volgende keer bewaard: Welke provider?")).toBeInTheDocument();
+		await toastShows("Volgende keer");
 		await userEvent.keyboard("{ArrowRight}");
-		expect(await screen.findByText("Verstuurd: Mollie")).toBeInTheDocument();
+		await toastShows("Mollie");
 		act(() => flushHeld());
 		await waitFor(() => expect(posts(calls, keepPath("q1"))).toHaveLength(1));
 		await waitFor(() => expect(posts(calls, answerPath("f1"))).toHaveLength(1));

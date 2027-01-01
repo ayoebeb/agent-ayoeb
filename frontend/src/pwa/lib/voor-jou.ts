@@ -17,15 +17,19 @@ export type VoorJou = {
 	others: Wait[];
 };
 
-/** Het begin van de dag na die van `at`, op deze telefoon. Zo lang de telefoon en de pc in dezelfde tijdzone staan, is het ook het begin van de dag op de pc. */
+/** De nieuwe dag begint om 05:00: wat 's avonds laat wordt weggezet komt 's ochtends terug, niet om middernacht. */
+export const DAY_STARTS_AT_HOUR = 5;
+
+/** Het eerstvolgende begin van een dag (05:00) na `at`, op deze telefoon. Zo lang de telefoon en de pc in dezelfde tijdzone staan, is het ook het begin van de dag op de pc. */
 export const startOfNextDay = (at: number): number => {
 	const day = new Date(at);
-	return new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+	const today = new Date(day.getFullYear(), day.getMonth(), day.getDate(), DAY_STARTS_AT_HOUR).getTime();
+	return at < today ? today : new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, DAY_STARTS_AT_HOUR).getTime();
 };
 
 /**
  * Een kaart waarvan je zei dat hij nog nodig is ("Later", of naar links geveegd in Doorlopen), die daarna niet is veranderd
- * en waarvan de dag nog niet voorbij is: die staat onder "Later". De volgende dag komt hij vanzelf terug onder wat wacht.
+ * en waarvan de dag nog niet voorbij is (een dag loopt van 05:00 tot 05:00): die staat onder "Later". Daarna komt hij vanzelf terug onder wat wacht.
  * De tijd van het bewaren is de enige vastlegging: er komt niets bij.
  */
 export const isSetAside = (item: StandItem, now: number): boolean =>

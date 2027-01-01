@@ -48,16 +48,26 @@ voor de volgende keer" and nothing else: no streaks, no counters.
 
 - **Postponed cards return by themselves.** `isSetAside` (`lib/voor-jou.ts`) and the daemon's
   `CountWaiting` (`service/stand/count.go`) read the same rule from `keptAt` alone, so nothing
-  new is stored: a kept card that has not changed stays under **Later** until the end of that
-  calendar day, then waits again. The phone uses its own day, the daemon the PC's. Both read
+  new is stored: a kept card that has not changed stays under **Later** until 05:00, then
+  waits again. The day starts at 05:00, not at midnight, so a card set aside at 23:55 does not
+  come back at 00:00. The phone uses its own clock, the daemon the PC's. Both read
   `testdata/waiting_count_cases.json`. On the desktop `keptAt` keeps its meaning (the card is
   still needed, so it is not marked as stale); it does not hide the card there.
 - **Feel.** Touch events like the pages (`lib/panel.ts`): the card follows the finger one to
-  one, a flick counts by velocity (`swipeVerdict` in `lib/deck.ts`), the card can be caught
-  while it flies (the commit happens only when it has left), a vertical move scrolls a long
-  card, and a touch within 20 px of the left edge is left to iOS's back gesture. Only
-  `transform` and `opacity` animate. With reduced motion the card still follows the finger, and
-  the move away is a short fade.
+  one, a flick counts by velocity (`swipeVerdict` in `lib/deck.ts`), a vertical move scrolls a
+  long card, and a touch within 20 px of the left edge is left to iOS's back gesture. The swipe
+  counts at the moment the finger lifts: the card hands itself to a separate flying copy
+  (`Flyer`) and the next card can be grabbed at once, so two quick swipes in a row both count,
+  and a card never acts twice. A card that is flying cannot be caught; **Ongedaan maken** is the
+  way back. A cancelled touch (a call, a system gesture, a second finger) always springs back
+  and does nothing, also after a fast drag. The label sits at the bottom of the card, upright,
+  on the side the card came from (right swipe: left side; left swipe: right side), so it stays
+  on screen at the commit distance on 375 and 430 px wide screens (`lib/deck-layout.test.ts`).
+  Every card is opaque: depth is scale, offset and a dim layer in the background colour, in
+  both themes. Only `transform` and `opacity` animate. With reduced motion the card still
+  follows the finger, and the move away is a short fade.
+- **Undo toast.** Short: the answer or **Volgende keer** with **Ongedaan maken**, at most two
+  lines and without the card title. Screen readers get the full sentence with the title.
 - **Failure and offline.** A failed send brings the card back on top with the normal failure
   line; offline sends nothing and the card springs back with the normal message.
 

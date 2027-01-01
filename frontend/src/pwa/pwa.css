@@ -884,10 +884,17 @@ button.pwa-li[data-pressed] {
 		inset 0 0 0 2px var(--re);
 }
 
-.pwa-ts span {
+.pwa-ts span:not(.pwa-sr-only) {
 	flex: 1;
+	min-width: 0;
 	font-size: 0.94rem;
 	line-height: 1.25;
+	/* Een melding is kort: hoogstens twee regels, zodat hij de kaart eronder nooit bedekt. */
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
 }
 
 .pwa-ts-x {
@@ -2075,25 +2082,27 @@ html[data-kb] .pwa-sb {
 .pwa-dk-slot {
 	position: absolute;
 	inset: 0 0 26px;
-	transition:
-		transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
-		opacity 0.32s;
+	transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .pwa-dk-slot[data-i="0"] {
 	z-index: 3;
 }
 
+/* Elke kaart is ondoorzichtig: wat erachter ligt schijnt niet door. Diepte komt van schaal, stand en een dimlaag. */
 .pwa-dk-slot[data-i="1"] {
 	z-index: 2;
 	transform: translate3d(0, 12px, 0) scale(0.95);
-	opacity: 0.85;
 }
 
 .pwa-dk-slot[data-i="2"] {
 	z-index: 1;
 	transform: translate3d(0, 24px, 0) scale(0.9);
-	opacity: 0.55;
+}
+
+.pwa-dk-slot[data-flying] {
+	z-index: 5;
+	pointer-events: none;
 }
 
 .pwa-dk-card {
@@ -2110,6 +2119,26 @@ html[data-kb] .pwa-sb {
 		0 12px 32px #00000026;
 	touch-action: pan-y;
 	outline: none;
+}
+
+/* De dimlaag: de kaarten achterin liggen in de schaduw, de kaart in je hand niet. Alleen `opacity` beweegt. */
+.pwa-dk-card::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: var(--bg);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.32s;
+}
+
+.pwa-dk-slot[data-i="1"] .pwa-dk-card::after {
+	opacity: 0.4;
+}
+
+.pwa-dk-slot[data-i="2"] .pwa-dk-card::after {
+	opacity: 0.7;
 }
 
 .pwa-dk-card:focus-visible {
@@ -2147,7 +2176,9 @@ html[data-kb] .pwa-sb {
 
 .pwa-dk-tag {
 	position: absolute;
-	top: 18px;
+	/* Onderin de kaart, vrij van het project en de titel bovenin. */
+	bottom: 18px;
+	z-index: 1;
 	max-width: 62%;
 	padding: 6px 12px;
 	border: 2px solid currentColor;
@@ -2171,13 +2202,14 @@ html[data-kb] .pwa-sb {
 	opacity: 0.8;
 }
 
+/* Rechts vegen schuift de kaart naar rechts: het label staat links op de kaart en blijft dus in beeld. Links vegen: andersom. */
 .pwa-dk-tag[data-side="right"] {
-	right: 16px;
+	left: 16px;
 	color: var(--ok);
 }
 
 .pwa-dk-tag[data-side="left"] {
-	left: 16px;
+	right: 16px;
 	color: var(--wa);
 }
 
@@ -2243,8 +2275,9 @@ html[data-kb] .pwa-sb {
 
 /* Minder beweging: de kaarten schuiven niet, ze vervagen kort. De kaart volgt je vinger nog wel: dat is aanraking, geen animatie. */
 @media (prefers-reduced-motion: reduce) {
-	.pwa-dk-slot {
-		transition: opacity 0.16s;
+	.pwa-dk-slot,
+	.pwa-dk-card::after {
+		transition: none;
 	}
 }
 

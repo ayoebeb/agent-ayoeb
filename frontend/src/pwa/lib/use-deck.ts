@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnswering } from "./answering";
 import { autoTitle } from "./labels";
-import { finishText, leftPlan, rightPlan, type Tally } from "./deck";
+import { finishText, leftPlan, rightPlan, shortLabel, type Tally } from "./deck";
 import { useNav } from "./nav";
 import { NOT_REACHABLE, useReach } from "./reach";
 import { showToast } from "./toast";
@@ -124,7 +124,7 @@ export function useDeck() {
 			if (side === "right") {
 				const plan = rightPlan(wait);
 				if (plan.kind !== "answer" || wait.type !== "item") return false;
-				const sent = ask(wait.item, { kind: "option", option: plan.option }, { label: plan.label, onUndo: undone, onFail: undone });
+				const sent = ask(wait.item, { kind: "option", option: plan.option }, { label: plan.label, message: shortLabel(plan.label), spoken: `Verstuurd: ${plan.label}, ${wait.item.title}`, onUndo: undone, onFail: undone });
 				if (sent) mark(key, "done");
 				return sent;
 			}
@@ -135,7 +135,7 @@ export function useDeck() {
 			}
 			// Wat het systeem zelf vraagt kan niet bewaard worden: het wordt alleen in deze ronde overgeslagen.
 			mark(key, "skipped");
-			showToast(`Overgeslagen: ${autoTitle(wait.auto) || "kaart"}`, { action: { label: "Ongedaan maken", run: undone }, ms: UNDO_MS, hold: true });
+			showToast("Overgeslagen", { spoken: `Overgeslagen: ${autoTitle(wait.auto) || "kaart"}`, action: { label: "Ongedaan maken", run: undone }, ms: UNDO_MS, hold: true });
 			return true;
 		},
 		[ask, postpone, mark, unmark],
@@ -145,7 +145,7 @@ export function useDeck() {
 	const confirmed = useCallback(
 		(choice: Confirming): boolean => {
 			const undone = () => unmark(choice.key);
-			const sent = ask(choice.item, { kind: "option", option: choice.option }, { label: choice.label, onUndo: undone, onFail: undone });
+			const sent = ask(choice.item, { kind: "option", option: choice.option }, { label: choice.label, message: shortLabel(choice.label), spoken: `Verstuurd: ${choice.label}, ${choice.item.title}`, onUndo: undone, onFail: undone });
 			if (sent) mark(choice.key, "done");
 			return sent;
 		},

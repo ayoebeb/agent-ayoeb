@@ -21,7 +21,7 @@ export function useAnswering() {
 	const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: ["stand"] }), [queryClient]);
 
 	const ask = useCallback(
-		(item: StandItem, answer: Answer, { label, photos = [], done, onUndo, onFail }: { label: string; photos?: PreparedImage[]; done?: () => void; onUndo?: () => void; onFail?: () => void }): boolean => {
+		(item: StandItem, answer: Answer, { label, photos = [], done, onUndo, onFail, message, spoken }: { label: string; photos?: PreparedImage[]; done?: () => void; onUndo?: () => void; onFail?: () => void; message?: string; spoken?: string }): boolean => {
 			if (!online) {
 				showToast(NOT_REACHABLE, { tone: "error" });
 				return false;
@@ -38,6 +38,8 @@ export function useAnswering() {
 				key,
 				label: [label, photoText].filter(Boolean).join(" met "),
 				send: post,
+				message,
+				spoken,
 				onUndo,
 				onFail,
 				// "Opnieuw": eerst de Stand opnieuw ophalen. Is de vraag intussen veranderd of afgehandeld, dan gaat dit antwoord
@@ -93,7 +95,8 @@ export function useAnswering() {
 			holdSend({
 				key,
 				label: "Volgende keer",
-				message: `Voor de volgende keer bewaard: ${item.title}`,
+				message: "Volgende keer",
+				spoken: `Voor de volgende keer bewaard: ${item.title}`,
 				send: post,
 				onUndo,
 				onFail,
