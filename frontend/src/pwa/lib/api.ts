@@ -179,13 +179,23 @@ export async function probePc(
 	}
 }
 
+/** Answers of the daemon that the person may see, in plain Dutch (notifications). */
+const KNOWN_CODES: Record<string, string> = {
+	WEBPUSH_INVALID_SUBSCRIPTION: "Je pc accepteert deze telefoon niet voor meldingen. Zet meldingen uit en weer aan.",
+	WEBPUSH_ENDPOINT_NOT_ALLOWED: "Meldingen werken niet via de meldingsdienst van deze telefoon. Probeer het op een iPhone of Android-telefoon.",
+	WEBPUSH_NOT_SUBSCRIBED: "Je pc kent deze telefoon niet meer. Zet meldingen uit en weer aan.",
+	WEBPUSH_USER_CLIENT_REQUIRED: "Meldingen beheer je in de app op je telefoon of in Ayo op je pc.",
+	WEBPUSH_REMOVE: "Je pc kon deze telefoon niet van de lijst halen. Probeer het opnieuw.",
+};
+
 /** A message for the person, never a status code. */
 export function describeError(error: unknown): string {
 	if (error instanceof ApiError) {
 		if (error.isOffline) return "Je pc is niet bereikbaar. Staat Ayo aan, en staat Verbinden met je telefoon aan?";
 		if (error.isUnauthorized) return "Het wachtwoord klopt niet, of het is op je pc veranderd.";
 		if (error.isLockedOut) return "Te veel foute wachtwoorden. Wacht een minuut en probeer het opnieuw.";
-		return error.message;
+		// The daemon's own sentences are English; the person gets one that says what to do.
+		return (error.code && KNOWN_CODES[error.code]) || error.message;
 	}
 	// A browser or script error ("crypto.randomUUID is not a function") means nothing to the person.
 	return error instanceof PlainError ? error.message : "Er ging iets mis";

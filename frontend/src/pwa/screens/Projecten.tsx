@@ -10,6 +10,7 @@ import { useNav } from "../lib/nav";
 import { useProjects, useWorkers, usePcOnline } from "../lib/queries";
 import { usePhoneOnline } from "../lib/app-notices";
 import { statusTone } from "../lib/status";
+import { usePushState } from "../lib/use-push";
 import { useVoorJou } from "../lib/use-voor-jou";
 
 /** Je projecten: wat er per project wacht en loopt. Daaronder het gebruik van je accounts en de verbinding. */
@@ -19,6 +20,7 @@ export function Projecten() {
 	const workers = useWorkers();
 	const accounts = useAgentAccounts();
 	const { model } = useVoorJou();
+	const pushState = usePushState();
 	const phoneOnline = usePhoneOnline();
 	const pc = usePcOnline();
 	const online = phoneOnline ? pc : false;
@@ -75,6 +77,18 @@ export function Projecten() {
 					</button>
 				</>
 			) : null}
+
+			<h2 className="pwa-h2">Meldingen</h2>
+			<div className="pwa-gr">
+				<button className="pwa-li" data-plain onClick={() => nav.openSheet({ kind: "notifications" })} type="button">
+					<span className="pwa-li-x">
+						Meldingen
+						<small>Je telefoon meldt wat op je wacht</small>
+					</span>
+					{pushState ? <span className="pwa-li-t">{pushState === "on" ? "Aan" : "Uit"}</span> : null}
+					<Icon name="go" small />
+				</button>
+			</div>
 
 			<h2 className="pwa-h2">Verbinding</h2>
 			<div className="pwa-gr">

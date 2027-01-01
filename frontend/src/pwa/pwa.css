@@ -1844,6 +1844,107 @@ html[data-kb] .pwa-sb {
 	font-weight: 600;
 }
 
+.pwa-notif {
+	margin-top: 6px;
+}
+
+.pwa-invite {
+	margin: 0 16px 12px;
+	padding: 14px 16px;
+	border-radius: 22px;
+	background: var(--gr);
+}
+
+.pwa-invite p {
+	font-weight: 600;
+}
+
+.pwa-invite-b {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 9px;
+	margin-top: 12px;
+}
+
+.pwa-invite-b .pwa-bt {
+	min-height: 48px;
+}
+
+.pwa-notif-h {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+}
+
+.pwa-notif-sw {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	min-width: 64px;
+	min-height: 48px;
+}
+
+/* Off must still read as a switch on the sheet's own background. */
+.pwa-notif-sw .pwa-sw {
+	background: color-mix(in srgb, var(--mu) 45%, transparent);
+}
+
+.pwa-notif-sw[aria-checked="true"] .pwa-sw {
+	background: var(--ok);
+}
+
+.pwa-notif-sw:disabled {
+	opacity: 0.5;
+}
+
+.pwa-quiet {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 9px;
+	margin: 16px 0 0;
+	padding: 0;
+	border: 0;
+}
+
+.pwa-quiet legend {
+	padding: 0;
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+
+.pwa-quiet label {
+	display: grid;
+	gap: 4px;
+	color: var(--mu);
+	font-size: 0.82rem;
+}
+
+/* The app's own input style (as on the password screen). Under 16px iOS zooms in on a tap. */
+.pwa-quiet input {
+	-webkit-appearance: none;
+	appearance: none;
+	min-width: 0;
+	height: 52px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 16px;
+	background: var(--gr2);
+	color: var(--ink);
+	outline: 0;
+	font-size: max(16px, 1rem);
+}
+
+.pwa-quiet input:focus {
+	box-shadow: 0 0 0 2px var(--ac);
+}
+
+.pwa-quiet .pwa-card-d {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
 .pwa-details {
 	display: grid;
 	gap: 6px;

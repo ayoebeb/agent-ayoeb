@@ -2,6 +2,7 @@ import { useContext, useEffect } from "react";
 import { Page } from "../components/Page";
 import { categoryLabel, autoLabel } from "../lib/labels";
 import { PageContext } from "../lib/nav";
+import { useReportViewing } from "../lib/use-notifications";
 import { useVoorJou } from "../lib/use-voor-jou";
 import { CardOf } from "./VoorJou";
 
@@ -15,6 +16,13 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
 	useEffect(() => {
 		if (gone && loaded) slot?.close();
 	}, [gone, loaded, slot]);
+	useReportViewing(
+		wait && !gone
+			? wait.type === "item"
+				? { kind: "item", projectId: wait.item.projectId, id: wait.item.id }
+				: { kind: wait.auto.kind, projectId: wait.auto.projectId, id: wait.auto.key }
+			: undefined,
+	);
 	const title = wait ? (wait.type === "item" ? categoryLabel(wait.item) : autoLabel(wait.auto)) : "";
 	return (
 		<Page label={title || "Kaart"} title={title}>

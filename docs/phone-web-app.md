@@ -57,9 +57,74 @@ authenticated requests only when it matches the host the request arrived on.
   `nosniff`, `no-referrer`, `DENY` framing, a Permissions-Policy that turns off camera,
   microphone, location and payment, and `Cross-Origin-Resource-Policy: same-origin`.
 
+## Notifications
+
+The daemon sends standard Web Push (VAPID, encrypted payload, RFC 8030, 8291 and 8292)
+straight to the push service of the phone's maker (Apple, Google, Mozilla or Microsoft).
+No third-party push company sits in between. Decisions and reasons:
+[ADR 0008](adr/0008-phone-web-push.md).
+
+- **Switch.** On the Projecten tab, **Meldingen** is its own row above **Verbinding**,
+  with Aan or Uit on the right. It opens a small sheet with the switch, a **Stuur een
+  proefmelding** button and the quiet hours (the one place for all three). The phone asks
+  for permission only when the switch is tapped. States in plain Dutch: not on the Home
+  Screen yet, blocked in the phone's settings, on, off. Errors are mapped to short Dutch
+  sentences (`KNOWN_CODES` in `lib/api.ts`). If the PC refuses the phone, the browser
+  subscription is undone so the switch stays off; if the PC lost the phone, the test
+  button announces it again once by itself. Turning it on sets the icon badge at once.
+  Log out (in the Verbinding sheet) takes the phone off the PC's list. On an iPhone,
+  notifications exist only for the app opened from its Home Screen icon.
+- **Invitation.** Voor jou shows one quiet question once ("Zal ik het melden als er iets
+  op je wacht?", **Zet aan** / **Niet nu**) when notifications are off and possible;
+  either answer hides it for good, and **Zet aan** asks for permission from that tap. It
+  is not shown when blocked, unsupported or not on the Home Screen.
+- **What notifies.** A new card for you that needs a decision, a test or an action; an
+  orchestrator waiting for an answer; a parked Autopilot item. Not info and not "later"
+  (a later card notifies on its due day), and not again when a card is edited. A question
+  that is both a notification and a card sends one message.
+- **Calm.** Items within 45 seconds become one message ("3 dingen wachten op je"). Quiet
+  hours default to 23:00–07:30 in the phone's own time zone (adjustable on the phone,
+  also across midnight and daylight saving changes); what arrives then is held and sent
+  as one summary. Nothing is sent for a card that was answered, and nothing for the card
+  the owner has open on the phone.
+- **Tapping** a notification opens that exact card (`?kaart=<kind>&p=<project>&i=<id>`),
+  also when the app was closed. The number on the app icon is the number on the Voor jou
+  tab; the daemon counts with the same rules (`service/stand/count.go`), and a shared
+  fixture test keeps the two in step.
+- **Text.** Project name and card title only, or a fixed sentence for an orchestrator or
+  Autopilot item. Never detail, paths, mail content or secrets.
+- **Private data.** The VAPID keys and the subscriptions live under the daemon's data
+  directory (`mobile/webpush-vapid.json`, `mobile/webpush-subscriptions.json`, mode
+  0600), are never logged, and no API returns more than the public key. A subscription
+  is accepted only for an `https` endpoint of a known push service, and removed when the
+  push service answers 404 or 410.
+- **API** (behind the phone password): `GET /api/v1/webpush/config`,
+  `POST /api/v1/webpush/subscription`, `.../subscription/remove`, `.../test` and
+  `.../viewing` (which card is open on the phone).
+- **Service worker.** Besides the offline shell it shows the notification and opens the
+  card. It still stores nothing from `/api/` and nothing from a notification.
+- **Later steps** (mail replies, reminders) send through the same path:
+  `webpush.Service.Deliver(subscription, Notice)`; the Stand rules live in
+  `push/standalerts`.
+
+**Failures and restarts.** A message the push service could not take for a reason that may
+pass (it is down, busy or answers 429 or 5xx) is repeated after 1, 5 and 15 minutes (a
+Retry-After is honoured up to 30 minutes), merged with anything newer and checked again
+for quiet hours and answered cards. A message the push service refuses for good (400, 401,
+403, 413) and a gone subscription are not repeated. The bundling queue is in memory, but
+each subscription keeps the time everything waiting for it was last dealt with. At start,
+open decisions, tests and actions that arrived after that time (or after the app was
+last opened) are offered again, so a restart in the night still sends the morning
+summary and a normal restart announces nothing twice. A "later" card whose due day has
+already started is not announced again at start.
+
+Limits: the badge can be stale while the app is closed and a card was answered elsewhere,
+until the app opens; a card in the Voor jou list counts as open only when it is opened on
+its own screen; a question the orchestrator is waiting on, with no card, is not rebuilt
+after a restart.
+
 ## Not included
 
-- Push notifications.
 - Projects on other computers (the Yoobi PC and other linked hosts). Those links are held
   by the desktop app, not by the daemon, so the phone only sees this PC's projects.
 - Live streaming of chats: the open chat is read again every 2.5 s (a phone browser drops

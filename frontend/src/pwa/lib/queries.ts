@@ -8,7 +8,7 @@ import { useAppSession } from "./session-context";
 import { useLiveInterval } from "./tab-active";
 
 /** This phone only talks to the PC it was loaded from, which the Stand calls "local". */
-const LOCAL = "local";
+export const LOCAL = "local";
 
 /** Re-renders on a timer, for "5m ago" labels. */
 export function useNow(intervalMs = 30_000): number {

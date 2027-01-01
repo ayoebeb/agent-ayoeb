@@ -14,7 +14,7 @@ export type PageSpec = { id: number } & (
 );
 
 /** Een blad van onder. */
-export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "local-page"; url: string };
+export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "notifications" } | { kind: "local-page"; url: string };
 
 export type Nav = {
 	tab: Tab;

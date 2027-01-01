@@ -112,6 +112,27 @@ type StandItem struct {
 // Answered reports whether the owner answered the item since it was last set.
 func (i StandItem) Answered() bool { return !i.AnsweredAt.IsZero() }
 
+// StillWaits reports whether the item still needs the owner: unanswered, or
+// answered without knowing that the answer arrived.
+func (i StandItem) StillWaits() bool { return !i.Answered() || i.Unconfirmed }
+
+// EffectiveCategory is the section an item belongs in, as every client reads it.
+// An item set without a category is read from what it offers: a question or
+// choices are a decision, a command is something to do, anything else is
+// information. It mirrors standCategory in frontend/src/renderer/lib/stand-model.ts.
+func (i StandItem) EffectiveCategory() StandCategory {
+	if i.Category.Valid() {
+		return i.Category
+	}
+	if IsStandQuestionID(i.ID) || len(i.Options) > 0 {
+		return StandCategoryDecide
+	}
+	if i.Command != "" {
+		return StandCategoryDo
+	}
+	return StandCategoryInfo
+}
+
 // StandAutoKind names the fact an automatic item is derived from.
 type StandAutoKind string
 

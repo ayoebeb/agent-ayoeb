@@ -775,6 +775,16 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
+	// httpd/controllers: phone web app notifications
+	"ControllersWebPushConfigResponse":       "WebPushConfigResponse",
+	"ControllersWebPushSubscribeRequest":     "WebPushSubscribeRequest",
+	"ControllersWebPushKeys":                 "WebPushKeys",
+	"ControllersWebPushSubscriptionResponse": "WebPushSubscriptionResponse",
+	"ControllersWebPushEndpointRequest":      "WebPushEndpointRequest",
+	"ControllersWebPushRemoveResponse":       "WebPushRemoveResponse",
+	"ControllersWebPushTestResponse":         "WebPushTestResponse",
+	"ControllersWebPushViewingRequest":       "WebPushViewingRequest",
+	"ControllersWebPushViewingResponse":      "WebPushViewingResponse",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -912,6 +922,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
+	ops = append(ops, webPushOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
 	ops = append(ops, devOperations()...)
@@ -3174,6 +3185,67 @@ func pushOperations() []operation {
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// webPushOperations declares the /webpush operations. Must stay 1:1 with the
+// routes WebPushController.Register mounts (enforced by the parity test).
+func webPushOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/webpush/config", id: "getWebPushConfig", tag: "push",
+			summary: "Whether phone notifications are available, and the public key a browser subscribes with",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushConfigResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webpush/subscription", id: "subscribeWebPush", tag: "push",
+			summary: "Subscribe the phone web app to notifications, or change its quiet hours (an upsert)",
+			reqBody: controllers.WebPushSubscribeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushSubscriptionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webpush/subscription/remove", id: "unsubscribeWebPush", tag: "push",
+			summary: "Remove the phone web app's subscription (turning notifications off, or logging out)",
+			reqBody: controllers.WebPushEndpointRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushRemoveResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webpush/test", id: "sendWebPushTest", tag: "push",
+			summary: "Send a test notification to the phone web app",
+			reqBody: controllers.WebPushEndpointRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushTestResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webpush/viewing", id: "setWebPushViewing", tag: "push",
+			summary: "Tell the daemon which card the phone web app has open, so it is not announced",
+			reqBody: controllers.WebPushViewingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebPushViewingResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},

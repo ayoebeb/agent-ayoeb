@@ -5,6 +5,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 import { Icon } from "../components/Icon";
 import { Leeg } from "../components/Leeg";
 import { Mark } from "../components/Mark";
+import { NotifyInvite } from "../components/NotifyInvite";
 import { Offline } from "../components/Offline";
 import { Skeleton } from "../components/Skeleton";
 import { isOpenRun, runBadge } from "../lib/autopilot";
@@ -40,6 +41,8 @@ export function VoorJou() {
 			{empty && !first ? (
 				<Leeg title="Niets wacht op jou">Je agents werken door. Ayo laat het hier zien als er iets voor je is.</Leeg>
 			) : null}
+
+			{!unknown ? <NotifyInvite /> : null}
 
 			{rest.length > 0 ? (
 				<>

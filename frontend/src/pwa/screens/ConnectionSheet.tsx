@@ -4,10 +4,11 @@ import { usePhoneOnline } from "../lib/app-notices";
 import { usePcOnline } from "../lib/queries";
 import { collectScreenDetails, type Detail } from "../lib/screen-details";
 import { useAppSession } from "../lib/session-context";
+import { forgetPush } from "../lib/web-push";
 
 /** Hoe het met de verbinding gaat, met uitloggen en (voor als iets er raar uitziet) de schermgegevens van deze telefoon. */
 export function ConnectionSheet({ onClose }: { onClose: () => void }) {
-	const { logout } = useAppSession();
+	const { api, logout } = useAppSession();
 	const phoneOnline = usePhoneOnline();
 	const pc = usePcOnline();
 	const online = phoneOnline ? pc : false;
@@ -43,7 +44,7 @@ export function ConnectionSheet({ onClose }: { onClose: () => void }) {
 						</dl>
 					) : null}
 					<div className="pwa-ops">
-						<button className="pwa-bt" data-r onClick={logout} type="button">
+						<button className="pwa-bt" data-r onClick={() => void forgetPush(api).finally(logout)} type="button">
 							Uitloggen
 						</button>
 						<button className="pwa-bt" onClick={close} type="button">
