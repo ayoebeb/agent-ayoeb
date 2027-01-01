@@ -314,6 +314,9 @@ type Collector struct {
 	// guarded by mu. Unchanged bindings are not rewritten, so their updated_at
 	// cannot rotate the pass through more bindings than one limit holds.
 	discoveryAfterID int64
+	// reconcileMemo lets a reconcile pass skip bindings whose transcript and
+	// enumerated directories have not changed (see reconcile_memo.go).
+	reconcileMemo reconcileMemo
 	// Guarded separately from mu, which RecordHook holds across the whole hook.
 	routeMu sync.RWMutex
 }
@@ -435,6 +438,7 @@ func (c *Collector) FinalizeSession(
 		return err
 	}
 	defer c.mu.Release(1)
+	c.reconcileMemo.forgetSession(sessionID)
 
 	now := c.now().UTC()
 	bindings, err := c.store.FinalizeUsageBindingsForSessionLaunch(
@@ -470,6 +474,7 @@ func (c *Collector) ReactivateSession(
 		return err
 	}
 	defer c.mu.Release(1)
+	c.reconcileMemo.forgetSession(sessionID)
 	return c.reactivateSessionLocked(ctx, sessionID, expectedRuntimeLaunchID)
 }
 
@@ -541,6 +546,9 @@ func (c *Collector) HookSessionKnown(ctx context.Context, sessionID domain.Sessi
 func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {
 	signal.LaunchID = boundedUsageMetadata(signal.LaunchID)
 	finalizing := finalizingEvent(signal.Event)
+	// A hook may register sources or change the binding: the next reconcile of
+	// this session must look again instead of trusting its earlier fingerprint.
+	c.reconcileMemo.forgetSession(sessionID)
 	session, proceed, err := c.hookSession(ctx, sessionID, signal, finalizing)
 	if err != nil || !proceed {
 		return err
@@ -1071,8 +1079,25 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 // A negative limit reconciles every eligible binding; zero uses the bounded
 // default.
 func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
-	if err := c.mu.Acquire(ctx, 1); err != nil {
+	bindings, errs, err := c.selectDiscoveryBindings(ctx, limit)
+	if err != nil {
 		return err
+	}
+	// The lock is taken per binding, not per pass: a pass used to hold it for
+	// seconds and every hook, finalize and path reconcile queued behind it.
+	for _, listed := range bindings {
+		if err := c.reconcileListedBinding(ctx, listed); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// selectDiscoveryBindings runs the pass's shared work under the lock and picks
+// this pass's bindings.
+func (c *Collector) selectDiscoveryBindings(ctx context.Context, limit int64) ([]domain.UsageBindingRecord, []error, error) {
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return nil, nil, err
 	}
 	defer c.mu.Release(1)
 
@@ -1099,12 +1124,12 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	}
 	bindings, err := c.store.ListUsageDiscoveryBindings(ctx, afterID, limit)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if remaining := limit - int64(len(bindings)); limit > 0 && remaining > 0 && c.discoveryAfterID > 0 {
 		wrapped, err := c.store.ListUsageDiscoveryBindings(ctx, 0, remaining)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		for _, binding := range wrapped {
 			if binding.ID > c.discoveryAfterID {
@@ -1117,13 +1142,35 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	if limit > 0 && int64(len(bindings)) == limit {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
-	now := c.now().UTC()
-	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
-			errs = append(errs, err)
-		}
+	return bindings, errs, nil
+}
+
+// reconcileListedBinding reconciles one binding under the lock. The binding was
+// listed before the lock was released, so it is re-read first: a hook or a
+// finalize in between may have moved it, and the stale copy must not write its
+// old state back.
+func (c *Collector) reconcileListedBinding(ctx context.Context, listed domain.UsageBindingRecord) error {
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
 	}
-	return errors.Join(errs...)
+	defer c.mu.Release(1)
+	binding, ok, err := c.store.GetUsageBinding(ctx, listed.SessionID, listed.Harness, listed.NativeRootID)
+	if err != nil || !ok || !discoveryBindingState(binding) {
+		return err
+	}
+	return c.reconcileBinding(ctx, binding, c.now().UTC())
+}
+
+// discoveryBindingState mirrors the state conditions of
+// ListUsageDiscoveryBindings.
+func discoveryBindingState(binding domain.UsageBindingRecord) bool {
+	switch binding.State {
+	case domain.UsageBindingDiscovering, domain.UsageBindingActive, domain.UsageBindingFinalizing:
+		return true
+	case domain.UsageBindingPartial:
+		return binding.LastErrorCode == domain.UsageErrorCodexSourceBudgetExceeded
+	}
+	return false
 }
 
 // ReconcilePath uses Codex rollout metadata to validate replacements and reach
@@ -1413,6 +1460,29 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 	if session.IsTerminated && binding.State != domain.UsageBindingFinalizing {
 		return nil
 	}
+	plan := c.planReconcile(binding, session, now)
+	if plan.skip {
+		c.reconcileMemo.count(true)
+		return nil
+	}
+	c.reconcileMemo.count(false)
+	var run reconcileRun
+	err = c.reconcileBindingFull(ctx, binding, session, plan, &run, now)
+	c.rememberReconcile(binding, plan, run, now, err)
+	return err
+}
+
+// reconcileBindingFull discovers and registers a binding's sources. It records
+// the transcript path (and, for a memoizable binding, its fingerprint) in run
+// before registering anything.
+func (c *Collector) reconcileBindingFull(
+	ctx context.Context,
+	binding domain.UsageBindingRecord,
+	session domain.SessionRecord,
+	plan reconcilePlan,
+	run *reconcileRun,
+	now time.Time,
+) error {
 
 	targetState := binding.State
 	if session.Activity.State == domain.ActivityExited &&
@@ -1423,9 +1493,17 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		targetState = domain.UsageBindingFinalizing
 	}
 
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID)
-	if err != nil {
-		return err
+	var err error
+	path := plan.knownPath
+	if path == "" {
+		c.reconcileMemo.countGlob()
+		if path, err = c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID); err != nil {
+			return err
+		}
+	}
+	run.path = path
+	if path != "" && plan.memoize {
+		run.fp, run.fpOK = claudeFingerprintOf(path, strings.TrimSpace(session.Metadata.WorkspacePath))
 	}
 	if path == "" {
 		if binding.Harness == domain.HarnessCodex {
