@@ -888,6 +888,11 @@ func TestHibernateIdleChatsLetsAnOrchestratorSleepOnlyWhenItsProjectIsQuiet(t *t
 		{"autopilot run of another project", func(st *fakeStore) {
 			st.openAutopilotRuns = []domain.AutopilotRun{{ID: "run", ProjectID: "other"}}
 		}, true},
+		{"provider cannot report background work", func(st *fakeStore) {
+			o := st.sessions["orch"]
+			o.Harness = domain.HarnessOpenCode
+			st.sessions[o.ID] = o
+		}, false},
 		{"not quiet long enough", func(st *fakeStore) {
 			o := st.sessions["orch"]
 			o.Activity.LastActivityAt = now.Add(-time.Minute)

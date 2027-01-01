@@ -3459,6 +3459,9 @@ func (m *Manager) orchestratorProjectQuiet(ctx context.Context, id domain.Sessio
 	if rec.Kind != domain.KindOrchestrator {
 		return true, nil
 	}
+	if !domain.HibernationSeesBackgroundWork(rec.Harness) {
+		return false, nil
+	}
 	if m.clock().Sub(rec.Activity.LastActivityAt) < domain.OrchestratorIdleBeforeHibernate {
 		return false, nil
 	}

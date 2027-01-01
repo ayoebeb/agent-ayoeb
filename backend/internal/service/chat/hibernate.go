@@ -214,6 +214,9 @@ func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 		// those go at their own idle time, under the same turn, queue and
 		// approval checks.
 		minIdle = max(minIdle, domain.OrchestratorIdleBeforeHibernate)
+		if !domain.HibernationSeesBackgroundWork(rec.Harness) {
+			return false
+		}
 	}
 	if !rec.EligibleForChatHibernation() || rec.Activity.LastActivityAt.Add(minIdle).After(s.now()) {
 		return false

@@ -199,7 +199,7 @@ func setOrchestratorQuiet(t *testing.T, h *harness, quiet time.Duration) {
 	if err != nil || !found {
 		t.Fatalf("get orchestrator = %v, %v", found, err)
 	}
-	rec.Kind = domain.KindOrchestrator
+	rec.Kind, rec.Harness = domain.KindOrchestrator, domain.HarnessClaudeCode
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-quiet)}
 	if err := h.st.UpdateSession(ctx, rec); err != nil {
 		t.Fatal(err)
@@ -224,6 +224,24 @@ func TestHibernateChatHoldsOrchestratorToALongQuietTime(t *testing.T) {
 	setOrchestratorQuiet(t, h, domain.OrchestratorIdleBeforeHibernate)
 	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept || conv.calls.Load() != 1 {
 		t.Fatalf("quiet orchestrator: slept=%v err=%v stops=%d", slept, err, conv.calls.Load())
+	}
+}
+
+// A provider that cannot report background work could lose a shell or monitor
+// an orchestrator started, so its orchestrator stays awake however quiet it is.
+func TestHibernateChatKeepsOrchestratorOfAProviderThatCannotReportBackgroundWorkAwake(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	setOrchestratorQuiet(t, h, 2*domain.OrchestratorIdleBeforeHibernate)
+	rec, _, err := h.st.GetSession(context.Background(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Harness = domain.HarnessOpenCode
+	if err := h.st.UpdateSession(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if slept, err := h.svc.HibernateChat(context.Background(), testSession); err != nil || slept || conv.calls.Load() != 0 {
+		t.Fatalf("orchestrator of an unreporting provider: slept=%v err=%v stops=%d", slept, err, conv.calls.Load())
 	}
 }
 
