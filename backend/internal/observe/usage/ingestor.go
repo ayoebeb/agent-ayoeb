@@ -705,6 +705,9 @@ func (i *Ingestor) retrySource(
 ) (IngestResult, error) {
 	failures := source.FailureCount + 1
 	delay := retryDelay(failures)
+	if code == domain.UsageErrorArtifactMissing {
+		delay = missingArtifactRetryDelay(failures)
+	}
 	next := now.Add(delay)
 	result := IngestResult{RetryAt: &next}
 	if code == domain.UsageErrorArtifactMissing {
@@ -722,6 +725,27 @@ func (i *Ingestor) retrySource(
 func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {
 	_, err := i.store.CompleteUsageBindingIfSettled(ctx, bindingID, now)
 	return err
+}
+
+// missingArtifactRetryDelay is the wait after a source's file was not found.
+// A file that stays gone (a deleted transcript, an ended session's cleaned-up
+// folder) was retried every 5 minutes for ever, thousands of times per source;
+// the wait now grows to one day, which still notices a file that comes back.
+func missingArtifactRetryDelay(failure int64) time.Duration {
+	switch {
+	case failure <= 3:
+		return retryDelay(failure)
+	case failure == 4:
+		return 5 * time.Minute
+	case failure == 5:
+		return 15 * time.Minute
+	case failure == 6:
+		return time.Hour
+	case failure == 7:
+		return 6 * time.Hour
+	default:
+		return 24 * time.Hour
+	}
 }
 
 func retryDelay(failure int64) time.Duration {
