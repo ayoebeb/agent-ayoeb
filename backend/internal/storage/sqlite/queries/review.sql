@@ -159,13 +159,13 @@ WHERE review_run.session_id = ?
 -- The latest same-head pass per (session, pr, harness) wins, so the board does
 -- not read a superseded retry beside the run that replaced it. The passes of
 -- each (session, pr, head, harness) are ranked in one sweep, so the read stays
--- linear in the number of passes; rows keep the order they were recorded in.
+-- linear in the number of passes; rows come oldest pass first.
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 ),
 current_head_run AS (
-    SELECT review_run.rowid AS run_rowid, review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+    SELECT review_run.id,
         ROW_NUMBER() OVER (
             PARTITION BY review_run.session_id, review_run.pr_url, review_run.target_sha, review_run.harness
             ORDER BY review_run.created_at DESC, review_run.id DESC
@@ -176,10 +176,11 @@ current_head_run AS (
       AND review_run.target_sha = pr.head_sha
       AND review_run.session_id IN (SELECT session_id FROM wanted_session)
 )
-SELECT session_id, id, harness, pr_url, status, verdict, created_at
-FROM current_head_run
-WHERE pass_rank = 1
-ORDER BY run_rowid;
+SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at
+FROM review_run
+JOIN current_head_run ON current_head_run.id = review_run.id
+WHERE current_head_run.pass_rank = 1
+ORDER BY review_run.created_at, review_run.id;
 
 -- name: FailUnsubmittedReviewBatchForChatTurn :exec
 -- The provider's own error is kept in the reason: without it a rejected model or
