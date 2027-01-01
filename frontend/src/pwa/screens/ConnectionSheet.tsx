@@ -27,7 +27,8 @@ export function ConnectionSheet({ onClose }: { onClose: () => void }) {
 									? "Je pc antwoordt."
 									: "Je pc antwoordt niet. Kijk of Ayo aan staat en of Verbinden met je telefoon aan staat."}
 					</p>
-					<p className="pwa-mono" style={{ marginTop: 8 }}>{window.location.host}</p>					<div className="pwa-ops">
+					<p className="pwa-mono" style={{ marginTop: 8 }}>{window.location.host}</p>
+					<div className="pwa-ops">
 						<button aria-expanded={details !== undefined} className="pwa-bt" onClick={() => setDetails(details ? undefined : collectScreenDetails())} type="button">
 							Schermgegevens
 						</button>
