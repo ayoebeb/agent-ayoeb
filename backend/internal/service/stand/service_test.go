@@ -82,7 +82,9 @@ type fakePrompts struct {
 	err     error
 }
 
-func (p fakePrompts) ListPrompts(context.Context) ([]usagelimit.Prompt, error) { return p.prompts, p.err }
+func (p fakePrompts) ListPrompts(context.Context) ([]usagelimit.Prompt, error) {
+	return p.prompts, p.err
+}
 
 // racingStore replaces an item between the answer's check and its claim, or
 // between reading it as expired and deleting it.
