@@ -119,6 +119,64 @@ type sideManager struct {
 	restoring   map[string]context.CancelFunc
 	subscribers map[string]map[chan struct{}]struct{}
 	wake        chan struct{}
+	// forkRetry holds, per provider fork id, how many cleanup ticks the loop
+	// skips before it tries a deletion that keeps failing again. It lives only in
+	// memory: a restart retries once straight away and then backs off again.
+	forkRetry map[string]forkRetryState
+}
+
+// forkRetryState counts the failures of one fork's deletion and the cleanup
+// ticks still to skip before the next try.
+type forkRetryState struct {
+	failures int
+	skip     int
+}
+
+// forkRetryMaxSkip is the most ticks skipped: 119 skipped ticks of 30 seconds
+// make one try per hour.
+const forkRetryMaxSkip = 119
+
+// forkRetrySkip is how many ticks to skip after the nth failure: none after the
+// first (the next tick tries again, as before), then 1, 3, 7 ... up to an hour.
+// Counting ticks instead of comparing times keeps the first retry on the very
+// next tick however long the failed attempt took.
+func forkRetrySkip(failures int) int {
+	skip := 0
+	for i := 1; i < failures && skip < forkRetryMaxSkip; i++ {
+		skip = skip*2 + 1
+	}
+	return min(skip, forkRetryMaxSkip)
+}
+
+// forkRetryDue is called once per cleanup tick for a pending fork. It reports
+// whether to try the deletion now, and counts a skipped tick otherwise.
+func (m *sideManager) forkRetryDue(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, ok := m.forkRetry[id]
+	if !ok || state.skip <= 0 {
+		return true
+	}
+	state.skip--
+	m.forkRetry[id] = state
+	return false
+}
+
+func (m *sideManager) noteForkRetry(id string, failed bool) (failures int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !failed {
+		delete(m.forkRetry, id)
+		return 0
+	}
+	if m.forkRetry == nil {
+		m.forkRetry = make(map[string]forkRetryState)
+	}
+	state := m.forkRetry[id]
+	state.failures++
+	state.skip = forkRetrySkip(state.failures)
+	m.forkRetry[id] = state
+	return state.failures
 }
 
 func (m *sideManager) launchID() string {
@@ -1908,9 +1966,11 @@ func (m *sideManager) deleteRegisteredFork(ctx context.Context, side domain.Side
 			}
 			return
 		}
-		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "error", err)
+		failures := m.noteForkRetry(id, true)
+		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "failures", failures, "ticks_skipped", forkRetrySkip(failures), "error", err)
 		return
 	}
+	m.noteForkRetry(id, false)
 	if err := m.removeForkRecord(ctx, side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
 		return
@@ -1958,6 +2018,9 @@ func (m *sideManager) retryCleanup() {
 		return
 	}
 	for _, item := range items {
+		if !m.forkRetryDue(item.ForkID) {
+			continue
+		}
 		m.deleteRegisteredFork(ctx, domain.SideConversation{SessionID: item.SessionID, Harness: item.Harness}, item.ForkID)
 	}
 }

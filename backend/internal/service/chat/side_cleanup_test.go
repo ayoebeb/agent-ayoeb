@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -35,6 +36,62 @@ func TestSideCleanupRetiresUnsupportedDeletion(t *testing.T) {
 	svc.sides.retryCleanup()
 	if len(conv.deleted) != 1 || len(store.cleanup) != 0 {
 		t.Fatalf("unsupported deletion repeated: %v %v", conv.deleted, store.cleanup)
+	}
+}
+
+// Each retryCleanup call is one 30 second tick of the cleanup loop.
+func TestSideCleanupBacksOffFailingDeletionAndFinishesOnce(t *testing.T) {
+	svc := New(Options{AppRunID: "run"})
+	conv := &sideCleanupTestConversation{deleteErr: errors.New("provider busy")}
+	svc.controllers["session"] = &Controller{conv: conv}
+	store := svc.sides.store.(*memorySideStore)
+	store.cleanup["fork"] = domain.SideProviderCleanup{ForkID: "fork", SessionID: "session"}
+
+	// The first failure retries on the very next tick, as before the backoff;
+	// then the waits double: the tries land on ticks 0, 1, 3, 7, 15, 31, 63, 127.
+	var triedAt []int
+	for tick := 0; tick < 130; tick++ {
+		before := len(conv.deleted)
+		svc.sides.retryCleanup()
+		if len(conv.deleted) > before {
+			triedAt = append(triedAt, tick)
+		}
+	}
+	want := []int{0, 1, 3, 7, 15, 31, 63, 127}
+	if !slices.Equal(triedAt, want) {
+		t.Fatalf("tries on ticks %v, want %v", triedAt, want)
+	}
+	// From then on one try an hour (120 ticks of 30 seconds).
+	for tick := 130; tick < 127+2*120; tick++ {
+		before := len(conv.deleted)
+		svc.sides.retryCleanup()
+		if len(conv.deleted) > before && tick != 127+120 {
+			t.Fatalf("unexpected try on tick %d", tick)
+		}
+	}
+	if got := len(conv.deleted); got != len(want)+1 {
+		t.Fatalf("tries after two more hours = %d, want %d", got, len(want)+1)
+	}
+	for failures, skip := range map[int]int{1: 0, 2: 1, 3: 3, 4: 7, 20: forkRetryMaxSkip} {
+		if got := forkRetrySkip(failures); got != skip {
+			t.Fatalf("forkRetrySkip(%d) = %d, want %d", failures, got, skip)
+		}
+	}
+
+	// Once the provider answers, the fork is done and never tried again.
+	conv.deleteErr = nil
+	for range 2*(forkRetryMaxSkip+1) + 2 {
+		svc.sides.retryCleanup()
+	}
+	if len(store.cleanup) != 0 {
+		t.Fatalf("cleanup did not finish: %v left", store.cleanup)
+	}
+	done := len(conv.deleted)
+	for range 5 {
+		svc.sides.retryCleanup()
+	}
+	if len(conv.deleted) != done {
+		t.Fatal("a finished fork was tried again")
 	}
 }
 
