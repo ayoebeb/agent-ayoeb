@@ -1024,6 +1024,9 @@ func Run(buildVersion string) error {
 		usageCollector *usagesvc.Collector
 		usagePipeline  *usagepipeline.Pipeline
 		usagePricing   *usagePricingRuntime
+		// usageHooks stays a true nil interface while usage collection is off.
+		usageHooks     controllers.UsageHookRecorder
+		usageHookQueue *usagesvc.HookQueue
 	)
 	if pricingRuntime, pricingErr := newUsagePricingRuntime(usagePricingRuntimeConfig{
 		DataDir: cfg.DataDir,
@@ -1099,7 +1102,12 @@ func Run(buildVersion string) error {
 				}
 			}
 		}()
-		lcStack.LCM.SetUsageFinalizer(usageCollector)
+		// Hooks answer once the session is known; the collector's own lock (held
+		// for seconds by reconcile passes) no longer holds up the agent's tool call.
+		usageHookQueue = usagesvc.NewHookQueue(ctx, usageCollector, log)
+		usageHooks = usageHookQueue
+		// Finalizing through the queue first records the session's queued hooks.
+		lcStack.LCM.SetUsageFinalizer(usageHookQueue)
 		if wired, ok := sessMgr.(interface {
 			SetBackgroundTaskUsage(sessionmanager.BackgroundTaskUsage)
 		}); ok {
@@ -1330,7 +1338,7 @@ func Run(buildVersion string) error {
 		Activity:               hookActivity,
 		PRRefresh:              reviewRefresher,
 		NativeSessions:         nativeSessions,
-		UsageHooks:             usageCollector,
+		UsageHooks:             usageHooks,
 		UsageSummary:           freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
 		UsageReport:            freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
 		UsageLimitHistory:      usagesvc.NewLimitHistoryReader(store),
@@ -1664,6 +1672,14 @@ func Run(buildVersion string) error {
 	chatCancel()
 	if usageDone != nil {
 		<-usageDone
+	}
+	if usageHookQueue != nil {
+		// Signals already acknowledged to hooks still get recorded.
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := usageHookQueue.Close(drainCtx); err != nil {
+			log.Warn("usage hook queue did not drain before shutdown", "err", err)
+		}
+		drainCancel()
 	}
 	if usagePricing != nil {
 		usagePricing.Wait()
