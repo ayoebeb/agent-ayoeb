@@ -35,7 +35,7 @@ func TestBoundedHelperProcess(t *testing.T) {
 	}
 }
 
-func helperCommand(t *testing.T, ctx context.Context, bounded bool) *exec.Cmd {
+func helperCommand(ctx context.Context, t *testing.T, bounded bool) *exec.Cmd {
 	t.Helper()
 	var cmd *exec.Cmd
 	if bounded {
@@ -54,7 +54,7 @@ func TestCommandContextOutputOutlivesDeadlineWhenDescendantHoldsPipe(t *testing.
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, _ = helperCommand(t, ctx, false).Output()
+	_, _ = helperCommand(ctx, t, false).Output()
 	if elapsed := time.Since(start); elapsed < holderLife-500*time.Millisecond {
 		t.Fatalf("Output returned after %s, want it held until the grandchild exited (~%s): the unbounded wait did not reproduce", elapsed, holderLife)
 	}
@@ -67,7 +67,7 @@ func TestBoundedCommandContextReturnsAtDeadlineDespiteHeldPipe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := helperCommand(t, ctx, true).Output()
+	_, err := helperCommand(ctx, t, true).Output()
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("Output error = nil, want the killed command's error")
