@@ -1238,3 +1238,136 @@ it("refreshes again when a root catch-up joins an older targeted conversation fe
 		vi.useRealTimers();
 	}
 });
+
+describe("local chat live refresh", () => {
+	const key = ["conversation", "chat-1"];
+	const turn = (id: string, state: string) => ({ id, state, requestedAt: "2026-11-03T00:00:00Z" });
+	const item = (id: string, sequence: number, turnId: string, status = "completed") =>
+		({ kind: "activity", id, turnId, sequence, revision: 1, activityKind: "command", status, summary: id, createdAt: "" });
+	// t1 settled at 1-3, t2 running at 4-6: the rows above sequence 3 can still change.
+	const livePage = () => ({
+		conversationId: "c1", sessionId: "chat-1", harness: "codex", mode: "chat", controller: { state: "busy" }, settings: {},
+		turns: [turn("t1", "completed"), turn("t2", "running")],
+		items: [item("a1", 1, "t1"), item("a2", 2, "t1"), item("a3", 3, "t1"), item("b1", 4, "t2"), item("b2", 5, "t2"), item("b3", 6, "t2", "running")],
+		latestSequence: 6, oldestSequence: 1, hasMoreBefore: true, activeBranchId: "b1", nativeForkAvailableAfterSequence: 0,
+	});
+	const tailWire = (rows: number, turns = [turn("t2", "running")]) => ({
+		data: {
+			conversationId: "c1", sessionId: "chat-1", mode: "chat", controller: "busy", latestSequence: 6 + rows, activeBranchId: "b1", afterSequence: 3,
+			turns, messages: [],
+			activities: [item("b1", 4, "t2"), item("b2", 5, "t2"), item("b3", 6, "t2"), ...Array.from({ length: rows }, (_, index) => item(`n${index}`, 7 + index, "t2", index === rows - 1 ? "running" : "completed"))],
+		},
+	});
+	const emit = () => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "c1" } }));
+	afterEach(() => vi.useRealTimers());
+
+	function openChat(client: QueryClient) {
+		let wholeReads = 0;
+		const observer = new InfiniteQueryObserver(client, {
+			queryKey: key,
+			initialPageParam: undefined as number | undefined,
+			getNextPageParam: () => undefined,
+			queryFn: () => { wholeReads++; return livePage(); },
+			initialData: { pages: [livePage()], pageParams: [undefined] },
+			staleTime: Infinity,
+		});
+		const unsubscribe = observer.subscribe(() => undefined);
+		return { unsubscribe, wholeReads: () => wholeReads };
+	}
+
+	it("reads only the rows that can still change for every burst of events, never the whole chat", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		remoteGetMock.mockImplementation(async () => tailWire(1));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = openChat(client);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			// A streaming turn: one event every 150 ms for 3 s.
+			for (let burst = 0; burst < 20; burst++) {
+				emit();
+				await vi.advanceTimersByTimeAsync(150);
+			}
+			expect(remoteGetMock.mock.calls.length).toBeGreaterThanOrEqual(15);
+			for (const [path, init] of remoteGetMock.mock.calls) {
+				expect(path).toBe("/api/v1/sessions/{sessionId}/conversation");
+				// The floor sits under the open turn; no outputLimit, so the rows are not cut.
+				expect(init.params.query).toEqual({ afterSequence: 3, limit: 200 });
+			}
+			expect(chat.wholeReads()).toBe(0);
+			const data = client.getQueryData<{ pages: Array<{ items: Array<{ id: string }> }> }>(key)!;
+			expect(data.pages).toHaveLength(1);
+			expect(data.pages[0].items.map((row) => row.id)).toEqual(["a1", "a2", "a3", "b1", "b2", "b3", "n0"]);
+		} finally {
+			disconnect(); chat.unsubscribe(); client.clear();
+		}
+	});
+
+	it("reads the whole chat again when the tail cannot be merged", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		// The turn settled meanwhile, which can change rows below the floor.
+		remoteGetMock.mockImplementation(async () => tailWire(1, [turn("t2", "completed")]));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = openChat(client);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emit();
+			await vi.advanceTimersByTimeAsync(150);
+			expect(remoteGetMock).toHaveBeenCalledTimes(1);
+			expect(chat.wholeReads()).toBe(1);
+		} finally {
+			disconnect(); chat.unsubscribe(); client.clear();
+		}
+	});
+
+	it("reads the whole chat again when the tail read fails", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		remoteGetMock.mockRejectedValue(new Error("offline"));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = openChat(client);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emit();
+			await vi.advanceTimersByTimeAsync(150);
+			expect(chat.wholeReads()).toBe(1);
+		} finally {
+			disconnect(); chat.unsubscribe(); client.clear();
+		}
+	});
+
+	it("leaves a closed chat alone until it opens again", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(key, { pages: [livePage()], pageParams: [undefined] });
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emit();
+			await vi.advanceTimersByTimeAsync(150);
+			expect(remoteGetMock).not.toHaveBeenCalled();
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect(); client.clear();
+		}
+	});
+
+	it("reads a tail of a few rows instead of a page of hundreds", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		remoteGetMock.mockImplementation(async () => tailWire(2));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = openChat(client);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emit();
+			await vi.advanceTimersByTimeAsync(150);
+			const bytes = JSON.stringify(await remoteGetMock.mock.results[0].value).length;
+			const whole = JSON.stringify({ data: { ...tailWire(0).data, activities: Array.from({ length: 200 }, (_, index) => item(`r${index}`, index + 1, "t1")) } }).length;
+			expect(bytes).toBeLessThan(whole / 10);
+		} finally {
+			disconnect(); chat.unsubscribe(); client.clear();
+		}
+	});
+});

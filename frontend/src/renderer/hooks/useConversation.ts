@@ -510,6 +510,30 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 	});
 }
 
+/**
+ * Refreshes a local chat that is open by reading only the rows that can still
+ * change, as a remote chat does, instead of every page it holds. It reports
+ * whether the tail merged; when it did not (no cached live page, another read
+ * replaced the page meanwhile, a turn started or settled, a branch switch), the
+ * caller invalidates the chat, which reads it whole as before.
+ */
+export async function refreshLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean> {
+	const key = conversationQueryKey(sessionId);
+	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages?.[0];
+	if (!prior) return false;
+	const floor = remoteConversationFloor(prior);
+	if (floor < 1) return false;
+	const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: CONVERSATION_PAGE_SIZE });
+	// An older daemon ignores afterSequence and answers with a whole live page.
+	if (wire.afterSequence !== floor) return false;
+	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	if (!current?.pages.length || current.pages[0] !== prior) return false;
+	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
+	if (!merged) return false;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+	return true;
+}
+
 const remoteConversationRefreshes = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
 
 /**
