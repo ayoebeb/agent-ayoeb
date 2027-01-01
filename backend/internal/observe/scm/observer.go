@@ -178,11 +178,6 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
-	// LogEachRequest logs every provider request as its own debug line. Off by
-	// default: a poll already reports how many requests it made and how long
-	// they took in its completion line, and one line per request filled the
-	// daemon log (hundreds of MB). Slow requests are always logged.
-	LogEachRequest bool
 }
 
 // BranchStateReconciler reads every live session's branch facts from git.
@@ -291,36 +286,12 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds each lifecycle notification.
 	lifecycleTimeout time.Duration
-	// logEachRequest turns on one debug line per provider request.
-	logEachRequest bool
-	// reqMu guards requests.
-	reqMu sync.Mutex
-	// requests counts the provider requests of the poll in progress.
-	requests requestSummary
-}
-
-// requestSummary is what one poll reports about its provider requests instead
-// of one log line each.
-type requestSummary struct {
-	count  int
-	errors int
-	total  time.Duration
-	max    time.Duration
-}
-
-// takeRequestSummary returns the requests counted since the last call.
-func (o *Observer) takeRequestSummary() requestSummary {
-	o.reqMu.Lock()
-	defer o.reqMu.Unlock()
-	taken := o.requests
-	o.requests = requestSummary{}
-	return taken
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
 // values in cfg.
 func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Observer {
-	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, logEachRequest: cfg.LogEachRequest, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
+	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
 	}
@@ -478,7 +449,6 @@ func forcedFor(forced map[string]bool, pr domain.PullRequest) bool {
 func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	pollStarted := time.Now()
 	o.logger.Debug("scm observer: poll started", "started_at", pollStarted.UTC())
-	o.takeRequestSummary()
 	defer func() {
 		completedAt := time.Now()
 		duration := completedAt.Sub(pollStarted)
@@ -488,9 +458,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			"completed_at", completedAt.UTC(),
 			"duration_ms", duration.Milliseconds(),
 		}
-		requests := o.takeRequestSummary()
-		attrs = append(attrs, "provider_requests", requests.count, "provider_request_errors", requests.errors,
-			"provider_request_ms_total", requests.total.Milliseconds(), "provider_request_ms_max", requests.max.Milliseconds())
 		if pollErr != nil {
 			attrs = append(attrs, "err", pollErr)
 		}
@@ -1116,19 +1083,8 @@ func (o *Observer) logProviderRequest(stage, repository string, startedAt time.T
 	if err != nil {
 		attrs = append(attrs, "err", err)
 	}
-	o.reqMu.Lock()
-	o.requests.count++
-	o.requests.total += duration
-	o.requests.max = max(o.requests.max, duration)
-	if err != nil {
-		o.requests.errors++
-	}
-	o.reqMu.Unlock()
 	if duration >= o.tick {
 		o.logger.Warn("scm observer: slow provider request completed", attrs...)
-		return
-	}
-	if !o.logEachRequest {
 		return
 	}
 	o.logger.Debug("scm observer: provider request completed", attrs...)
