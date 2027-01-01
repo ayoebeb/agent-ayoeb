@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"runtime"
 	"strings"
@@ -289,7 +290,7 @@ func (s *Service) hibernateChatWhy(ctx context.Context, id domain.SessionID, opt
 	}
 	if opts.viewed(s, id) {
 		gate.unlock()
-		*blocker = "a chat view is open or was closed less than 30 s ago"
+		*blocker = blockerChatViewOpen
 		return false, nil
 	}
 	controller, err := s.Controller(id)
@@ -473,6 +474,8 @@ func (s *Service) hibernateChatWhy(ctx context.Context, id domain.SessionID, opt
 // last turn, so a chat this far past that is stuck awake, not just busy.
 const chatKeptAwakeLogAfter = 10 * time.Minute
 
+const blockerChatViewOpen = "a chat view is open or was closed less than 30 s ago"
+
 // noteKeptAwake logs once why a long-quiet chat is still running, and again only
 // when the reason changes. Otherwise one worker chat can stay awake for days
 // (hundreds of megabytes) with nothing in the log to say why. The log carries
@@ -488,7 +491,12 @@ func (s *Service) noteKeptAwake(ctx context.Context, id domain.SessionID, slept 
 		return
 	}
 	rec, err := s.requireChatSession(ctx, id)
-	if err != nil || rec.Activity.LastActivityAt.IsZero() {
+	if err != nil || rec.IsTerminated {
+		// An ended or missing session must not leave its note behind.
+		delete(s.keptAwake, id)
+		return
+	}
+	if rec.Activity.LastActivityAt.IsZero() {
 		return
 	}
 	quiet := s.now().Sub(rec.Activity.LastActivityAt)
@@ -499,7 +507,12 @@ func (s *Service) noteKeptAwake(ctx context.Context, id domain.SessionID, slept 
 		s.keptAwake = make(map[domain.SessionID]string)
 	}
 	s.keptAwake[id] = blocker
-	s.log.Warn("idle chat kept awake", "session", id, "quietFor", quiet.Round(time.Second), "reason", blocker)
+	// An open view is normal use, not a fault; everything else is worth a warning.
+	level := slog.LevelWarn
+	if blocker == blockerChatViewOpen {
+		level = slog.LevelInfo
+	}
+	s.log.Log(ctx, level, "idle chat kept awake", "session", id, "quietFor", quiet.Round(time.Second), "reason", blocker)
 }
 
 // Explicit controller teardown (kill or interface switch) consumes the cold
