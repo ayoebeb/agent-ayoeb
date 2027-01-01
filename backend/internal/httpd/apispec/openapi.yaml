@@ -16950,6 +16950,151 @@ paths:
       summary: List resident memory of each live session's runtime process tree
       tags:
       - usage
+  /api/v1/webpush/config:
+    get:
+      operationId: getWebPushConfig
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebPushConfigResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+      summary: Whether phone notifications are available, and the public key a browser
+        subscribes with
+      tags:
+      - push
+  /api/v1/webpush/subscription:
+    post:
+      operationId: subscribeWebPush
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebPushSubscribeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebPushSubscriptionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Subscribe the phone web app to notifications, or change its quiet hours
+        (an upsert)
+      tags:
+      - push
+  /api/v1/webpush/subscription/remove:
+    post:
+      operationId: unsubscribeWebPush
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebPushEndpointRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebPushRemoveResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the phone web app's subscription (turning notifications off,
+        or logging out)
+      tags:
+      - push
+  /api/v1/webpush/test:
+    post:
+      operationId: sendWebPushTest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebPushEndpointRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebPushTestResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send a test notification to the phone web app
+      tags:
+      - push
 components:
   schemas:
     APIError:
@@ -29158,6 +29303,105 @@ components:
           type: boolean
       required:
       - ok
+      type: object
+    WebPushConfigResponse:
+      properties:
+        available:
+          description: False when this daemon cannot send phone notifications.
+          type: boolean
+        publicKey:
+          description: The VAPID public key (base64url) a browser subscribes with.
+          type: string
+      required:
+      - available
+      type: object
+    WebPushEndpointRequest:
+      properties:
+        endpoint:
+          description: The push service address of the subscription.
+          type: string
+      required:
+      - endpoint
+      type: object
+    WebPushKeys:
+      properties:
+        auth:
+          description: The browser's authentication secret (base64url).
+          type: string
+        p256dh:
+          description: The browser's public key (base64url).
+          type: string
+      required:
+      - p256dh
+      - auth
+      type: object
+    WebPushRemoveResponse:
+      properties:
+        removed:
+          description: False when there was no such subscription.
+          type: boolean
+      required:
+      - removed
+      type: object
+    WebPushSubscribeRequest:
+      properties:
+        appUrl:
+          description: The https address of the phone app (ending in /m/), which a
+            notification opens.
+          type: string
+        endpoint:
+          description: The push service address from the browser's subscription. Only
+            https addresses of Apple, Google, Mozilla and Microsoft push services
+            are accepted.
+          type: string
+        keys:
+          $ref: '#/components/schemas/WebPushKeys'
+        quietFrom:
+          description: Start of the quiet hours, HH:MM. Empty together with quietTo
+            means no quiet hours.
+          type: string
+        quietTo:
+          description: End of the quiet hours, HH:MM. The range may cross midnight.
+          type: string
+        timezone:
+          description: The phone's IANA time zone, for quiet hours in its own local
+            time.
+          type: string
+      required:
+      - endpoint
+      - keys
+      - appUrl
+      - timezone
+      type: object
+    WebPushSubscriptionResponse:
+      properties:
+        id:
+          description: An opaque name for this subscription.
+          type: string
+        quietFrom:
+          type: string
+        quietTo:
+          type: string
+        timezone:
+          type: string
+      required:
+      - id
+      - timezone
+      - quietFrom
+      - quietTo
+      type: object
+    WebPushTestResponse:
+      properties:
+        outcome:
+          description: 'What the push service said: delivered, gone (the subscription
+            no longer exists and was removed) or failed.'
+          enum:
+          - delivered
+          - gone
+          - failed
+          type: string
+      required:
+      - outcome
       type: object
     WorkspaceBranchResponse:
       properties:

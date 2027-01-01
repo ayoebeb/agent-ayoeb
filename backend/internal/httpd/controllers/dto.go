@@ -3039,6 +3039,55 @@ type UnregisterPushDeviceResponse struct {
 	Deleted bool   `json:"deleted"`
 }
 
+/* ---- phone web app notifications --------------------------------------- */
+
+// WebPushConfigResponse is the body of GET /api/v1/webpush/config.
+type WebPushConfigResponse struct {
+	Available bool `json:"available" description:"False when this daemon cannot send phone notifications."`
+	// PublicKey is the only key material any route returns.
+	PublicKey string `json:"publicKey,omitempty" description:"The VAPID public key (base64url) a browser subscribes with."`
+}
+
+// WebPushKeys are the two keys of a browser's push subscription, as
+// PushSubscription.toJSON() gives them.
+type WebPushKeys struct {
+	P256dh string `json:"p256dh" description:"The browser's public key (base64url)."`
+	Auth   string `json:"auth" description:"The browser's authentication secret (base64url)."`
+}
+
+// WebPushSubscribeRequest is the body of POST /api/v1/webpush/subscription.
+type WebPushSubscribeRequest struct {
+	Endpoint  string      `json:"endpoint" description:"The push service address from the browser's subscription. Only https addresses of Apple, Google, Mozilla and Microsoft push services are accepted."`
+	Keys      WebPushKeys `json:"keys"`
+	AppURL    string      `json:"appUrl" description:"The https address of the phone app (ending in /m/), which a notification opens."`
+	Timezone  string      `json:"timezone" description:"The phone's IANA time zone, for quiet hours in its own local time."`
+	QuietFrom string      `json:"quietFrom,omitempty" description:"Start of the quiet hours, HH:MM. Empty together with quietTo means no quiet hours."`
+	QuietTo   string      `json:"quietTo,omitempty" description:"End of the quiet hours, HH:MM. The range may cross midnight."`
+}
+
+// WebPushSubscriptionResponse is what the daemon keeps of a subscription, without its endpoint or keys.
+type WebPushSubscriptionResponse struct {
+	ID        string `json:"id" description:"An opaque name for this subscription."`
+	Timezone  string `json:"timezone"`
+	QuietFrom string `json:"quietFrom"`
+	QuietTo   string `json:"quietTo"`
+}
+
+// WebPushEndpointRequest names a subscription by its endpoint.
+type WebPushEndpointRequest struct {
+	Endpoint string `json:"endpoint" description:"The push service address of the subscription."`
+}
+
+// WebPushRemoveResponse is the body of POST /api/v1/webpush/subscription/remove.
+type WebPushRemoveResponse struct {
+	Removed bool `json:"removed" description:"False when there was no such subscription."`
+}
+
+// WebPushTestResponse is the body of POST /api/v1/webpush/test.
+type WebPushTestResponse struct {
+	Outcome string `json:"outcome" enum:"delivered,gone,failed" description:"What the push service said: delivered, gone (the subscription no longer exists and was removed) or failed."`
+}
+
 /* ---- chat conversations ------------------------------------------------ */
 
 // ConversationPromptSuggestionRequest identifies the latest completed turn.

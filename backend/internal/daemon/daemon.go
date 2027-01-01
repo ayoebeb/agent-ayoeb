@@ -58,6 +58,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push"
+	"github.com/aoagents/agent-orchestrator/backend/internal/push/webpush"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
@@ -1190,6 +1191,16 @@ func Run(buildVersion string) error {
 		deviceRoster = reg
 	}
 
+	// Phone web app notifications (standard Web Push). The keys and the phones'
+	// subscriptions live under the data dir. A failure must not block boot: the
+	// routes then answer "not available" and the phone says so.
+	var webPush controllers.WebPushService
+	if wp, wpErr := webpush.Open(cfg.DataDir, webpush.Options{Subject: os.Getenv("AO_WEBPUSH_SUBJECT"), Log: log}); wpErr != nil {
+		log.Warn("phone web notifications disabled", "err", wpErr)
+	} else {
+		webPush = wp
+	}
+
 	// One presence tracker instance shared by APIDeps.Presence (the
 	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster
 	// controller that reads it) — must be the same instance or every device
@@ -1318,6 +1329,7 @@ func Run(buildVersion string) error {
 		Reports:                reportSvc,
 		NotificationStream:     notificationHub,
 		Push:                   pushRegistry,
+		WebPush:                webPush,
 		Presence:               presenceTracker,
 		DeviceRoster:           deviceRoster,
 		DeviceLive:             presenceTracker,

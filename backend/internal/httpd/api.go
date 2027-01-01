@@ -66,7 +66,9 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
-	Import             controllers.ImportService
+	// WebPush sends notifications to the phone web app; nil answers 501.
+	WebPush controllers.WebPushService
+	Import            controllers.ImportService
 	SessionImport      controllers.SessionImportService
 	Directories        controllers.DirectoryBrowserService
 	ShellTerminals     controllers.ShellTerminalService
@@ -180,6 +182,7 @@ type API struct {
 	autopilotLearning      *controllers.AutopilotLearningController
 	reports                *controllers.ReportsController
 	push                   *controllers.PushController
+	webPush                *controllers.WebPushController
 	imports                *controllers.ImportController
 	sessionImport          *controllers.SessionImportController
 	fs                     *controllers.FSController
@@ -256,6 +259,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},
 		push:              &controllers.PushController{Registry: deps.Push},
+		webPush:           &controllers.WebPushController{Svc: deps.WebPush, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		imports:           &controllers.ImportController{Svc: deps.Import},
 		sessionImport:     &controllers.SessionImportController{Svc: deps.SessionImport},
 		fs:                &controllers.FSController{Svc: deps.Directories},
@@ -422,6 +426,7 @@ func (a *API) Register(root chi.Router) {
 			a.autopilotLearning.Register(r)
 			a.reports.Register(r)
 			a.push.Register(r)
+			a.webPush.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.fs.Register(r)
