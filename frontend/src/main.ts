@@ -1720,11 +1720,11 @@ function stagedDaemonCommand(): string | undefined {
 	return windowsDaemonStage.command;
 }
 
+/** Stops the timer that keeps ~/.ao/daemon.log under its size limit. */
+let daemonLogWatchStop: (() => void) | undefined;
+
 // AO_KEEP_DAEMON, with the installed Windows app keeping its daemon by default
 // (see keepDaemonByDefault). An explicit AO_KEEP_DAEMON=0 still opts out.
-/** Stops the timer that keeps ~/.ao/daemon.log under its size limit. */
-let stopDaemonLogWatch: (() => void) | undefined;
-
 function keepDaemon(): boolean {
 	return resolveKeepDaemon(process.env, keepDaemonByDefault(process.platform, app.isPackaged));
 }
@@ -2230,7 +2230,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent?: DaemonAu
 	// A keep-alive daemon writes to ~/.ao/daemon.log for as long as it lives, also
 	// one this app adopts instead of spawning, so watch the size from the first start.
 	if (keepDaemon()) {
-		stopDaemonLogWatch ??= watchDaemonLogSize(path.join(os.homedir(), ".ao", "daemon.log"), {
+		daemonLogWatchStop ??= watchDaemonLogSize(path.join(os.homedir(), ".ao", "daemon.log"), {
 			onRotated: (result) => console.info(`AO: daemon.log passed its size limit; rotation result: ${result}`),
 		});
 	}
