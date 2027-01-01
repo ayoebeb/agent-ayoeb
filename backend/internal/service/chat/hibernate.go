@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"runtime"
 	"strings"
@@ -253,6 +254,17 @@ func (s *Service) HibernateChatForUpdate(ctx context.Context, id domain.SessionI
 }
 
 func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (bool, error) {
+	var blocker string
+	slept, err := s.hibernateChatWhy(ctx, id, opts, &blocker)
+	if !opts.versionRefresh && !opts.forUpdate {
+		s.noteKeptAwake(ctx, id, slept, blocker)
+	}
+	return slept, err
+}
+
+// hibernateChatWhy is hibernateChat that also says, in blocker, why an eligible
+// chat was left running.
+func (s *Service) hibernateChatWhy(ctx context.Context, id domain.SessionID, opts hibernateOptions, blocker *string) (bool, error) {
 	// Skip eligibility and queue reads while the feature is off. Recheck before
 	// stopping the provider in case the setting changes during those reads.
 	if !opts.enabled(s) {
@@ -269,6 +281,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	owner := domain.SessionConversationOwner(id)
 	gate := s.controllerGate(owner)
 	if !gate.tryLock() {
+		*blocker = "another operation holds the chat's start/stop gate"
 		return false, nil
 	}
 	rec, err := s.requireChatSession(ctx, id)
@@ -276,19 +289,35 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		gate.unlock()
 		return false, err
 	}
-	if !opts.eligible(s, rec) || opts.viewed(s, id) {
+	if !opts.eligible(s, rec) {
 		gate.unlock()
 		return false, nil
 	}
-	controller, err := s.Controller(id)
-	if err != nil || controller.State() != ports.ChatControllerReady ||
-		!controller.Capabilities().Has(ports.ChatCapabilityResume) {
+	if opts.viewed(s, id) {
 		gate.unlock()
+		*blocker = blockerChatViewOpen
+		return false, nil
+	}
+	controller, err := s.Controller(id)
+	if err != nil {
+		gate.unlock()
+		*blocker = "no chat controller is attached"
+		return false, nil
+	}
+	if state := controller.State(); state != ports.ChatControllerReady {
+		gate.unlock()
+		*blocker = "chat controller is " + string(state) + ", not ready"
+		return false, nil
+	}
+	if !controller.Capabilities().Has(ports.ChatCapabilityResume) {
+		gate.unlock()
+		*blocker = "provider cannot resume a native conversation"
 		return false, nil
 	}
 	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
 	if !ok {
 		gate.unlock()
+		*blocker = "provider cannot be hibernated"
 		return false, nil
 	}
 	// Inventory is provider I/O. Keep hibernation out with an operation count,
@@ -301,19 +330,23 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		if err != nil {
 			return false, fmt.Errorf("check chat provider background work: %w", err)
 		}
+		*blocker = "provider reports background work or a turn still running"
 		return false, nil
 	}
 	if !gate.tryLock() {
+		*blocker = "another operation holds the chat's start/stop gate"
 		return false, nil
 	}
 	defer gate.unlock()
 	current, err := s.Controller(id)
 	if err != nil || current != controller || opts.viewed(s, id) {
+		*blocker = "a chat view opened or the controller was replaced during the check"
 		return false, nil
 	}
 	// Send and provider lifecycle projection use the same dispatch lock. Fence
 	// intake only after verifying the durable queue and latest primary turn.
 	if !controller.sendMu.TryLock() {
+		*blocker = "a message is being sent"
 		return false, nil
 	}
 	controller.mu.Lock()
@@ -324,10 +357,12 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	controller.mu.Unlock()
 	if busy {
 		controller.sendMu.Unlock()
+		*blocker = "controller is busy (handoff, pending turn, compaction or open operation)"
 		return false, nil
 	}
 	if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
 		controller.sendMu.Unlock()
+		*blocker = "a message is queued"
 		return false, nil
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 		controller.sendMu.Unlock()
@@ -338,6 +373,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		return false, fmt.Errorf("check running chat turns: %w", err)
 	} else if len(running) != 0 {
 		controller.sendMu.Unlock()
+		*blocker = "a turn is recorded as running"
 		return false, nil
 	}
 	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
@@ -345,6 +381,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		return false, fmt.Errorf("check pending chat interactions: %w", err)
 	} else if pending {
 		controller.sendMu.Unlock()
+		*blocker = "an approval or question is waiting for an answer"
 		return false, nil
 	}
 	settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
@@ -354,6 +391,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	if !settled {
 		controller.sendMu.Unlock()
+		*blocker = "the latest user turn has not settled"
 		return false, nil
 	}
 	// Activity from outside Chat can change while eligibility is read. Recheck
@@ -434,6 +472,52 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	s.log.Info("chat session hibernated", "session", id, "harness", fresh.Harness)
 	return true, nil
+}
+
+// chatKeptAwakeLogAfter is how long an otherwise eligible chat may be kept
+// running before the reason is logged. A worker normally sleeps 90 s after its
+// last turn, so a chat this far past that is stuck awake, not just busy.
+const chatKeptAwakeLogAfter = 10 * time.Minute
+
+const blockerChatViewOpen = "a chat view is open or was closed less than 30 s ago"
+
+// noteKeptAwake logs once why a long-quiet chat is still running, and again only
+// when the reason changes. Otherwise one worker chat can stay awake for days
+// (hundreds of megabytes) with nothing in the log to say why. The log carries
+// the session id and the reason only.
+func (s *Service) noteKeptAwake(ctx context.Context, id domain.SessionID, slept bool, blocker string) {
+	s.keptAwakeMu.Lock()
+	defer s.keptAwakeMu.Unlock()
+	if slept || blocker == "" {
+		delete(s.keptAwake, id)
+		return
+	}
+	if s.keptAwake[id] == blocker {
+		return
+	}
+	rec, err := s.requireChatSession(ctx, id)
+	if err != nil || rec.IsTerminated {
+		// An ended or missing session must not leave its note behind.
+		delete(s.keptAwake, id)
+		return
+	}
+	if rec.Activity.LastActivityAt.IsZero() {
+		return
+	}
+	quiet := s.now().Sub(rec.Activity.LastActivityAt)
+	if quiet < chatKeptAwakeLogAfter {
+		return
+	}
+	if s.keptAwake == nil {
+		s.keptAwake = make(map[domain.SessionID]string)
+	}
+	s.keptAwake[id] = blocker
+	// An open view is normal use, not a fault; everything else is worth a warning.
+	level := slog.LevelWarn
+	if blocker == blockerChatViewOpen {
+		level = slog.LevelInfo
+	}
+	s.log.Log(ctx, level, "idle chat kept awake", "session", id, "quietFor", quiet.Round(time.Second), "reason", blocker)
 }
 
 // Explicit controller teardown (kill or interface switch) consumes the cold

@@ -98,6 +98,8 @@ type Service struct {
 	versionSwitches map[domain.SessionID]string
 	// versionSwitchObserver hears how each such move ended.
 	versionSwitchObserver func(id domain.SessionID, version, result string)
+	keptAwakeMu           sync.Mutex
+	keptAwake             map[domain.SessionID]string
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
