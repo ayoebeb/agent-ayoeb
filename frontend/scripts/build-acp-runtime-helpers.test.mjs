@@ -151,7 +151,6 @@ describe("patchClaudeHibernationCheck", () => {
 		} };
 		const tasks = new Map();
 		const agent = { sessions: { native: { liveBackgroundTasks: tasks } } };
-		const auditStop = () => ({});
 		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", "fileChangeAuditSupport", "userProvidedOptions", "sessionId", readFileSync(adapterPath, "utf8")).call(
 			agent, connection, agent, "goal", params => params, { invalidParams: () => new Error("invalid session") },
 			undefined, { hooks: {} }, "native",
