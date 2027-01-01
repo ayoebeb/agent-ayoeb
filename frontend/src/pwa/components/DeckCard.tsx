@@ -178,7 +178,9 @@ export function DeckCard(props: DeckCardProps) {
 				if (!motion) release();
 				return;
 			}
-			const velocity = event.type === "touchcancel" ? 0 : tracker.velocity(event.timeStamp);
+			// Een afgebroken aanraking (de browser nam hem over, of er kwam een melding) is geen loslaten: de kaart veert altijd terug.
+			if (event.type === "touchcancel" && !latest.current.gone) return springBack(0);
+			const velocity = tracker.velocity(event.timeStamp);
 			if (latest.current.gone) {
 				// De kaart is intussen op de pc afgehandeld: er wordt niets mee gedaan, hij verdwijnt rustig.
 				fade = runFade(el, 1, 0, FADE_MS, () => {

@@ -343,6 +343,26 @@ describe("het gevoel van de veeg", () => {
 		expect(sent(calls)).toHaveLength(0);
 	});
 
+	it("laat een afgebroken aanraking nooit een antwoord versturen: de kaart veert altijd terug", async () => {
+		signedIn();
+		const calls = fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {}, [`POST ${keepPath("q1")}`]: {} });
+		renderApp();
+		await openDeck();
+		for (const [from, to] of [[100, 500], [500, 100]] as const) {
+			const first = await named(/Kaart 1 van 2/);
+			// Ver en snel gesleept, en dan neemt de browser de aanraking over.
+			touch(first, "touchstart", from, 300, 0);
+			for (let i = 1; i <= 8; i++) touch(first, "touchmove", from + ((to - from) * i) / 8, 300, i * 12);
+			expect(first.style.transform).toMatch(/translate3d\((4|-4)00px/);
+			touch(first, "touchcancel", to, 300, 110);
+			expect(first.style.transform).toMatch(/translate3d\(0/);
+			act(() => flushHeld());
+			expect(screen.queryByText(/Verstuurd:|bewaard:/)).toBeNull();
+		}
+		expect(sent(calls)).toHaveLength(0);
+		expect(screen.getByText("1 van 2")).toBeInTheDocument();
+	});
+
 	it("laat een veeg vanaf de linkerrand aan iOS: de kaart beweegt niet", async () => {
 		signedIn();
 		const calls = fakePc(stand([card(), filler()]));
