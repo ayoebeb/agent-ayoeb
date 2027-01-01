@@ -133,8 +133,16 @@ func TestEncryptRoundTripAndLimits(t *testing.T) {
 	if _, err := Encrypt(make([]byte, MaxPayload+1), p.priv.PublicKey().Bytes(), p.auth); err != ErrPayloadTooLarge {
 		t.Fatalf("too long payload: %v", err)
 	}
-	if _, err := Encrypt(make([]byte, MaxPayload), p.priv.PublicKey().Bytes(), p.auth); err != nil {
+	if MaxPayload != 3993 {
+		t.Fatalf("MaxPayload = %d, RFC 8291 section 4 allows 3993", MaxPayload)
+	}
+	// The whole body, header included, must fit the 4096 bytes every push service accepts.
+	full, err := Encrypt(make([]byte, MaxPayload), p.priv.PublicKey().Bytes(), p.auth)
+	if err != nil {
 		t.Fatalf("payload at the limit: %v", err)
+	}
+	if len(full) != 4096 {
+		t.Fatalf("body at the limit is %d bytes, want 4096", len(full))
 	}
 	// A point that is not on the curve is refused (RFC 8291 section 7).
 	bad := append([]byte{4}, make([]byte, 64)...)
