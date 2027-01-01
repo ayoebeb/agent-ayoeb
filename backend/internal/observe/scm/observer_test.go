@@ -3935,3 +3935,31 @@ func TestPoll_MergedAndClosedPRsAreNotGuardedForCI(t *testing.T) {
 		t.Fatalf("merged/closed PRs were guarded %d times", provider.commitGuardCalls)
 	}
 }
+
+func TestLogProviderRequest_SummarisedPerPollUnlessSwitchedOn(t *testing.T) {
+	for _, each := range []bool{false, true} {
+		var logs bytes.Buffer
+		obs := New(&fakeProvider{}, &fakeStore{}, &fakeLifecycle{}, Config{
+			Tick:           time.Hour,
+			LogEachRequest: each,
+			Logger:         slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		})
+		obs.logProviderRequest("repo_pr_list_guard", "acme/widgets", time.Now().Add(-40*time.Millisecond), nil)
+		obs.logProviderRequest("fetch_pull_requests", "acme/widgets", time.Now().Add(-10*time.Millisecond), errors.New("boom"))
+		if got := strings.Count(logs.String(), "provider request completed"); (got == 2) != each || (!each && got != 0) {
+			t.Fatalf("LogEachRequest=%v logged %d per-request lines:\n%s", each, got, logs.String())
+		}
+		logs.Reset()
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		// Poll resets the count at its start, so the two calls above are not in it.
+		if !strings.Contains(logs.String(), "provider_requests=0") {
+			t.Fatalf("poll summary missing:\n%s", logs.String())
+		}
+		obs.logProviderRequest("fetch_pull_requests", "acme/widgets", time.Now().Add(-10*time.Millisecond), errors.New("boom"))
+		if s := obs.takeRequestSummary(); s.count != 1 || s.errors != 1 || s.max < 10*time.Millisecond {
+			t.Fatalf("summary = %+v", s)
+		}
+	}
+}
