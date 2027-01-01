@@ -303,12 +303,15 @@ func TestE2E_SecondDaemonOnSameDataDir(t *testing.T) {
 	second.dataDir = first.dataDir
 	const shutdownTimeout = 100 * time.Millisecond
 	const installerTimeout = shutdownTimeout
-	wait := 8*shutdownTimeout + installerTimeout + 18*time.Second
+	// The real wait is derived from the daemon's shutdown step caps (about ten
+	// minutes, see TestShutdownLimitsHardLimitCoversEveryStepCapAndEndsBeforeTakeoverWait);
+	// this test shortens it with AO_DATA_DIR_LOCK_WAIT.
+	const wait = 5 * time.Second
 	// A regressed lock would let this daemon serve forever, so bound the run.
 	ctx, cancel := context.WithTimeout(context.Background(), wait+15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, aoBin, "daemon")
-	cmd.Env = append(second.environ(""), "AO_SHUTDOWN_TIMEOUT="+shutdownTimeout.String(), "AO_INSTALLER_SHUTDOWN_TIMEOUT="+installerTimeout.String())
+	cmd.Env = append(second.environ(""), "AO_SHUTDOWN_TIMEOUT="+shutdownTimeout.String(), "AO_INSTALLER_SHUTDOWN_TIMEOUT="+installerTimeout.String(), "AO_DATA_DIR_LOCK_WAIT="+wait.String())
 	cmd.WaitDelay = 5 * time.Second
 	b, err := cmd.CombinedOutput()
 	out := string(b)

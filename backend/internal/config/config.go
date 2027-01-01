@@ -118,6 +118,10 @@ type Config struct {
 	// ShutdownTimeout is the hard graceful-shutdown deadline.
 	ShutdownTimeout          time.Duration
 	InstallerShutdownTimeout time.Duration
+	// DataDirLockWait overrides how long a new daemon waits for a predecessor to
+	// release the data-dir lock. Zero derives it from the shutdown step caps.
+	// Tests shorten it.
+	DataDirLockWait time.Duration
 	// RunFilePath is where the PID + port handshake file (running.json) is
 	// written so the Electron supervisor can discover and reap the daemon.
 	RunFilePath string
@@ -228,6 +232,7 @@ func (c Config) Addr() string {
 //	AO_REQUEST_TIMEOUT   per-request timeout (Go duration > 0, default 60s)
 //	AO_SHUTDOWN_TIMEOUT  shutdown deadline   (Go duration > 0, default 10s)
 //	AO_INSTALLER_SHUTDOWN_TIMEOUT harness installer drain (Go duration > 0, default systeminstall.DefaultShutdownTimeout)
+//	AO_DATA_DIR_LOCK_WAIT wait for the data-dir lock (Go duration > 0, default derived from the shutdown caps; for tests)
 //	AO_RUN_FILE          running.json path   (default ~/.ao/running.json)
 //	AO_DATA_DIR          durable state dir   (default ~/.ao/data)
 //	AO_AGENT             compatibility agent id (default claude-code)
@@ -298,6 +303,14 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.InstallerShutdownTimeout = d
+	}
+
+	if raw := os.Getenv("AO_DATA_DIR_LOCK_WAIT"); raw != "" {
+		d, err := parsePositiveDuration("AO_DATA_DIR_LOCK_WAIT", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.DataDirLockWait = d
 	}
 
 	if raw := os.Getenv("AO_AGENT"); raw != "" {

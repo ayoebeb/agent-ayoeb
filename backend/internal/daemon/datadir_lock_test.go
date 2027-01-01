@@ -65,9 +65,12 @@ func TestDataDirTakeoverWaitIncludesInstallerDrain(t *testing.T) {
 		shutdown time.Duration
 		want     time.Duration
 	}{
-		{"default", 10 * time.Second, 382 * time.Second},
-		{"short shutdown", time.Second, 310 * time.Second},
-		{"long shutdown", 5 * time.Minute, 2718 * time.Second},
+		// The wait is the HTTP drain, the sum of every shutdown step cap, a
+		// stage of margin and the exit reserve (see newShutdownLimits). The
+		// installer drain is 284s by default.
+		{"default", 10 * time.Second, 623 * time.Second},
+		{"short shutdown", time.Second, 434 * time.Second},
+		{"long shutdown", 5 * time.Minute, 6999 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := dataDirTakeoverWait(tc.shutdown, systeminstall.DefaultShutdownTimeout())

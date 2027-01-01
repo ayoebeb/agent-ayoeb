@@ -200,20 +200,27 @@ func Run(buildVersion string) error {
 	// a successor reclaims it with no stale-lock bookkeeping.
 	//
 	// A desktop takeover spawns this daemon as soon as the old one's /healthz
-	// goes dark, which happens when its shutdown starts. With T = ShutdownTimeout
-	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+18s:
-	//   - the HTTP drain and six stages capped at T each: failure dispatcher,
-	//     background workers, agent-switch workers, Codex account-switch workers,
-	//     chat StopAll, LAN listener; the harness installer gets I;
-	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
-	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
-	// Wait 8T+I+18s (382s by default), one stage of margin. Run's uncapped waits
-	// (startup reconcile, preview servers, chat side stops, usage, pricing,
-	// lifecycle stack) are not covered: a predecessor stuck in one past the
-	// wait still makes this daemon exit 75.
+	// goes dark, which happens when its shutdown starts. The old daemon's whole
+	// shutdown is a drain of the HTTP listener (T = ShutdownTimeout) followed by
+	// named steps, each with its own cap (shutdown_guard.go counts them all,
+	// with I = installerShutdownTimeout for the harness installer). The wait
+	// below is that drain, the sum of the step caps, one stage of margin and a
+	// short exit reserve, about 10 minutes by default.
+	//
+	// Run's waits used to have no limit, so a predecessor stuck in one made this
+	// daemon exit 75 and stay down. Now a step past its cap is logged and
+	// skipped, and a shutdown past the hard limit (the sum of the caps plus one
+	// stage), deferred cleanups included, logs the hanging step and all
+	// goroutine stacks and ends the process, so the OS releases this lock. The
+	// hard limit and this wait come from the same newShutdownLimits call: the
+	// hard limit always ends before this wait does. Not covered: a predecessor
+	// that hangs before shutdown starts, or in code that runs after Run returns.
 	installerShutdownTimeout := max(cfg.ShutdownTimeout, cmp.Or(cfg.InstallerShutdownTimeout, systeminstall.DefaultShutdownTimeout()))
-	dataDirLock, err := lockDataDir(context.Background(), cfg.DataDir, dataDirTakeoverWait(cfg.ShutdownTimeout, installerShutdownTimeout), log)
+	limits := newShutdownLimits(cfg.ShutdownTimeout, installerShutdownTimeout)
+	guard := newShutdownGuard(log, limits)
+	// The first defer, so it runs after every other cleanup of Run.
+	defer guard.Disarm()
+	dataDirLock, err := lockDataDir(context.Background(), cfg.DataDir, cmp.Or(cfg.DataDirLockWait, limits.TakeoverWait), log)
 	if err != nil {
 		return err
 	}
@@ -226,7 +233,14 @@ func Run(buildVersion string) error {
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
-	defer func() { _ = store.Close() }()
+	defer func() {
+		if !guard.Step("close store", limits.Step, func() { _ = store.Close() }) {
+			// A query still holds the store. Releasing the data-dir lock now would
+			// let a new daemon open a database this process may still write to, so
+			// the process ends and the OS releases the lock.
+			guard.ForceExit("store did not close")
+		}
+	}()
 	if _, err := store.RequeueClaimedReports(context.Background()); err != nil {
 		return fmt.Errorf("recover report delivery claims: %w", err)
 	}
@@ -246,7 +260,9 @@ func Run(buildVersion string) error {
 
 	telemetrySink := newTelemetrySink(cfg, store, log)
 	recordSlowWriteLocks(store, telemetrySink)
-	defer func() { _ = telemetrySink.Close(context.Background()) }()
+	defer func() {
+		guard.StepCtx("telemetry flush", telemetryCloseTimeout, func(ctx context.Context) { _ = telemetrySink.Close(ctx) })
+	}()
 	telemetrySink.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.daemon.started",
 		Source:     "daemon",
@@ -275,7 +291,7 @@ func Run(buildVersion string) error {
 	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
 	managedPreview := previewserver.New(log, cfg.DataDir)
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
-	defer termMgr.Close()
+	defer guard.Step("terminal manager close", limits.Step, termMgr.Close)
 
 	// The agent messenger sends validated user input to the session's live
 	// runtime pane. Keep this path small until durable inbox semantics are needed.
@@ -887,7 +903,7 @@ func Run(buildVersion string) error {
 	reportDeliveryDone := reportCoordinator.Start(ctx)
 	defer func() {
 		stop()
-		<-reportDeliveryDone
+		guard.Wait("report delivery", limits.Step, reportDeliveryDone)
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1016,7 +1032,7 @@ func Run(buildVersion string) error {
 	}
 	systemChecks.SetGitHubAuthTerminalOpener(shellTermSvc)
 	agentAuthSvc := agentauth.NewWithAgentResolver(hostCommands, agentSvc, shellTermSvc, cfg.DataDir)
-	defer agentAuthSvc.Close()
+	defer guard.Step("agent auth close", limits.Step, agentAuthSvc.Close)
 	agentSvc.SetCodexAccountLoginTerminalOpener(shellTermSvc)
 	agentAccountSvc.SetTerminals(shellTermSvc)
 	// Late-bound so Kill/Cleanup close a session's scoped shells before its
@@ -1044,7 +1060,7 @@ func Run(buildVersion string) error {
 		}
 		defer func() {
 			stop()
-			usagePricing.Wait()
+			guard.Step("usage pricing", limits.Step, usagePricing.Wait)
 		}()
 	}
 	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx, cfg.DataDir); rootsErr != nil {
@@ -1314,7 +1330,7 @@ func Run(buildVersion string) error {
 		Reconnect:   sessMgr.ReconnectAwakeAgent,
 		App:         awakeHost.AppAlive,
 	}, log)
-	defer stopAwake()
+	defer guard.Step("awake stop", limits.Step, stopAwake)
 	var nativeSessions ports.AgentNativeSessionResolver
 	if codewhaleAgent, ok := agents.Agent(domain.HarnessCodewhale); ok {
 		nativeSessions, _ = codewhaleAgent.(ports.AgentNativeSessionResolver)
@@ -1655,97 +1671,103 @@ func Run(buildVersion string) error {
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
 	stop()
-	if usageLimitResumeDone != nil {
-		<-usageLimitResumeDone
-	}
-	installStopCtx, installStopCancel := context.WithTimeout(context.Background(), installerShutdownTimeout)
-	if err := systemInstall.Close(installStopCtx); err != nil {
-		log.Error("harness installer shutdown", "err", err)
-	}
-	installStopCancel()
-	computerUseStopCtx, computerUseStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := computerUse.Close(computerUseStopCtx); err != nil {
-		log.Error("computer use shutdown", "err", err)
-	}
-	computerUseStopCancel()
-	if startupReconcileDone != nil {
-		<-startupReconcileDone
-	}
-	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
-		log.Error("session background worker shutdown", "err", err)
-	}
-	backgroundStopCancel()
-	switchStopCtx, switchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := sessMgr.WaitAgentSwitchWorkers(switchStopCtx); err != nil {
-		log.Error("interface recovery worker shutdown", "err", err)
-	}
-	switchCancel()
-	codexSwitchStopCtx, codexSwitchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := agentSvc.WaitCodexAccountSwitchWorkers(codexSwitchStopCtx); err != nil {
-		log.Error("Codex account switch worker shutdown", "err", err)
-	}
-	codexSwitchCancel()
-	managedPreview.Close()
-	<-previewDone
+	// From here on the hard limit applies to everything, Run's deferred cleanups
+	// included. Each wait is a named step, so an overrun is logged and skipped.
+	//
+	// Order matters only where a step feeds the next one. An overrun step keeps
+	// running in the background, and the daemon context is already cancelled, so
+	// it fails its own operations rather than starting new work. What that leaves
+	// behind: a skipped wait can leave its goroutine writing while later steps
+	// and the store close run. Those writes fail with a closed-store error and
+	// are lost; committed rows are safe. Detaching chats never depends on an
+	// earlier step finishing, so a hung earlier step cannot make a chat host exit.
+	guard.Arm()
+	guard.Wait("usage-limit resume", limits.Step, usageLimitResumeDone)
+	guard.StepCtx("harness installer shutdown", installerShutdownTimeout, func(ctx context.Context) {
+		if err := systemInstall.Close(ctx); err != nil {
+			log.Error("harness installer shutdown", "err", err)
+		}
+	})
+	guard.StepCtx("computer use shutdown", cfg.ShutdownTimeout, func(ctx context.Context) {
+		if err := computerUse.Close(ctx); err != nil {
+			log.Error("computer use shutdown", "err", err)
+		}
+	})
+	guard.Wait("startup reconcile", limits.Step, startupReconcileDone)
+	guard.StepCtx("session background workers", cfg.ShutdownTimeout, func(ctx context.Context) {
+		if err := sessMgr.WaitBackgroundWorkers(ctx); err != nil {
+			log.Error("session background worker shutdown", "err", err)
+		}
+	})
+	guard.StepCtx("interface recovery workers", cfg.ShutdownTimeout, func(ctx context.Context) {
+		if err := sessMgr.WaitAgentSwitchWorkers(ctx); err != nil {
+			log.Error("interface recovery worker shutdown", "err", err)
+		}
+	})
+	guard.StepCtx("Codex account switch workers", cfg.ShutdownTimeout, func(ctx context.Context) {
+		if err := agentSvc.WaitCodexAccountSwitchWorkers(ctx); err != nil {
+			log.Error("Codex account switch worker shutdown", "err", err)
+		}
+	})
+	guard.Step("managed preview close", limits.Step, managedPreview.Close)
+	guard.Wait("preview poller", limits.Step, previewDone)
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	chatStopTimeout := cfg.ShutdownTimeout
-	if srv.StopAgentsRequested() {
-		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
+	stopAgents := srv.StopAgentsRequested()
+	if stopAgents {
+		chatStopTimeout = max(chatStopTimeout, desktopQuitChatStop)
 	}
-	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
-	if srv.StopAgentsRequested() {
-		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
-			log.Error("desktop quit agent shutdown", "err", err)
+	guard.StepCtx("chat stop", chatStopTimeout, func(ctx context.Context) {
+		if stopAgents {
+			if err := sessMgr.StopAgentsForQuit(ctx); err != nil {
+				log.Error("desktop quit agent shutdown", "err", err)
+			}
+			if err := chatSvc.TerminateAll(ctx); err != nil {
+				log.Error("desktop quit chat shutdown", "err", err)
+			}
+		} else {
+			chatSvc.StopAll(ctx)
 		}
-		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
-			log.Error("desktop quit chat shutdown", "err", err)
-		}
-	} else {
-		chatSvc.StopAll(chatStopCtx)
-	}
-	chatCancel()
-	if usageDone != nil {
-		<-usageDone
-	}
+	})
+	guard.Wait("usage pipeline", limits.Step, usageDone)
 	if usageHookQueue != nil {
 		// Signals already acknowledged to hooks still get recorded.
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := usageHookQueue.Close(drainCtx); err != nil {
-			log.Warn("usage hook queue did not drain before shutdown", "err", err)
-		}
-		drainCancel()
+		guard.StepCtx("usage hook queue drain", usageHookDrainTimeout, func(ctx context.Context) {
+			if err := usageHookQueue.Close(ctx); err != nil {
+				log.Warn("usage hook queue did not drain before shutdown", "err", err)
+			}
+		})
 	}
 	if usagePricing != nil {
-		usagePricing.Wait()
+		guard.Step("usage pricing", limits.Step, usagePricing.Wait)
 	}
-	lcStack.Stop()
+	guard.Step("lifecycle stack", limits.Step, lcStack.Stop)
 	// Tear the tailnet proxy down before the listener it fronts. `tailscale
 	// serve --bg` state lives in tailscaled and outlives this process, so
 	// leaving it would keep publishing a local port that no longer has the
 	// authenticated LAN listener behind it. Best-effort and never blocking:
 	// boot restore re-applies it against the next bound port.
-	bs.ShutdownServe()
+	guard.Step("tailscale serve off", bridgeStepLimit, bs.ShutdownServe)
 	// Shared localhost pages go the same way: their serve entries live in
 	// tailscaled and must not outlive the proxies behind them.
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	localShares.CloseAll(closeCtx)
-	closeCancel()
+	guard.StepCtx("local shares close", localSharesCloseTimeout, localShares.CloseAll)
 	// And the connector before that again, for the same reason: cloudflared is
 	// a separate process that outlives this one, so leaving it would keep a
 	// public hostname resolving to a port that is about to close. Stopping it
 	// does not disable the bridge — boot restore starts a new one.
-	bs.ShutdownTunnel()
-	bs.ShutdownKeepAwake()
-	lanStopCtx, lanCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer lanCancel()
-	if err := lan.Stop(lanStopCtx); err != nil {
-		log.Error("mobile LAN listener shutdown", "err", err)
-	}
-	if err := cdcPipe.Stop(); err != nil {
-		log.Error("cdc pipeline shutdown", "err", err)
-	}
+	guard.Step("tunnel stop", bridgeStepLimit, bs.ShutdownTunnel)
+	guard.Step("keep-awake stop", bridgeStepLimit, bs.ShutdownKeepAwake)
+	guard.StepCtx("mobile LAN listener", cfg.ShutdownTimeout, func(ctx context.Context) {
+		if err := lan.Stop(ctx); err != nil {
+			log.Error("mobile LAN listener shutdown", "err", err)
+		}
+	})
+	guard.Step("cdc pipeline", limits.Step, func() {
+		if err := cdcPipe.Stop(); err != nil {
+			log.Error("cdc pipeline shutdown", "err", err)
+		}
+	})
 	return runErr
 }
 
@@ -1895,12 +1917,6 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // can capture it separately from any structured stdout protocol added later.
 func newLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-}
-
-// dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
-// stage of margin. Installer draining can outlast an ordinary shutdown stage.
-func dataDirTakeoverWait(shutdownTimeout, installerShutdownTimeout time.Duration) time.Duration {
-	return 8*shutdownTimeout + max(shutdownTimeout, installerShutdownTimeout) + 18*time.Second
 }
 
 // lockDataDir takes the data-dir lock. When another AO process holds it, as a
