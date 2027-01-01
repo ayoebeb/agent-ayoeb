@@ -1321,6 +1321,28 @@ describe("local chat live refresh", () => {
 		}
 	});
 
+	it("reads the whole chat again when an older daemon ignores afterSequence", async () => {
+		vi.useFakeTimers();
+		remoteGetMock.mockReset();
+		// An older daemon answers with a whole live page and no afterSequence.
+		remoteGetMock.mockImplementation(async () => {
+			const { afterSequence: _ignored, ...rest } = tailWire(1).data;
+			return { data: rest };
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = openChat(client);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emit();
+			await vi.advanceTimersByTimeAsync(150);
+			expect(remoteGetMock).toHaveBeenCalledTimes(1);
+			expect(chat.wholeReads()).toBe(1);
+			expect(client.getQueryData<{ pages: unknown[] }>(key)?.pages).toHaveLength(1);
+		} finally {
+			disconnect(); chat.unsubscribe(); client.clear();
+		}
+	});
+
 	it("reads the whole chat again when the tail read fails", async () => {
 		vi.useFakeTimers();
 		remoteGetMock.mockReset();
