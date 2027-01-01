@@ -273,8 +273,8 @@ var shippedMigrations = map[int64]string{
 	20261201150000000: "20261201150000000_stand_item_source.sql",
 	20261217140549973: "20261217140549973_stand_item_category.sql",
 	20261217143915500: "20261217143915500_stand_item_kept_at.sql",
-	20270101070426698: "20270101070426698_limit_stop_failed_turn_index.sql",
 	20261201145148611: "20261201145148611_storage_limits.sql",
+	20270101070426698: "20270101070426698_limit_stop_failed_turn_index.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
