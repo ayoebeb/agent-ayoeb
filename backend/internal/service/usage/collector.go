@@ -523,6 +523,19 @@ func (c *Collector) reactivateSessionLocked(
 	return nil
 }
 
+// HookSessionKnown reports ErrUsageSessionNotFound when the session does not
+// exist. It reads one row and never takes the collector lock.
+func (c *Collector) HookSessionKnown(ctx context.Context, sessionID domain.SessionID) error {
+	_, ok, err := c.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+	}
+	return nil
+}
+
 // RecordHook registers transcript metadata and updates collection lifecycle for
 // one native hook callback.
 func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {
