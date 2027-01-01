@@ -109,7 +109,7 @@ jobs:
 
       - name: Test CI scripts
         if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.lanes), 'config')
-        run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs
+        run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/go.test.mjs
 
       - name: Check lane results
         env:

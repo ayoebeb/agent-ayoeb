@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -75,11 +74,7 @@ func TestAgentProfileJSONKeepsPolicyInAvailability(t *testing.T) {
 }
 
 func TestProductUIAgentVocabulariesMatchGo(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate test file")
-	}
-	repoRoot := filepath.Join(filepath.Dir(currentFile), "..", "..", "..")
+	repoRoot := scmRepoRoot(t)
 	capabilities := make([]string, len(agentCapabilities))
 	for i, capability := range agentCapabilities {
 		capabilities[i] = string(capability)
