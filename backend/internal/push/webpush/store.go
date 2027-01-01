@@ -54,6 +54,10 @@ type Subscription struct {
 	QuietTo   string    `json:"quietTo"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// SettledAt is the last time everything that waited for this phone was dealt
+	// with: sent, or dropped because it was answered or on screen. After a restart,
+	// only what is newer than this is announced again.
+	SettledAt time.Time `json:"settledAt,omitzero"`
 }
 
 // Location is the phone's time zone, or UTC when it is unknown.
@@ -160,6 +164,7 @@ func (s *Store) Upsert(in Input) (Subscription, error) {
 	}
 	if old, ok := s.subs[id]; ok {
 		sub.CreatedAt = old.CreatedAt
+		sub.SettledAt = old.SettledAt
 	}
 	s.subs[id] = sub
 	s.trimLocked()
@@ -204,6 +209,20 @@ func (s *Store) removeID(id string) (bool, error) {
 	}
 	delete(s.subs, id)
 	return true, s.saveLocked()
+}
+
+// MarkSettled records that everything waiting for a subscription, up to at, was
+// dealt with. It only moves forward, and does nothing for an unknown id.
+func (s *Store) MarkSettled(id string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub, ok := s.subs[id]
+	if !ok || !at.After(sub.SettledAt) {
+		return nil
+	}
+	sub.SettledAt = at.UTC()
+	s.subs[id] = sub
+	return s.saveLocked()
 }
 
 // Get returns the subscription of an endpoint.

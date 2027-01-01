@@ -357,8 +357,10 @@ type fakePush struct {
 	*httptest.Server
 	mu     sync.Mutex
 	status int
-	calls  []*http.Request
-	bodies [][]byte
+	// retryAfter, when set, is sent back as the Retry-After header.
+	retryAfter string
+	calls      []*http.Request
+	bodies     [][]byte
 }
 
 func newFakePush(t *testing.T, status int) *fakePush {
@@ -370,8 +372,11 @@ func newFakePush(t *testing.T, status int) *fakePush {
 		f.mu.Lock()
 		f.calls = append(f.calls, r)
 		f.bodies = append(f.bodies, body[:n])
-		status := f.status
+		status, retryAfter := f.status, f.retryAfter
 		f.mu.Unlock()
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
 		w.WriteHeader(status)
 	}))
 	t.Cleanup(f.Close)

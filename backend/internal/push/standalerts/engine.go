@@ -73,12 +73,26 @@ type Candidate struct {
 	Open string
 	// StillOpen is asked just before sending; false means it was answered.
 	StillOpen func(context.Context) bool
+	// Since is set for something that already existed when the daemon started
+	// (when it arose). A phone that had everything settled after that time has
+	// heard about it already, so it is not offered to that phone again.
+	Since time.Time
 }
 
 type queue struct {
 	items []Candidate
 	timer Timer
+	// attempts counts the repeats of a send that failed for a reason that may pass.
+	attempts int
 }
+
+// retryBackoff is how long to wait before each repeat of a failed send. After the
+// last one the messages are dropped: the phone is then told about what still
+// waits by the next message, and the app shows it all.
+var retryBackoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+// maxRetryAfter caps what a push service may ask for in Retry-After.
+const maxRetryAfter = 30 * time.Minute
 
 type viewing struct {
 	target string
@@ -133,6 +147,10 @@ func (e *Engine) Offer(c Candidate) bool {
 	}
 	e.seen[c.Key] = now
 	for _, sub := range e.cfg.Deliver.Subscriptions() {
+		// The owner opening the app counts as seeing the Stand, like a settled message.
+		if !c.Since.IsZero() && !c.Since.After(heardUntil(sub)) {
+			continue
+		}
 		q := e.queues[sub.ID]
 		if q == nil {
 			q = &queue{}
@@ -144,6 +162,15 @@ func (e *Engine) Offer(c Candidate) bool {
 		}
 	}
 	return true
+}
+
+// heardUntil is the time up to which a phone knows what waits: everything was
+// settled by then, or the owner opened the app (which announces the phone again).
+func heardUntil(sub webpush.Subscription) time.Time {
+	if sub.UpdatedAt.After(sub.SettledAt) {
+		return sub.UpdatedAt
+	}
+	return sub.SettledAt
 }
 
 func (e *Engine) scheduleLocked(id string, q *queue, d time.Duration) {
@@ -210,6 +237,18 @@ func (e *Engine) ScheduleDue(c Candidate, day string) {
 	if dayHasCome {
 		e.Offer(dueCandidate)
 	}
+}
+
+// ScheduleDueAhead is ScheduleDue for items that already existed when the daemon
+// started: only a due day that is still to come is scheduled. A day that has
+// started was announced by the run before (at its 00:00), and must not be again.
+func (e *Engine) ScheduleDueAhead(c Candidate, day string) {
+	key := c.Key + "|" + day
+	dueCandidate := c
+	dueCandidate.Key = key
+	e.mu.Lock()
+	e.scheduleDueLocked(key, dueCandidate, day)
+	e.mu.Unlock()
 }
 
 // scheduleDueLocked sets the timer and reports that the day has come already.
@@ -297,12 +336,71 @@ func (e *Engine) flush(subID string) {
 		open = append(open, c)
 	}
 	if len(open) == 0 {
+		// All of it was answered or on screen: nothing to send, and nothing left to announce.
+		e.settle(subID, now)
 		return
 	}
 	notice := e.notice(ctx, open)
 	outcome, err := e.cfg.Deliver.Deliver(ctx, sub, notice)
-	if err != nil {
-		e.cfg.Log.Warn("phone notification not sent", "outcome", outcome, "err", err)
+	switch {
+	case outcome == webpush.Delivered:
+		e.settle(subID, now)
+	case outcome == webpush.Failed:
+		e.cfg.Log.Warn("phone notification not sent", "err", err)
+		e.retry(subID, open, err)
+	default:
+		// Gone: the subscription was removed; there is no one left to tell.
+		e.cfg.Log.Info("phone notification dropped", "outcome", outcome)
+	}
+}
+
+// retry puts messages whose send failed back, to be sent again after a
+// bounded backoff (and after Retry-After when the push service asked for more).
+// They merge with anything newer, and quiet hours and "still open" are checked
+// again when the timer fires. A failure that cannot pass (the push service
+// refused the message itself) is not repeated.
+func (e *Engine) retry(subID string, open []Candidate, err error) {
+	after, again := webpush.RetryPlan(err)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	q := e.queues[subID]
+	if q == nil {
+		return
+	}
+	if !again {
+		q.attempts = 0
+		e.cfg.Log.Warn("phone notification dropped: the push service will not accept it")
+		return
+	}
+	if q.attempts >= len(retryBackoff) {
+		q.attempts = 0
+		e.cfg.Log.Warn("phone notification dropped after repeated failures")
+		return
+	}
+	delay := max(retryBackoff[q.attempts], min(after, maxRetryAfter))
+	q.attempts++
+	q.items = append(append([]Candidate(nil), open...), q.items...)
+	if q.timer != nil {
+		q.timer.Stop()
+	}
+	e.scheduleLocked(subID, q, delay)
+}
+
+// settle records that everything waiting for a phone up to at was dealt with, so
+// a restart does not announce it again. It needs a Deliverer that keeps it
+// (the real service does).
+func (e *Engine) settle(subID string, at time.Time) {
+	e.mu.Lock()
+	if q := e.queues[subID]; q != nil {
+		q.attempts = 0
+	}
+	e.mu.Unlock()
+	if s, ok := e.cfg.Deliver.(interface {
+		MarkSettled(id string, at time.Time) error
+	}); ok {
+		if err := s.MarkSettled(subID, at); err != nil {
+			e.cfg.Log.Warn("phone notification: cannot record what was sent", "err", err)
+		}
 	}
 }
 
