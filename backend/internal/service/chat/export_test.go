@@ -48,3 +48,11 @@ func SetTurnAckWait(wait time.Duration) (restore func()) {
 	turnAckWait = wait
 	return func() { turnAckWait = previous }
 }
+
+// WrapSideStore lets a test wrap the side chat store of a service before any
+// side chat is recovered or opened.
+func (s *Service) WrapSideStore(wrap func(SideStore) SideStore) {
+	s.sides.mu.Lock()
+	defer s.sides.mu.Unlock()
+	s.sides.store = wrap(s.sides.store)
+}

@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -67,6 +68,11 @@ func TestReportRunsNoContentFilter(t *testing.T) {
 				}
 				touch()
 			}
+			// Git does not wait for a filter program it gave up on, so the
+			// control step can leave its shell and `cat` alive for a moment.
+			// The report would list them as live processes of the checkout and
+			// answer "no" for a reason that has nothing to do with filters.
+			waitForNoProcessesUsing(t, done)
 
 			report := f.report(t)
 			got := row(t, report, "proj-1")
@@ -84,6 +90,35 @@ func TestReportRunsNoContentFilter(t *testing.T) {
 				t.Fatalf("row = %+v (warnings %v)", got, report.Warnings)
 			}
 		})
+	}
+}
+
+// waitForNoProcessesUsing waits until no process runs from dir or names it,
+// the same view of the machine the report takes. It fails, naming what is
+// left, if something outlives the wait.
+func waitForNoProcessesUsing(t *testing.T, dir string) {
+	t.Helper()
+	roots := []string{pathKey(dir)}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && pathKey(resolved) != roots[0] {
+		roots = append(roots, pathKey(resolved))
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		processes, err := listProcesses(context.Background())
+		if err != nil {
+			t.Fatalf("list processes: %v", err)
+		}
+		var left []string
+		for _, root := range roots {
+			left = append(left, processesUsing(processes, root, os.Getpid())...)
+		}
+		if len(left) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("processes still use %s: %v", dir, left)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
