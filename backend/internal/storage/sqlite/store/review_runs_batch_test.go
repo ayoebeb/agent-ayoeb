@@ -51,7 +51,7 @@ func TestListCurrentHeadReviewRunsForSessionsBreaksTiesByIDAndSkipsOlderHeads(t 
 	if len(got[rec.ID]) != 2 || !ids["b-tie"] || !ids["e-retry"] {
 		t.Fatalf("runs = %+v, want only b-tie and e-retry", got[rec.ID])
 	}
-	// Rows keep the order the passes were recorded in.
+	// Rows come oldest pass first (created_at, then id).
 	if got[rec.ID][0].ID != "b-tie" || got[rec.ID][1].ID != "e-retry" {
 		t.Fatalf("order = %s, %s; want recorded order b-tie, e-retry", got[rec.ID][0].ID, got[rec.ID][1].ID)
 	}
