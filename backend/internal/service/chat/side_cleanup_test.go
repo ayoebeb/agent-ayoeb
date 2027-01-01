@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,40 +39,59 @@ func TestSideCleanupRetiresUnsupportedDeletion(t *testing.T) {
 	}
 }
 
+// Each retryCleanup call is one 30 second tick of the cleanup loop.
 func TestSideCleanupBacksOffFailingDeletionAndFinishesOnce(t *testing.T) {
-	now := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
-	svc := New(Options{AppRunID: "run", Now: func() time.Time { return now }})
+	svc := New(Options{AppRunID: "run"})
 	conv := &sideCleanupTestConversation{deleteErr: errors.New("provider busy")}
 	svc.controllers["session"] = &Controller{conv: conv}
 	store := svc.sides.store.(*memorySideStore)
 	store.cleanup["fork"] = domain.SideProviderCleanup{ForkID: "fork", SessionID: "session"}
 
-	svc.sides.retryCleanup()
-	for range 10 { // the 30 second ticker fires again before the wait is over
-		now = now.Add(time.Second)
+	// The first failure retries on the very next tick, as before the backoff;
+	// then the waits double: the tries land on ticks 0, 1, 3, 7, 15, 31, 63, 127.
+	var triedAt []int
+	for tick := 0; tick < 130; tick++ {
+		before := len(conv.deleted)
 		svc.sides.retryCleanup()
+		if len(conv.deleted) > before {
+			triedAt = append(triedAt, tick)
+		}
 	}
-	if len(conv.deleted) != 1 {
-		t.Fatalf("failing deletion retried inside its wait: %d attempts", len(conv.deleted))
+	want := []int{0, 1, 3, 7, 15, 31, 63, 127}
+	if !slices.Equal(triedAt, want) {
+		t.Fatalf("tries on ticks %v, want %v", triedAt, want)
 	}
-	now = now.Add(time.Minute) // the first wait (30 s) is over, the next one is 60 s
-	svc.sides.retryCleanup()
-	svc.sides.retryCleanup()
-	if len(conv.deleted) != 2 {
-		t.Fatalf("attempts after first wait = %d, want 2", len(conv.deleted))
+	// From then on one try an hour (120 ticks of 30 seconds).
+	for tick := 130; tick < 127+2*120; tick++ {
+		before := len(conv.deleted)
+		svc.sides.retryCleanup()
+		if len(conv.deleted) > before && tick != 127+120 {
+			t.Fatalf("unexpected try on tick %d", tick)
+		}
 	}
-	for failures, want := range map[int]time.Duration{1: 30 * time.Second, 2: time.Minute, 3: 2 * time.Minute, 20: time.Hour} {
-		if got := forkRetryWait(failures); got != want {
-			t.Fatalf("forkRetryWait(%d) = %v, want %v", failures, got, want)
+	if got := len(conv.deleted); got != len(want)+1 {
+		t.Fatalf("tries after two more hours = %d, want %d", got, len(want)+1)
+	}
+	for failures, skip := range map[int]int{1: 0, 2: 1, 3: 3, 4: 7, 20: forkRetryMaxSkip} {
+		if got := forkRetrySkip(failures); got != skip {
+			t.Fatalf("forkRetrySkip(%d) = %d, want %d", failures, got, skip)
 		}
 	}
 
+	// Once the provider answers, the fork is done and never tried again.
 	conv.deleteErr = nil
-	now = now.Add(2 * time.Minute)
-	svc.sides.retryCleanup()
-	svc.sides.retryCleanup()
-	if len(conv.deleted) != 3 || len(store.cleanup) != 0 {
-		t.Fatalf("cleanup did not finish: %d attempts, %v left", len(conv.deleted), store.cleanup)
+	for range 2*(forkRetryMaxSkip+1) + 2 {
+		svc.sides.retryCleanup()
+	}
+	if len(store.cleanup) != 0 {
+		t.Fatalf("cleanup did not finish: %v left", store.cleanup)
+	}
+	done := len(conv.deleted)
+	for range 5 {
+		svc.sides.retryCleanup()
+	}
+	if len(conv.deleted) != done {
+		t.Fatal("a finished fork was tried again")
 	}
 }
 
