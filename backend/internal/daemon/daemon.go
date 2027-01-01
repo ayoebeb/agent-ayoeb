@@ -218,7 +218,7 @@ func Run(buildVersion string) error {
 	guard := newShutdownGuard(log, limits)
 	// The first defer, so it runs after every other cleanup of Run.
 	defer guard.Disarm()
-	dataDirLock, err := lockDataDir(context.Background(), cfg.DataDir, limits.TakeoverWait, log)
+	dataDirLock, err := lockDataDir(context.Background(), cfg.DataDir, cmp.Or(cfg.DataDirLockWait, limits.TakeoverWait), log)
 	if err != nil {
 		return err
 	}

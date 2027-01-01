@@ -252,7 +252,13 @@ func TestShutdownGuardChildProcess(t *testing.T) {
 	}
 	defer func() { _ = lock.Release() }()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	g := newShutdownGuard(log, shutdownLimits{Step: 200 * time.Millisecond, Hard: 700 * time.Millisecond, TakeoverWait: time.Minute})
+	// The hung step must be skipped by its own limit, long before a hard limit
+	// that a slow runner could otherwise race; only the hung defer needs it short.
+	hard := 700 * time.Millisecond
+	if mode == "hung-step" {
+		hard = time.Minute
+	}
+	g := newShutdownGuard(log, shutdownLimits{Step: 200 * time.Millisecond, Hard: hard, TakeoverWait: 2 * time.Minute})
 	defer g.Disarm()
 	g.Arm()
 	switch mode {
