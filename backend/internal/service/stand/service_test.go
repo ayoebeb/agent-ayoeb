@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/usagelimit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	sqlite "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
@@ -74,20 +75,15 @@ func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, m
 	return nil
 }
 
-// promptStore stands in for the usage-limit tables, whose rows need a real
-// conversation turn behind them.
-type promptStore struct {
-	*sqlite.Store
-	prompt domain.UsageLimitPrompt
-	stops  []domain.UsageLimitStop
+// fakePrompts stands in for the usage-limit service: it lists the questions the
+// owner can still answer, which is all the Stand shows.
+type fakePrompts struct {
+	prompts []usagelimit.Prompt
+	err     error
 }
 
-func (s promptStore) ListOpenUsageLimitPrompts(context.Context) ([]domain.UsageLimitPrompt, error) {
-	return []domain.UsageLimitPrompt{s.prompt}, nil
-}
-
-func (s promptStore) ListUsageLimitPromptStops(context.Context, string) ([]domain.UsageLimitStop, error) {
-	return s.stops, nil
+func (p fakePrompts) ListPrompts(context.Context) ([]usagelimit.Prompt, error) {
+	return p.prompts, p.err
 }
 
 // racingStore replaces an item between the answer's check and its claim, or
@@ -995,11 +991,10 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 		Kind: domain.AutopilotEventParked, Summary: "Buy the licence", Detail: "money: it costs 20 euro", CreatedAt: f.now}); err != nil {
 		t.Fatalf("parked event: %v", err)
 	}
-	f.svc = stand.New(stand.Deps{Sessions: f.sessions, Clock: func() time.Time { return f.now }, Store: promptStore{
-		Store:  f.store,
-		prompt: domain.UsageLimitPrompt{ID: "p1", WindowKey: "acc|w", Provider: "claude", WindowLabel: "5-hour", ResetsAt: &resets, CreatedAt: f.now},
-		stops:  []domain.UsageLimitStop{{SessionID: worker.ID, ProjectID: "mer"}},
-	}})
+	f.svc.SetUsagePrompts(fakePrompts{prompts: []usagelimit.Prompt{{
+		ID: "p1", Provider: "claude", WindowLabel: "5-hour", ResetsAt: &resets, CreatedAt: f.now,
+		Sessions: []usagelimit.PromptSession{{ID: worker.ID, ProjectID: "mer"}},
+	}}})
 
 	view, err := f.svc.List(ctx, stand.ListFilter{ProjectID: "mer"})
 	if err != nil {
@@ -1048,5 +1043,55 @@ func TestAutomaticItemsAreDerivedAndNeverStored(t *testing.T) {
 	}
 	if len(view.Items) != 1 || !slices.ContainsFunc(view.Auto, func(i stand.AutoItem) bool { return i.Kind == domain.StandAutoOrchestratorInput }) {
 		t.Fatalf("items = %+v auto = %+v, want the card and the prompt", view.Items, view.Auto)
+	}
+}
+
+// The Stand shows exactly the questions the usage-limit service says can still be
+// answered: nothing for one it dropped (its sessions ended, it is out of date, no
+// account to switch to), and one card per question for each project it touches.
+func TestUsagePromptsOnTheStandFollowTheAnswerableQuestions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.project("other", "Other")
+	prompt := func(id string, projects ...domain.ProjectID) usagelimit.Prompt {
+		p := usagelimit.Prompt{ID: id, Provider: "codex", WindowLabel: "Usage", CreatedAt: f.now}
+		for _, project := range projects {
+			p.Sessions = append(p.Sessions, usagelimit.PromptSession{ID: "s-" + domain.SessionID(project), ProjectID: project})
+		}
+		return p
+	}
+	cards := func(project domain.ProjectID) []string {
+		view, err := f.svc.List(ctx, stand.ListFilter{ProjectID: project})
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		var keys []string
+		for _, item := range view.Auto {
+			if item.Kind == domain.StandAutoUsagePrompt {
+				keys = append(keys, item.Key)
+			}
+		}
+		return keys
+	}
+
+	// Nothing bound: no question can be answered, so there is no card.
+	if got := cards(""); len(got) != 0 {
+		t.Fatalf("unbound cards = %v, want none", got)
+	}
+	f.svc.SetUsagePrompts(fakePrompts{prompts: []usagelimit.Prompt{prompt("a", "mer"), prompt("b", "mer", "other")}})
+	if got := cards(""); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("all-projects cards = %v, want a and b once each", got)
+	}
+	if got := cards("other"); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("other's cards = %v, want only the question with a session there", got)
+	}
+	// A question the service no longer lists leaves the Stand at once.
+	f.svc.SetUsagePrompts(fakePrompts{prompts: []usagelimit.Prompt{prompt("b", "mer", "other")}})
+	if got := cards("mer"); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("cards after a was dropped = %v, want b", got)
+	}
+	f.svc.SetUsagePrompts(fakePrompts{err: errors.New("down")})
+	if _, err := f.svc.List(ctx, stand.ListFilter{}); err == nil {
+		t.Fatal("list hid a failing usage-limit source")
 	}
 }

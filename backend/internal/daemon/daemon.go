@@ -821,6 +821,7 @@ func Run(buildVersion string) error {
 		Sender:    usageLimitSender{sessions: reportSessions},
 		Logger:    log,
 	})
+	standSvc.SetUsagePrompts(usageLimitSvc)
 	// A session moved to another account while stopped on the old account's
 	// usage limit continues at once on the new one.
 	if hooked, ok := sessMgr.(interface {
