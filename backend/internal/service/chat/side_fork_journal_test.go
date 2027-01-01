@@ -49,8 +49,7 @@ func TestReturnedForkSurvivesDaemonCrashForCleanup(t *testing.T) {
 	}
 
 	stopped := false
-	now := time.Now()
-	svc := New(Options{DataDir: dir, AppRunID: "launch", Now: func() time.Time { return now }, StopProviderHost: func(_ context.Context, host domain.SessionID) error {
+	svc := New(Options{DataDir: dir, AppRunID: "launch", StopProviderHost: func(_ context.Context, host domain.SessionID) error {
 		if host != "btw-launch-side" {
 			t.Errorf("stopped wrong host: %s", host)
 		}
@@ -94,8 +93,6 @@ func TestReturnedForkSurvivesDaemonCrashForCleanup(t *testing.T) {
 		t.Fatalf("second daemon cleanup: %v %v", items, err)
 	}
 	parent.deleteErr = nil
-	// A failed deletion now waits before the next try; let that wait pass.
-	now = now.Add(forkRetryBase + time.Second)
 	svc.sides.retryCleanup()
 	files, err = filepath.Glob(filepath.Join(dir, "side-forks", "*.json"))
 	if err != nil || len(files) != 0 || len(parent.deleted) != 2 {
