@@ -31,7 +31,7 @@ func IsLiveCloudflared(pid int) bool {
 	defer cancel()
 
 	if runtime.GOOS == "windows" {
-		out, err := aoprocess.CommandContext(ctx, "tasklist",
+		out, err := aoprocess.BoundedCommandContext(ctx, "tasklist",
 			"/FI", "PID eq "+strconv.Itoa(pid), "/NH", "/FO", "CSV").Output()
 		if err != nil {
 			return false
@@ -39,7 +39,7 @@ func IsLiveCloudflared(pid int) bool {
 		return strings.Contains(strings.ToLower(string(out)), "cloudflared")
 	}
 
-	out, err := aoprocess.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	out, err := aoprocess.BoundedCommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
 	if err != nil {
 		return false // no such process, or ps unavailable
 	}
@@ -54,7 +54,7 @@ func KillProcess(pid int) error {
 		defer cancel()
 		// Windows has no signals; /T takes the child tree with it, which
 		// matters because cloudflared may have spawned helpers.
-		return aoprocess.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+		return aoprocess.BoundedCommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
 	}
 	p, err := os.FindProcess(pid)
 	if err != nil {
