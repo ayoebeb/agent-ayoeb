@@ -98,10 +98,21 @@ No third-party push company sits in between. Decisions and reasons:
   `webpush.Service.Deliver(subscription, Notice)`; the Stand rules live in
   `push/standalerts`.
 
-Limits: the queue that bundles messages is in memory, so a daemon restart forgets what was
-still waiting to be sent; the badge can be stale while the app is closed and a card was
-answered elsewhere, until the app opens; a card in the Voor jou list counts as open only
-when it is opened on its own screen.
+**Failures and restarts.** A message the push service could not take for a reason that may
+pass (it is down, busy or answers 429 or 5xx) is repeated after 1, 5 and 15 minutes (a
+Retry-After is honoured up to 30 minutes), merged with anything newer and checked again
+for quiet hours and answered cards. A message the push service refuses for good (400, 401,
+403, 413) and a gone subscription are not repeated. The bundling queue is in memory, but
+each subscription keeps the time everything waiting for it was last dealt with. At start,
+open decisions, tests and actions that arrived after that time (or after the app was
+last opened) are offered again, so a restart in the night still sends the morning
+summary and a normal restart announces nothing twice. A "later" card whose due day has
+already started is not announced again at start.
+
+Limits: the badge can be stale while the app is closed and a card was answered elsewhere,
+until the app opens; a card in the Voor jou list counts as open only when it is opened on
+its own screen; a question the orchestrator is waiting on, with no card, is not rebuilt
+after a restart.
 
 ## Not included
 
