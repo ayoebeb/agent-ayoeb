@@ -102,11 +102,9 @@ type result struct {
 }
 
 type fakeSender struct {
-	mu    sync.Mutex
-	subs  []webpush.Subscription
-	sent  []sent
-	gone  bool
-	fails bool
+	mu   sync.Mutex
+	subs []webpush.Subscription
+	sent []sent
 	// script is what the next sends answer, in order; when it is empty a send is delivered.
 	script []result
 	// settled is what the engine recorded as dealt with, per subscription (like the store does).

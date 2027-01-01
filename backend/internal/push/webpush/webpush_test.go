@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -130,7 +131,7 @@ func TestEncryptRoundTripAndLimits(t *testing.T) {
 	if got := string(browserDecrypt(t, p.priv, p.auth, body)); got != "hallo" {
 		t.Fatalf("decrypted %q", got)
 	}
-	if _, err := Encrypt(make([]byte, MaxPayload+1), p.priv.PublicKey().Bytes(), p.auth); err != ErrPayloadTooLarge {
+	if _, err := Encrypt(make([]byte, MaxPayload+1), p.priv.PublicKey().Bytes(), p.auth); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("too long payload: %v", err)
 	}
 	if MaxPayload != 3993 {

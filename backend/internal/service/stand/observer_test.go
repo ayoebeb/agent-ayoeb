@@ -158,7 +158,6 @@ func TestWaitingCountIsWhatTheOwnerSeesAsWaiting(t *testing.T) {
 
 // liveSender is a webpush deliverer that records what would be sent.
 type liveSender struct {
-	mu   sync.Mutex
 	sent chan webpush.Notice
 }
 

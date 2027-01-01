@@ -120,7 +120,7 @@ func encryptWith(plaintext, uaPublic, authSecret []byte, sender *ecdh.PrivateKey
 	header := make([]byte, 0, saltSize+4+1+len(senderPublic))
 	header = append(header, salt...)
 	header = binary.BigEndian.AppendUint32(header, recordSize)
-	header = append(header, byte(len(senderPublic)))
+	header = append(header, p256PointSize)
 	header = append(header, senderPublic...)
 	return gcm.Seal(header, nonce, record, nil), nil
 }

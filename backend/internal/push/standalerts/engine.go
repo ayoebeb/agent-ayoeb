@@ -342,10 +342,10 @@ func (e *Engine) flush(subID string) {
 	}
 	notice := e.notice(ctx, open)
 	outcome, err := e.cfg.Deliver.Deliver(ctx, sub, notice)
-	switch {
-	case outcome == webpush.Delivered:
+	switch outcome {
+	case webpush.Delivered:
 		e.settle(subID, now)
-	case outcome == webpush.Failed:
+	case webpush.Failed:
 		e.cfg.Log.Warn("phone notification not sent", "err", err)
 		e.retry(subID, open, err)
 	default:

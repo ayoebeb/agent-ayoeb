@@ -37,7 +37,7 @@ func NewPhone(svc *webpush.Service, engine *Engine) *Phone {
 // SetViewing records that the phone behind endpoint has this item open, or none
 // when id is empty. It reports whether the endpoint has a subscription.
 func (p *Phone) SetViewing(endpoint, kind string, project domain.ProjectID, id string) bool {
-	sub, ok := p.Service.Lookup(endpoint)
+	sub, ok := p.Lookup(endpoint)
 	if !ok {
 		return false
 	}

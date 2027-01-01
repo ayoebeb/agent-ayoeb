@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -75,9 +74,10 @@ func keysFromScalar(d []byte) (*Keys, error) {
 		return nil, errors.New("webpush: the key file holds no valid key")
 	}
 	pub := ec.PublicKey().Bytes()
-	priv := &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: elliptic.P256()}}
-	priv.D = new(big.Int).SetBytes(d)
-	priv.X, priv.Y = elliptic.P256().ScalarBaseMult(d)
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d)
+	if err != nil {
+		return nil, errors.New("webpush: the key file holds no valid key")
+	}
 	return &Keys{priv: priv, pub: pub}, nil
 }
 
