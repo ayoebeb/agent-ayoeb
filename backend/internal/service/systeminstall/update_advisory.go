@@ -79,6 +79,9 @@ type UpdateAdvisory struct {
 	// printed no version, which a busy machine or slow CLI start can cause
 	// once. It is retried like a failed release lookup.
 	probeFailed bool
+	// probeFailures counts consecutive failed probes that ended the same way, so
+	// a CLI that never starts is not started again every half hour.
+	probeFailures int
 }
 
 // maxConcurrentUpdateChecks caps checks running at once, whoever starts them.
@@ -92,6 +95,14 @@ const maxConcurrentUpdateChecks = 2
 // the daemon's next periodic pass: their cause, such as a harness without a
 // release feed, does not clear on its own.
 const lookupFailedRetryAfter = 30 * time.Minute
+
+// probeRetryAfter is the wait after the 1st, 2nd, ... consecutive failed version
+// probe with the same outcome; the last step repeats. A probe starts the harness
+// CLI, which for a broken Node install hangs for seconds every time. A release
+// lookup is a cheap network call and keeps lookupFailedRetryAfter. A probe that
+// works, or a different failure, starts the count again, and an install or
+// update job drops the cached result so the next read checks at once.
+var probeRetryAfter = []time.Duration{lookupFailedRetryAfter, 2 * time.Hour, 6 * time.Hour, 24 * time.Hour}
 
 type updateAdvisoryCall struct {
 	done     chan struct{}
@@ -168,7 +179,14 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 }
 
 func lookupRetryDue(cached UpdateAdvisory, now time.Time) bool {
-	return (cached.Reason == UpdateReasonLookupFailed || cached.probeFailed) && now.Sub(cached.CheckedAt) >= lookupFailedRetryAfter
+	if !cached.probeFailed && cached.Reason != UpdateReasonLookupFailed {
+		return false
+	}
+	wait := lookupFailedRetryAfter
+	if cached.probeFailed && cached.probeFailures > 1 {
+		wait = probeRetryAfter[min(cached.probeFailures, len(probeRetryAfter))-1]
+	}
+	return now.Sub(cached.CheckedAt) >= wait
 }
 
 func (s *Service) runUpdateAdvisory(target Target, call *updateAdvisoryCall, slots chan struct{}) {
@@ -183,6 +201,12 @@ func (s *Service) runUpdateAdvisory(target Target, call *updateAdvisoryCall, slo
 		err = s.backgroundContext.Err()
 	}
 	s.mu.Lock()
+	if err == nil && advisory.probeFailed {
+		advisory.probeFailures = 1
+		if prev, ok := s.updateAdvisories[target]; ok && prev.probeFailed && prev.Reason == advisory.Reason {
+			advisory.probeFailures = prev.probeFailures + 1
+		}
+	}
 	call.advisory, call.err = advisory, err
 	if s.updateAdvisoryCalls[target] == call {
 		delete(s.updateAdvisoryCalls, target)
