@@ -124,7 +124,6 @@ func (m *reconcileMemo) count(skipped bool) {
 type reconcilePlan struct {
 	skip      bool
 	knownPath string
-	fp        claudeFingerprint
 	memoize   bool
 	facts     reconcileSessionFacts
 }
