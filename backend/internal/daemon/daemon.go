@@ -1759,7 +1759,9 @@ func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.Session
 		return nil
 	}
 	err = d.chat.Interrupt(ctx, id)
-	if errors.Is(err, chatsvc.ErrNoActiveTurn) {
+	// No controller also means no turn to cancel: a wake clears the sleep marker
+	// before the new controller is attached, and a stuck report may land between.
+	if errors.Is(err, chatsvc.ErrNoActiveTurn) || errors.Is(err, chatsvc.ErrNoController) {
 		return nil
 	}
 	return err
