@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StandData, StandItem } from "../../renderer/lib/stand-model";
 import { accountName, highestUse, resetText, windowName } from "./accounts";
-import { buildVoorJou, isSetAside, waitCount } from "./voor-jou";
+import { buildVoorJou, isSetAside, startOfNextDay, waitCount } from "./voor-jou";
 import { projectColor, projectLetter } from "./projects";
 import { isNewSince, markSeen, resetSeen, useSeen } from "./seen";
 import { isFinished, statusText, statusTone } from "./status";
@@ -25,8 +25,8 @@ describe("wat er op Voor jou komt", () => {
 
 	it("laat een weggezet ding onder Later staan, tot er iets nieuws komt", () => {
 		const aside = item({ id: "a", keptAt: "2026-12-22T11:30:00Z" });
-		expect(isSetAside(aside)).toBe(true);
-		expect(isSetAside(item({ id: "b", keptAt: "2026-12-22T10:00:00Z" }))).toBe(false);
+		expect(isSetAside(aside, NOW)).toBe(true);
+		expect(isSetAside(item({ id: "b", keptAt: "2026-12-22T10:00:00Z" }), NOW)).toBe(false);
 		const board = buildVoorJou({ data: data([aside]), now: NOW, hidden: new Set() });
 		expect(board.waits).toHaveLength(0);
 		expect(board.later.map((entry) => entry.id)).toEqual(["a"]);
@@ -112,5 +112,41 @@ describe("gelezen en ongelezen", () => {
 		expect(isNewSince(after, "c", baseline + 1000)).toBe(false);
 		expect(isNewSince(after, "andere", baseline + 1000)).toBe(true);
 		resetSeen();
+	});
+});
+
+describe("een kaart voor de volgende keer", () => {
+	it("komt de volgende dag vanzelf terug onder wat wacht, zonder dat er iets bij is opgeslagen", () => {
+		process.env.TZ = "UTC";
+		const kept = item({ id: "a", keptAt: "2026-12-22T11:30:00Z" });
+		const sameDay = Date.parse("2026-12-23T00:30:00Z");
+		const nextDay = Date.parse("2026-12-23T05:01:00Z");
+		// Een dag loopt van 05:00 tot 05:00: om middernacht komt er niets terug.
+		expect(isSetAside(kept, sameDay)).toBe(true);
+		expect(isSetAside(kept, nextDay)).toBe(false);
+		expect(buildVoorJou({ data: data([kept]), now: sameDay, hidden: new Set() }).waits).toHaveLength(0);
+		const back = buildVoorJou({ data: data([kept]), now: nextDay, hidden: new Set() });
+		expect(back.waits.map((wait) => wait.type === "item" && wait.item.id)).toEqual(["a"]);
+		expect(back.later).toHaveLength(0);
+	});
+
+	it("komt ook terug als de kaart veranderd is nadat hij was bewaard", () => {
+		const changed = item({ id: "a", keptAt: "2026-12-22T10:00:00Z", updatedAt: "2026-12-22T11:00:00Z" });
+		expect(isSetAside(changed, NOW)).toBe(false);
+	});
+});
+
+describe("de dag begint om 05:00", () => {
+	const at = (day: number, hour: number, minute = 0) => new Date(2027, 0, day, hour, minute).getTime();
+	it("laat een kaart van laat in de avond tot 05:00 's ochtends weg, niet tot middernacht", () => {
+		expect(startOfNextDay(at(1, 23, 55))).toBe(at(2, 5));
+		expect(startOfNextDay(at(1, 12))).toBe(at(2, 5));
+	});
+	it("laat een kaart van na middernacht terugkomen om 05:00 van dezelfde dag", () => {
+		expect(startOfNextDay(at(2, 0, 30))).toBe(at(2, 5));
+		expect(startOfNextDay(at(2, 4, 59))).toBe(at(2, 5));
+	});
+	it("telt precies 05:00 al als de nieuwe dag", () => {
+		expect(startOfNextDay(at(2, 5))).toBe(at(3, 5));
 	});
 });

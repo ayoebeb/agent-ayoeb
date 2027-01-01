@@ -41,7 +41,14 @@ export function ToastHost() {
 		>
 			{toast ? (
 				<>
-					<span>{toast.text}</span>
+					{toast.spoken ? (
+						<>
+							<span aria-hidden="true">{toast.text}</span>
+							<span className="pwa-sr-only">{toast.spoken}</span>
+						</>
+					) : (
+						<span>{toast.text}</span>
+					)}
 					{toast.action ? (
 						<button
 							onClick={() => {

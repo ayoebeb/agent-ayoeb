@@ -170,37 +170,54 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 				/>
 			) : null}
 			{sheet?.kind === "sure" ? (
-				<Sheet label="Weet je het zeker?" onClose={closeSheet}>
-					{(close) => (
-						<>
-							<h2>Weet je het zeker?</h2>
-							<p className="pwa-card-d">{item.detail ? firstLine(item.detail) || item.title : item.title}</p>
-							<div className="pwa-ops">
-								<button
-									className="pwa-bt"
-									data-r
-									onClick={() => {
-										after.current = () => ask(item, sheet.answer, { label: sheet.label, photos: sheet.photos, done: sheet.done });
-										close();
-									}}
-									type="button"
-								>
-									{/^ja\b/i.test(sheet.label) ? sheet.label : `Ja, ${sheet.label.toLocaleLowerCase("nl-NL")}`}
-								</button>
-								<button className="pwa-bt" onClick={close} type="button">
-									Nee, terug
-								</button>
-							</div>
-						</>
-					)}
-				</Sheet>
+				<SureSheet
+					item={item}
+					label={sheet.label}
+					onClose={closeSheet}
+					onYes={() => {
+						after.current = () => ask(item, sheet.answer, { label: sheet.label, photos: sheet.photos, done: sheet.done });
+					}}
+				/>
 			) : null}
 		</article>
 	);
 }
 
+/**
+ * "Weet je het zeker?" bij wat moeilijk terug te draaien is. Eén vraag, ook voor Doorlopen: `onYes` zegt wat er na "Ja" gebeurt
+ * (het blad is dan al dicht), `onClose` komt na elke sluiting.
+ */
+export function SureSheet({ item, label, onYes, onClose }: { item: StandItem; label: string; onYes: () => void; onClose: () => void }) {
+	return (
+		<Sheet label="Weet je het zeker?" onClose={onClose}>
+			{(close) => (
+				<>
+					<h2>Weet je het zeker?</h2>
+					<p className="pwa-card-d">{item.detail ? firstLine(item.detail) || item.title : item.title}</p>
+					<div className="pwa-ops">
+						<button
+							className="pwa-bt"
+							data-r
+							onClick={() => {
+								onYes();
+								close();
+							}}
+							type="button"
+						>
+							{/^ja\b/i.test(label) ? label : `Ja, ${label.toLocaleLowerCase("nl-NL")}`}
+						</button>
+						<button className="pwa-bt" onClick={close} type="button">
+							Nee, terug
+						</button>
+					</div>
+				</>
+			)}
+		</Sheet>
+	);
+}
+
 /** Dat het antwoord niet verstuurd is, bij de kaart zelf. Meldt zich aan zodat een melding weet of dit te zien is. */
-function FailureLine({ failure, itemKey }: { failure: SendFailure; itemKey: string }) {
+export function FailureLine({ failure, itemKey }: { failure: SendFailure; itemKey: string }) {
 	const line = useRef<HTMLParagraphElement>(null);
 	useEffect(() => {
 		const element = line.current;

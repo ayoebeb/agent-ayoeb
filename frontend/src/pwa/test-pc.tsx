@@ -51,7 +51,8 @@ export function renderApp({ strict = false }: { strict?: boolean } = {}) {
 		</QueryClientProvider>
 	);
 	// The phone gets the same double mounting in a development build: views must survive it.
-	return render(strict ? <StrictMode>{app}</StrictMode> : app);
+	// The client comes back too, so a test can make the phone ask the PC again.
+	return Object.assign(render(strict ? <StrictMode>{app}</StrictMode> : app), { queryClient });
 }
 
 const NOW = "2026-12-22T10:00:00Z";

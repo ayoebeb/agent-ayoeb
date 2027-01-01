@@ -22,6 +22,7 @@ import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
 import { Chats } from "./screens/Chats";
 import { ChatPage } from "./screens/ChatPage";
+import { DeckPage } from "./screens/DeckPage";
 import { ConnectionSheet } from "./screens/ConnectionSheet";
 import { FilePage } from "./screens/FilePage";
 import { ItemPage } from "./screens/ItemPage";
@@ -159,6 +160,7 @@ function Shell() {
 			openProject: (projectId) => push({ kind: "project", projectId }),
 			openItem: (key) => push({ kind: "item", key }),
 			openUsage: () => push({ kind: "usage" }),
+			openDeck: () => push({ kind: "deck" }),
 			openFile: (file, title) => push({ kind: "file", file, title }),
 			openSheet: setSheet,
 			back: () => {
@@ -280,6 +282,8 @@ function PageOf({ page }: { page: PageSpec }): ReactNode {
 			return <ItemPage itemKey={page.key} />;
 		case "usage":
 			return <UsagePage />;
+		case "deck":
+			return <DeckPage />;
 		case "file":
 			return <FilePage file={page.file} title={page.title} />;
 	}

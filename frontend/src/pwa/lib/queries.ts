@@ -75,7 +75,7 @@ export function useOrchestrators() {
 	});
 }
 
-const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
+export const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
 
 /** The newest message of a chat, for its row in the list. */
 export function useLastMessage(sessionId: string, enabled = true) {

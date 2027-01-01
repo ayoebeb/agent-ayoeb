@@ -5,8 +5,9 @@ import { useSyncExternalStore } from "react";
 // die blijft staan tot hij klaar is, en andere meldingen wachten dan in de rij.
 
 export type ToastAction = { label: string; run: () => void };
-export type Toast = { id: number; text: string; action?: ToastAction; tone?: "error"; hold?: boolean };
-type ToastOptions = { action?: ToastAction; tone?: "error"; ms?: number; hold?: boolean };
+/** `spoken`: de hele zin voor de schermlezer, als `text` kort is gehouden om de kaart niet te bedekken. */
+export type Toast = { id: number; text: string; spoken?: string; action?: ToastAction; tone?: "error"; hold?: boolean };
+type ToastOptions = { action?: ToastAction; tone?: "error"; ms?: number; hold?: boolean; spoken?: string };
 
 let current: Toast | undefined;
 let timer: number | undefined;
@@ -33,7 +34,7 @@ function display(toast: Toast, ms: number): void {
 /** Laat een melding zien. Geeft het nummer terug, waarmee `hideToast` precies deze weghaalt. */
 export function showToast(text: string, options: ToastOptions = {}): number {
 	const id = ++counter;
-	const toast: Toast = { id, text, action: options.action, tone: options.tone, hold: options.hold };
+	const toast: Toast = { id, text, spoken: options.spoken, action: options.action, tone: options.tone, hold: options.hold };
 	const ms = options.ms ?? (options.tone === "error" ? TOAST_ERROR_MS : options.action ? TOAST_ACTION_MS : TOAST_MS);
 	// Een melding die je nog iets laat doen wordt niet weggeduwd: de nieuwe wacht tot die klaar is.
 	if (current?.hold && !options.hold) {

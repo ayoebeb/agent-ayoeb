@@ -12,10 +12,12 @@ import { buildVoorJou, waitCount } from "./voor-jou";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "../../../../backend/internal/service/stand/testdata/waiting_count_cases.json"), "utf8")) as {
-	cases: { name: string; items: Record<string, unknown>[]; derivedWaits: number; expected: number }[];
+	cases: { name: string; now?: string; items: Record<string, unknown>[]; derivedWaits: number; expected: number }[];
 };
 
-const NOW = Date.parse("2027-01-13T12:00:00Z");
+// The cases are written in UTC days, and a card put off returns on the next local day: count in UTC.
+process.env.TZ = "UTC";
+const DEFAULT_NOW = "2027-01-01T13:00:00Z";
 
 const stand = (raw: Record<string, unknown>): StandItem =>
 	({
@@ -31,7 +33,7 @@ describe("what waits on you is counted the same by the phone and by the daemon",
 	for (const testCase of fixture.cases) {
 		it(testCase.name, () => {
 			const data: StandData = { items: testCase.items.map(stand), auto: Array.from({ length: testCase.derivedWaits }, (_, index) => derived(index)) };
-			expect(waitCount(buildVoorJou({ data, now: NOW, hidden: new Set() }))).toBe(testCase.expected);
+			expect(waitCount(buildVoorJou({ data, now: Date.parse(testCase.now ?? DEFAULT_NOW), hidden: new Set() }))).toBe(testCase.expected);
 		});
 	}
 });

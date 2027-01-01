@@ -24,6 +24,61 @@ It is a thin client of the daemon's **Connect Mobile** listener, like
 | Chats | One chat per project orchestrator on this PC, last message and age. A chat shows bubbles, refreshed every 2.5 s while open, and a send box. | `GET /api/v1/orchestrators`, `/projects`, `/sessions/{id}/conversation`, `POST .../conversation/messages` |
 | Workers | Running workers with a status dot, project and age. **+ New task** picks a project and starts a worker. | `GET /api/v1/sessions?active=true&kind=worker`, `POST /api/v1/orchestrators/delegate` |
 
+## Doorlopen (the swipe deck)
+
+**Voor jou** shows a **Loop ze door** button with the count when two or more cards wait. It
+opens a full-height page (`screens/DeckPage.tsx`, the normal way back) with one large card
+on top, the next two just visible behind it and "3 van 7". The order is the order of Voor
+jou, fixed when the page opens: a card that arrives later goes to the back, a card answered
+on the PC only disappears from the rest, and the card in hand never moves.
+
+| Swipe right (do it) | What happens |
+| --- | --- |
+| Card with a recommended option | That option is the answer (5 seconds **Ongedaan maken**, like any answer). The label on the card names it. |
+| Card that asks "Weet je het zeker?" | That step opens; one swipe never completes it. |
+| Options without a recommended one, or a question for words | The card opens; nothing is guessed. |
+| Test or do card (also with options) | The card opens with its steps, link and command and **Gedaan**; a swipe never says it is done. |
+| Derived card (worker approval, usage limit, parked Autopilot) | The card opens; nothing is approved by swipe. |
+
+**Swipe left (Volgende keer)** sets the card aside with the existing `keep` call (5 seconds
+undo). A derived card cannot be kept and is only skipped in this round. Two large buttons and
+the arrow keys do the same as the swipes (VoiceOver names the action and the card). Tap opens
+the whole card (`ItemPage`), back returns to the same spot. The end says "Klaar. 4 gedaan, 3
+voor de volgende keer" and nothing else: no streaks, no counters.
+
+- **Postponed cards return by themselves.** `isSetAside` (`lib/voor-jou.ts`) and the daemon's
+  `CountWaiting` (`service/stand/count.go`) read the same rule from `keptAt` alone, so nothing
+  new is stored: a kept card that has not changed stays under **Later** until 05:00, then
+  waits again. The day starts at 05:00, not at midnight, so a card set aside at 23:55 does not
+  come back at 00:00. The phone uses its own clock, the daemon the PC's. Both read
+  `testdata/waiting_count_cases.json`. On the desktop `keptAt` keeps its meaning (the card is
+  still needed, so it is not marked as stale); it does not hide the card there.
+- **Feel.** Touch events like the pages (`lib/panel.ts`): the card follows the finger one to
+  one, a flick counts by velocity (`swipeVerdict` in `lib/deck.ts`), a vertical move scrolls a
+  long card, and a touch within 20 px of the left edge is left to iOS's back gesture. The swipe
+  counts at the moment the finger lifts: the card hands itself to a separate flying copy
+  (`Flyer`) and the next card can be grabbed at once, so two quick swipes in a row both count,
+  and a card never acts twice. A card that is flying cannot be caught; **Ongedaan maken** is the
+  way back. A cancelled touch (a call, a system gesture, a second finger) always springs back
+  and does nothing, also after a fast drag. The label sits at the bottom of the card, upright,
+  on the side the card came from (right swipe: left side; left swipe: right side), so it stays
+  on screen at the commit distance on 375 and 430 px wide screens (`lib/deck-layout.test.ts`).
+  Every card is opaque: depth is scale, offset and a dim layer in the background colour, in
+  both themes. Only `transform` and `opacity` animate. With reduced motion the card still
+  follows the finger, and the move away is a short fade.
+- **Undo toast.** Short: the answer or **Volgende keer** with **Ongedaan maken**, at most two
+  lines and without the card title. Screen readers get the full sentence with the title.
+- **Failure and offline.** A failed send brings the card back on top with the normal failure
+  line; offline sends nothing and the card springs back with the normal message.
+
+## Uitleg on a card
+
+`ItemPage` (so also from a notification or a row under Daarna) shows an **Uitleg** section: the
+orchestrator's reply in the chat turn that wrote the card, like the desktop's
+`StandExplanation`. The phone reads it from `GET /api/v1/sessions/{id}/conversation`
+(`lib/explanation.ts`), paging back until the turn is whole. A long text starts as its first
+lines with **Toon meer**. Cards without a turn say so quietly.
+
 The password is typed once and kept in the phone browser's own storage. **Connection**
 in the header (the PC online/offline pill) has Log out. If the password is changed on the
 PC, the app returns to the password screen.

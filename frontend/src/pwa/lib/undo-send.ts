@@ -16,6 +16,14 @@ type Held = {
 	send: () => Promise<unknown>;
 	/** Bij "Opnieuw": eerst kijken of de vraag nog dezelfde is. Zonder dit gaat `send` gewoon opnieuw. */
 	resend?: () => Promise<unknown>;
+	/** De regel van de melding met "Ongedaan maken". Zonder dit: "Verstuurd: {label}". */
+	message?: string;
+	/** De hele zin voor de schermlezer, als `message` kort is. */
+	spoken?: string;
+	/** Gebeurt als je het ongedaan maakt, zodat wie de kaart vasthield hem terug kan zetten. */
+	onUndo?: () => void;
+	/** Gebeurt als versturen mislukt: de kaart komt terug en zegt het zelf. */
+	onFail?: () => void;
 	state: "held" | "sending" | "done";
 	timer: number | undefined;
 	toast: number;
@@ -94,6 +102,7 @@ async function commit(entry: Held): Promise<void> {
 		// Opnieuw proberen kijkt eerst of de vraag nog dezelfde is. Is hij veranderd, dan is dit antwoord niet meer goed.
 		const retry = () => holdSend({ key: entry.key, label: entry.label, send: entry.resend ?? entry.send, resend: entry.resend, now: true });
 		const reason = failure instanceof NotSent ? failure.message : undefined;
+		entry.onFail?.();
 		failures.set(entry.key, { label: entry.label, retry, dismiss: () => clearFailure(entry.key), reason });
 		// De kaart komt terug en zegt het zelf. Is zijn foutregel niet te zien (je zit in een chat, op een andere tab, of de kaart
 		// staat niet bovenaan), dan zegt een melding het, die je kunt sluiten. Nooit allebei: dezelfde tekst twee keer is ruis.
@@ -112,19 +121,39 @@ async function commit(entry: Held): Promise<void> {
  * Houdt een antwoord 5 seconden vast en laat een melding met "Ongedaan" zien.
  * `now` stuurt het meteen (voor "Opnieuw" na een mislukte poging).
  */
-export function holdSend({ key, label, send, resend, now = false }: { key: string; label: string; send: () => Promise<unknown>; resend?: () => Promise<unknown>; now?: boolean }): void {
+export function holdSend({
+	key,
+	label,
+	send,
+	resend,
+	now = false,
+	message,
+	spoken,
+	onUndo,
+	onFail,
+}: {
+	key: string;
+	label: string;
+	send: () => Promise<unknown>;
+	resend?: () => Promise<unknown>;
+	now?: boolean;
+	message?: string;
+	spoken?: string;
+	onUndo?: () => void;
+	onFail?: () => void;
+}): void {
 	// Een volgend antwoord duwt het vorige eerst de deur uit.
 	if (held) void commit(held);
 	failures.delete(key);
 	hiding.add(key);
 	publish();
-	const entry: Held = { key, label, send, resend, state: "held", timer: undefined, toast: 0 };
+	const entry: Held = { key, label, send, resend, message, spoken, onUndo, onFail, state: "held", timer: undefined, toast: 0 };
 	if (now) {
 		void commit(entry);
 		return;
 	}
 	held = entry;
-	entry.toast = showToast(`Verstuurd: ${label}`, { action: { label: "Ongedaan maken", run: () => undo(entry) }, ms: UNDO_MS, hold: true });
+	entry.toast = showToast(message ?? `Verstuurd: ${label}`, { spoken, action: { label: "Ongedaan maken", run: () => undo(entry) }, ms: UNDO_MS, hold: true });
 	entry.timer = window.setTimeout(() => void commit(entry), UNDO_MS);
 }
 
@@ -136,6 +165,7 @@ function undo(entry: Held): void {
 	hiding.delete(entry.key);
 	hideToast(entry.toast);
 	publish();
+	entry.onUndo?.();
 }
 
 /** Verstuurt wat nog wacht, meteen. */

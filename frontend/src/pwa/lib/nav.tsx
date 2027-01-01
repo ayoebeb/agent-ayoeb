@@ -10,6 +10,7 @@ export type PageSpec = { id: number } & (
 	| { kind: "project"; projectId: string }
 	| { kind: "item"; key: string }
 	| { kind: "usage" }
+	| { kind: "deck" }
 	| { kind: "file"; file: FileRef; title?: string }
 );
 
@@ -23,6 +24,8 @@ export type Nav = {
 	openProject: (projectId: string) => void;
 	openItem: (key: string) => void;
 	openUsage: () => void;
+	/** Doorlopen: de kaarten die wachten, één voor één. */
+	openDeck: () => void;
 	openFile: (file: FileRef, title?: string) => void;
 	openSheet: (sheet: SheetSpec) => void;
 	/** Sluit het bovenste scherm met zijn eigen animatie. */
