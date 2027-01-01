@@ -1373,6 +1373,36 @@ describe("SessionView", () => {
 		await waitFor(() => expect(chatViewPostMock.mock.calls.filter(([, input]) => !input.body.active)).toHaveLength(2));
 	});
 
+	it("lets Chat sleep while the window is hidden and wakes it when the window returns", async () => {
+		workerSession("sess-1").mode = "chat";
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const setVisibility = (state: "hidden" | "visible") => {
+			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			const posts = (active: boolean) => chatViewPostMock.mock.calls.filter(([, input]) => input.body.active === active).length;
+			await vi.waitFor(() => expect(posts(true)).toBe(1));
+
+			setVisibility("hidden");
+			await vi.waitFor(() => expect(posts(false)).toBe(1));
+			const afterHide = chatViewPostMock.mock.calls.length;
+			// A hidden window renews nothing, however long it stays hidden.
+			await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+			expect(chatViewPostMock.mock.calls.length).toBe(afterHide);
+
+			setVisibility("visible");
+			await vi.waitFor(() => expect(posts(true)).toBe(2));
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			await vi.waitFor(() => expect(posts(true)).toBe(3));
+			view.unmount();
+		} finally {
+			Reflect.deleteProperty(document, "visibilityState");
+			vi.useRealTimers();
+		}
+	});
+
 	it("reloads Chat history on open only while the cached chat is not ready", async () => {
 		workerSession("sess-1").mode = "chat";
 		for (const [state, reloads] of [["ready", 0], ["hibernated", 1]] as const) {

@@ -1561,9 +1561,14 @@ export function SessionView({ sessionId, projectId, hostId }: SessionViewProps) 
 				if (active && left) void setViewActive(false).catch(() => {});
 			}
 		};
+		// A window nobody can see (minimized, hidden in the tray) is not a view: its
+		// lease would keep the provider awake for as long as the app runs, days on
+		// end. Hidden releases the lease; showing the window takes it again, which
+		// wakes a chat that fell asleep meanwhile.
+		const windowHidden = () => document.visibilityState === "hidden";
 		const renewView = () => {
 			pending = pending.catch(() => {}).then(() => {
-				return left ? undefined : setViewActive(true);
+				return left || windowHidden() ? undefined : setViewActive(true);
 			});
 			return pending;
 		};
@@ -1571,11 +1576,24 @@ export function SessionView({ sessionId, projectId, hostId }: SessionViewProps) 
 			if (left || hostId) return;
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 		};
+		const onVisibilityChange = () => {
+			if (left) return;
+			if (windowHidden()) {
+				// The chat may sleep now; reading it again on return is the wake's refresh.
+				refreshed = false;
+				pending = pending.catch(() => {}).then(() => (windowHidden() ? setViewActive(false) : undefined));
+				void pending.catch(() => {});
+				return;
+			}
+			void renewView().catch(refreshAfterWakeError);
+		};
 		void renewView().catch(refreshAfterWakeError);
 		const renewal = window.setInterval(() => { void renewView().catch(refreshAfterWakeError); }, 10_000);
+		document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			left = true;
 			window.clearInterval(renewal);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
 			void setViewActive(false).catch(() => {});
 		};
 	}, [chatViewActive, hostId, queryClient, sessionId]);

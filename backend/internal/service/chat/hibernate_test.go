@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,6 +236,89 @@ func TestHibernateChatKeepsBackgroundWorkAlive(t *testing.T) {
 				t.Fatalf("background work ended: stopped=%v err=%v calls=%d", stopped, err, conv.calls.Load())
 			}
 		})
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) count(substr string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.Count(b.buf.String(), substr)
+}
+
+// A worker chat that stayed awake for days left nothing in the log to say why.
+// A chat quiet for a long time that is still kept awake is logged once with the
+// reason, and again only when the reason changes.
+func TestHibernateChatLogsOnceWhyAQuietChatStaysAwake(t *testing.T) {
+	var logs lockedBuffer
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return true }
+		opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	ctx := context.Background()
+	quiet := func(ago time.Duration) {
+		rec, _, err := h.st.GetSession(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Activity.LastActivityAt = h.now().Add(-ago)
+		if err := h.st.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func() {
+		t.Helper()
+		if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || slept {
+			t.Fatalf("sweep: slept=%v err=%v", slept, err)
+		}
+	}
+
+	// Recently quiet and blocked: an ordinary busy moment, nothing to log.
+	conv.backgroundRunning = true
+	sweep()
+	if got := logs.count("idle chat kept awake"); got != 0 {
+		t.Fatalf("logged %d times for a chat quiet for only 90 s, want 0", got)
+	}
+
+	quiet(time.Hour)
+	for range 3 {
+		sweep()
+	}
+	if got := logs.count("idle chat kept awake"); got != 1 {
+		t.Fatalf("logged %d times over three sweeps blocked by background work, want 1", got)
+	}
+	if got := logs.count("provider reports background work"); got != 1 {
+		t.Fatalf("log does not name the provider's background work: %d", got)
+	}
+
+	// A different reason is logged again.
+	conv.backgroundRunning = false
+	if err := h.svc.SetChatView(ctx, testSession, "view-1", true); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	sweep()
+	if got := logs.count("idle chat kept awake"); got != 2 || logs.count("a chat view is open") != 1 {
+		t.Fatalf("second reason: total logs %d, view logs %d, want 2 and 1", got, logs.count("a chat view is open"))
+	}
+
+	// Once the chat sleeps the note is forgotten, so a later block logs afresh.
+	if err := h.svc.SetChatView(ctx, testSession, "view-1", false); err != nil {
+		t.Fatal(err)
+	}
+	h.clock = h.clock.Add(time.Minute)
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
+		t.Fatalf("after the view closed: slept=%v err=%v", slept, err)
 	}
 }
 
