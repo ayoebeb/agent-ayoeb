@@ -310,6 +310,24 @@ describe("ongedaan maken, mislukken en geen verbinding", () => {
 		expect(screen.getByText("1 van 2")).toBeInTheDocument();
 	});
 
+	it("laat ook de laatste kaart wegvliegen en laat na Ongedaan maken geen vlucht achter", async () => {
+		signedIn();
+		fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: {}, [`POST ${keepPath("f1")}`]: {} });
+		renderApp();
+		await openDeck();
+		const played = watchAnimations();
+		swipe(await named(/Kaart 1 van 2/), 100, 500);
+		// De laatste kaart: het eindscherm staat er al, en de kaart vliegt er nog overheen weg.
+		swipe(await named(/Kaart 2 van 2: Een andere vraag/), 500, 100);
+		await waitFor(() => expect(document.querySelector(".pwa-dk-end")).not.toBeNull());
+		await waitFor(() => expect(document.querySelector('article[data-flying="left"]')).not.toBeNull());
+		expect(played.some((entry) => (entry.el as HTMLElement).dataset.flying === "left")).toBe(true);
+		// Ongedaan maken brengt de kaart terug, en de vlucht speelt niet opnieuw over hem heen.
+		await userEvent.click(screen.getByRole("button", { name: "Ongedaan maken" }));
+		expect(await named(/Kaart 2 van 2: Een andere vraag/)).toBeInTheDocument();
+		await waitFor(() => expect(document.querySelector("[data-flying]")).toBeNull());
+	});
+
 	it("zet de kaart terug met de bekende foutregel als het versturen mislukt", async () => {
 		signedIn();
 		fakePc({ ...stand([card(), filler()]), [`POST ${answerPath("q1")}`]: () => errorReply(500, "BOOM", "stuk") });

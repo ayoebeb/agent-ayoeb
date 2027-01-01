@@ -2062,6 +2062,7 @@ html[data-kb] .pwa-sb {
 	gap: 12px;
 	/* Links en rechts meer dan de rand van iOS (20px): een veeg van de rand is altijd "terug". */
 	padding: 58px 22px var(--sb);
+	position: relative;
 }
 
 .pwa-dk-pos {
@@ -2258,6 +2259,24 @@ html[data-kb] .pwa-sb {
 	margin: auto 0;
 	padding: 0 6px;
 	text-align: center;
+}
+
+/* Klaar: de stapel blijft op zijn plek, zodat de laatste kaart er nog af kan vliegen; de tekst ligt eroverheen. */
+.pwa-dk[data-end] .pwa-dk-end {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	padding: 58px 28px var(--sb);
+	align-content: center;
+	z-index: 4;
+}
+
+.pwa-dk [data-idle] {
+	visibility: hidden;
+}
+
+.pwa-dk-all[data-idle] {
+	display: block;
 }
 
 .pwa-dk-end h2 {
