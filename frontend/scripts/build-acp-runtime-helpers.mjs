@@ -197,6 +197,14 @@ function collapseWhitespace(text) {
 // task has already left the registry, so the SDK's last reported state is the
 // only signal that the agent is still working. A query that never reports idle
 // again keeps its host awake, which is the safe side.
+//
+// Session wake-ups (ScheduleWakeup, CronCreate, the loop skill) live only in the
+// Claude Code process and are lost when it stops, yet they are no background
+// task and no SDK state. The SDK lists them as `session_crons` on every Stop
+// hook, so a Stop hook records the list when each turn ends and the check holds
+// the session while one is pending. A one-shot wake-up is pending until its fire
+// time has passed; a recurring one while the last list held it. Both are bounded,
+// so a list that nothing refreshes cannot keep a session awake for ever.
 export function patchClaudeHibernationCheck(adapterPath) {
 	let source = readFileSync(adapterPath, "utf8");
 	const method = '"_ao/session/can_hibernate"';
@@ -204,11 +212,22 @@ export function patchClaudeHibernationCheck(adapterPath) {
 	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
 	// task_updated and task_notification both drop a finished task.
 	const ended = "session.liveBackgroundTasks.delete(message.task_id);";
+	const stopHooks = /\.\.\.\(fileChangeAuditSupport\s*\?\s*\{\s*Stop:\s*\[\s*\.\.\.\(userProvidedOptions\?\.hooks\?\.Stop \|\| \[\]\),\s*\{ hooks: \[fileChangeAuditSupport\.stopHook\] \},\s*\],\s*\}\s*:\s*\{\}\),/;
 	if (!source.includes(marker) || !source.includes("session.liveBackgroundTasks.set(message.task_id") ||
-		!source.includes("session.lastSessionState = message.state;") || source.split(ended).length !== 3) {
+		!source.includes("session.lastSessionState = message.state;") || source.split(ended).length !== 3 ||
+		!stopHooks.test(source)) {
 		throw new Error("claude-agent-acp no longer matches AO's native-task hibernation check");
 	}
 	source = source.replaceAll(ended, `${ended} session.aoTaskEndedAt = Date.now();`);
+	source = source.replace(stopHooks, () => `Stop: [
+                    ...(userProvidedOptions?.hooks?.Stop || []),
+                    ...(fileChangeAuditSupport ? [{ hooks: [fileChangeAuditSupport.stopHook] }] : []),
+                    { hooks: [async (input) => {
+                        const current = this.sessions[sessionId];
+                        if (current) current.aoSessionCrons = { at: Date.now(), list: Array.isArray(input?.session_crons) ? input.session_crons : [] };
+                        return {};
+                    }] },
+                ],`);
 	const registration = `.onRequest(${method}, { parse: params => params }, (ctx) => {
             const id = ctx.params?.sessionId;
             const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
@@ -220,7 +239,23 @@ export function patchClaudeHibernationCheck(adapterPath) {
             // task leaves the registry (measured on Claude Code 2.1.296).
             // ponytail: a fixed hold; a slower CLI needs a pending-cycle signal.
             const cyclePending = Date.now() - (session.aoTaskEndedAt ?? 0) < 10000;
-            return { canHibernate: sdkIdle && !cyclePending && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
+            // A wake-up the session planned for itself (ScheduleWakeup, CronCreate,
+            // the loop skill) dies with the process. One-shot: pending until its
+            // fire time passed 10 minutes ago, read from "m h dom mon *"; an
+            // unreadable time holds for a day. Recurring: pending for 8 days after
+            // the list that held it, as Claude Code retires them within a week.
+            const crons = session.aoSessionCrons;
+            const now = Date.now();
+            const wakeupPending = !!crons && crons.list.some(cron => {
+                if (cron?.recurring) return now - crons.at < 8 * 86400000;
+                const [minute, hour, day, month] = String(cron?.schedule ?? "").split(/\\s+/).map(Number);
+                if ([minute, hour, day, month].some(field => !Number.isInteger(field))) return now - crons.at < 86400000;
+                const recordedAt = new Date(crons.at);
+                let fire = new Date(recordedAt.getFullYear(), month - 1, day, hour, minute);
+                if (fire < recordedAt) fire = new Date(recordedAt.getFullYear() + 1, month - 1, day, hour, minute);
+                return now < fire.getTime() + 600000;
+            });
+            return { canHibernate: sdkIdle && !cyclePending && !wakeupPending && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
         })
         `;
 	writeFileSync(adapterPath, source.replace(marker, registration + marker));
