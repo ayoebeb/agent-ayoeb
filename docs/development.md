@@ -247,7 +247,8 @@ go run ./cmd/ao --help
 - Backend tests use `httptest.Server` and injected fakes. They do not require a
   real daemon.
 - Run the narrowest relevant test suite first (e.g. `go test ./internal/cli/`),
-  then the full suite.
+  then stop: CI runs the full suite. Run a complete local suite only in the cases
+  listed in `AGENTS.md` (PR hygiene).
 
 ### Frontend
 
