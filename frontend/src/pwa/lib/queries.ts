@@ -146,10 +146,12 @@ export function useSendMessage(sessionId: string) {
 		mutationFn: async ({ text, attachments = [] }: { text: string; attachments?: Outgoing[] }) => {
 			const images = attachments.flatMap((entry) => (entry.kind === "image" ? [entry.image] : []));
 			const files = attachments.flatMap((entry) => (entry.kind === "file" ? [entry.file] : []));
-			// Files first: the message names the places they were put in, so the agent can open them.
-			let body = text || (images.length > 0 && files.length === 0 ? "(photo)" : text);
-			if (files.length > 0) {
-				const staged = await api.post<{ paths: string[] }>(`${sessionPath(sessionId)}/attachments`, { attachments: files });
+			// Files and photos first: the message names the places they were put in, so the agent can open them
+			// and the bubble can show them (a photo that only travels inside the message has nothing to show).
+			let body = text;
+			const toStage = [...images, ...files];
+			if (toStage.length > 0) {
+				const staged = await api.post<{ paths: string[] }>(`${sessionPath(sessionId)}/attachments`, { attachments: toStage }, images.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
 				body = withAttachmentReferences(text, staged.paths);
 			}
 			return api.post(

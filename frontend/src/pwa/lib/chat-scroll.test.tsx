@@ -169,3 +169,21 @@ describe("fitHeight", () => {
 		box.remove();
 	});
 });
+
+describe("useChatScroll when a picture finishes loading", () => {
+	it("stays at the bottom when a picture grows the chat, and leaves a reader who scrolled up alone", () => {
+		const chat = mount();
+		chat.rerender("b"); // at the bottom
+		const image = document.createElement("img");
+		chat.scroller.firstElementChild!.appendChild(image);
+		chat.grow(420); // the picture got its height
+		act(() => void image.dispatchEvent(new Event("load")));
+		expect(chat.top()).toBe(3420);
+
+		chat.setTop(500); // the reader scrolled up
+		chat.grow(400);
+		act(() => void chat.scroller.dispatchEvent(new Event("scroll")));
+		act(() => void image.dispatchEvent(new Event("load")));
+		expect(chat.top()).toBe(500);
+	});
+});

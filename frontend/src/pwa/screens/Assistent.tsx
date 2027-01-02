@@ -7,8 +7,8 @@ import { useAssistant, useAssistantActions } from "../lib/assistant";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { showToast } from "../lib/toast";
 
-/** Drie voorbeelden in gewone woorden. Een tik zet de tekst in het invoervak; verstuurd wordt er pas als jij dat doet. */
-export const EXAMPLES = ["Wat staat er open?", "Onthoud dat ", "Maak een foto van een bon"] as const;
+/** Drie voorbeelden in gewone woorden. Een tik zet de tekst in het invoervak (verstuurd wordt er pas als jij dat doet), of opent de fotokiezer. */
+export const EXAMPLES: readonly { label: string; text?: string }[] = [{ label: "Wat staat er open?", text: "Wat staat er open?" }, { label: "Onthoud dat", text: "Onthoud dat " }, { label: "Maak een foto van een bon" }];
 
 /**
  * Het tabblad Assistent is het gesprek met je assistent: de chat met zijn invoervak (typen, dicteren met de microfoon van je
@@ -48,18 +48,18 @@ export function Assistent() {
 		);
 	}
 
-	if (!state.sessionId) return <p className="pwa-note">Je assistent wordt gestart…</p>;
+	if (!state.sessionId) return <p className="pwa-note">Je assistent start op…</p>;
 
 	return (
 		<ChatView
 			assistant
-			empty={(fill) => (
+			empty={({ fill, pickPhoto }) => (
 				<div className="pwa-ex">
 					<p>Vraag iets, of vertel wat hij moet onthouden. Probeer bijvoorbeeld:</p>
 					<div aria-label="Voorbeelden" className="pwa-chips" role="group">
 						{EXAMPLES.map((example) => (
-							<button className="pwa-chip" key={example} onClick={() => fill(example)} type="button">
-								{example.trim()}
+							<button className="pwa-chip" key={example.label} onClick={() => (example.text === undefined ? pickPhoto() : fill(example.text))} type="button">
+								{example.label}
 							</button>
 						))}
 					</div>

@@ -18,9 +18,10 @@ export function Thumbs({ items, onRemove }: { items: Thumb[]; onRemove: (id: str
 }
 
 /** Verborgen bestandskiezer met een knop. De iPhone biedt zelf "Maak foto", "Fotobibliotheek" en "Kies bestand" aan. */
-export function PhotoPicker({ onFiles, label = "Foto toevoegen", accept = "image/*", multiple = true, children }: { onFiles: (files: File[]) => void; label?: string; accept?: string; multiple?: boolean; children?: (open: () => void) => React.ReactNode }) {
+export function PhotoPicker({ onFiles, label = "Foto toevoegen", accept = "image/*", multiple = true, openRef, children }: { onFiles: (files: File[]) => void; label?: string; accept?: string; multiple?: boolean; /** Geeft een ander deel van het scherm de kiezer te openen (een voorbeeld dat "Maak een foto" zegt). */ openRef?: { current: (() => void) | null }; children?: (open: () => void) => React.ReactNode }) {
 	const input = useRef<HTMLInputElement>(null);
 	const open = () => input.current?.click();
+	if (openRef) openRef.current = open;
 	return (
 		<>
 			<input

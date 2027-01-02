@@ -20,6 +20,7 @@ import { watchBackground } from "./lib/undo-send";
 import { useNotifications } from "./lib/use-notifications";
 import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
+import { useAssistantSessionId } from "./lib/assistant";
 import { Assistent } from "./screens/Assistent";
 import { AssistentSheet } from "./screens/AssistentSheet";
 import { Chats } from "./screens/Chats";
@@ -102,6 +103,10 @@ function Shell() {
 	const els = useRef(new Map<number, HTMLElement>());
 	const closers = useRef(new Map<number, () => void>());
 	const { model, stand } = useVoorJou();
+	// De chat van je assistent is het tabblad Assistent, nooit een gewone chatpagina met een ander invoervak.
+	const assistantId = useAssistantSessionId();
+	const assistantRef = useRef(assistantId);
+	assistantRef.current = assistantId;
 
 	useEffect(() => {
 		preloadMarkdown();
@@ -124,8 +129,14 @@ function Shell() {
 
 	// Het tabblad en de chat bovenop blijven op deze telefoon bewaard, zodat een door iOS weggegooide pagina terugkomt op dezelfde plek.
 	const topChat = [...pages].reverse().find((page) => page.kind === "chat");
-	const topChatId = topChat?.kind === "chat" ? topChat.sessionId : undefined;
+	const topChatId = topChat?.kind === "chat" && topChat.sessionId !== assistantId ? topChat.sessionId : undefined;
 	const topChatTitle = topChat?.kind === "chat" ? topChat.title : undefined;
+	// Een chatpagina van je assistent die van vóór de herstart is bewaard, wordt het tabblad.
+	useEffect(() => {
+		if (!assistantId || !pages.some((page) => page.kind === "chat" && page.sessionId === assistantId)) return;
+		setPages((current) => current.filter((page) => !(page.kind === "chat" && page.sessionId === assistantId)));
+		setTab("assistent");
+	}, [assistantId, pages]);
 	useEffect(() => {
 		writeView({ tab, chat: topChatId ? { sessionId: topChatId, title: topChatTitle } : undefined });
 	}, [tab, topChatId, topChatTitle]);
@@ -153,6 +164,11 @@ function Shell() {
 				setTab(next);
 			},
 			openChat: (sessionId, title, projectId) => {
+				if (sessionId === assistantRef.current) {
+					setPages([]);
+					setTab("assistent");
+					return;
+				}
 				const current = pagesRef.current;
 				const below = current.at(-2);
 				// "Naar de chat" vanaf een scherm dat uit die chat kwam, is gewoon terug.

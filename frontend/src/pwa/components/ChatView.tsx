@@ -8,7 +8,7 @@ import { Offline } from "./Offline";
 import { PhotoPicker, Thumbs } from "./Photos";
 import { ChatCard } from "./ChatCard";
 import { ApiError, describeError, describeSendFailure, PlainError, type ConversationMessage } from "../lib/api";
-import { CAPTURE_DRAFT_KEY, captureFailureLine, MAX_CAPTURE_PHOTOS, MAX_CAPTURE_PHOTO_BYTES, useAssistantCapture } from "../lib/assistant";
+import { CAPTURE_DRAFT_KEY, captureFailureLine, isStarting, MAX_CAPTURE_PHOTOS, MAX_CAPTURE_PHOTO_BYTES, startupTiming, useAssistantCapture } from "../lib/assistant";
 import { fitHeight, useChatScroll } from "../lib/chat-scroll";
 import { cardsForChat, LOOSE_CARDS_SHOWN } from "../lib/chat-cards";
 import { chatDraftKey, useDraft } from "../lib/drafts";
@@ -18,7 +18,8 @@ import { useConversation, useInterrupt, useSendMessage } from "../lib/queries";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { markSeen } from "../lib/seen";
 import { showToast } from "../lib/toast";
-import { pickFile, type Picked } from "../lib/upload";
+import { usePickedFiles } from "../lib/photo-drafts";
+import { pickFile } from "../lib/upload";
 import { useWorkspaceLookup } from "../lib/use-file";
 import { useVoorJou } from "../lib/use-voor-jou";
 
@@ -37,8 +38,8 @@ export type ChatViewProps = {
 	 * je tekst blijft staan als je pc niet bereikbaar is) en alleen foto's kunnen mee.
 	 */
 	assistant?: boolean;
-	/** Wat er staat zolang er nog geen bericht is. Krijgt een functie die tekst in het invoervak zet. */
-	empty?: (fill: (text: string) => void) => ReactNode;
+	/** Wat er staat zolang er nog geen bericht is. Krijgt wat een voorbeeld mag doen: tekst in het invoervak zetten, of de fotokiezer openen. */
+	empty?: (actions: { fill: (text: string) => void; pickPhoto: () => void }) => ReactNode;
 };
 
 /**
@@ -51,11 +52,23 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 	const capture = useAssistantCapture();
 	const interrupt = useInterrupt(sessionId);
 	const { online } = useReach();
-	const lookup = useWorkspaceLookup(sessionId);
+	// De chat van je assistent heeft geen bestanden om te laten zien: daar vraagt de telefoon er ook niet naar.
+	const lookup = useWorkspaceLookup(assistant ? undefined : sessionId);
 	const scope = useMemo(() => ({ sessionId, lookup }), [sessionId, lookup]);
 	// Wat je typt blijft per chat bewaard: terug, een veeg, de app sluiten of een andere chat laten het staan. Pas als het bericht aankwam gaat het weg.
-	const { text: draft, change: setDraft, park: parkDraft, finish: finishDraft, restore: restoreDraft } = useDraft(assistant ? CAPTURE_DRAFT_KEY : chatDraftKey(sessionId));
-	const [picked, setPicked] = useState<Picked[]>([]);
+	const draftKey = assistant ? CAPTURE_DRAFT_KEY : chatDraftKey(sessionId);
+	const { text: draft, change: setDraft, park: parkDraft, finish: finishDraft, restore: restoreDraft } = useDraft(draftKey);
+	// De foto's die je koos horen bij het concept en blijven ook na een herstart van de app.
+	const { picked, set: setPicked, park: parkPicked, finish: finishPicked, restore: restorePicked } = usePickedFiles(draftKey);
+	const [starting, setStarting] = useState(false);
+	const unmounted = useRef(false);
+	useEffect(() => {
+		unmounted.current = false;
+		return () => {
+			unmounted.current = true;
+		};
+	}, []);
+	const pickerOpen = useRef<(() => void) | null>(null);
 	const [pickError, setPickError] = useState<string>();
 	const [sent, setSent] = useState<string[]>([]);
 	const box = useRef<HTMLTextAreaElement>(null);
@@ -142,7 +155,7 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 	async function submit(event?: FormEvent) {
 		event?.preventDefault();
 		const text = draft.trim();
-		if ((!text && picked.length === 0) || sender.isPending) return;
+		if ((!text && picked.length === 0) || sender.isPending || starting) return;
 		if (!online) {
 			showToast(assistant ? `${NOT_REACHABLE} Je tekst blijft hier staan.` : NOT_REACHABLE, { tone: "error" });
 			return;
@@ -150,32 +163,52 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 		const attachments = picked;
 		const label = text || (assistant ? (attachments.length === 1 ? "Foto" : `${attachments.length} foto's`) : attachments.map((entry) => entry.name).join(", "));
 		parkDraft();
-		setPicked([]);
+		parkPicked();
 		setSent((current) => [...current, label]);
 		scroll.stick();
 		try {
-			if (assistant) {
-				await capture.mutateAsync({ text, attachments: attachments.flatMap((entry) => (entry.kind === "image" ? [entry.image] : [])) });
-				// De pc heeft het bericht; de vernieuwde chat toont het zelf.
-				setSent((current) => current.filter((entry) => entry !== label));
-			} else {
-				await send.mutateAsync({ text, attachments });
-			}
+			if (assistant) await deliverCapture({ text, attachments: attachments.flatMap((entry) => (entry.kind === "image" ? [entry.image] : [])) });
+			else await send.mutateAsync({ text, attachments });
 			finishDraft(text);
+			finishPicked();
+			// De pc heeft het bericht en de chat is vernieuwd: die toont het zelf, dus het wachtende bericht kan weg.
+			setSent((current) => current.filter((entry) => entry !== label));
 		} catch {
 			// De fout staat eronder; tekst en bestanden gaan terug in het vak, zodat niets verloren gaat.
 			setSent((current) => current.filter((entry) => entry !== label));
 			restoreDraft(text);
-			setPicked(attachments);
+			restorePicked(attachments);
 		}
 	}
 
-	const canSend = (draft.trim().length > 0 || picked.length > 0) && !sender.isPending;
+	/**
+	 * Geeft iets door aan je assistent. Is zijn chat nog aan het starten (net aangezet), dan wacht het bericht en gaat het vanzelf
+	 * weg zodra de chat klaar is, met hetzelfde nummer (de pc ziet het als dezelfde poging). Na een halve minuut is het een gewone fout.
+	 */
+	async function deliverCapture(payload: { text: string; attachments: { mimeType?: string; data: string }[] }) {
+		const since = Date.now();
+		try {
+			for (;;) {
+				try {
+					return await capture.mutateAsync(payload);
+				} catch (failure) {
+					if (!isStarting(failure) || Date.now() - since >= startupTiming.waitMs || unmounted.current) throw failure;
+					setStarting(true);
+					await new Promise((resolve) => window.setTimeout(resolve, startupTiming.retryMs));
+				}
+			}
+		} finally {
+			setStarting(false);
+		}
+	}
+
+	const canSend = (draft.trim().length > 0 || picked.length > 0) && !sender.isPending && !starting;
 	const stopping = busy && !canSend;
 	const fill = (text: string) => {
 		setDraft(text);
 		box.current?.focus();
 	};
+	const assistantStarting = assistant && (starting || (conversation.isError && isStarting(conversation.error)));
 
 	return (
 		<div className="pwa-chat">
@@ -185,9 +218,9 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 				<div aria-live={hidden > 0 ? "off" : "polite"} className="pwa-chat-log" ref={scroll.scrollerRef} role="log">
 					<div className="pwa-ms" ref={scroll.contentRef}>
 						{gone ? <p className="pwa-error" role="alert">Deze chat bestaat niet meer.</p> : null}
-						{conversation.isError && !gone ? <ErrorNotice error={conversation.error} onRetry={() => void conversation.refetch()} retrying={conversation.isFetching} /> : null}
+						{conversation.isError && !gone && !(assistant && isStarting(conversation.error)) ? <ErrorNotice error={conversation.error} onRetry={() => void conversation.refetch()} retrying={conversation.isFetching} /> : null}
 						{conversation.isPending ? <p className="pwa-note">Laden…</p> : null}
-						{conversation.isSuccess && messages.length === 0 && waiting.length === 0 ? (empty ? empty(fill) : <p className="pwa-note">Nog geen berichten. Schrijf er eentje.</p>) : null}
+						{conversation.isSuccess && messages.length === 0 && waiting.length === 0 ? (empty ? empty({ fill, pickPhoto: () => pickerOpen.current?.() }) : <p className="pwa-note">Nog geen berichten. Schrijf er eentje.</p>) : null}
 						{shown.map((message) => (
 							<Fragment key={message.id}>
 								<Bubble fresh={openedAt.current !== null && message.sequence > openedAt.current} message={message} sessionId={sessionId} />
@@ -201,6 +234,7 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 								{text}
 							</div>
 						))}
+						{assistantStarting ? <p className="pwa-note"><Spinner /> Je assistent start op…</p> : null}
 						{busy ? <p className="pwa-note"><Spinner /> Aan het werk…</p> : null}
 						{loose.slice(0, LOOSE_CARDS_SHOWN).map((card) => (
 							<ChatCard card={card} key={`${card.item.projectId}:${card.item.id}`} />
@@ -209,7 +243,7 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 					</div>
 				</div>
 			</LinkScopeContext.Provider>
-			{sender.isError ? (
+			{sender.isError && !starting ? (
 				<p className="pwa-msg-err" role="alert">
 					{assistant ? captureFailureLine(capture.error) : describeSendFailure(send.error)}{" "}
 					<button className="pwa-more" disabled={sender.isPending} onClick={() => void submit()} type="button">Opnieuw</button>
@@ -219,7 +253,7 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 			<form className="pwa-cw" onSubmit={(event) => void submit(event)}>
 				{picked.length > 0 ? <Thumbs items={picked} onRemove={(id) => setPicked((current) => current.filter((entry) => entry.id !== id))} /> : null}
 				<div className="pwa-cm">
-					<PhotoPicker accept={assistant ? "image/*" : ""} label={assistant ? "Foto maken of kiezen" : "Foto of bestand toevoegen"} onFiles={(files) => void addFiles(files)}>
+					<PhotoPicker accept={assistant ? "image/*" : ""} openRef={pickerOpen} label={assistant ? "Foto maken of kiezen" : "Foto of bestand toevoegen"} onFiles={(files) => void addFiles(files)}>
 						{(open) => (
 							<button aria-label={assistant ? "Foto maken of kiezen" : "Foto of bestand toevoegen"} className="pwa-ib" onClick={open} type="button">
 								<Icon name="camera" />
@@ -233,8 +267,8 @@ export function ChatView({ sessionId, top, assistant = false, empty }: ChatViewP
 							<Icon name="stop" />
 						</button>
 					) : (
-						<button aria-busy={sender.isPending} aria-label="Verstuur" className="pwa-go" disabled={!canSend} onMouseDown={(event) => event.preventDefault()} type="submit">
-							{sender.isPending ? <Spinner /> : <Icon name="up" />}
+						<button aria-busy={sender.isPending || starting} aria-label="Verstuur" className="pwa-go" disabled={!canSend} onMouseDown={(event) => event.preventDefault()} type="submit">
+							{sender.isPending || starting ? <Spinner /> : <Icon name="up" />}
 						</button>
 					)}
 				</div>

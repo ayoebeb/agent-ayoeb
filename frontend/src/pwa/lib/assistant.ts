@@ -51,10 +51,19 @@ export const MAX_CAPTURE_PHOTO_BYTES = 6 * 1024 * 1024;
 
 /** Wat er misging bij het doorgeven, in gewone woorden. Je tekst en je foto's staan nog in het vak, dus er is niets kwijt. */
 export function captureFailureLine(failure: unknown): string {
+	if (isStarting(failure)) return "Je assistent is nog niet klaar. Je tekst blijft hier staan; probeer het zo nog eens.";
 	if (failure instanceof ApiError && (failure.isOffline || failure.isUnauthorized || failure.isLockedOut)) return `${describeError(failure)} Je tekst blijft hier staan.`;
 	if (failure instanceof ApiError && failure.code?.startsWith("ASSISTANT_")) return `${describeError(failure)} Je tekst blijft hier staan.`;
 	return "Doorgeven is niet gelukt. Je tekst blijft hier staan; probeer het zo nog eens.";
 }
+
+/**
+ * De chat van je assistent wordt net gestart: de pc zegt dan "nog niet klaar". Dat is geen fout van jou: het bericht wacht en gaat
+ * vanzelf weg zodra de chat klaar is, met hetzelfde nummer. Na `waitMs` is het een gewone fout met Opnieuw.
+ */
+export const STARTING_CODES: ReadonlySet<string> = new Set(["ASSISTANT_NOT_READY", "CHAT_CONTROLLER_NOT_READY"]);
+export const startupTiming = { retryMs: 2_000, waitMs: 30_000 };
+export const isStarting = (failure: unknown): boolean => failure instanceof ApiError && failure.code !== undefined && STARTING_CODES.has(failure.code);
 
 /** De naam van het bewaarde concept van wat je wilt vastleggen. */
 export const CAPTURE_DRAFT_KEY = "assistant-capture";
@@ -98,6 +107,18 @@ export function useAssistantCapture() {
 		// Het bericht staat nu in de chat van je assistent: haal die meteen op, zodat het er staat als het vak leeg is.
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["conversation"] }),
 	});
+}
+
+/** De chat van je assistent, als die er is. Het tabblad vraagt het zelf; elders (een rij in Chats, Voor jou) is het om te weten dat deze chat het tabblad is. Geen eigen verversing. */
+export function useAssistantSessionId(): string | undefined {
+	const { api } = useAppSession();
+	return useQuery({
+		queryKey: ASSISTANT_KEY,
+		queryFn: () => api.get<AssistantState>("/api/v1/assistant"),
+		staleTime: 60_000,
+		retry: false,
+		networkMode: "always",
+	}).data?.sessionId;
 }
 
 /** De regel over het gebruik van vandaag, in gewone woorden. */
