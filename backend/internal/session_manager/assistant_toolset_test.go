@@ -10,12 +10,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// assistantByName treats the session named "Assistent" as the assistant's chat.
-type assistantByName struct{}
+// assistantHooks lets a marked session start, or refuses it with err.
+type assistantHooks struct{ err error }
 
-func (assistantByName) PromptSection(context.Context, domain.SessionRecord) string { return "" }
-func (assistantByName) IsAssistant(rec domain.SessionRecord) bool {
-	return rec.DisplayName == domain.AssistantDisplayName
+func (assistantHooks) PromptSection(context.Context, domain.SessionRecord) string { return "" }
+func (h assistantHooks) MayStart(context.Context, domain.SessionRecord) error     { return h.err }
+
+func closedChatConfig() ports.SpawnConfig {
+	return ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeChat,
+		DisplayName: domain.AssistantDisplayName, DisplayNameExplicit: true, ClosedToolset: true,
+	}
 }
 
 func TestTheAssistantsChatGetsOnlyTheClosedToolServerOnEveryStartAndRestore(t *testing.T) {
@@ -24,15 +29,12 @@ func TestTheAssistantsChatGetsOnlyTheClosedToolServerOnEveryStartAndRestore(t *t
 	exe, _ := filepath.Abs("ao-test-binary")
 	mgr.executable = func() (string, error) { return exe, nil }
 	mgr.runFilePath = "/ao-test/running.json"
-	mgr.SetAssistantHooks(assistantByName{})
+	mgr.SetAssistantHooks(assistantHooks{})
 	// Computer use on must not add its tools to the assistant.
 	mgr.SetComputerUseEnabled(func(context.Context) bool { return true })
 	ctx := context.Background()
 
-	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
-		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeChat,
-		DisplayName: domain.AssistantDisplayName, DisplayNameExplicit: true,
-	})
+	rec, _, _, err := mgr.Spawn(ctx, closedChatConfig())
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
@@ -59,11 +61,81 @@ func TestTheAssistantsChatGetsOnlyTheClosedToolServerOnEveryStartAndRestore(t *t
 	}
 }
 
+func TestAMarkedSessionThatMayNotStartIsNeverLaunchedWithMoreTools(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the assistant refuses it", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		mgr, _, _ := newChatManager(launcher)
+		mgr.SetAssistantHooks(assistantHooks{err: errors.New("no")})
+		if _, _, _, err := mgr.Spawn(ctx, closedChatConfig()); err == nil {
+			t.Fatal("a marked session must not start when the hook refuses it")
+		}
+		if len(launcher.started) != 0 {
+			t.Fatal("nothing may be launched")
+		}
+	})
+	t.Run("no hooks at all", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		mgr, _, _ := newChatManager(launcher)
+		if _, _, _, err := mgr.Spawn(ctx, closedChatConfig()); err == nil {
+			t.Fatal("a marked session must not start without the assistant's hooks")
+		}
+		if len(launcher.started) != 0 {
+			t.Fatal("nothing may be launched")
+		}
+	})
+	t.Run("another harness", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		mgr, _, _ := newChatManager(launcher)
+		mgr.SetAssistantHooks(assistantHooks{})
+		cfg := closedChatConfig()
+		cfg.Harness = domain.HarnessCodex
+		if _, _, _, err := mgr.Spawn(ctx, cfg); err == nil {
+			t.Fatal("only Claude Code can close its toolset")
+		}
+		if len(launcher.started) != 0 {
+			t.Fatal("nothing may be launched")
+		}
+	})
+	t.Run("no way to find the ao program", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		mgr, _, _ := newChatManager(launcher)
+		mgr.SetAssistantHooks(assistantHooks{})
+		mgr.executable = func() (string, error) { return "", errors.New("gone") }
+		if _, _, _, err := mgr.Spawn(ctx, closedChatConfig()); err == nil {
+			t.Fatal("without the closed tool server the chat must not start with a normal set")
+		}
+		if len(launcher.started) != 0 {
+			t.Fatal("nothing may be launched")
+		}
+	})
+}
+
+func TestASessionNamedLikeTheAssistantButNotMarkedKeepsItsNormalTools(t *testing.T) {
+	launcher := &recordingLauncher{}
+	mgr, _, _ := newChatManager(launcher)
+	exe, _ := filepath.Abs("ao-test-binary")
+	mgr.executable = func() (string, error) { return exe, nil }
+	mgr.SetAssistantHooks(assistantHooks{err: errors.New("must not be asked")})
+	cfg := closedChatConfig()
+	cfg.ClosedToolset = false
+	if _, _, _, err := mgr.Spawn(context.Background(), cfg); err != nil {
+		t.Fatalf("an unmarked chat is an ordinary chat: %v", err)
+	}
+	for _, start := range launcher.started {
+		for _, server := range start.MCPServers {
+			if server.ClosedToolset {
+				t.Fatal("a name alone must not close the toolset")
+			}
+		}
+	}
+}
+
 func TestOtherChatsAreNotClosedOff(t *testing.T) {
 	mgr, _, _ := newChatManager(&recordingLauncher{})
 	exe, _ := filepath.Abs("ao-test-binary")
 	mgr.executable = func() (string, error) { return exe, nil }
-	mgr.SetAssistantHooks(assistantByName{})
+	mgr.SetAssistantHooks(assistantHooks{})
 	servers := mgr.aoMCPServers(context.Background(), domain.HarnessClaudeCode, map[string]string{EnvSessionID: "s1"}, false)
 	if len(servers) != 1 || servers[0].ClosedToolset || servers[0].Env[envAssistant] != "" {
 		t.Fatalf("an ordinary chat must keep its normal tools: %+v", servers)
@@ -73,12 +145,9 @@ func TestOtherChatsAreNotClosedOff(t *testing.T) {
 func TestTheAssistantCannotLeaveChatMode(t *testing.T) {
 	launcher := &recordingLauncher{}
 	mgr, _, _ := newChatManager(launcher)
-	mgr.SetAssistantHooks(assistantByName{})
+	mgr.SetAssistantHooks(assistantHooks{})
 	ctx := context.Background()
-	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
-		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeChat,
-		DisplayName: domain.AssistantDisplayName, DisplayNameExplicit: true,
-	})
+	rec, _, _, err := mgr.Spawn(ctx, closedChatConfig())
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}

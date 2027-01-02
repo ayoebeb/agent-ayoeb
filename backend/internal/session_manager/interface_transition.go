@@ -177,7 +177,7 @@ func (m *Manager) StartInterfaceTransition(
 	policy domain.SessionInterfaceTransitionPolicy,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) (domain.SessionInterfaceTransition, error) {
-	if rec, found, err := m.store.GetSession(ctx, id); err == nil && found && m.isAssistantChat(rec) {
+	if rec, found, err := m.store.GetSession(ctx, id); err == nil && found && rec.ClosedToolset {
 		// A terminal session runs the agent with its own tools and settings, which
 		// would drop the assistant's closed toolset.
 		return domain.SessionInterfaceTransition{}, ErrAssistantStaysInChat

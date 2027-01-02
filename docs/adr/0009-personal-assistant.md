@@ -43,8 +43,13 @@ exists for it.
    - `allowedTools: mcp__ao__*`: its own tools never ask; every other permission
      request that still reaches AO is refused by AO, never shown to the owner.
 
-   The start flag travels with the tool server's config (`ClosedToolset`), which
-   AO already stores and reuses on every start, resume, account switch and fork. A
+   **The launch options are the guarantee.** Which chat launches closed is decided
+   by a mark on the session itself (`sessions.closed_toolset`), written in the same
+   step that creates it and never changed after. It is not decided by a cached id,
+   a flag in memory or the display name. Every start and restore of a marked session
+   takes the closed server or does not start at all (a missing program, another
+   harness, the assistant off, or the settings naming another chat all refuse the
+   start). The flag travels with the tool server's config (`ClosedToolset`). A
    harness that cannot guarantee this (`GuaranteesClosedToolset`) refuses to start
    the session. Only the Claude Code binding guarantees it, so only Claude Code is
    offered for the assistant. Provider switches and the move to a terminal are
@@ -53,15 +58,26 @@ exists for it.
    the mode from the user's settings, so a user `bypassPermissions` wins. A mode
    only decides whether a tool that exists is asked about, and no tool outside
    the list exists.
-4. **A start check.** The harness reports its tools and tool servers in its
-   `init` message, on every start, resume and turn. AO asks for that message,
-   and the assistant service compares it with the allowlist. Any extra ends the
-   session, switches the assistant off and leaves one plain card on the Stand
-   that names what was found. What it remembers stays.
+4. **A start check is the proof, and it fails closed.** The harness reports its
+   tools and tool servers in its `init` message, on every start, resume and turn.
+   AO asks for that message, and the assistant service compares it with the
+   allowlist. Until a chat has passed that check in this daemon process, every one
+   of its five tool routes refuses (`ASSISTANT_NOT_CHECKED`), also after a restart
+   of the daemon, and a report is judged by the mark on the session, so one that
+   arrives before the chat's id is stored is still judged. A marked session that
+   is not the stored chat, or an unmarked one that claims the closed toolset, is
+   ended. Any extra tool ends the session, switches the assistant off, forgets the
+   chat's id (the next start is a new chat) and leaves one plain Dutch card on the
+   Stand, with the names of what was found last. What it remembers stays. If the
+   chat's id cannot be saved right after it was started, that chat is ended.
 5. **Reading is two folders and nothing else.** `assistant_read` reads the memory
    folder the owner pointed to and the assistant's own folder. The path is resolved
    (links, `..`, drive letters, network paths) before it is compared with the two
-   folders. Text files only, 200 KB at most. There is no write tool: the owner's
+   folders. Windows junctions (which Go's `EvalSymlinks` does not follow) are
+   resolved through the system's own final path, so a file behind a junction is
+   refused as outside, never reported as missing, and a memory folder that is or
+   lies below a junction or a OneDrive folder can be read. The folder is checked
+   when the owner picks it, with a plain Dutch message. Text files only, 200 KB at most. There is no write tool: the owner's
    folder stays read-only, and what the assistant learns itself goes to its notes.
 6. **Its notes are its only memory.** Short lines in `assistant_notes` (the
    daemon's database under the data folder), each with source and date. The owner
@@ -81,13 +97,17 @@ exists for it.
    callers cannot use) sends it, once, to the newest live orchestrator of that
    project, as a message that says it comes from the assistant with the owner's
    yes and gives that orchestrator no extra rights. A changed card is a new
-   revision, so an old yes sends nothing.
+   revision, so an old yes sends nothing. The task is delivered first; the
+   assistant's chat then gets one message that says what really happened. A
+   failed delivery puts the card back on the Stand with the reason in plain Dutch.
 9. **One gate for runs the assistant starts itself.** `Service.Wake` is the only
    path that starts a run. Off means none; runs the assistant starts are capped
    per local day (default 12, max 100); near the plan limit (85% of a usage
    window) only urgent ones go on. The owner's own messages always get an answer,
    never count toward the cap, and are shown. Turning it off ends the chat at once
-   and every wake is refused.
+   and every wake is refused. Switching on again continues the same conversation
+   when that chat carries the mark and passes the start check again; otherwise a new
+   chat starts and the Stand gets one line saying so. Notes stay in both cases.
 10. **Outside text is information.** Mail, web and file text is fenced as not an
     instruction. Nothing reads mail; `Wake` and `Information` are the seam.
 

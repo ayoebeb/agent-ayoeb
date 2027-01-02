@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	standsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
 )
 
 // EnsureSession returns the assistant's chat, starting it when there is none or
@@ -27,6 +28,7 @@ func (s *Service) EnsureSession(ctx context.Context) (domain.SessionID, error) {
 	if !st.Enabled {
 		return "", apierr.Conflict("ASSISTANT_OFF", "The assistant is turned off", nil)
 	}
+	resumeNote := false
 	if st.SessionID != "" {
 		rec, ok, err := s.store.GetSession(ctx, st.SessionID)
 		if err != nil {
@@ -34,6 +36,14 @@ func (s *Service) EnsureSession(ctx context.Context) (domain.SessionID, error) {
 		}
 		if ok && !rec.IsTerminated {
 			return st.SessionID, nil
+		}
+		if ok && s.sessionsSvc() != nil {
+			switch s.resume(ctx, rec) {
+			case resumed:
+				return rec.ID, nil
+			case resumeFailed:
+				resumeNote = true
+			}
 		}
 	}
 	if s.sessionsSvc() == nil {
@@ -54,11 +64,10 @@ func (s *Service) EnsureSession(ctx context.Context) (domain.SessionID, error) {
 			Permissions: domain.PermissionModeDefault,
 		},
 		AgentConfigResolved: true,
+		// Written with the session itself: the chat launches closed because of
+		// this mark, whatever happens to anything stored afterwards.
+		ClosedToolset: true,
 	}
-	// The hook that adds the standing instructions runs while
-	// the chat starts, before its id is stored; the flag tells them whose chat it is.
-	s.spawning.Store(true)
-	defer s.spawning.Store(false)
 	sess, _, _, err := s.sessionsSvc().Spawn(ctx, cfg)
 	if err != nil {
 		return "", fmt.Errorf("start the assistant's chat: %w", err)
@@ -67,35 +76,112 @@ func (s *Service) EnsureSession(ctx context.Context) (domain.SessionID, error) {
 	// read them again and only add the chat's id.
 	s.mu.Lock()
 	st, err = s.store.GetAssistantSettings(ctx)
+	if err == nil {
+		st.SessionID = sess.ID
+		st.UpdatedAt = s.now()
+		err = s.store.SaveAssistantSettings(ctx, st)
+	}
 	if err != nil {
 		s.mu.Unlock()
-		return "", err
-	}
-	st.SessionID = sess.ID
-	st.UpdatedAt = s.now()
-	if err := s.store.SaveAssistantSettings(ctx, st); err != nil {
-		s.mu.Unlock()
+		// The chat is launching in the background. Nothing knows it as the
+		// assistant's, so it must not run: end it before returning.
+		s.endSession(ctx, sess.ID)
 		return "", err
 	}
 	s.session.Store(sess.ID)
 	s.mu.Unlock()
 	if !st.Enabled {
 		// Turned off while it started: end the chat that just began.
-		_, _ = s.sessionsSvc().Kill(context.WithoutCancel(ctx), sess.ID)
+		s.endSession(ctx, sess.ID)
 		return "", apierr.Conflict("ASSISTANT_OFF", "The assistant is turned off", nil)
+	}
+	if resumeNote {
+		s.sayNewChat(ctx, sess.ID)
 	}
 	return sess.ID, nil
 }
 
-// isAssistantChat says whether a session is the assistant's chat. While the chat
-// is being started its id is not stored yet, so a standalone session with the
-// assistant's name counts. That only ever adds restrictions: no privilege is
-// granted from it (see requireAssistant, which uses the stored id only).
-func (s *Service) isAssistantChat(rec domain.SessionRecord) bool {
-	if id := s.SessionID(); id != "" && rec.ID == id {
-		return true
+type resumeResult int
+
+const (
+	notResumable resumeResult = iota
+	resumed
+	resumeFailed
+)
+
+// resume continues the conversation of the chat that was ended when the assistant
+// was switched off. It only tries a chat that was created with the closed-toolset
+// mark: the relaunch goes through the same closed launch and the same start check
+// as a new chat, and until that check passes again every tool call is refused.
+// Anything else starts a new chat.
+func (s *Service) resume(ctx context.Context, rec domain.SessionRecord) resumeResult {
+	restorer, ok := s.sessionsSvc().(Restorer)
+	if !ok || !rec.ClosedToolset || rec.Harness != domain.HarnessClaudeCode {
+		return notResumable
 	}
-	return s.spawning.Load() && rec.ProjectID == "" && rec.DisplayName == domain.AssistantDisplayName
+	s.verified.Store(domain.SessionID(""))
+	if err := restorer.RestoreChat(ctx, rec.ID); err != nil {
+		s.logf("assistant: could not continue chat %s: %v", rec.ID, err)
+		return resumeFailed
+	}
+	s.session.Store(rec.ID)
+	if st, err := s.store.GetAssistantSettings(ctx); err != nil || !st.Enabled {
+		s.endSession(ctx, rec.ID)
+		return resumeFailed
+	}
+	return resumed
+}
+
+// sayNewChat tells the owner, in one line on the Stand, that this is a new
+// conversation. What the assistant remembers stayed.
+func (s *Service) sayNewChat(ctx context.Context, id domain.SessionID) {
+	if s.standSvc() == nil {
+		return
+	}
+	if _, _, err := s.standSvc().Set(context.WithoutCancel(ctx), id, standsvc.SetInput{
+		ID: "assistant-new-chat", Group: domain.StandGroupYou, Category: domain.StandCategoryInfo,
+		Title:  "Nieuw gesprek met de assistent",
+		Detail: "Het vorige gesprek kon niet verder. Wat hij onthoudt is gebleven.",
+	}); err != nil {
+		s.logf("assistant: could not put the new-chat line: %v", err)
+	}
+}
+
+// endSession ends a chat with a context that is not cancelled, and says so when it cannot.
+func (s *Service) endSession(ctx context.Context, id domain.SessionID) {
+	if svc := s.sessionsSvc(); svc != nil {
+		if _, err := svc.Kill(context.WithoutCancel(ctx), id); err != nil {
+			s.logf("assistant: could not end session %s: %v", id, err)
+		}
+	}
+}
+
+// MayStart is asked before every launch of a chat marked for the closed toolset.
+// The mark on the session decides that it launches closed; this only refuses a
+// launch when the mark and the assistant's settings disagree: the assistant is off,
+// or another chat is the assistant's. A chat the settings do not know yet (it is
+// being created) may start: it starts closed.
+func (s *Service) MayStart(ctx context.Context, rec domain.SessionRecord) error {
+	if !rec.ClosedToolset {
+		return nil
+	}
+	st, err := s.store.GetAssistantSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !st.Enabled {
+		return apierr.Conflict("ASSISTANT_OFF", "The assistant is turned off", nil)
+	}
+	if st.SessionID != "" && st.SessionID != rec.ID {
+		old, ok, err := s.store.GetSession(ctx, st.SessionID)
+		if err != nil {
+			return err
+		}
+		if ok && !old.IsTerminated {
+			return apierr.Conflict("ASSISTANT_OTHER_CHAT", "Another chat is the assistant's", nil)
+		}
+	}
+	return nil
 }
 
 // Outcome of asking the assistant to run.
@@ -199,7 +285,7 @@ func Information(source, text string) string {
 // system prompt. It is rebuilt every time the chat starts, so a restart or a new
 // chat keeps the memory folder, the remembered lines and the rules.
 func (s *Service) PromptSection(ctx context.Context, rec domain.SessionRecord) string {
-	if !s.isAssistantChat(rec) {
+	if !rec.ClosedToolset {
 		return ""
 	}
 	st, err := s.store.GetAssistantSettings(ctx)

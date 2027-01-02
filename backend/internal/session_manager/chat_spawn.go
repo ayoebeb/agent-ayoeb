@@ -250,6 +250,11 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		}
 	}
 
+	mcpServers, mcpErr := m.launchTools(ctx, in.record, in.cfg.Harness, env)
+	if mcpErr != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnPrepare, mcpErr)
+	}
 	var (
 		controllerCommitted bool
 		completionErr       error
@@ -267,7 +272,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
-		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env, m.isAssistantChat(in.record)),
+		MCPServers:              mcpServers,
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -359,7 +364,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
-func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string, assistant bool) []ports.ChatMCPServerConfig {
+func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string, closed bool) []ports.ChatMCPServerConfig {
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
 		return nil
@@ -378,7 +383,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 			serverEnv[key] = value
 		}
 	}
-	if assistant {
+	if closed {
 		// The assistant's chat gets this server and no other tool: the same
 		// binary, told to offer only the assistant's tools (cli/mcp_assistant.go),
 		// and marked so the harness starts with an empty built-in tool list.
@@ -580,6 +585,10 @@ func (m *Manager) resumeChatController(
 		target := awakeTargets[0]
 		awakeTarget = &target
 	}
+	mcpServers, mcpErr := m.launchTools(ctx, rec, rec.Harness, env)
+	if mcpErr != nil {
+		return RestoreResult{}, relaunchFailed("closed toolset", fmt.Errorf("%s %s: %w", operation, rec.ID, mcpErr))
+	}
 	var completionErr error
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		AwakeReconnectTarget:    awakeTarget,
@@ -596,7 +605,7 @@ func (m *Manager) resumeChatController(
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env, m.isAssistantChat(rec)),
+		MCPServers:              mcpServers,
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {
@@ -868,7 +877,27 @@ func (m *Manager) restoredWorkspaceProjectDirectories(
 	return directories, nil
 }
 
-// isAssistantChat says whether a session is the personal assistant's chat.
-func (m *Manager) isAssistantChat(rec domain.SessionRecord) bool {
-	return m.assistantHooks != nil && m.assistantHooks.IsAssistant(rec)
+// launchTools is the tool servers a chat starts with. Whether the chat is closed
+// is decided by the mark stored with the session when it was created, and nothing
+// else. A marked session that cannot be started closed does not start at all:
+// a wrong harness, no tool server binary, no assistant to confirm it, or the
+// assistant saying the mark and its settings disagree.
+func (m *Manager) launchTools(ctx context.Context, rec domain.SessionRecord, harness domain.AgentHarness, env map[string]string) ([]ports.ChatMCPServerConfig, error) {
+	if !rec.ClosedToolset {
+		return m.aoMCPServers(ctx, harness, env, false), nil
+	}
+	if harness != domain.HarnessClaudeCode {
+		return nil, fmt.Errorf("a chat with the closed toolset needs %s, not %s", domain.HarnessClaudeCode, harness)
+	}
+	if m.assistantHooks == nil {
+		return nil, errors.New("a chat with the closed toolset cannot start: no assistant to confirm it")
+	}
+	if err := m.assistantHooks.MayStart(ctx, rec); err != nil {
+		return nil, err
+	}
+	servers := m.aoMCPServers(ctx, harness, env, true)
+	if len(servers) != 1 || !servers[0].ClosedToolset {
+		return nil, errors.New("a chat with the closed toolset cannot start: its tool server is not available")
+	}
+	return servers, nil
 }

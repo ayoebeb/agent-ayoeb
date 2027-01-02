@@ -121,15 +121,21 @@ func resolveInside(roots []string, path string) (string, error) {
 	if !filepath.IsAbs(candidate) {
 		candidate = filepath.Join(roots[0], candidate)
 	}
-	real, err := filepath.EvalSymlinks(filepath.Clean(candidate))
+	real, err := realPath(candidate)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", apierr.Invalid("ASSISTANT_READ_MISSING", "There is nothing at that path", nil)
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", errOutside
+		}
+		// Nothing there. It is only "missing" when the place it would be in is
+		// inside a folder the assistant may read; otherwise it is "outside", so
+		// a refusal never points at the wrong reason.
+		if inside, ok := nearestExisting(candidate); ok && withinAny(roots, inside) {
+			return "", errMissing
 		}
 		return "", errOutside
 	}
 	for _, root := range roots {
-		realRoot, err := filepath.EvalSymlinks(filepath.Clean(root))
+		realRoot, err := realPath(root)
 		if err != nil {
 			continue
 		}
@@ -138,6 +144,30 @@ func resolveInside(roots []string, path string) (string, error) {
 		}
 	}
 	return "", errOutside
+}
+
+var errMissing = apierr.Invalid("ASSISTANT_READ_MISSING", "There is nothing at that path", nil)
+
+// nearestExisting returns the real path of the closest folder above path that exists.
+func nearestExisting(path string) (string, bool) {
+	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
+		if real, err := realPath(dir); err == nil {
+			return real, true
+		}
+		if dir == filepath.Dir(dir) {
+			return "", false
+		}
+	}
+}
+
+// withinAny reports whether path lies in one of the roots (after resolving them).
+func withinAny(roots []string, path string) bool {
+	for _, root := range roots {
+		if realRoot, err := realPath(root); err == nil && within(realRoot, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // within reports whether path is root or lies below it. Different drives and

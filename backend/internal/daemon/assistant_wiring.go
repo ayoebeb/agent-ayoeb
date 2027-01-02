@@ -9,12 +9,22 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/autopilotlearn"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	assistantsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/assistant"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // assistantHooksBinder is what the session manager offers for the assistant.
 type assistantHooksBinder interface {
 	SetAssistantHooks(sessionmanager.AssistantHooks)
+}
+
+// assistantSessions is the session service plus the one call the assistant needs
+// to continue its earlier conversation.
+type assistantSessions struct{ *sessionsvc.Service }
+
+func (a assistantSessions) RestoreChat(ctx context.Context, id domain.SessionID) error {
+	_, err := a.Restore(ctx, id)
+	return err
 }
 
 // assistantDecisions shows the assistant what Autopilot learned from the owner.

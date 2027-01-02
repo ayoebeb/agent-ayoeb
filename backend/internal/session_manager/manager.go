@@ -680,9 +680,10 @@ func (m *Manager) SetProjectPermissionApplier(applier ProjectPermissionApplier) 
 // instructions and its closed toolset. Both are empty for every other session.
 type AssistantHooks interface {
 	PromptSection(ctx context.Context, rec domain.SessionRecord) string
-	// IsAssistant says whether a session is the assistant's chat. That chat gets
-	// the closed toolset, and no change that would loosen it.
-	IsAssistant(rec domain.SessionRecord) bool
+	// MayStart is asked before every launch of a session marked for the closed
+	// toolset (start, resume, restore). An error means it does not start: the
+	// mark and the assistant's settings disagree.
+	MayStart(ctx context.Context, rec domain.SessionRecord) error
 }
 
 // SetAssistantHooks completes daemon wiring before request handling begins.
@@ -6071,6 +6072,7 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		Mode:              domain.NormalizeSessionMode(cfg.RequestedMode),
 		Metadata:          domain.SessionMetadata{Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions},
 		RequestedOutput:   cfg.RequestedOutput,
+		ClosedToolset:     cfg.ClosedToolset,
 		OutputType:        domain.SessionOutputNone,
 		AutoReviewEnabled: projectConfig.AutoReview,
 		AutoInjectReview:  true,

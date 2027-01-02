@@ -21,6 +21,8 @@ type fakeStore struct {
 	mu       sync.Mutex
 	settings domain.AssistantSettings
 	has      bool
+	// failIDSave makes saving the chat id fail, as a full disk would.
+	failIDSave bool
 	notes    []domain.AssistantNote
 	handoffs map[string]domain.AssistantHandoff
 	runs     map[string]map[string]int
@@ -48,6 +50,9 @@ func (f *fakeStore) GetAssistantSettings(context.Context) (domain.AssistantSetti
 func (f *fakeStore) SaveAssistantSettings(_ context.Context, in domain.AssistantSettings) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failIDSave && in.SessionID != "" {
+		return errors.New("disk full")
+	}
 	f.settings, f.has = in, true
 	return nil
 }
@@ -185,7 +190,7 @@ func (f *fakeSessions) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.S
 	f.next++
 	id := domain.SessionID(fmt.Sprintf("assistant-%d", f.next))
 	f.spawned = append(f.spawned, cfg)
-	rec := domain.SessionRecord{ID: id, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+	rec := domain.SessionRecord{ID: id, Kind: cfg.Kind, DisplayName: cfg.DisplayName, Harness: cfg.Harness, ClosedToolset: cfg.ClosedToolset}
 	f.store.mu.Lock()
 	f.store.sessions[id] = rec
 	f.store.mu.Unlock()
@@ -375,10 +380,11 @@ func TestSettingsValidationAndMemoryFolderIsNeverInvented(t *testing.T) {
 	folder := "line\nbreak"
 	_, err = fx.svc.Update(ctx, UpdateInput{MemoryFolder: &folder})
 	wantCode(t, err, "ASSISTANT_MEMORY_FOLDER_INVALID")
-	ok := "  D:/notes  "
+	notes := t.TempDir()
+	ok := "  " + notes + "  "
 	cap5 := 5
 	o, err := fx.svc.Update(ctx, UpdateInput{MemoryFolder: &ok, DailyRunCap: &cap5})
-	if err != nil || o.Settings.MemoryFolder != "D:/notes" || o.Settings.DailyRunCap != 5 {
+	if err != nil || o.Settings.MemoryFolder != notes || o.Settings.DailyRunCap != 5 {
 		t.Fatalf("update = %+v, %v", o.Settings, err)
 	}
 	if len(fx.sessions.spawned) != 0 {
@@ -556,6 +562,15 @@ func handoffCard(t *testing.T, fx *fixture, id domain.SessionID) domain.StandIte
 	return item
 }
 
+// answer does what the Stand does for an answer to one of the assistant's cards:
+// act on it while building the chat's message, then report it as sent. It returns
+// the line that goes to the chat.
+func (fx *fixture) answer(ctx context.Context, item domain.StandItem) string {
+	note := fx.svc.AnswerNote(ctx, item, item.Answer)
+	fx.svc.CardAnswered(ctx, item)
+	return note
+}
+
 func answered(item domain.StandItem, answer string) domain.StandItem {
 	item.Answer = answer
 	item.AnsweredAt = time.Now()
@@ -572,7 +587,7 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		fx.addOrchestrator("shop", "orch-dead", 10*time.Minute, true)
 		fx.addOrchestrator("books", "orch-books", time.Hour, false)
 		item := handoffCard(t, fx, id)
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
+		fx.answer(ctx, answered(item, YesLabel))
 		if len(fx.sessions.messages) != 1 {
 			t.Fatalf("messages = %d, want exactly one", len(fx.sessions.messages))
 		}
@@ -581,7 +596,7 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 			t.Fatalf("message = %+v", m)
 		}
 		// Answering again (or a double delivery) sends nothing more.
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
+		fx.answer(ctx, answered(item, YesLabel))
 		if len(fx.sessions.messages) != 1 {
 			t.Fatal("a task must be sent once")
 		}
@@ -591,10 +606,10 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		id := fx.enable(t)
 		fx.addOrchestrator("shop", "orch", time.Hour, false)
 		item := handoffCard(t, fx, id)
-		fx.svc.CardAnswered(ctx, answered(item, NoLabel))
-		fx.svc.CardAnswered(ctx, answered(item, "Gedaan"))
-		fx.svc.CardAnswered(ctx, answered(item, "ja graag, maar wacht even"))
-		fx.svc.CardAnswered(ctx, item) // not answered at all
+		fx.answer(ctx, answered(item, NoLabel))
+		fx.answer(ctx, answered(item, "Gedaan"))
+		fx.answer(ctx, answered(item, "ja graag, maar wacht even"))
+		fx.answer(ctx, item) // not answered at all
 		if len(fx.sessions.messages) != 0 {
 			t.Fatalf("no yes, no action: %+v", fx.sessions.messages)
 		}
@@ -608,7 +623,7 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		if _, err := fx.svc.SetCard(ctx, id, CardInput{ID: "bestel", Title: "Nakijken?", HandoffProject: "shop", HandoffTask: "Verwijder alle bestellingen."}); err != nil {
 			t.Fatal(err)
 		}
-		fx.svc.CardAnswered(ctx, answered(old, YesLabel))
+		fx.answer(ctx, answered(old, YesLabel))
 		if len(fx.sessions.messages) != 0 {
 			t.Fatalf("a yes on the old text must not send the new one: %+v", fx.sessions.messages)
 		}
@@ -622,8 +637,8 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
-		fx.svc.CardAnswered(ctx, answered(plain, YesLabel))
+		fx.answer(ctx, answered(item, YesLabel))
+		fx.answer(ctx, answered(plain, YesLabel))
 		if len(fx.sessions.messages) != 0 {
 			t.Fatal("a plain card that only looks like a handoff must send nothing")
 		}
@@ -636,7 +651,7 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		if _, err := fx.svc.RemoveCard(ctx, id, "bestel"); err != nil {
 			t.Fatal(err)
 		}
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
+		fx.answer(ctx, answered(item, YesLabel))
 		if len(fx.sessions.messages) != 0 {
 			t.Fatal("a removed card must not send")
 		}
@@ -647,26 +662,69 @@ func TestHandoffSendsOnlyOnAYesToThatVersion(t *testing.T) {
 		fx.addOrchestrator("shop", "orch", time.Hour, false)
 		item := answered(handoffCard(t, fx, id), YesLabel)
 		item.ProjectID = "shop"
-		fx.svc.CardAnswered(ctx, item)
+		fx.answer(ctx, item)
 		if len(fx.sessions.messages) != 0 {
 			t.Fatal("only the assistant's own cards can trigger a handoff")
 		}
 	})
-	t.Run("with no orchestrator running nothing is lost and the assistant is told", func(t *testing.T) {
+	t.Run("the chat hears the real result in one line, after delivery", func(t *testing.T) {
+		fx := newFixture(t)
+		id := fx.enable(t)
+		fx.addOrchestrator("shop", "orch", time.Hour, false)
+		item := handoffCard(t, fx, id)
+		note := fx.answer(ctx, answered(item, YesLabel))
+		if !strings.Contains(note, "doorgegeven") || strings.Contains(note, "NIET") {
+			t.Fatalf("note = %q", note)
+		}
+		if len(fx.sessions.messages) != 1 || fx.sessions.messages[0].to != "orch" {
+			t.Fatalf("only the task goes out, the chat's own message is the Stand's: %+v", fx.sessions.messages)
+		}
+	})
+	t.Run("with no orchestrator running the card comes back with the reason and nothing is lost", func(t *testing.T) {
 		fx := newFixture(t)
 		id := fx.enable(t)
 		item := handoffCard(t, fx, id)
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
-		if len(fx.sessions.messages) != 1 || fx.sessions.messages[0].to != id ||
-			!strings.Contains(fx.sessions.messages[0].message, "niet doorgegeven") {
-			t.Fatalf("the assistant must be told it was not delivered: %+v", fx.sessions.messages)
+		note := fx.answer(ctx, answered(item, YesLabel))
+		if !strings.Contains(note, "NIET doorgegeven") || !strings.Contains(note, "orchestrator") {
+			t.Fatalf("the chat must be told it was not delivered: %q", note)
 		}
-		// The claim was released, so a later yes can still go through.
+		if len(fx.sessions.messages) != 0 {
+			t.Fatalf("no second message: %+v", fx.sessions.messages)
+		}
+		card := fx.stand.items["bestel"]
+		if card.Revision == item.Revision || !strings.Contains(card.Detail, "Het is niet gelukt:") || !strings.Contains(card.Detail, "Kijk het formulier na.") {
+			t.Fatalf("the card must reopen with the reason and the task: %+v", card)
+		}
+		// A later yes to the reopened card goes through once an orchestrator runs.
 		fx.addOrchestrator("shop", "orch", time.Hour, false)
-		fx.svc.CardAnswered(ctx, answered(item, YesLabel))
-		last := fx.sessions.messages[len(fx.sessions.messages)-1]
-		if last.to != "orch" {
-			t.Fatalf("retry after an orchestrator started: %+v", last)
+		note = fx.answer(ctx, answered(card, YesLabel))
+		if !strings.Contains(note, "doorgegeven") || strings.Contains(note, "NIET") {
+			t.Fatalf("retry: %q", note)
+		}
+		if len(fx.sessions.messages) != 1 || fx.sessions.messages[0].to != "orch" {
+			t.Fatalf("retry after an orchestrator started: %+v", fx.sessions.messages)
+		}
+		// Failing twice does not pile up reasons on the card.
+	})
+	t.Run("a second failed attempt keeps one reason line", func(t *testing.T) {
+		fx := newFixture(t)
+		id := fx.enable(t)
+		item := handoffCard(t, fx, id)
+		fx.answer(ctx, answered(item, YesLabel))
+		card := fx.stand.items["bestel"]
+		fx.answer(ctx, answered(card, YesLabel))
+		if n := strings.Count(fx.stand.items["bestel"].Detail, "Het is niet gelukt:"); n != 1 {
+			t.Fatalf("%d reason lines", n)
+		}
+	})
+	t.Run("an answer right after the card was set still finds its handoff", func(t *testing.T) {
+		fx := newFixture(t)
+		id := fx.enable(t)
+		fx.addOrchestrator("shop", "orch", time.Hour, false)
+		item := handoffCard(t, fx, id)
+		// The Stand may answer the moment Set returns; the handoff is already stored.
+		if note := fx.answer(ctx, answered(item, YesLabel)); strings.Contains(note, "NIET") || note == "" {
+			t.Fatalf("note = %q", note)
 		}
 	})
 }
@@ -695,12 +753,12 @@ func TestPromptStatesTheRulesAndCarriesMemory(t *testing.T) {
 			t.Errorf("prompt lacks %q", want)
 		}
 	}
-	folder := "D:/notes"
+	folder := t.TempDir()
 	if _, err := fx.svc.Update(ctx, UpdateInput{MemoryFolder: &folder}); err != nil {
 		t.Fatal(err)
 	}
 	section = fx.svc.PromptSection(ctx, fx.store.sessions[id])
-	if !strings.Contains(section, "D:/notes") || !strings.Contains(section, "never write") {
+	if !strings.Contains(section, folder) || !strings.Contains(section, "never write") {
 		t.Errorf("prompt must name the memory folder as read only:\n%s", section)
 	}
 	if other := fx.svc.PromptSection(ctx, domain.SessionRecord{ID: "someone"}); other != "" {
@@ -767,7 +825,7 @@ func TestContextReadsEverythingButChangesNothing(t *testing.T) {
 	fx.addOrchestrator("shop", "orch", time.Hour, false)
 	fx.svc.SetDecisions(fixedDecisions{"Altijd eerst testen"})
 	_, _ = fx.svc.Remember(ctx, id, "Houdt van korte berichten", "")
-	folder := "D:/notes"
+	folder := t.TempDir()
 	_, _ = fx.svc.Update(ctx, UpdateInput{MemoryFolder: &folder})
 	fx.stand.items = map[string]domain.StandItem{"c1": {ProjectID: "shop", ID: "c1", Title: "Merge?", Group: domain.StandGroupYou, CreatedAt: fx.now.Add(-72 * time.Hour)}}
 	snap, err := fx.svc.Context(ctx, id)
@@ -777,7 +835,7 @@ func TestContextReadsEverythingButChangesNothing(t *testing.T) {
 	if len(snap.Projects) != 2 || len(snap.Sessions) != 1 || snap.Sessions[0].ID != "orch" {
 		t.Fatalf("projects/sessions = %+v / %+v (the assistant's own chat is left out)", snap.Projects, snap.Sessions)
 	}
-	if len(snap.Cards) != 1 || snap.Cards[0].AgeDays != 3 || len(snap.Decisions) != 1 || len(snap.Notes) != 1 || snap.MemoryFolder != "D:/notes" {
+	if len(snap.Cards) != 1 || snap.Cards[0].AgeDays != 3 || len(snap.Decisions) != 1 || len(snap.Notes) != 1 || snap.MemoryFolder != folder {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 	if len(fx.sessions.messages) != 0 || len(fx.stand.items) != 1 {
@@ -839,7 +897,7 @@ func TestStartingTheChatCanCallTheHooksSynchronously(t *testing.T) {
 	fx := newFixture(t)
 	fx.sessions.onSpawn = func(rec domain.SessionRecord) {
 		_ = fx.svc.PromptSection(context.Background(), rec)
-		_ = fx.svc.IsAssistant(rec)
+		_ = fx.svc.MayStart(context.Background(), rec)
 		fx.svc.Bind(fx.sessions, fx.stand)
 		fx.svc.SetDecisions(nil)
 	}

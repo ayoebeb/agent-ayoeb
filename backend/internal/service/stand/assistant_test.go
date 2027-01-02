@@ -1,6 +1,7 @@
 package stand_test
 
 import (
+	"strings"
 	"context"
 	"sync"
 	"testing"
@@ -14,9 +15,17 @@ type fakeAssistant struct {
 	mu       sync.Mutex
 	session  domain.SessionID
 	answered []domain.StandItem
+	notes    []string
+	note     string
 }
 
 func (a *fakeAssistant) SessionID() domain.SessionID { return a.session }
+func (a *fakeAssistant) AnswerNote(_ context.Context, item domain.StandItem, answer string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.notes = append(a.notes, item.ID+":"+answer)
+	return a.note
+}
 func (a *fakeAssistant) CardAnswered(_ context.Context, item domain.StandItem) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -86,6 +95,9 @@ func TestAssistantCardsLiveOnTheStandWithoutAProject(t *testing.T) {
 	if len(learner.cards) != 0 {
 		t.Fatal("answers to the assistant's own cards are not Autopilot training data")
 	}
+	if len(assistant.notes) != 1 || assistant.notes[0] != "ochtend:Ja" {
+		t.Fatalf("the assistant must act before the chat is told: %v", assistant.notes)
+	}
 
 	// Removal by the assistant.
 	if removed, err := f.svc.Remove(ctx, chat.ID, "ochtend"); err != nil || !removed {
@@ -111,4 +123,23 @@ func TestAssistantCardsNeedTheAssistantToBeRunning(t *testing.T) {
 	solo := g.session("", domain.KindWorker)
 	_, _, err := g.svc.Set(ctx, solo.ID, in)
 	wantCode(t, err, "NOT_AN_ORCHESTRATOR")
+}
+
+// The chat gets one message for an answer, and it carries what the assistant
+// really did with it.
+func TestTheChatsOneMessageCarriesTheRealResultOfTheAnswer(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	chat := f.session("", domain.KindWorker)
+	f.svc.SetAssistant(&fakeAssistant{session: chat.ID, note: "De taak is NIET doorgegeven: geen orchestrator."})
+	in := stand.SetInput{ID: "x", Group: domain.StandGroupYou, Title: "Vraag", Options: []domain.StandOption{{Label: "Ja"}}}
+	if _, _, err := f.svc.Set(ctx, chat.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.answer(domain.AssistantProjectID, "x", stand.AnswerInput{Kind: stand.AnswerOption, Option: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sessions.sent) != 1 || !strings.Contains(f.sessions.sent[0].message, "NIET doorgegeven") {
+		t.Fatalf("want exactly one message with the result: %+v", f.sessions.sent)
+	}
 }

@@ -644,7 +644,7 @@ func Run(buildVersion string) error {
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	assistantSvc := assistantsvc.New(assistantsvc.Deps{
-		Store: store, Sessions: sessionSvc, Stand: standSvc, Limits: assistantLimits{readings: store, now: time.Now},
+		Store: store, Sessions: assistantSessions{sessionSvc}, Stand: standSvc, Limits: assistantLimits{readings: store, now: time.Now},
 		Logf: func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) },
 	})
 	if err := assistantSvc.Load(ctx); err != nil {
@@ -653,7 +653,7 @@ func Run(buildVersion string) error {
 	standSvc.SetAssistant(assistantSvc)
 	chatSvc.SetSwitchGuard(func(ctx context.Context, id domain.SessionID) error {
 		rec, ok, err := store.GetSession(ctx, id)
-		if err == nil && ok && assistantSvc.IsAssistant(rec) {
+		if err == nil && ok && rec.ClosedToolset {
 			return apierr.Conflict("ASSISTANT_STAYS_ON_CLAUDE", "The assistant stays on Claude Code: its limits belong to that one harness", nil)
 		}
 		return nil

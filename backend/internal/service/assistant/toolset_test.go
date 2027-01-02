@@ -1,11 +1,13 @@
 package assistant
 
 import (
+	"errors"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -119,11 +121,8 @@ func TestTheChatIsPinnedToClaudeCodeInChatMode(t *testing.T) {
 	if cfg.Harness != domain.HarnessClaudeCode || cfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("harness %q mode %q: only Claude Code in chat mode can close its toolset", cfg.Harness, cfg.RequestedMode)
 	}
-	if !fx.svc.IsAssistant(domain.SessionRecord{ID: fx.svc.SessionID()}) {
-		t.Fatal("the stored chat is the assistant")
-	}
-	if fx.svc.IsAssistant(domain.SessionRecord{ID: "someone", DisplayName: domain.AssistantDisplayName}) {
-		t.Fatal("a name alone must not make a session the assistant")
+	if !cfg.ClosedToolset {
+		t.Fatal("the chat must be created with the durable closed-toolset mark")
 	}
 }
 
@@ -289,5 +288,246 @@ func TestAReportWithExtraToolsClosesItAgainEvenAfterAPass(t *testing.T) {
 	_, err := fx.svc.Context(ctx, id)
 	if err == nil {
 		t.Fatal("a session with an extra tool must not act")
+	}
+}
+
+// ---- fail closed: the mark on the session decides, never a cached id ----
+
+func TestAReportBeforeTheChatIdIsStoredIsStillJudged(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	// The real chat reports while Spawn is still running, before the service has
+	// stored its id: the report is judged by the mark on the session record.
+	fx.sessions.onSpawn = func(rec domain.SessionRecord) {
+		fx.svc.ToolsetReport(ctx, rec.ID, append(AllowedWireTools(), "Bash"), []string{ServerName})
+	}
+	on := true
+	_, _ = fx.svc.Update(ctx, UpdateInput{Enabled: &on})
+	if len(fx.sessions.killed) == 0 {
+		t.Fatal("a report with an extra tool before the id was stored must still end the chat")
+	}
+	if fx.svc.settingsEnabled(t) {
+		t.Fatal("the assistant must be off after the violation")
+	}
+}
+
+func TestAnEarlyPassingReportStillOpensTheChat(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	var id domain.SessionID
+	fx.sessions.onSpawn = func(rec domain.SessionRecord) {
+		id = rec.ID
+		fx.svc.ToolsetReport(ctx, rec.ID, AllowedWireTools(), []string{ServerName})
+	}
+	on := true
+	if _, err := fx.svc.Update(ctx, UpdateInput{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.Context(ctx, id); err != nil {
+		t.Fatalf("a chat that passed its check before its id was stored must work: %v", err)
+	}
+}
+
+func TestASessionWithoutTheMarkThatClaimsTheClosedToolsetIsStopped(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	fx.enable(t)
+	fx.store.mu.Lock()
+	fx.store.sessions["plain"] = domain.SessionRecord{ID: "plain", DisplayName: domain.AssistantDisplayName}
+	fx.store.mu.Unlock()
+	fx.svc.ToolsetReport(ctx, "plain", AllowedWireTools(), []string{ServerName})
+	if len(fx.sessions.killed) != 1 || fx.sessions.killed[0] != "plain" {
+		t.Fatalf("an unmarked session must end: %v", fx.sessions.killed)
+	}
+	_, err := fx.svc.Context(ctx, "plain")
+	if err == nil {
+		t.Fatal("an unmarked session must never become the assistant")
+	}
+}
+
+func TestAMarkedSessionThatIsNotTheStoredChatIsEnded(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	id := fx.enable(t)
+	fx.store.mu.Lock()
+	fx.store.sessions["stray"] = domain.SessionRecord{ID: "stray", ClosedToolset: true}
+	fx.store.mu.Unlock()
+	fx.svc.ToolsetReport(ctx, "stray", AllowedWireTools(), []string{ServerName})
+	if len(fx.sessions.killed) != 1 || fx.sessions.killed[0] != "stray" {
+		t.Fatalf("the stray marked session must end: %v", fx.sessions.killed)
+	}
+	if _, err := fx.svc.Context(ctx, id); err != nil {
+		t.Fatalf("the real assistant keeps working: %v", err)
+	}
+}
+
+func TestWhenTheChatIdCannotBeSavedTheChatIsEnded(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	fx.store.failIDSave = true
+	on := true
+	if _, err := fx.svc.Update(ctx, UpdateInput{Enabled: &on}); err == nil {
+		t.Fatal("the failed save must be reported")
+	}
+	if len(fx.sessions.spawned) != 1 || len(fx.sessions.killed) != 1 {
+		t.Fatalf("the chat that was started must be ended: spawned %d killed %d", len(fx.sessions.spawned), len(fx.sessions.killed))
+	}
+}
+
+func TestAfterARestartNothingIsCheckedUntilTheChatReportsAgain(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	id := fx.enable(t)
+	if _, err := fx.svc.Context(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	// A new daemon process has the same settings and records, but no memory of a check.
+	fresh := New(Deps{Store: fx.store, Sessions: fx.sessions, Stand: fx.stand, Limits: fx.limits, Clock: func() time.Time { return fx.now }})
+	if err := fresh.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := fresh.Context(ctx, id)
+	wantCode(t, err, "ASSISTANT_NOT_CHECKED")
+	fresh.ToolsetReport(ctx, id, AllowedWireTools(), []string{ServerName})
+	if _, err := fresh.Context(ctx, id); err != nil {
+		t.Fatalf("after its report the running chat works again: %v", err)
+	}
+}
+
+func TestTheStopCardIsPlainDutchWithTheToolNamesLast(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	id := fx.enable(t)
+	fx.svc.ToolsetReport(ctx, id, append(AllowedWireTools(), "Bash"), []string{ServerName})
+	card := fx.stand.items["assistant-stopped"]
+	for _, english := range []string{"session has", "allowed tools", "more than"} {
+		if strings.Contains(card.Detail, english) {
+			t.Fatalf("English in the card: %q", card.Detail)
+		}
+	}
+	if !strings.HasSuffix(strings.TrimSpace(card.Detail), "Bash.") {
+		t.Fatalf("the tool names must come last: %q", card.Detail)
+	}
+}
+
+// ---- off and on again continues the same conversation when it can be proven ----
+
+// restoringSessions is the fake sessions plus the ability to relaunch an ended chat.
+type restoringSessions struct {
+	*fakeSessions
+	err      error
+	restored []domain.SessionID
+}
+
+func (r *restoringSessions) RestoreChat(_ context.Context, id domain.SessionID) error {
+	if r.err != nil {
+		return r.err
+	}
+	r.restored = append(r.restored, id)
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	rec := r.store.sessions[id]
+	rec.IsTerminated = false
+	r.store.sessions[id] = rec
+	return nil
+}
+
+func offAndOn(t *testing.T, fx *fixture) {
+	t.Helper()
+	ctx := context.Background()
+	off, on := false, true
+	if _, err := fx.svc.Update(ctx, UpdateInput{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.Update(ctx, UpdateInput{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSwitchingOnAgainContinuesTheSameChatButTrustsNothingUntilItReportsAgain(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	rs := &restoringSessions{fakeSessions: fx.sessions}
+	fx.svc.Bind(rs, fx.stand)
+	id := fx.enable(t)
+	if _, err := fx.svc.Remember(ctx, id, "houdt van korte berichten", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	offAndOn(t, fx)
+	if len(fx.sessions.spawned) != 1 || len(rs.restored) != 1 || rs.restored[0] != id || fx.svc.SessionID() != id {
+		t.Fatalf("the same chat must continue: spawned %d restored %v", len(fx.sessions.spawned), rs.restored)
+	}
+	// It is refused until the relaunched chat passes the start check again.
+	_, err := fx.svc.Context(ctx, id)
+	wantCode(t, err, "ASSISTANT_NOT_CHECKED")
+	fx.svc.ToolsetReport(ctx, id, AllowedWireTools(), []string{ServerName})
+	if _, err := fx.svc.Context(ctx, id); err != nil {
+		t.Fatalf("after the new report: %v", err)
+	}
+	if notes, _ := fx.store.ListAssistantNotes(ctx); len(notes) != 1 {
+		t.Fatal("notes stay")
+	}
+	if _, ok := fx.stand.items["assistant-new-chat"]; ok {
+		t.Fatal("no new-chat line when the same chat continues")
+	}
+}
+
+func TestAResumedChatThatFailsTheCheckIsStoppedLikeAnyOther(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	rs := &restoringSessions{fakeSessions: fx.sessions}
+	fx.svc.Bind(rs, fx.stand)
+	id := fx.enable(t)
+	offAndOn(t, fx)
+	fx.svc.ToolsetReport(ctx, id, append(AllowedWireTools(), "Bash"), []string{ServerName})
+	if fx.svc.settingsEnabled(t) {
+		t.Fatal("a resumed chat with an extra tool must switch the assistant off")
+	}
+	// The next time starts fresh: this chat is not trusted.
+	on := true
+	if _, err := fx.svc.Update(ctx, UpdateInput{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.sessions.spawned) != 2 || fx.svc.SessionID() == id {
+		t.Fatalf("a new chat must start after a violation: spawned %d", len(fx.sessions.spawned))
+	}
+}
+
+func TestWhenTheOldChatCannotContinueANewOneStartsAndTheOwnerIsToldInOneLine(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	rs := &restoringSessions{fakeSessions: fx.sessions, err: errors.New("gone")}
+	fx.svc.Bind(rs, fx.stand)
+	id := fx.enable(t)
+	if _, err := fx.svc.Remember(ctx, id, "iets", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	offAndOn(t, fx)
+	if len(fx.sessions.spawned) != 2 || fx.svc.SessionID() == id {
+		t.Fatalf("a new chat must start: spawned %d", len(fx.sessions.spawned))
+	}
+	card, ok := fx.stand.items["assistant-new-chat"]
+	if !ok || !strings.Contains(card.Detail, "Het vorige gesprek kon niet verder") {
+		t.Fatalf("one plain line is expected: %+v", card)
+	}
+	if notes, _ := fx.store.ListAssistantNotes(ctx); len(notes) != 1 {
+		t.Fatal("notes stay")
+	}
+}
+
+func TestAnOldChatWithoutTheMarkIsNeverContinued(t *testing.T) {
+	fx := newFixture(t)
+	rs := &restoringSessions{fakeSessions: fx.sessions}
+	fx.svc.Bind(rs, fx.stand)
+	id := fx.enable(t)
+	// A chat from before the mark existed relaunches with a normal toolset.
+	fx.store.mu.Lock()
+	rec := fx.store.sessions[id]
+	rec.ClosedToolset = false
+	fx.store.sessions[id] = rec
+	fx.store.mu.Unlock()
+	offAndOn(t, fx)
+	if len(rs.restored) != 0 || len(fx.sessions.spawned) != 2 {
+		t.Fatalf("an unmarked chat must not be restored: restored %v spawned %d", rs.restored, len(fx.sessions.spawned))
 	}
 }

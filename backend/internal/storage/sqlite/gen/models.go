@@ -202,6 +202,40 @@ type AppSetting struct {
 	MinFreeDiskGb                      int64
 }
 
+type AssistantHandoff struct {
+	CardID       string
+	CardRevision string
+	ProjectID    string
+	Task         string
+	YesLabel     string
+	CreatedAt    time.Time
+	SentAt       sql.NullTime
+}
+
+type AssistantNote struct {
+	ID        string
+	Text      string
+	Source    string
+	CreatedAt time.Time
+}
+
+type AssistantRun struct {
+	Day    string
+	Reason string
+	Runs   int64
+}
+
+type AssistantSetting struct {
+	ID           int64
+	Enabled      int64
+	MemoryFolder string
+	Model        string
+	Effort       string
+	DailyRunCap  int64
+	SessionID    string
+	UpdatedAt    time.Time
+}
+
 type Automation struct {
 	ID          domain.AutomationID
 	ProjectID   domain.ProjectID
@@ -843,6 +877,7 @@ type Session struct {
 	TerminatedAt                     sql.NullTime
 	ImportSource                     string
 	DisplayNameExplicit              bool
+	ClosedToolset                    int64
 }
 
 type SessionAgentAccount struct {

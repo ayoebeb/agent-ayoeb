@@ -11,7 +11,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,6 +72,12 @@ type Sessions interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// Restorer is what a Sessions that can relaunch an ended chat also offers. The
+// assistant uses it to continue the same conversation when it is switched on again.
+type Restorer interface {
+	RestoreChat(ctx context.Context, id domain.SessionID) error
+}
+
 // Stand is the Stand the assistant reads and writes cards on. *standsvc.Service
 // satisfies it.
 type Stand interface {
@@ -119,8 +128,12 @@ type Service struct {
 	startMu sync.Mutex
 	// wakeMu makes "is there room under the daily cap" and "count this run" one step.
 	wakeMu   sync.Mutex
+	// handoffMu makes "card set, handoff stored" and "answer delivered" one step each.
+	handoffMu sync.Mutex
+	// failedHandoffs remembers tasks that could not be delivered until the card is
+	// reopened, keyed by card and version.
+	failedHandoffs map[string]string
 	session  atomic.Value
-	spawning atomic.Bool
 	// verified is the chat whose tools and servers passed the start check. Until
 	// then (and again after any new report that fails) every tool call is refused.
 	verified atomic.Value
@@ -290,6 +303,12 @@ func (s *Service) use(ctx context.Context, st domain.AssistantSettings) (Use, er
 // Update changes the settings. Turning it on starts the chat; turning it off
 // stops every run and every card write at once (the chat itself stays, idle).
 func (s *Service) Update(ctx context.Context, in UpdateInput) (Overview, error) {
+	if in.MemoryFolder != nil {
+		// Checked before any lock is taken: a slow network folder must not hold up the settings.
+		if err := checkMemoryFolder(strings.TrimSpace(*in.MemoryFolder)); err != nil {
+			return Overview{}, err
+		}
+	}
 	s.mu.Lock()
 	st, err := s.store.GetAssistantSettings(ctx)
 	if err != nil {
@@ -347,6 +366,7 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (Overview, error) 
 	} else if in.Enabled != nil {
 		// Off stops everything at once: the chat ends and no wake gets through
 		// (Wake refuses while off). What it remembers stays.
+		s.verified.Store(domain.SessionID(""))
 		if id := s.SessionID(); id != "" && s.sessionsSvc() != nil {
 			if rec, ok, err := s.store.GetSession(ctx, id); err == nil && ok && !rec.IsTerminated {
 				if _, err := s.sessionsSvc().Kill(ctx, id); err != nil {
@@ -451,4 +471,34 @@ func (s *Service) SetDecisions(d Decisions) {
 	s.bindMu.Lock()
 	defer s.bindMu.Unlock()
 	s.decisions = d
+}
+
+// checkMemoryFolder refuses a folder the assistant could not read, with a clear
+// text the owner sees when they pick it. A folder that is, or lies below, a link
+// (a junction, a OneDrive folder) is fine as long as the system can open it. An
+// empty name means "no memory folder".
+func checkMemoryFolder(folder string) error {
+	if folder == "" || len(folder) > 500 || strings.ContainsAny(folder, "\x00\r\n") {
+		return nil // the length and character rules have their own message
+	}
+	real, err := realPath(folder)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_MISSING", "Die map bestaat niet. Kies een map die er al is.", nil)
+		}
+		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_UNREADABLE", "Die map kan ik niet openen. Kies een andere map.", nil)
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() {
+		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_NOT_A_FOLDER", "Dit is geen map. Kies een map.", nil)
+	}
+	dir, err := os.Open(real)
+	if err != nil {
+		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_UNREADABLE", "Die map kan ik niet lezen. Kies een andere map.", nil)
+	}
+	defer func() { _ = dir.Close() }()
+	if _, err := dir.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_UNREADABLE", "Die map kan ik niet lezen. Kies een andere map.", nil)
+	}
+	return nil
 }

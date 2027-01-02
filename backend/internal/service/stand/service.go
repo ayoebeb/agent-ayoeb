@@ -128,6 +128,10 @@ type Observer interface {
 type Assistant interface {
 	// SessionID is the assistant's chat, empty while it has none.
 	SessionID() domain.SessionID
+	// AnswerNote acts on an answer (it may deliver a task the card asked for) and
+	// returns one line about the real result, which goes in the one message the
+	// assistant's chat gets. It is called before that message is sent.
+	AnswerNote(ctx context.Context, item domain.StandItem, answer string) string
 	// CardAnswered is told about a card answer that was sent.
 	CardAnswered(ctx context.Context, item domain.StandItem)
 }
@@ -566,6 +570,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
 	message := Message(item.Title, answer)
+	if note := s.assistantNote(ctx, item, answer); note != "" {
+		message += "\n" + note
+	}
 	if len(in.Attachments) > 0 {
 		refs, err := sessions.StageAttachments(ctx, owner, in.Attachments)
 		if err != nil {
@@ -603,6 +610,21 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		item.SessionID = owner
 	}
 	return item, nil
+}
+
+// assistantNote lets the assistant act on an answer to one of its own cards
+// before the chat is told, and returns what really happened.
+func (s *Service) assistantNote(ctx context.Context, item domain.StandItem, answer string) string {
+	if item.ProjectID != domain.AssistantProjectID {
+		return ""
+	}
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a == nil {
+		return ""
+	}
+	return a.AnswerNote(context.WithoutCancel(ctx), item, answer)
 }
 
 // tellAssistant lets the assistant act on an answer to one of its own cards. The

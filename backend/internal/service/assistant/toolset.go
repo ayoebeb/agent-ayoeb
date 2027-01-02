@@ -61,77 +61,106 @@ func CheckToolset(tools, servers []string) error {
 		if allowed[tool] || strings.HasPrefix(tool, "mcp__"+auditServer+"__") {
 			continue
 		}
-		extra = append(extra, "tool "+tool)
+		extra = append(extra, tool)
 	}
 	for _, server := range servers {
 		if server == ServerName || server == auditServer {
 			continue
 		}
-		extra = append(extra, "tool server "+server)
+		extra = append(extra, "server "+server)
 	}
 	if len(extra) == 0 {
 		return nil
 	}
 	sort.Strings(extra)
 	if len(extra) > 8 {
-		extra = append(extra[:8], fmt.Sprintf("and %d more", len(extra)-8))
+		extra = append(extra[:8], fmt.Sprintf("en nog %d", len(extra)-8))
 	}
-	return fmt.Errorf("the assistant's session has more than its allowed tools: %s", strings.Join(extra, ", "))
+	return fmt.Errorf("Dit zat er te veel bij: %s.", strings.Join(extra, ", "))
 }
 
-// IsAssistant says whether a session is the assistant's chat. The session
-// manager uses it to start that chat with the closed toolset, and to refuse
-// changes that would loosen it (another harness, terminal mode).
-func (s *Service) IsAssistant(rec domain.SessionRecord) bool { return s.isAssistantChat(rec) }
-
-// ToolsetReport is called with what a started session reports it can use. Any
-// extra ends the session, turns the assistant off and leaves one plain card on
-// the Stand. It runs after every start, resume and account switch, because the
-// harness reports its tools each time.
+// ToolsetReport is called with what a started session reports it can use. It is
+// only called for a session that was launched with the closed toolset. What the
+// session is comes from the record stored with it (the mark written when it was
+// created), never from anything cached here, so a report that arrives before the
+// assistant has stored the chat's id is still judged. Anything unexpected ends the
+// session: an unmarked session that claims a closed toolset, a marked one that is
+// not the assistant's chat, or any tool or server outside the list. Every new
+// report starts from "not checked": the chat works only when its report passes.
 func (s *Service) ToolsetReport(ctx context.Context, id domain.SessionID, tools, servers []string) {
-	if s.SessionID() == "" || id != s.SessionID() {
+	if v, _ := s.verified.Load().(domain.SessionID); v == id {
+		s.verified.Store(domain.SessionID(""))
+	}
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		// Not known: nothing is allowed for it, and it never becomes checked.
+		s.logf("assistant: cannot judge the tools of session %s: %v", id, err)
 		return
 	}
-	// A new report starts from "not checked": the chat counts as checked only
-	// when this report passes.
-	s.verified.Store(domain.SessionID(""))
+	if !rec.ClosedToolset {
+		s.shutDown(ctx, id, "Een chat die niet voor de assistent is gemaakt, meldde zich met het gesloten gereedschap.")
+		return
+	}
+	st, err := s.store.GetAssistantSettings(ctx)
+	if err != nil {
+		s.logf("assistant: cannot read the settings to judge session %s: %v", id, err)
+		return
+	}
+	if !st.Enabled {
+		s.endSession(ctx, id)
+		return
+	}
+	if other, err := s.otherLiveChat(ctx, st, id); err != nil || other {
+		s.endSession(ctx, id)
+		return
+	}
 	if err := CheckToolset(tools, servers); err != nil {
-		s.shutDown(ctx, err.Error())
+		s.shutDown(ctx, id, err.Error())
 		return
 	}
 	s.verified.Store(id)
 }
 
-// shutDown switches the assistant off, ends its chat and explains why on the
-// Stand. What it remembers stays.
-func (s *Service) shutDown(ctx context.Context, reason string) {
+// otherLiveChat says whether the settings name another live chat as the assistant's.
+func (s *Service) otherLiveChat(ctx context.Context, st domain.AssistantSettings, id domain.SessionID) (bool, error) {
+	if st.SessionID == "" || st.SessionID == id {
+		return false, nil
+	}
+	rec, ok, err := s.store.GetSession(ctx, st.SessionID)
+	if err != nil {
+		return true, err
+	}
+	return ok && !rec.IsTerminated, nil
+}
+
+// shutDown switches the assistant off, ends the chat and explains why on the
+// Stand, in plain words. What it remembers stays.
+func (s *Service) shutDown(ctx context.Context, id domain.SessionID, reason string) {
 	ctx = context.WithoutCancel(ctx)
+	s.verified.Store(domain.SessionID(""))
 	s.mu.Lock()
 	st, err := s.store.GetAssistantSettings(ctx)
 	if err == nil {
-		id := st.SessionID
 		st.Enabled = false
+		// The next time it is switched on starts a new chat: this one is not trusted.
+		st.SessionID = ""
 		st.UpdatedAt = s.now()
 		err = s.store.SaveAssistantSettings(ctx, st)
-		s.mu.Unlock()
-		if err == nil && id != "" && s.sessionsSvc() != nil {
-			// The card first: the Stand takes the assistant's session as its owner.
-			_, _, cardErr := s.standSvc().Set(ctx, id, standsvc.SetInput{
-				ID: "assistant-stopped", Group: domain.StandGroupYou, Category: domain.StandCategoryInfo,
-				Title:  "De assistent is uitgezet",
-				Detail: "Zijn sessie had meer gereedschap dan mag. " + reason + " Zet hem pas weer aan als dit is uitgezocht.",
-			})
-			if cardErr != nil {
-				slog.Default().Warn("assistant: could not put the stop card", "error", cardErr)
-			}
-			if _, killErr := s.sessionsSvc().Kill(ctx, id); killErr != nil {
-				slog.Default().Warn("assistant: could not end the session", "error", killErr)
-			}
-		}
-	} else {
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
+	s.session.Store(domain.SessionID(""))
 	if err != nil {
 		slog.Default().Error("assistant: could not switch off after a toolset violation", "error", err)
 	}
+	// The card first: the Stand takes the assistant's session as its owner.
+	if stand := s.standSvc(); stand != nil {
+		if _, _, cardErr := stand.Set(ctx, id, standsvc.SetInput{
+			ID: "assistant-stopped", Group: domain.StandGroupYou, Category: domain.StandCategoryInfo,
+			Title:  "De assistent is uitgezet",
+			Detail: "Zijn chat had meer gereedschap dan hij mag hebben, dus ik heb hem gestopt. Zet hem pas weer aan als dit is uitgezocht. " + reason,
+		}); cardErr != nil {
+			slog.Default().Warn("assistant: could not put the stop card", "error", cardErr)
+		}
+	}
+	s.endSession(ctx, id)
 }

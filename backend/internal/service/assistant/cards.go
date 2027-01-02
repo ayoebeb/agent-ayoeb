@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -81,6 +82,9 @@ func (s *Service) SetCard(ctx context.Context, caller domain.SessionID, in CardI
 		}
 	}
 	input.Detail = detail
+	// An owner who answers at once must find the handoff stored with the card.
+	s.handoffMu.Lock()
+	defer s.handoffMu.Unlock()
 	item, _, err := s.standSvc().Set(ctx, caller, input)
 	if err != nil {
 		return domain.StandItem{}, err
@@ -136,34 +140,88 @@ func (s *Service) projectName(ctx context.Context, project domain.ProjectID) (st
 	return "", apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 }
 
-// CardAnswered is called by the Stand after the owner's answer to one of the
-// assistant's cards was sent. It is the only place a card turns into an action,
-// and it acts only on a yes to the exact version of the card that holds the task.
-// The owner's answer arrives through the user-client gate of the Stand routes,
-// which the assistant's chat cannot pass.
-func (s *Service) CardAnswered(ctx context.Context, item domain.StandItem) {
-	if item.ProjectID != domain.AssistantProjectID || item.Answer != YesLabel {
-		return
+// AnswerNote is called by the Stand while it builds the one message the assistant's
+// chat gets for an answer to one of its cards, before that message is sent. It is
+// the only place a card turns into an action, and it acts only on a yes to the
+// exact version of the card that holds the task. The owner's answer arrives through
+// the user-client gate of the Stand routes, which the assistant's chat cannot pass.
+// The task is delivered first; the returned line says what really happened, so the
+// chat never claims a delivery that failed.
+func (s *Service) AnswerNote(ctx context.Context, item domain.StandItem, answer string) string {
+	if item.ProjectID != domain.AssistantProjectID || answer != YesLabel {
+		return ""
 	}
+	s.handoffMu.Lock()
+	defer s.handoffMu.Unlock()
 	h, found, err := s.store.GetAssistantHandoff(ctx, item.ID)
-	if err != nil || !found || h.CardRevision != item.Revision || h.YesLabel != item.Answer || h.Sent() {
-		return
+	if err != nil || !found || h.CardRevision != item.Revision || h.YesLabel != answer {
+		return ""
+	}
+	if h.Sent() {
+		return "De taak voor dit project was al doorgegeven."
 	}
 	claimed, err := s.store.ClaimAssistantHandoff(ctx, item.ID, item.Revision, s.now())
 	if err != nil || !claimed {
-		return
+		return ""
 	}
 	if err := s.deliver(ctx, h); err != nil {
 		if relErr := s.store.ReleaseAssistantHandoff(context.WithoutCancel(ctx), item.ID, item.Revision); relErr != nil {
 			s.logf("assistant: release unsent handoff %s: %v", item.ID, relErr)
 		}
 		s.logf("assistant: handoff %s not delivered: %v", item.ID, err)
-		if id := s.SessionID(); id != "" && s.sessionsSvc() != nil {
-			note := fmt.Sprintf("De taak voor project %s is niet doorgegeven (%s). Zet een nieuwe kaart neer als de eigenaar het nog wil.", h.ProjectID, errText(err))
-			_ = s.sessionsSvc().SendWithOptions(ctx, id, note, nil, ports.MessageDeliveryOptions{})
+		reason := errText(err)
+		if s.failedHandoffs == nil {
+			s.failedHandoffs = map[string]string{}
 		}
+		s.failedHandoffs[handoffKey(item)] = reason
+		return "De taak is NIET doorgegeven: " + reason + ". De kaart komt terug bij de eigenaar. Zeg niet dat de taak onderweg is."
+	}
+	return "De taak is doorgegeven aan de orchestrator van het project."
+}
+
+func handoffKey(item domain.StandItem) string { return item.ID + "|" + item.Revision }
+
+// CardAnswered is called by the Stand after the answer was sent to the chat. When
+// the task could not be delivered it puts the card back on the Stand with the
+// reason in plain words, so the failure is visible outside the chat too.
+func (s *Service) CardAnswered(ctx context.Context, item domain.StandItem) {
+	if item.ProjectID != domain.AssistantProjectID {
+		return
+	}
+	s.handoffMu.Lock()
+	defer s.handoffMu.Unlock()
+	reason, failed := s.failedHandoffs[handoffKey(item)]
+	if !failed {
+		return
+	}
+	delete(s.failedHandoffs, handoffKey(item))
+	h, found, err := s.store.GetAssistantHandoff(ctx, item.ID)
+	if err != nil || !found || h.CardRevision != item.Revision || s.standSvc() == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	detail := item.Detail
+	if at := strings.Index(detail, failedMarker); at >= 0 {
+		detail = strings.TrimSpace(detail[:at])
+	}
+	detail = strings.TrimSpace(detail + failedMarker + " " + reason + ". Kies opnieuw als het nu kan.")
+	card, _, err := s.standSvc().Set(ctx, domain.SessionID(s.SessionID()), standsvc.SetInput{
+		ID: item.ID, Group: domain.StandGroupYou, Title: item.Title, Detail: multiLine(detail, maxDetail),
+		Category: item.Category, Due: item.Due, Confirm: true,
+		Options: []domain.StandOption{{Label: YesLabel}, {Label: NoLabel}},
+	})
+	if err != nil {
+		s.logf("assistant: could not reopen card %s: %v", item.ID, err)
+		return
+	}
+	h.CardRevision, h.SentAt = card.Revision, time.Time{}
+	if err := s.store.UpsertAssistantHandoff(ctx, h); err != nil {
+		s.logf("assistant: could not store the handoff for the reopened card %s: %v", item.ID, err)
 	}
 }
+
+// failedMarker starts the line that says why a task was not delivered.
+const failedMarker = "\n\nHet is niet gelukt:"
 
 func errText(err error) string {
 	var api *apierr.Error
