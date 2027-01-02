@@ -518,3 +518,23 @@ func TestABusyDatabaseDoesNotKillTheSignIn(t *testing.T) {
 		t.Fatalf("it works again afterwards: %q", got.Status)
 	}
 }
+
+func TestAReplyOnAPastTheLastAllowedPageIsStillAnnounced(t *testing.T) {
+	r := newRig(t)
+	r.startedThread("t1")
+	r.signedIn(t)
+	r.g.historyPage = 1
+	// Six pages of changes; only the last one, past the fifth page, is the reply.
+	for i := 0; i < 5; i++ {
+		r.g.add(fakeMessage{ID: "n" + string(rune('a'+i)), Labels: []string{"INBOX", "CATEGORY_PROMOTIONS"}, From: bankFrom})
+	}
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if len(r.n.list) != 1 {
+		t.Fatalf("the reply on page six must be announced once: %v", r.n.list)
+	}
+	r.poll()
+	if len(r.n.list) != 1 {
+		t.Fatalf("and not again: %v", r.n.list)
+	}
+}
