@@ -7,7 +7,24 @@ export type MailState = components["schemas"]["MailResponse"];
 export type MailProblem = components["schemas"]["MailProblemResponse"];
 export type MailSignInStatus = components["schemas"]["MailSignInStatusResponse"];
 
+export type UnderstoodMail = components["schemas"]["ControllersUnderstoodMailResponse"];
+
 export const mailQueryKey = ["mail"] as const;
+export const understoodMailQueryKey = ["mail", "understood"] as const;
+
+/** The mail the assistant looked at, with its own summary line. For the owner only; it is not on the Stand. */
+export function useUnderstoodMail(enabled: boolean) {
+	return useQuery({
+		queryKey: understoodMailQueryKey,
+		enabled,
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/mail/understood");
+			if (error || !data) throw apiErrorException(error);
+			return data.mails;
+		},
+		retry: 0,
+	});
+}
 
 /** Reading the owner's mail: which mailboxes are connected and the few settings. */
 export function useMail() {
@@ -56,6 +73,13 @@ export function useMailActions() {
 		},
 		onSuccess: refresh,
 	});
+	const setUnderstandMail = useMutation({
+		mutationFn: async (understandMail: boolean) => {
+			const { error } = await apiClient.PATCH("/api/v1/mail", { body: { understandMail } });
+			if (error) throw apiErrorException(error);
+		},
+		onSuccess: refresh,
+	});
 	const startSignIn = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await apiClient.POST("/api/v1/mail/sign-in");
@@ -78,5 +102,5 @@ export function useMailActions() {
 		onSuccess: refresh,
 	});
 
-	return { saveClient, setNotifySender, startSignIn, removeAccount, wipe, refresh };
+	return { saveClient, setNotifySender, setUnderstandMail, startSignIn, removeAccount, wipe, refresh };
 }

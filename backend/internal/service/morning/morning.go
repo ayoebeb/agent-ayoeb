@@ -433,6 +433,13 @@ func (s *Service) mailLines(ctx context.Context, now time.Time) []string {
 	if s.mail == nil || !s.mail.Connected(ctx) {
 		return nil
 	}
+	// One reading by the assistant before the card (when the owner allowed it); it
+	// has a short time and never holds the card up for long.
+	if p, ok := s.mail.(interface{ Prepare(context.Context) }); ok {
+		pc, cancel := context.WithTimeout(ctx, 90*time.Second)
+		p.Prepare(pc)
+		cancel()
+	}
 	kept, err := s.mail.KeptUpdates(ctx, now.Add(-24*time.Hour))
 	if err != nil {
 		s.log.Warn("morning: read the kept mail", "err", err)

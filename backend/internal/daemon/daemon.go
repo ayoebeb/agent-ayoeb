@@ -1274,10 +1274,18 @@ func Run(buildVersion string) error {
 
 	// Reading the owner's mail (read-only): plain code looks for an answer to a mail the
 	// owner sent and offers one calm notice. It does not depend on the assistant.
-	mailSvc := mailsvc.New(mailsvc.Deps{
+	mailDeps := mailsvc.Deps{
 		Store: store, Vault: mailsvc.SystemVault(), Endpoints: mailsvc.BuildEndpoints(), Notifier: mailNotifier{alerts: mailAlerts},
 		Cards: mailCards{stand: standSvc, log: log}, Log: log,
-	})
+	}
+	// Understanding mail is off until the owner turns it on. It needs a chat that can
+	// run with no tools at all; without one the switch does nothing.
+	if runner, ok := wiredSessMgr.(interface {
+		RunNoToolsTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error)
+	}); ok {
+		mailDeps.Runner, mailDeps.Gate = noToolsRunner{sessions: runner, assistant: assistantSvc.SessionID}, assistantSvc
+	}
+	mailSvc := mailsvc.New(mailDeps)
 	go mailSvc.Run(ctx)
 
 	// The morning card and the weekly "old cards" proposal: plain code, no model.

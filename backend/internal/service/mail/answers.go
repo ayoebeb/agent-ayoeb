@@ -72,18 +72,6 @@ func (s *Service) ownerAnswered(ctx context.Context, account, thread string, at 
 	s.putAnswersCard(ctx)
 }
 
-// refreshAnswersCard rebuilds the card after answers went away, if it is still there.
-func (s *Service) refreshAnswersCard(ctx context.Context) {
-	if s.cards == nil {
-		return
-	}
-	s.cardMu.Lock()
-	defer s.cardMu.Unlock()
-	if s.cards.Open(ctx, answersCardID) {
-		s.putAnswersCard(ctx)
-	}
-}
-
 // putAnswersCard builds the card from what is stored, so a restart loses nothing.
 func (s *Service) putAnswersCard(ctx context.Context) {
 	list, err := s.store.ListMailAnswers(ctx)
@@ -92,7 +80,7 @@ func (s *Service) putAnswersCard(ctx context.Context) {
 		return
 	}
 	if len(list) == 0 {
-		s.cards.Remove(ctx, answersCardID)
+		s.cards.Erase(ctx, answersCardID)
 		return
 	}
 	accounts, _ := s.store.ListMailAccounts(ctx)

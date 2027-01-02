@@ -42,6 +42,12 @@ type Store interface {
 	AddMailKept(ctx context.Context, k domain.MailKept) error
 	ListMailKept(ctx context.Context, since time.Time) ([]domain.MailKept, error)
 	PruneMail(ctx context.Context, before, threadsBefore time.Time) error
+	AddMailUnderstood(ctx context.Context, u domain.MailUnderstood) error
+	PendingMailUnderstood(ctx context.Context, limit int) ([]domain.MailUnderstood, error)
+	ListMailUnderstood(ctx context.Context, since time.Time) ([]domain.MailUnderstood, error)
+	SaveMailUnderstood(ctx context.Context, account, message string, category domain.MailCategory, summary string) error
+	DropStaleMailUnderstood(ctx context.Context, pendingBefore, doneBefore time.Time) error
+	ClearMailUnderstood(ctx context.Context) error
 }
 
 // Notifier gives the one calm notice. It follows the existing quiet hours and
@@ -57,6 +63,9 @@ type Notifier interface {
 type Cards interface {
 	Put(ctx context.Context, id, title, detail string)
 	Remove(ctx context.Context, id string)
+	// Erase is Remove for a card that holds mail text (sender names): it is also
+	// overwritten in the database file.
+	Erase(ctx context.Context, id string)
 	// Open says whether a card with this id is still on the Stand.
 	Open(ctx context.Context, id string) bool
 }
@@ -70,8 +79,11 @@ type Deps struct {
 	Transport http.RoundTripper
 	Notifier  Notifier
 	Cards     Cards
-	Clock     func() time.Time
-	Log       *slog.Logger
+	// Runner and Gate let the assistant understand mail (both nil: never).
+	Runner Runner
+	Gate   RunGate
+	Clock  func() time.Time
+	Log    *slog.Logger
 	// PollEvery is how often the mailboxes are read; zero means two minutes.
 	PollEvery time.Duration
 }
@@ -105,11 +117,20 @@ type Service struct {
 	log       *slog.Logger
 	pollEvery time.Duration
 
-	cardMu  sync.Mutex // one card operation at a time (the answers card)
-	mu      sync.Mutex
-	tokens  map[string]cachedToken
-	failing map[string]failure
-	signIn  *signInRun
+	runner Runner
+	gate   RunGate
+	// spawn starts background work; tests run it inline.
+	spawn func(func())
+
+	understandMu      sync.Mutex // one understanding run at a time
+	lastUnderstand    time.Time
+	understandBackoff time.Time
+	settingsMu        sync.Mutex // switch changes read and write the settings row
+	cardMu            sync.Mutex // one card operation at a time (the answers card)
+	mu                sync.Mutex
+	tokens            map[string]cachedToken
+	failing           map[string]failure
+	signIn            *signInRun
 }
 
 type cachedToken struct {
@@ -140,7 +161,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		store: d.Store, vault: d.Vault, ep: d.Endpoints, hc: newHTTPClient(d.Transport, d.Endpoints),
-		notifier: d.Notifier, cards: d.Cards, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
+		notifier: d.Notifier, cards: d.Cards, runner: d.Runner, gate: d.Gate, spawn: func(f func()) { go f() }, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
 		tokens: map[string]cachedToken{}, failing: map[string]failure{},
 	}
 }
@@ -175,8 +196,13 @@ type State struct {
 	// ClientHint is the start of the client id, enough to recognise it.
 	ClientHint   string
 	NotifySender bool
-	Accounts     []AccountView
-	KeptCount    int
+	// UnderstandMail is the owner's switch for letting the assistant understand mail.
+	UnderstandMail bool
+	// UnderstandAvailable is false when this app cannot run the chat without tools
+	// (the assistant does not run on Claude here); the switch then does nothing.
+	UnderstandAvailable bool
+	Accounts            []AccountView
+	KeptCount           int
 }
 
 // State reads the page's state.
@@ -196,7 +222,7 @@ func (s *Service) State(ctx context.Context) (State, error) {
 	_, sealErr := s.vault.Seal([]byte("probe"))
 	st := State{
 		SecureStorage: sealErr == nil, ClientConfigured: settings.ClientID != "" && len(settings.ClientSecretSealed) > 0,
-		NotifySender: settings.NotifySender, KeptCount: len(kept),
+		NotifySender: settings.NotifySender, UnderstandMail: settings.UnderstandMail, UnderstandAvailable: s.runner != nil && s.gate != nil, KeptCount: len(kept),
 	}
 	if st.ClientConfigured {
 		st.ClientHint = settings.ClientID[:min(len(settings.ClientID), 8)] + "…"
@@ -405,14 +431,31 @@ func (s *Service) RemoveAccount(ctx context.Context, id string) error {
 	}
 	s.revoke(ctx, a)
 	s.forget(id)
+	// The cards name senders and the mailbox, so they are erased from the file and not
+	// only removed; the two that may hold other mailboxes' mail are built again without it.
+	var hadAnswers, hadUnderstood bool
 	if s.cards != nil {
-		s.cards.Remove(ctx, signInCardID(id))
-		s.cards.Remove(ctx, apiCardID(id))
+		s.cardMu.Lock()
+		hadAnswers, hadUnderstood = s.cards.Open(ctx, answersCardID), s.cards.Open(ctx, understandCardID)
+		s.cards.Erase(ctx, signInCardID(id))
+		s.cards.Erase(ctx, apiCardID(id))
+		s.cards.Erase(ctx, answersCardID)
+		s.cards.Erase(ctx, understandCardID)
+		s.cardMu.Unlock()
 	}
 	if err := s.store.DeleteMailAccount(ctx, id); err != nil {
 		return err
 	}
-	s.refreshAnswersCard(ctx) // its answers went with it
+	if s.cards != nil {
+		if hadAnswers {
+			s.cardMu.Lock()
+			s.putAnswersCard(ctx) // what is left of the other mailboxes
+			s.cardMu.Unlock()
+		}
+		if hadUnderstood {
+			s.refreshUnderstoodCard(ctx, true)
+		}
+	}
 	return nil
 }
 
@@ -427,12 +470,14 @@ func (s *Service) Wipe(ctx context.Context) error {
 		s.revoke(ctx, a)
 		s.forget(a.ID)
 		if s.cards != nil {
-			s.cards.Remove(ctx, signInCardID(a.ID))
-			s.cards.Remove(ctx, apiCardID(a.ID))
+			s.cards.Erase(ctx, signInCardID(a.ID))
+			s.cards.Erase(ctx, apiCardID(a.ID))
 		}
 	}
 	if s.cards != nil {
-		s.cards.Remove(ctx, answersCardID)
+		s.cards.Erase(ctx, answersCardID)
+		s.cards.Erase(ctx, understandCardID)
+		s.cards.Remove(ctx, understandOffCard)
 	}
 	s.cancelSignIn()
 	return s.store.WipeMail(ctx)

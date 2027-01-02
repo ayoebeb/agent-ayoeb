@@ -21,7 +21,10 @@ type MailSettings struct {
 	ClientSecretSealed []byte
 	// NotifySender puts the sender's name in the notice for a reply. Default on.
 	NotifySender bool
-	UpdatedAt    time.Time
+	// UnderstandMail lets the assistant look at the sender, the subject and the first
+	// lines of a mail (they go to Claude). Default off. Codes and bank mail never do.
+	UnderstandMail bool
+	UpdatedAt      time.Time
 }
 
 // MailAccount is one connected mailbox. The sign-in (refresh token) is sealed.
@@ -63,4 +66,32 @@ type MailAnswer struct {
 type MailSent struct {
 	ThreadID string
 	At       time.Time
+}
+
+// MailCategory is what a mail asks of the owner. The list is fixed in code: the
+// model may only pick one of these, and the Stand text is made from it.
+type MailCategory string
+
+// The categories a mail can get.
+const (
+	MailCategoryAsk      MailCategory = "ask"
+	MailCategoryPay      MailCategory = "pay"
+	MailCategoryDate     MailCategory = "date"
+	MailCategoryDelivery MailCategory = "delivery"
+	MailCategoryInfo     MailCategory = "info"
+)
+
+// MailUnderstood is a mail the assistant looked at. Snippet is filled only while it
+// waits for the run and cleared after. Summary is the model's own line about the
+// mail: it is never put on the Stand, only shown to the owner.
+type MailUnderstood struct {
+	AccountID  string
+	MessageID  string
+	Sender     string
+	Subject    string
+	Snippet    string
+	ReceivedAt time.Time
+	// Category is empty while the mail waits for a run.
+	Category MailCategory
+	Summary  string
 }

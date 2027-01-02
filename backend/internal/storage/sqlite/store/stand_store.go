@@ -177,6 +177,24 @@ func (s *Store) DeleteStandItem(ctx context.Context, project domain.ProjectID, i
 	return n > 0, nil
 }
 
+// EraseStandItem is DeleteStandItem for a card that holds mail text (sender names):
+// the row is overwritten with zeros in the file and the write-ahead log is truncated,
+// so the text is gone from ao.db and ao.db-wal and not only marked free.
+func (s *Store) EraseStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var n int64
+	err := s.eraseMail(ctx, true, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `DELETE FROM stand_items WHERE project_id = ? AND item_id = ? AND revision = ?`, string(project), id, revision)
+		if err != nil {
+			return fmt.Errorf("erase stand item %s/%s: %w", project, id, err)
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return n > 0, err
+}
+
 // ClaimStandItem takes one unanswered version of an item for the send that
 // holds token, and returns the item as claimed. False means that version was
 // already claimed, was replaced, or is gone.

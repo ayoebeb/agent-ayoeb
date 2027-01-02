@@ -657,7 +657,18 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	if payload.Message.Type == "system" && payload.Message.Subtype == "init" {
 		c.mu.Lock()
 		closed, aoID := c.closedToolset, c.aoSessionID
+		noTools, onToolset := c.noTools, c.onToolset
 		c.mu.Unlock()
+		if noTools {
+			if onToolset != nil {
+				servers := make([]string, 0, len(payload.Message.MCPServers))
+				for _, server := range payload.Message.MCPServers {
+					servers = append(servers, server.Name)
+				}
+				onToolset(payload.Message.Tools, servers)
+			}
+			return nil
+		}
 		if closed {
 			servers := make([]string, 0, len(payload.Message.MCPServers))
 			for _, server := range payload.Message.MCPServers {

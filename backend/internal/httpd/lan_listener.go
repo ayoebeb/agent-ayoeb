@@ -186,8 +186,16 @@ func isLANAccountRouteAllowed(method, path string) bool {
 // isLANControlBlocked reports whether the LAN listener answers 404 for a
 // request of this method and path.
 func isLANControlBlocked(method, path string) bool {
-	allowed := isLANAccountRouteAllowed(method, path) || isLANStandRouteAllowed(method, path)
+	allowed := isLANAccountRouteAllowed(method, path) || isLANStandRouteAllowed(method, path) || isLANMailSummaryRouteAllowed(method, path)
 	return (isLANControlBlockedPath(path) && !allowed) || isLANControlBlockedRequest(method, path)
+}
+
+// isLANMailSummaryRouteAllowed lets the signed-in phone read the assistant's summary
+// lines of the mail, so it can show them on the mail card. It is the only mail route
+// the phone reaches; the controller admits only a person's client on it, as for the
+// assistant screen. Sign-in, settings and wiping stay on this computer.
+func isLANMailSummaryRouteAllowed(method, path string) bool {
+	return method == http.MethodGet && strings.TrimSuffix(path, "/") == "/api/v1/mail/understood"
 }
 
 // isLANStandRouteAllowed reports the only /api/v1/stand routes a phone or a

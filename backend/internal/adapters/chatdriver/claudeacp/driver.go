@@ -461,7 +461,7 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		}
 	}
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}}
-	if cfg.ClosedToolset {
+	if cfg.ClosedToolset || cfg.NoTools {
 		// The init message lists the tools and tool servers the session really
 		// has. AO checks it on every start, resume and turn.
 		rawMessages = append(rawMessages, map[string]string{"type": "system", "subtype": "init"})
@@ -485,6 +485,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	}
 	if cfg.ClosedToolset {
 		applyClosedToolset(options)
+	}
+	if cfg.NoTools {
+		applyNoTools(options)
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
@@ -667,6 +670,17 @@ const closedToolsetServerAllow = "mcp__ao__*"
 // The adapter forces the permission mode from the user's settings, which can be
 // bypassPermissions. That does not matter here: a mode only decides whether a
 // tool that exists is asked about, and no tool outside the list exists.
+// applyNoTools is the same closed session with nothing on the list: no tool server is
+// given to it, so no tool is allowed up front either. What it reports on its init
+// message must be empty (service/chat RunNoToolsTask checks that before any text is sent).
+func applyNoTools(options map[string]any) {
+	applyClosedToolset(options)
+	options["allowedTools"] = []string{}
+	// Claude keeps a transcript of every chat under ~/.claude/projects. This chat
+	// holds mail text, so it is not written at all: wiping the mail must remove all.
+	options["persistSession"] = false
+}
+
 func applyClosedToolset(options map[string]any) {
 	options["tools"] = []string{}
 	options["strictMcpConfig"] = true

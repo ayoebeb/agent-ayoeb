@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ type fakeMessage struct {
 	At           time.Time
 	// Headers are extra headers, such as Auto-Submitted.
 	Headers map[string]string
+	// Snippet is Gmail's own first lines of the mail.
+	Snippet string
 }
 
 // fakeGoogle stands in for Google's token address and one Gmail mailbox per token.
@@ -231,8 +234,8 @@ func (f *fakeGoogle) gmail(w http.ResponseWriter, r *http.Request, path string) 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": m.ID, "threadId": m.ThreadID, "labelIds": m.Labels,
-			"internalDate": strconv.FormatInt(m.At.UnixMilli(), 10),
-			"payload":      map[string]any{"headers": headersOf(m)}})
+			"internalDate": strconv.FormatInt(m.At.UnixMilli(), 10), "snippet": m.Snippet,
+			"payload": map[string]any{"headers": headersOf(m)}})
 	default:
 		http.NotFound(w, r)
 	}
@@ -259,6 +262,7 @@ type memStore struct {
 	notified    map[string]time.Time
 	kept        map[string]domain.MailKept
 	answers     []domain.MailAnswer
+	understood  map[string]domain.MailUnderstood
 }
 
 func newMemStore() *memStore {
@@ -347,7 +351,7 @@ func (m *memStore) WipeMail(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.settings = domain.MailSettings{NotifySender: true}
-	m.answers = nil
+	m.answers, m.understood = nil, nil
 	m.accounts, m.threads, m.seen, m.notified, m.kept = map[string]domain.MailAccount{}, map[string]time.Time{}, map[string]bool{}, map[string]time.Time{}, map[string]domain.MailKept{}
 	return nil
 }
@@ -447,6 +451,69 @@ func (m *memStore) ClearMailAnswers(context.Context) error {
 	return nil
 }
 func (m *memStore) PruneMail(context.Context, time.Time, time.Time) error { return nil }
+func (m *memStore) AddMailUnderstood(_ context.Context, u domain.MailUnderstood) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.understood == nil {
+		m.understood = map[string]domain.MailUnderstood{}
+	}
+	if _, ok := m.understood[u.AccountID+"|"+u.MessageID]; !ok {
+		m.understood[u.AccountID+"|"+u.MessageID] = u
+	}
+	return nil
+}
+func (m *memStore) PendingMailUnderstood(_ context.Context, limit int) ([]domain.MailUnderstood, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.MailUnderstood
+	for _, u := range m.understood {
+		if u.Category == "" {
+			out = append(out, u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MessageID < out[j].MessageID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (m *memStore) ListMailUnderstood(_ context.Context, since time.Time) ([]domain.MailUnderstood, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.MailUnderstood
+	for _, u := range m.understood {
+		if u.Category != "" && !u.ReceivedAt.Before(since) {
+			out = append(out, u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MessageID < out[j].MessageID })
+	return out, nil
+}
+func (m *memStore) SaveMailUnderstood(_ context.Context, account, message string, c domain.MailCategory, summary string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := account + "|" + message
+	u := m.understood[k]
+	u.Category, u.Summary, u.Snippet = c, summary, ""
+	m.understood[k] = u
+	return nil
+}
+func (m *memStore) DropStaleMailUnderstood(_ context.Context, before, doneBefore time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, u := range m.understood {
+		if (u.Category == "" && u.ReceivedAt.Before(before)) || (u.Category != "" && u.ReceivedAt.Before(doneBefore)) {
+			delete(m.understood, k)
+		}
+	}
+	return nil
+}
+func (m *memStore) ClearMailUnderstood(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.understood = nil
+	return nil
+}
 
 // ---- recorders ----
 
@@ -472,6 +539,7 @@ type cards struct {
 	put     map[string]string
 	puts    int
 	removed []string
+	erased  []string
 }
 
 func (c *cards) Put(_ context.Context, id, title, detail string) {
@@ -488,6 +556,12 @@ func (c *cards) Open(_ context.Context, id string) bool {
 	defer c.mu.Unlock()
 	_, ok := c.put[id]
 	return ok
+}
+func (c *cards) Erase(ctx context.Context, id string) {
+	c.Remove(ctx, id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.erased = append(c.erased, id)
 }
 func (c *cards) Remove(_ context.Context, id string) {
 	c.mu.Lock()
@@ -511,6 +585,7 @@ func newRig(t *testing.T) *rig {
 	g := newFakeGoogle(t)
 	r := &rig{g: g, store: newMemStore(), n: &notices{}, c: &cards{}, now: time.Date(2027, 1, 5, 9, 0, 0, 0, time.Local)}
 	r.svc = New(Deps{Store: r.store, Vault: fakeVault{}, Endpoints: g.endpoints(), Notifier: r.n, Cards: r.c, Clock: func() time.Time { return r.now }, PollEvery: time.Minute})
+	r.svc.spawn = func(f func()) { f() }
 	return r
 }
 

@@ -117,3 +117,23 @@ func TestClosedToolsetComesFromTheToolServerConfig(t *testing.T) {
 		t.Fatal("a closed server closes the session")
 	}
 }
+
+// A session with no tools at all reports to its own check and never to the assistant's
+// reporter: a session is one kind or the other.
+func TestNoToolsSessionReportsToItsOwnCheckOnly(t *testing.T) {
+	assistantCalls := 0
+	SetToolsetReporter(func(domain.SessionID, []string, []string) { assistantCalls++ })
+	t.Cleanup(func() { SetToolsetReporter(nil) })
+	var tools, servers []string
+	calls := 0
+	conv := closedConversation(true)
+	conv.noTools = true
+	conv.onToolset = func(t, s []string) { tools, servers, calls = t, s, calls+1 }
+	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","tools":["Bash"],"mcp_servers":[{"name":"x"}]}}`))
+	if assistantCalls != 0 {
+		t.Fatal("the assistant's reporter must not hear about a no-tools session")
+	}
+	if calls != 1 || !reflect.DeepEqual(tools, []string{"Bash"}) || !reflect.DeepEqual(servers, []string{"x"}) {
+		t.Fatalf("report = %d %v %v", calls, tools, servers)
+	}
+}

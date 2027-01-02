@@ -78,6 +78,7 @@ type Store interface {
 	SetStandItemFiling(ctx context.Context, item domain.StandItem) (domain.StandItem, bool, error)
 	TouchStandItem(ctx context.Context, project domain.ProjectID, id, revision string, at time.Time) (bool, error)
 	DeleteStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
+	EraseStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	DeleteExpiredStandItem(ctx context.Context, project domain.ProjectID, id, revision string) (bool, error)
 	ClaimStandItem(ctx context.Context, project domain.ProjectID, id, revision, token, answer string, at time.Time) (domain.StandItem, bool, error)
 	AcceptStandClaim(ctx context.Context, project domain.ProjectID, id, revision, token string) (bool, error)
@@ -404,12 +405,26 @@ func (s *Service) NoticeOpen(ctx context.Context, id string) bool {
 
 // RemoveNotice takes a notice put by SetNotice off the Stand, if it is still there.
 func (s *Service) RemoveNotice(ctx context.Context, id string) error {
+	return s.removeNotice(ctx, id, false)
+}
+
+// EraseNotice is RemoveNotice for a notice that holds mail text: the row is also
+// overwritten in the database file and the log is truncated.
+func (s *Service) EraseNotice(ctx context.Context, id string) error {
+	return s.removeNotice(ctx, id, true)
+}
+
+func (s *Service) removeNotice(ctx context.Context, id string, erase bool) error {
 	for range 3 {
 		existing, found, err := s.store.GetStandItem(ctx, domain.AssistantProjectID, id)
 		if err != nil || !found || existing.SessionID != systemOwner {
 			return err
 		}
-		removed, err := s.store.DeleteStandItem(ctx, domain.AssistantProjectID, id, existing.Revision)
+		del := s.store.DeleteStandItem
+		if erase {
+			del = s.store.EraseStandItem
+		}
+		removed, err := del(ctx, domain.AssistantProjectID, id, existing.Revision)
 		if err != nil {
 			return err
 		}

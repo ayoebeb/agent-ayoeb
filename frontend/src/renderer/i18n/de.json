@@ -4520,6 +4520,11 @@
 	"settings.mail.notifySender.label": "Show the sender's name in the notice",
 	"settings.mail.notifySender.description": "On: Antwoord van Anna op een mail van jou. Off: Antwoord op een mail van jou. Never the subject or the text.",
 	"settings.mail.wipe.label": "Mail off and delete everything",
+	"settings.mail.understand.label": "Laat je assistent je mail begrijpen",
+	"settings.mail.understand.description": "Aan: van nieuwe mail gaan de afzender, het onderwerp en de eerste regels naar Claude. Codes en mail van banken gaan nooit mee. Op de Stand staat alleen wie wat vraagt, nooit de tekst van de mail. Uit: er gaat niets naar Claude en wat al bewaard was, wordt gewist.",
+	"settings.mail.understand.unavailable": "Dit kan nu niet: je assistent draait hier niet op Claude, of er kan geen chat zonder gereedschap worden gestart. Er gaat niets van je mail naar Claude.",
+	"settings.mail.understood.more": "en nog {{count}} andere",
+	"settings.mail.understood.summary": "Samenvatting door Claude gemaakt",
 	"settings.mail.wipe.description": "Signs out every mailbox at Google and deletes the client, sign-ins and everything kept here.",
 	"settings.mail.wipe.button": "Mail off and delete",
 	"settings.mail.wipe.confirm": "Yes, delete it all"

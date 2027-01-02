@@ -28,6 +28,7 @@ import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation"
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
 import { StandExplanation } from "./StandExplanation";
+import { UnderstoodMailSummary, useMailRows } from "./UnderstoodMailSummary";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -171,6 +172,9 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		[stillWaiting.items],
 	);
 	const ownCard = item.sessionId === OWN_CARD_OWNER;
+	// The mail card shows one row per mail with the assistant's summary; the lines made by
+	// code (the card's detail) only show while there are no summaries.
+	const mailRows = useMailRows(ownCard && item.id === "mail-understood");
 	const navigate = useNavigate();
 	// A line opens that card in its project's Stand: the project board, the Stand view, the card selected.
 	const openLine = (projectId: string, id: string) => {
@@ -445,7 +449,8 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 							{replyBox}
 						</div>
 					) : null}
-					{item.detail ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}
+					{item.detail && mailRows.rows.length === 0 ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}
+					{ownCard && item.id === "mail-understood" ? <UnderstoodMailSummary {...mailRows} /> : null}
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} copied={copied} onCopy={showActions ? undefined : copyCommand} /> : null}
 					{item.link && !showActions ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}

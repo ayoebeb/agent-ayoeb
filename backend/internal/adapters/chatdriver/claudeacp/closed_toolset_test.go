@@ -234,3 +234,33 @@ func TestLiveClaudeIgnoresUserSettingsAndServersWhenClosed(t *testing.T) {
 	}
 	t.Logf("closed session: permission mode %q, no tools, no servers", mode)
 }
+
+// A session with no tools at all is the closed session with an empty allow list, and it
+// also asks for the init message so its tools can be checked before any text is sent.
+func TestNoToolsSessionAllowsNothingAndAsksForTheInitMessage(t *testing.T) {
+	options := sessionOptions(t, acpdriver.LaunchConfig{NoTools: true})
+	for _, key := range []string{"tools", "settingSources", "skills", "plugins", "allowedTools"} {
+		list, ok := options[key].([]any)
+		if !ok || len(list) != 0 {
+			t.Errorf("%s = %#v, want an empty list", key, options[key])
+		}
+	}
+	if options["strictMcpConfig"] != true {
+		t.Error("strictMcpConfig must be on")
+	}
+	if options["persistSession"] != false {
+		t.Errorf("the chat with mail text must not be written to Claude's disk history: persistSession = %#v", options["persistSession"])
+	}
+	env, _ := options["env"].(map[string]any)
+	if env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" {
+		t.Errorf("account connectors are not switched off: env = %#v", env)
+	}
+	raw, _ := options["_raw"].([]map[string]string)
+	var hasInit bool
+	for _, m := range raw {
+		hasInit = hasInit || m["type"] == "system" && m["subtype"] == "init"
+	}
+	if !hasInit {
+		t.Errorf("the init message is not requested: %#v", options["_raw"])
+	}
+}

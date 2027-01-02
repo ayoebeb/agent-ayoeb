@@ -38,6 +38,13 @@ func (c mailCards) Put(ctx context.Context, id, title, detail string) {
 
 func (c mailCards) Open(ctx context.Context, id string) bool { return c.stand.NoticeOpen(ctx, id) }
 
+// Erase removes a card that holds mail text (sender names) and overwrites it in the file.
+func (c mailCards) Erase(ctx context.Context, id string) {
+	if err := c.stand.EraseNotice(ctx, id); err != nil {
+		c.log.Warn("mail: erase a mail card", "err", err)
+	}
+}
+
 func (c mailCards) Remove(ctx context.Context, id string) {
 	if err := c.stand.RemoveNotice(ctx, id); err != nil {
 		c.log.Warn("mail: remove the sign-in card", "err", err)

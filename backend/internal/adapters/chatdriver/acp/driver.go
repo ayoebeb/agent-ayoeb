@@ -49,7 +49,11 @@ type LaunchConfig struct {
 	DisableTools  bool
 	// ClosedToolset: the session gets no built-in tool, no other tool server and
 	// none of the user's settings (see ports.ChatMCPServerConfig.ClosedToolset).
-	ClosedToolset   bool
+	ClosedToolset bool
+	// NoTools: no tool and no tool server at all (ports.ChatStartConfig.NoTools).
+	// OnToolset gets what the session reports it has, for this conversation only.
+	NoTools         bool
+	OnToolset       func(tools, servers []string)
 	ProviderScopeID string
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
@@ -405,6 +409,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		DisableTools:    cfg.DisableTools,
 		ClosedToolset:   ClosedToolset(cfg.MCPServers),
+		NoTools:         cfg.NoTools,
+		OnToolset:       cfg.OnToolset,
 		ProviderScopeID: cfg.ProviderScopeID,
 	}
 	connectStarted := time.Now()
@@ -857,7 +863,8 @@ func (d *Driver) initialize(
 		proc, d.log, cfg.ProviderScopeID, d.cfg.ClientExtension, d.cfg.ClientExtensionAliases,
 	)
 	conv.harness = d.cfg.Harness
-	conv.closedToolset = cfg.ClosedToolset
+	conv.closedToolset = cfg.ClosedToolset || cfg.NoTools
+	conv.noTools, conv.onToolset = cfg.NoTools, cfg.OnToolset
 	conv.aoSessionID = cfg.SessionID
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
@@ -1191,7 +1198,7 @@ func ClosedToolset(servers []ports.ChatMCPServerConfig) bool {
 // requireClosedToolset refuses a closed-toolset session on a binding that cannot
 // keep it closed.
 func (d *Driver) requireClosedToolset(cfg LaunchConfig) error {
-	if cfg.ClosedToolset && !d.cfg.GuaranteesClosedToolset {
+	if (cfg.ClosedToolset || cfg.NoTools) && !d.cfg.GuaranteesClosedToolset {
 		return fmt.Errorf("%s cannot run a session with a closed set of tools", d.cfg.Harness)
 	}
 	return nil

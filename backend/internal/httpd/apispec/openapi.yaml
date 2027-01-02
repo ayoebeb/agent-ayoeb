@@ -5404,7 +5404,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Change a mail setting (the sender's name in the notice)
+      summary: Change a mail setting (the sender's name in the notice, letting the
+        assistant understand mail)
       tags:
       - notifications
   /api/v1/mail/accounts/{accountId}:
@@ -5638,6 +5639,44 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: How a sign-in is doing
+      tags:
+      - notifications
+  /api/v1/mail/understood:
+    get:
+      operationId: getUnderstoodMail
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersUnderstoodMailListResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: The mail the assistant looked at in the last days, with its summary
+        line, for the owner only
       tags:
       - notifications
   /api/v1/mobile/browser-control:
@@ -22161,6 +22200,44 @@ components:
       required:
       - enabled
       type: object
+    ControllersUnderstoodMailListResponse:
+      properties:
+        mails:
+          items:
+            $ref: '#/components/schemas/ControllersUnderstoodMailResponse'
+          type: array
+      required:
+      - mails
+      type: object
+    ControllersUnderstoodMailResponse:
+      properties:
+        category:
+          enum:
+          - ask
+          - pay
+          - date
+          - delivery
+          - info
+          type: string
+        receivedAt:
+          format: date-time
+          type: string
+        sender:
+          type: string
+        summary:
+          description: The model's own one-line summary of the mail. It is never on
+            the Stand; show it only to the owner, marked as a summary.
+          type: string
+        text:
+          description: The line made by code from the category and the sender. This
+            is also what the Stand shows.
+          type: string
+      required:
+      - sender
+      - category
+      - text
+      - receivedAt
+      type: object
     ConversationAccountPayload:
       properties:
         authFailureId:
@@ -25514,10 +25591,21 @@ components:
           description: False when this system cannot keep a sign-in safely. Nothing
             is read then.
           type: boolean
+        understandAvailable:
+          description: False when this app cannot run the chat without tools, so the
+            understand-mail switch does nothing.
+          type: boolean
+        understandMail:
+          description: The assistant may look at the sender, the subject and the first
+            lines of a mail (they go to Claude). Codes and bank mail never do. Off
+            by default.
+          type: boolean
       required:
       - secureStorage
       - clientConfigured
       - notifySender
+      - understandAvailable
+      - understandMail
       - accounts
       - keptCount
       type: object
@@ -30164,6 +30252,10 @@ components:
     UpdateMailRequest:
       properties:
         notifySender:
+          type:
+          - "null"
+          - boolean
+        understandMail:
           type:
           - "null"
           - boolean

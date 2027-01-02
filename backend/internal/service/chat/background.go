@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -96,7 +97,24 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				}
 				return "", errors.New("background task provider reported an error")
 			case ports.ChatEventTurnCompleted:
+				// A persistent host refuses the next prompt until this result is
+				// acknowledged; a task with a second turn would otherwise fail.
+				if acknowledger, ok := conversation.(ports.ChatProviderEventAcknowledger); ok && event.ProviderEventID != "" {
+					ackCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					err := acknowledger.AcknowledgeProviderEvent(ackCtx, event.ProviderEventID)
+					cancel()
+					if err != nil {
+						return "", fmt.Errorf("acknowledge background task result: %w", err)
+					}
+				}
 				if event.TurnState != domain.TurnStateCompleted {
+					// The provider's own reason is kept: without it a failed turn says nothing.
+					if event.Err != nil {
+						return "", fmt.Errorf("background task ended with %s: %w", event.TurnState, event.Err)
+					}
+					if event.FailureCode != "" {
+						return "", fmt.Errorf("background task ended with %s (%s)", event.TurnState, event.FailureCode)
+					}
 					return "", fmt.Errorf("background task ended with %s", event.TurnState)
 				}
 				if answer == "" {
