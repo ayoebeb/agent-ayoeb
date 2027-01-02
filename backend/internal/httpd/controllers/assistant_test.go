@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,8 +17,15 @@ import (
 type fakeAssistantSvc struct {
 	readPath string
 	updates  []assistantsvc.UpdateInput
+	captures []assistantsvc.CaptureInput
+	repeated bool
 	cards    []assistantsvc.CardInput
 	caller   domain.SessionID
+}
+
+func (f *fakeAssistantSvc) Capture(_ context.Context, in assistantsvc.CaptureInput) (assistantsvc.CaptureResult, error) {
+	f.captures = append(f.captures, in)
+	return assistantsvc.CaptureResult{Repeated: f.repeated}, nil
 }
 
 func (f *fakeAssistantSvc) Overview(context.Context) (assistantsvc.Overview, error) {
@@ -66,6 +74,7 @@ func TestAssistantSettingsNeedTheUserClientGate(t *testing.T) {
 			httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"enabled":true}`)),
 			httptest.NewRequest(http.MethodDelete, "/api/v1/assistant/notes", nil),
 			httptest.NewRequest(http.MethodDelete, "/api/v1/assistant/notes/n1", nil),
+			httptest.NewRequest(http.MethodPost, "/api/v1/assistant/capture", strings.NewReader(`{"id":"cap-00000001","source":"phone","text":"x"}`)),
 		} {
 			rec := httptest.NewRecorder()
 			assistantRouter(ctl).ServeHTTP(rec, req)
@@ -74,8 +83,8 @@ func TestAssistantSettingsNeedTheUserClientGate(t *testing.T) {
 			}
 		}
 	}
-	if len(svc.updates) != 0 {
-		t.Fatal("a refused request must not change the settings")
+	if len(svc.updates) != 0 || len(svc.captures) != 0 {
+		t.Fatal("a refused request must not change the settings or reach the assistant")
 	}
 }
 
@@ -103,10 +112,10 @@ func TestAssistantSettingsPassTheGateAndCardsUseTheSessionInThePath(t *testing.T
 	}
 }
 
-func (f *fakeAssistantSvc) Read(_ context.Context, caller domain.SessionID, path string) (string, error) {
+func (f *fakeAssistantSvc) Read(_ context.Context, caller domain.SessionID, path string) (assistantsvc.ReadResult, error) {
 	f.caller = caller
 	f.readPath = path
-	return "tekst", nil
+	return assistantsvc.ReadResult{Text: "tekst"}, nil
 }
 
 func TestAssistantReadUsesTheSessionInThePathAndNotTheGate(t *testing.T) {
@@ -115,5 +124,39 @@ func TestAssistantReadUsesTheSessionInThePathAndNotTheGate(t *testing.T) {
 	assistantRouter(&AssistantController{Svc: svc}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant-sessions/chat-3/read?path=notes.txt", nil))
 	if rec.Code != http.StatusOK || svc.caller != "chat-3" || svc.readPath != "notes.txt" || !strings.Contains(rec.Body.String(), "tekst") {
 		t.Fatalf("read = %d caller=%q path=%q body=%s", rec.Code, svc.caller, svc.readPath, rec.Body.String())
+	}
+}
+
+func TestAssistantCaptureDecodesThePhotoAndPassesTheIdAndSource(t *testing.T) {
+	svc := &fakeAssistantSvc{repeated: true}
+	allow := func(h http.Handler) http.Handler { return h }
+	body := `{"id":"cap-00000001","source":"phone","text":"kraan lekt","attachments":[{"mimeType":"image/jpeg","data":"` + base64.StdEncoding.EncodeToString([]byte("jpg")) + `"}]}`
+	rec := httptest.NewRecorder()
+	assistantRouter(&AssistantController{Svc: svc, UserClientGate: allow}).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/capture", strings.NewReader(body)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"repeated":true`) || len(svc.captures) != 1 {
+		t.Fatalf("capture = %d %s", rec.Code, rec.Body.String())
+	}
+	got := svc.captures[0]
+	if got.ID != "cap-00000001" || got.Source != "phone" || got.Text != "kraan lekt" || len(got.Attachments) != 1 || string(got.Attachments[0].Data) != "jpg" {
+		t.Fatalf("service got %+v", got)
+	}
+}
+
+func TestAssistantCaptureRefusesBrokenPhotoData(t *testing.T) {
+	svc := &fakeAssistantSvc{}
+	allow := func(h http.Handler) http.Handler { return h }
+	for name, attachment := range map[string]string{
+		"broken base64": `{"mimeType":"image/png","data":"!!!"}`,
+		"no bytes":      `{"mimeType":"image/png","data":""}`,
+	} {
+		rec := httptest.NewRecorder()
+		body := `{"id":"cap-00000001","source":"phone","attachments":[` + attachment + `]}`
+		assistantRouter(&AssistantController{Svc: svc, UserClientGate: allow}).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/capture", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", name, rec.Code)
+		}
+	}
+	if len(svc.captures) != 0 {
+		t.Fatal("a refused attachment must not reach the assistant")
 	}
 }

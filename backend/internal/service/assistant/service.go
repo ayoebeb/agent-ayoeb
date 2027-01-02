@@ -58,6 +58,8 @@ type Store interface {
 	DeleteAssistantHandoff(ctx context.Context, cardID string) error
 	AddAssistantRun(ctx context.Context, day, reason string) error
 	AssistantRuns(ctx context.Context, day string) (map[string]int, error)
+	ClaimAssistantCapture(ctx context.Context, id, source string, at time.Time) (bool, error)
+	MarkAssistantCaptureDelivered(ctx context.Context, id string, at time.Time) error
 
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
@@ -70,6 +72,7 @@ type Sessions interface {
 	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
 }
 
 // Restorer is what a Sessions that can relaunch an ended chat also offers. The

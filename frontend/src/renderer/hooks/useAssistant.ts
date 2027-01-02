@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
@@ -63,4 +64,30 @@ export function useAssistantActions() {
 	});
 
 	return { update, editNote, forgetNote, forgetAll };
+}
+
+/**
+ * Hand the assistant a line or photos to file. The id stays the same until the
+ * capture has arrived, so sending again after a lost answer never reaches the
+ * assistant twice.
+ */
+export function useAssistantCapture() {
+	const attempt = useRef<string | null>(null);
+	return useMutation({
+		mutationFn: async (input: { text: string; attachments: { mimeType: string; data: string }[] }) => {
+			attempt.current ??= `pc-${crypto.randomUUID()}`;
+			const { data, error } = await apiClient.POST("/api/v1/assistant/capture", {
+				body: {
+					id: attempt.current,
+					source: "desktop",
+					...(input.text ? { text: input.text } : {}),
+					...(input.attachments.length ? { attachments: input.attachments } : {}),
+				},
+				headers: input.attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
+			});
+			if (error || !data) throw apiErrorException(error);
+			attempt.current = null;
+			return data;
+		},
+	});
 }

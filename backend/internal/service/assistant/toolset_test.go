@@ -230,8 +230,8 @@ func TestOnlyTheAssistantCanRead(t *testing.T) {
 	rec := fx.store.sessions[id]
 	rec.Metadata.WorkspacePath = own
 	fx.store.sessions[id] = rec
-	if text, err := fx.svc.Read(ctx, id, "notes.txt"); err != nil || !strings.Contains(text, "notes.txt") {
-		t.Fatalf("the assistant reads its memory folder: %q %v", text, err)
+	if res, err := fx.svc.Read(ctx, id, "notes.txt"); err != nil || !strings.Contains(res.Text, "notes.txt") {
+		t.Fatalf("the assistant reads its memory folder: %q %v", res.Text, err)
 	}
 	fx.addOrchestrator("shop", "orch", 0, false)
 	_, err := fx.svc.Read(ctx, "orch", "notes.txt")

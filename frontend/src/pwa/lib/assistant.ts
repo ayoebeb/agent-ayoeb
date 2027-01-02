@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { useRef } from "react";
 import { useAppSession } from "./session-context";
+import { newId } from "./uuid";
 
 export type AssistantState = components["schemas"]["AssistantResponse"];
 
@@ -36,6 +38,30 @@ export function useAssistantActions() {
 			onSuccess: keep,
 		}),
 	};
+}
+
+export type CaptureResult = components["schemas"]["AssistantCaptureResponse"];
+
+/** De naam van het bewaarde concept van wat je wilt vastleggen. */
+export const CAPTURE_DRAFT_KEY = "assistant-capture";
+
+/**
+ * Iets doorgeven aan je assistent: een regel, een foto of allebei. Elke poging heeft een eigen
+ * nummer dat blijft staan tot het is aangekomen, zodat een antwoord dat verloren ging nooit
+ * twee keer bij je assistent aankomt.
+ */
+export function useAssistantCapture() {
+	const { api } = useAppSession();
+	const attempt = useRef<string | undefined>(undefined);
+	return useMutation({
+		mutationFn: async ({ text, attachments }: { text: string; attachments: { mimeType?: string; data: string }[] }) => {
+			attempt.current ??= `tel-${newId()}`;
+			const body = { id: attempt.current, source: "phone", ...(text ? { text } : {}), ...(attachments.length ? { attachments } : {}) };
+			const result = await api.post<CaptureResult>("/api/v1/assistant/capture", body, attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
+			attempt.current = undefined;
+			return result;
+		},
+	});
 }
 
 /** De regel over het gebruik van vandaag, in gewone woorden. */

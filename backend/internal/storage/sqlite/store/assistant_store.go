@@ -227,3 +227,38 @@ func (s *Store) AssistantRuns(ctx context.Context, day string) (map[string]int, 
 	}
 	return out, rows.Err()
 }
+
+// ClaimAssistantCapture records a capture by its client id and reports whether it
+// was already delivered. A capture that was received but not delivered (the
+// assistant could not be reached) is handed out again, so a retry finishes it.
+func (s *Store) ClaimAssistantCapture(ctx context.Context, id, source string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	if _, err := s.writeDB.ExecContext(ctx,
+		`INSERT INTO assistant_captures (id, source, created_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		id, source, stamp); err != nil {
+		return false, fmt.Errorf("record assistant capture: %w", err)
+	}
+	// Old ids are no use any more: a client repeats a send within minutes.
+	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM assistant_captures WHERE created_at < ?`,
+		at.UTC().AddDate(0, 0, -30).Format(time.RFC3339Nano)); err != nil {
+		return false, fmt.Errorf("prune assistant captures: %w", err)
+	}
+	var delivered sql.NullString
+	if err := s.writeDB.QueryRowContext(ctx, `SELECT delivered_at FROM assistant_captures WHERE id = ?`, id).Scan(&delivered); err != nil {
+		return false, fmt.Errorf("read assistant capture: %w", err)
+	}
+	return delivered.Valid, nil
+}
+
+// MarkAssistantCaptureDelivered notes that the assistant has the capture.
+func (s *Store) MarkAssistantCaptureDelivered(ctx context.Context, id string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.writeDB.ExecContext(ctx, `UPDATE assistant_captures SET delivered_at = ? WHERE id = ?`,
+		at.UTC().Format(time.RFC3339Nano), id); err != nil {
+		return fmt.Errorf("mark assistant capture delivered: %w", err)
+	}
+	return nil
+}

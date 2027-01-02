@@ -105,3 +105,24 @@ func TestAssistantToolsNeedTheirOwnSession(t *testing.T) {
 		t.Fatalf("without a session the tool must fail: %+v", reply)
 	}
 }
+
+func TestAssistantReadShowsAPhotoAsAnImageAndNotAsText(t *testing.T) {
+	t.Setenv("AO_ASSISTANT", "1")
+	t.Setenv("AO_SESSION_ID", "chat-1")
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"text":"Photo: bon.png","mimeType":"image/png","data":"aGVsbG8="}`))
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	reply := runMCP(t, mcpCall("assistant_read", map[string]any{"path": ".ao-attachments/bon.png"}))[0]
+	var image bool
+	for _, c := range reply.Result.Content {
+		if c.Type == "image" && c.MimeType == "image/png" && c.Data == "aGVsbG8=" {
+			image = true
+		}
+	}
+	if reply.Result.IsError || !image {
+		t.Fatalf("a photo must come back as an image block: %+v", reply.Result)
+	}
+}

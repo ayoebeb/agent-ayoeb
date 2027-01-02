@@ -2235,6 +2235,55 @@ paths:
         own folder
       tags:
       - notifications
+  /api/v1/assistant/capture:
+    post:
+      operationId: captureForAssistant
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantCaptureRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantCaptureResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Hand the assistant a line or a photo to file
+      tags:
+      - notifications
   /api/v1/assistant/notes:
     delete:
       operationId: forgetAssistantNotes
@@ -18642,6 +18691,35 @@ components:
       - fileFingerprint
       - createdAt
       type: object
+    AssistantCaptureRequest:
+      properties:
+        attachments:
+          description: Photos sent with the line.
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+          type: array
+        id:
+          description: Chosen by the client. Sending the same id again never reaches
+            the assistant twice.
+          type: string
+        source:
+          enum:
+          - phone
+          - desktop
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - source
+      type: object
+    AssistantCaptureResponse:
+      properties:
+        repeated:
+          type: boolean
+      required:
+      - repeated
+      type: object
     AssistantContextCard:
       properties:
         ageDays:
@@ -18745,6 +18823,12 @@ components:
       type: object
     AssistantReadResponse:
       properties:
+        data:
+          description: The photo's bytes, base64.
+          type: string
+        mimeType:
+          description: Set when the file is a photo.
+          type: string
         text:
           type: string
       required:

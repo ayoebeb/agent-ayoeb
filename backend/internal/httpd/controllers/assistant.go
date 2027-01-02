@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"time"
 
@@ -20,9 +21,10 @@ type AssistantService interface {
 	CorrectNote(ctx context.Context, id, text string) error
 	ForgetNote(ctx context.Context, id string) error
 	Forget(ctx context.Context) error
+	Capture(ctx context.Context, in assistantsvc.CaptureInput) (assistantsvc.CaptureResult, error)
 
 	Context(ctx context.Context, caller domain.SessionID) (assistantsvc.Snapshot, error)
-	Read(ctx context.Context, caller domain.SessionID, path string) (string, error)
+	Read(ctx context.Context, caller domain.SessionID, path string) (assistantsvc.ReadResult, error)
 	SetCard(ctx context.Context, caller domain.SessionID, in assistantsvc.CardInput) (domain.StandItem, error)
 	RemoveCard(ctx context.Context, caller domain.SessionID, id string) (bool, error)
 	Remember(ctx context.Context, caller domain.SessionID, text, source string) (domain.AssistantNote, error)
@@ -41,6 +43,7 @@ type AssistantController struct {
 func (c *AssistantController) Register(r chi.Router) {
 	r.Get("/assistant", c.userClient(c.get))
 	r.Put("/assistant", c.userClient(c.update))
+	r.Post("/assistant/capture", c.userClient(c.capture))
 	r.Delete("/assistant/notes", c.userClient(c.forgetAll))
 	r.Patch("/assistant/notes/{noteId}", c.userClient(c.correctNote))
 	r.Delete("/assistant/notes/{noteId}", c.userClient(c.forgetNote))
@@ -100,6 +103,41 @@ type UpdateAssistantRequest struct {
 	Model        *string `json:"model,omitempty"`
 	Effort       *string `json:"effort,omitempty"`
 	DailyRunCap  *int    `json:"dailyRunCap,omitempty"`
+}
+
+// AssistantCaptureRequest is one thing the owner hands over: a line, a photo or both.
+type AssistantCaptureRequest struct {
+	ID          string            `json:"id" description:"Chosen by the client. Sending the same id again never reaches the assistant twice."`
+	Source      string            `json:"source" enum:"phone,desktop"`
+	Text        string            `json:"text,omitempty"`
+	Attachments []AttachmentInput `json:"attachments,omitempty" description:"Photos sent with the line."`
+}
+
+// AssistantCaptureResponse says whether the assistant had this capture already.
+type AssistantCaptureResponse struct {
+	Repeated bool `json:"repeated"`
+}
+
+func (c *AssistantController) capture(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/assistant/capture")
+		return
+	}
+	var req AssistantCaptureRequest
+	if !decodeConversationBodyLimit(w, r, &req, maxSpawnBodyBytes) {
+		return
+	}
+	attachments, attachErr := decodeSpawnAttachments(req.Attachments)
+	if attachErr != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
+		return
+	}
+	res, err := c.Svc.Capture(r.Context(), assistantsvc.CaptureInput{ID: req.ID, Source: req.Source, Text: req.Text, Attachments: attachments})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, AssistantCaptureResponse{Repeated: res.Repeated})
 }
 
 // AssistantNoteParams addresses one remembered line.
@@ -363,8 +401,11 @@ type AssistantReadParams struct {
 }
 
 // AssistantReadResponse is a file's text, or a folder's entries one per line.
+// A photo comes with its type and its bytes (base64) so the assistant can look at it.
 type AssistantReadResponse struct {
-	Text string `json:"text"`
+	Text     string `json:"text"`
+	MIMEType string `json:"mimeType,omitempty" description:"Set when the file is a photo."`
+	Data     string `json:"data,omitempty" description:"The photo's bytes, base64."`
 }
 
 func (c *AssistantController) read(w http.ResponseWriter, r *http.Request) {
@@ -372,10 +413,14 @@ func (c *AssistantController) read(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/assistant-sessions/{sessionId}/read")
 		return
 	}
-	text, err := c.Svc.Read(r.Context(), sessionID(r), r.URL.Query().Get("path"))
+	res, err := c.Svc.Read(r.Context(), sessionID(r), r.URL.Query().Get("path"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, AssistantReadResponse{Text: text})
+	out := AssistantReadResponse{Text: res.Text, MIMEType: res.MIMEType}
+	if len(res.Data) > 0 {
+		out.Data = base64.StdEncoding.EncodeToString(res.Data)
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }

@@ -3,10 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const apiMocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn(), post: vi.fn() }));
 
 vi.mock("../../lib/api-client", () => ({
-	apiClient: { GET: apiMocks.get, PUT: apiMocks.put, PATCH: apiMocks.patch, DELETE: apiMocks.del },
+	apiClient: { GET: apiMocks.get, PUT: apiMocks.put, PATCH: apiMocks.patch, DELETE: apiMocks.del, POST: apiMocks.post },
 	apiErrorMessage: (error: unknown, fallback = "Request failed") =>
 		typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : fallback,
 }));
@@ -42,6 +42,7 @@ beforeEach(() => {
 	apiMocks.put.mockResolvedValue({ data: state({ enabled: true }), error: undefined });
 	apiMocks.patch.mockResolvedValue({ data: undefined, error: undefined });
 	apiMocks.del.mockResolvedValue({ data: undefined, error: undefined });
+	apiMocks.post.mockResolvedValue({ data: { repeated: false }, error: undefined });
 });
 
 describe("AssistantSection", () => {
@@ -106,5 +107,48 @@ describe("AssistantSection", () => {
 		expect(apiMocks.del).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Yes, forget everything" }));
 		await waitFor(() => expect(apiMocks.del).toHaveBeenCalledWith("/api/v1/assistant/notes"));
+	});
+
+	it("has no hand-over field while the assistant is off", async () => {
+		renderSection();
+		await screen.findByText("Personal assistant");
+		expect(screen.queryByLabelText("Hand something over")).not.toBeInTheDocument();
+	});
+
+	it("hands a line over as the desktop and empties the field once it arrived", async () => {
+		apiMocks.get.mockResolvedValue({ data: state({ enabled: true, running: true }), error: undefined });
+		renderSection();
+		const field = await screen.findByLabelText("Hand something over");
+		await userEvent.type(field, "Call the plumber");
+		await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+		await waitFor(() => expect(apiMocks.post).toHaveBeenCalledTimes(1));
+		const [path, options] = apiMocks.post.mock.calls[0];
+		expect(path).toBe("/api/v1/assistant/capture");
+		expect(options.body).toMatchObject({ source: "desktop", text: "Call the plumber" });
+		expect(options.body.id).toMatch(/^pc-/);
+		await waitFor(() => expect(field).toHaveValue(""));
+		expect(await screen.findByText("Handed over to your assistant.")).toBeInTheDocument();
+	});
+
+	it("keeps the line and reuses the same id when the hand-over fails", async () => {
+		apiMocks.get.mockResolvedValue({ data: state({ enabled: true, running: true }), error: undefined });
+		apiMocks.post.mockResolvedValueOnce({ data: undefined, error: { message: "The assistant is off" } });
+		renderSection();
+		const field = await screen.findByLabelText("Hand something over");
+		await userEvent.type(field, "Keep this");
+		await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The assistant is off");
+		expect(field).toHaveValue("Keep this");
+		await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+		await waitFor(() => expect(apiMocks.post).toHaveBeenCalledTimes(2));
+		expect(apiMocks.post.mock.calls[1][1].body.id).toBe(apiMocks.post.mock.calls[0][1].body.id);
+	});
+
+	it("sends nothing when the field is empty", async () => {
+		apiMocks.get.mockResolvedValue({ data: state({ enabled: true, running: true }), error: undefined });
+		renderSection();
+		await screen.findByLabelText("Hand something over");
+		expect(screen.getByRole("button", { name: "Hand over" })).toBeDisabled();
+		expect(apiMocks.post).not.toHaveBeenCalled();
 	});
 });

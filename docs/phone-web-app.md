@@ -23,7 +23,7 @@ It is a thin client of the daemon's **Connect Mobile** listener, like
 | Stand | Do now card, chips (Decide, Test, Do yourself, Waiting, Later) with counts, cards. A card opens full screen: options as big buttons, a reply box (no length limit, photos attach), Done, Later, the explanation. | `GET /api/v1/stand`, `POST /api/v1/stand/projects/{p}/items/{i}/answer` and `/keep` |
 | Chats | One chat per project orchestrator on this PC, last message and age. A chat shows bubbles, refreshed every 2.5 s while open, and a send box. | `GET /api/v1/orchestrators`, `/projects`, `/sessions/{id}/conversation`, `POST .../conversation/messages` |
 | Workers | Running workers with a status dot, project and age. **+ New task** picks a project and starts a worker. | `GET /api/v1/sessions?active=true&kind=worker`, `POST /api/v1/orchestrators/delegate` |
-| Assistent | The personal assistant: switch, **Open de chat**, use of the day, what it remembers (each line can be forgotten). Model, memory folder and daily cap are set on the PC. See [ADR 0009](adr/0009-personal-assistant.md). | `GET/PUT /api/v1/assistant`, `PATCH/DELETE /api/v1/assistant/notes/{id}`, `DELETE /api/v1/assistant/notes` |
+| Assistent | The personal assistant: switch, **Open de chat**, use of the day, what it remembers (each line can be forgotten). **Iets doorgeven**: a line (typed or dictated) and/or photos go to the assistant, which files them under a project. The draft stays until it has arrived. Model, memory folder and daily cap are set on the PC. See [ADR 0009](adr/0009-personal-assistant.md). | `GET/PUT /api/v1/assistant`, `PATCH/DELETE /api/v1/assistant/notes/{id}`, `DELETE /api/v1/assistant/notes`, `POST /api/v1/assistant/capture` |
 
 ## Doorlopen (the swipe deck)
 

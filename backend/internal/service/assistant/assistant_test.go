@@ -184,6 +184,7 @@ type fakeSessions struct {
 	killed   []domain.SessionID
 	next     int
 	onSpawn  func(domain.SessionRecord)
+	staged   int
 }
 
 func (f *fakeSessions) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {

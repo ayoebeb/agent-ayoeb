@@ -257,6 +257,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAddAssistantNoteRequest":                   "AddAssistantNoteRequest",
 	"ControllersAssistantContextResponse":                  "AssistantContextResponse",
 	"ControllersAssistantReadResponse":                     "AssistantReadResponse",
+	"ControllersAssistantCaptureRequest":                   "AssistantCaptureRequest",
+	"ControllersAssistantCaptureResponse":                  "AssistantCaptureResponse",
 	"ControllersAssistantContextProject":                   "AssistantContextProject",
 	"ControllersAssistantContextSession":                   "AssistantContextSession",
 	"ControllersAssistantContextCard":                      "AssistantContextCard",
@@ -3139,6 +3141,19 @@ func notificationOperations() []operation {
 			reqBody: controllers.UpdateAssistantRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AssistantResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/assistant/capture", id: "captureForAssistant", tag: "notifications",
+			summary: "Hand the assistant a line or a photo to file",
+			reqBody: controllers.AssistantCaptureRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AssistantCaptureResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},

@@ -186,12 +186,18 @@ func (c *commandContext) callAssistant(ctx context.Context, name string, raw jso
 		return map[string]any{"content": []any{mcpText("Remembered.")}}
 	case "assistant_read":
 		var out struct {
-			Text string `json:"text"`
+			Text     string `json:"text"`
+			MIMEType string `json:"mimeType"`
+			Data     string `json:"data"`
 		}
 		if err := c.getJSON(ctx, base+"/read?path="+url.QueryEscape(str("path")), &out); err != nil {
 			return mcpToolError(err)
 		}
-		return map[string]any{"content": []any{mcpText(out.Text)}}
+		content := []any{mcpText(out.Text)}
+		if out.Data != "" && out.MIMEType != "" {
+			content = append(content, map[string]any{"type": "image", "data": out.Data, "mimeType": out.MIMEType})
+		}
+		return map[string]any{"content": content}
 	}
 	return mcpToolError(fmt.Errorf("unknown tool %q", name))
 }

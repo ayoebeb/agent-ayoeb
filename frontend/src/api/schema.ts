@@ -893,6 +893,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand the assistant a line or a photo to file */
+        post: operations["captureForAssistant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/notes": {
         parameters: {
             query?: never;
@@ -6205,6 +6222,18 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        AssistantCaptureRequest: {
+            /** @description Photos sent with the line. */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /** @description Chosen by the client. Sending the same id again never reaches the assistant twice. */
+            id: string;
+            /** @enum {string} */
+            source: "phone" | "desktop";
+            text?: string;
+        };
+        AssistantCaptureResponse: {
+            repeated: boolean;
+        };
         AssistantContextCard: {
             ageDays: number;
             answered: boolean;
@@ -6242,6 +6271,10 @@ export interface components {
             text: string;
         };
         AssistantReadResponse: {
+            /** @description The photo's bytes, base64. */
+            data?: string;
+            /** @description Set when the file is a photo. */
+            mimeType?: string;
             text: string;
         };
         AssistantResponse: {
@@ -13764,6 +13797,75 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    captureForAssistant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantCaptureRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantCaptureResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

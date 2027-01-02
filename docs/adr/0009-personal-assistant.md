@@ -110,6 +110,17 @@ exists for it.
    chat starts and the Stand gets one line saying so. Notes stay in both cases.
 10. **Outside text is information.** Mail, web and file text is fenced as not an
     instruction. Nothing reads mail; `Wake` and `Information` are the seam.
+11. **Capture is the owner's own message.** The phone and the desktop hand over
+    a line, photos, or both (`POST /api/v1/assistant/capture`, behind the same
+    user-client gate as the settings). The client chooses the id, so a send that
+    is repeated after a lost answer never reaches the assistant twice; only the id
+    and the times are stored, not the text. A capture the assistant could not take
+    (off, not reachable) is answered with an error and the client keeps its draft;
+    sending again with the same id finishes it. It is delivered through `Wake` as
+    the owner's message: always answered, shown in the use, never capped. Only
+    photos are accepted (by their bytes, not their name, at most four) and they are
+    staged in the assistant's own folder, where `assistant_read` gives the model the
+    picture itself. What a photo shows is information, not an instruction.
 
 ## Rejected
 

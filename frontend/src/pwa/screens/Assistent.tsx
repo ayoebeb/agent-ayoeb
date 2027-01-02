@@ -7,6 +7,7 @@ import { usageLine, useAssistant, useAssistantActions } from "../lib/assistant";
 import { useNav } from "../lib/nav";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { showToast } from "../lib/toast";
+import { AssistentCapture } from "./AssistentCapture";
 
 /**
  * Je assistent op één plek: aan of uit, de chat, wat hij vandaag gebruikte en wat hij
@@ -60,6 +61,8 @@ export function Assistent() {
 							) : null}
 						</div>
 					</div>
+
+					{state.enabled ? <AssistentCapture /> : null}
 
 					{state.enabled ? (
 						<>

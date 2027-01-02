@@ -5,6 +5,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { AssistantCaptureRow } from "./AssistantCaptureRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -133,6 +134,7 @@ export function AssistantSection() {
 					onCheckedChange={(enabled) => update.mutate({ enabled })}
 				/>
 			</SettingsRow>
+			{data.enabled ? <AssistantCaptureRow /> : null}
 			<SettingsRow
 				label={t("settings.assistant.use.label")}
 				description={
