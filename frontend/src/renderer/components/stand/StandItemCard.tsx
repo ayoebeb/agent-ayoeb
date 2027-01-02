@@ -85,7 +85,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		onOpenedChange?.(next);
 	};
 	const openLink = useOpenItemLink(item.hostId === LOCAL_HOST ? undefined : item.hostId);
-	const [explaining, setExplaining] = useState(panel);
+	const [explaining, setExplaining] = useState(panel && item.sessionId !== OWN_CARD_OWNER);
 	const showExplanation = () => {
 		setExplaining(true);
 		setOpened(true);
@@ -455,7 +455,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 							{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}
 						</Button>
 					)}
-					{explaining ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
+					{explaining && !ownCard ? <StandExplanation item={item} key={`${item.sourceSessionId}:${item.sourceTurnId}`} onLinkOpen={openLink} /> : null}
 				</div>
 			) : null}
 			{sending ? <span className="text-caption text-passive" role="status">{t("stand.sending")}</span> : null}

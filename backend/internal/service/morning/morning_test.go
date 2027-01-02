@@ -31,14 +31,29 @@ func (f *fakeStore) SaveAssistantMorning(_ context.Context, m domain.AssistantMo
 func (f *fakeStore) ListStandItems(context.Context) ([]domain.StandItem, error) { return f.items, nil }
 
 type fakeStand struct {
+	store                     *fakeStore
+	hidden                    map[string]bool // cards the Stand does not show (their chat ended)
 	dismissedRevisionsRefused []string
-	cards     map[string]stand.SystemInput
-	sets      int
-	removed   []string
-	dismissed []string
+	cards                     map[string]stand.SystemInput
+	sets                      int
+	removed                   []string
+	dismissed                 []string
 }
 
-func newFakeStand() *fakeStand { return &fakeStand{cards: map[string]stand.SystemInput{}} }
+// Visible is the list the owner sees.
+func (f *fakeStand) Visible(context.Context) ([]domain.StandItem, error) {
+	var out []domain.StandItem
+	for _, it := range f.store.items {
+		if !f.hidden[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func newFakeStand() *fakeStand {
+	return &fakeStand{cards: map[string]stand.SystemInput{}, hidden: map[string]bool{}}
+}
 
 func (f *fakeStand) SetSystem(_ context.Context, in stand.SystemInput) (domain.StandItem, stand.SetOutcome, error) {
 	f.cards[in.ID] = in
@@ -82,10 +97,13 @@ type rig struct {
 }
 
 // monday is a Monday morning, local time: 2027-01-04.
-func at(day, hour, minute int) time.Time { return time.Date(2027, 1, day, hour, minute, 0, 0, time.Local) }
+func at(day, hour, minute int) time.Time {
+	return time.Date(2027, 1, day, hour, minute, 0, 0, time.Local)
+}
 
 func newRig(t *testing.T) *rig {
 	r := &rig{t: t, store: &fakeStore{settings: domain.AssistantSettings{Enabled: true}, morning: domain.AssistantMorning{Time: "08:00"}}, stand: newFakeStand(), mail: &fakeMail{}, now: at(5, 8, 1), notify: true}
+	r.stand.store = r.store
 	r.build()
 	return r
 }
@@ -366,7 +384,11 @@ func cleanupSetup(r *rig) {
 	r.wait("info1", old, func(i *domain.StandItem) { i.Category = domain.StandCategoryInfo })
 	r.wait("fresh", at(3, 9, 0), func(i *domain.StandItem) { i.AnsweredAt = at(3, 10, 0) })
 	r.wait("waiting", old)
-	r.wait("futuredo", old, func(i *domain.StandItem) { i.Category = domain.StandCategoryDo; i.Due = "2027-03-01"; i.AnsweredAt = old.Add(time.Hour) })
+	r.wait("futuredo", old, func(i *domain.StandItem) {
+		i.Category = domain.StandCategoryDo
+		i.Due = "2027-03-01"
+		i.AnsweredAt = old.Add(time.Hour)
+	})
 }
 
 func TestWeeklyCleanupOnlyOnMondayAndOnlyOldFinishedCards(t *testing.T) {
@@ -444,7 +466,7 @@ func TestTheNoticeAndTheCardSayTheRealTotal(t *testing.T) {
 		r.wait(fmt.Sprintf("a%d", i), at(1, 10, i))
 	}
 	r.tick()
-	if !strings.Contains(r.card().Detail, "En nog 2 andere. Loop ze door.") {
+	if !strings.Contains(r.card().Detail, "En nog 2 andere.") {
 		t.Fatalf("the card says how many more there are: %q", r.card().Detail)
 	}
 	if len(r.notes) != 1 || !strings.Contains(r.notes[0], "5 dingen wachten op je") {
@@ -468,5 +490,65 @@ func TestACardTitledLikeAButtonGetsNoLine(t *testing.T) {
 	r.tick()
 	if r.stand.sets != 0 {
 		t.Fatalf("with only such cards there is nothing to say: %v", labels(r.card()))
+	}
+}
+
+func TestCardsTheStandHidesAreNotCountedNorShown(t *testing.T) {
+	r := newRig(t)
+	r.wait("a", at(3, 9, 0))
+	r.wait("b", at(3, 9, 1))
+	r.wait("ended1", at(3, 9, 2))
+	r.wait("ended2", at(3, 9, 3))
+	r.stand.hidden["ended1"], r.stand.hidden["ended2"] = true, true
+	r.tick()
+	if len(r.notes) != 1 || !strings.Contains(r.notes[0], "2 dingen") {
+		t.Fatalf("the notice counts only what the owner sees: %v", r.notes)
+	}
+	for _, l := range labels(r.card()) {
+		if strings.Contains(l, "ended") {
+			t.Fatalf("a line points at a hidden card: %q", l)
+		}
+	}
+}
+
+func TestNothingVisibleMeansNoCard(t *testing.T) {
+	r := newRig(t)
+	r.wait("ended1", at(3, 9, 0))
+	r.stand.hidden["ended1"] = true
+	r.tick()
+	if len(r.stand.cards) != 0 || len(r.notes) != 0 {
+		t.Fatalf("a card or notice for nothing visible: %v %v", r.stand.cards, r.notes)
+	}
+}
+
+func TestTheMondayCleanupOnlyOffersCardsTheOwnerCanSee(t *testing.T) {
+	r := newRig(t)
+	r.now = at(4, 8, 1) // Monday
+	r.build()
+	old := func(i *domain.StandItem) {
+		i.Category = domain.StandCategoryInfo
+		i.UpdatedAt = at(4, 8, 0).Add(-20 * 24 * time.Hour)
+	}
+	r.wait("seen", at(4, 8, 0).Add(-20*24*time.Hour), old)
+	r.wait("hidden", at(4, 8, 0).Add(-21*24*time.Hour), old)
+	r.stand.hidden["hidden"] = true
+	r.tick()
+	in, ok := r.stand.cards[CleanupCardID]
+	if !ok || strings.Contains(in.Detail, "Vraag hidden") || !strings.Contains(in.Detail, "Vraag seen") {
+		t.Fatalf("cleanup card = %+v", in)
+	}
+}
+
+func TestASaveFromAnOlderReadDoesNotTakeTheNoticeCountBack(t *testing.T) {
+	r := newRig(t)
+	r.store.morning.NoticesDay, r.store.morning.NoticesCount = dayOf(r.now), 2
+	stale := r.store.morning
+	stale.NoticesCount = 0 // read before the notice counted itself
+	stale.Time = "07:30"
+	if err := r.svc.save(context.Background(), stale); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.morning.NoticesCount != 2 || r.store.morning.Time != "07:30" {
+		t.Fatalf("state = %+v", r.store.morning)
 	}
 }

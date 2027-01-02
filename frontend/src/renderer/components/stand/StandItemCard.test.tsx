@@ -124,7 +124,7 @@ async function choose(label: string) {
 /** Opens the card, which shows its explanation text, command and link. */
 const expand = () => userEvent.click(screen.getByRole("button", { name: /^Merge the invoice export\?/, expanded: false }));
 
-function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number } = {}) {
+function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number; panel?: boolean } = {}) {
 	const client = new QueryClient();
 	const view = (next: StandItem) => (
 		<QueryClientProvider client={client}>
@@ -232,6 +232,13 @@ describe("StandItemCard", () => {
 		await userEvent.click(buttons[0]);
 		expect(mocks.requestCard).toHaveBeenCalledWith({ hostId: "local", projectId: "mer", id: "merge-42" });
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "mer" } });
+	});
+
+	it("shows no explanation and no way to the chat on an app card, also in the panel", () => {
+		renderCard(item({ id: "morning", sessionId: "system", projectId: "assistant", title: "Good morning", options: [{ label: "Walk me through", recommended: false, deck: true }] }), { panel: true });
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		expect(screen.queryByText(/explanation was not found/i)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Open in chat" })).toBeNull();
 	});
 
 	it("puts the recommended option first, wherever the orchestrator listed it", async () => {

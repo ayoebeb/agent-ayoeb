@@ -47,11 +47,13 @@ type Store interface {
 	GetAssistantSettings(ctx context.Context) (domain.AssistantSettings, error)
 	GetAssistantMorning(ctx context.Context) (domain.AssistantMorning, error)
 	SaveAssistantMorning(ctx context.Context, m domain.AssistantMorning) error
-	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
 }
 
 // Stand is where the cards go.
 type Stand interface {
+	// Visible lists the cards the Stand shows the owner. Cards of chats that ended, and
+	// of projects that are gone, are not on it, and so not on the morning card.
+	Visible(ctx context.Context) ([]domain.StandItem, error)
 	SetSystem(ctx context.Context, in stand.SystemInput) (domain.StandItem, stand.SetOutcome, error)
 	RemoveNotice(ctx context.Context, id string) error
 	Dismiss(ctx context.Context, project domain.ProjectID, id, revision string) error
@@ -80,14 +82,14 @@ type Deps struct {
 
 // Service is the morning card.
 type Service struct {
-	store  Store
-	stand  Stand
-	mail   Mail
-	notify func(key, title string, report func(delivered bool))
+	store   Store
+	stand   Stand
+	mail    Mail
+	notify  func(key, title string, report func(delivered bool))
 	counter sync.Mutex
-	name   func(ctx context.Context, id domain.ProjectID) string
-	now    func() time.Time
-	log    *slog.Logger
+	name    func(ctx context.Context, id domain.ProjectID) string
+	now     func() time.Time
+	log     *slog.Logger
 
 	mu sync.Mutex
 }
@@ -162,10 +164,22 @@ func (s *Service) Update(ctx context.Context, timeOfDay *string, level *int) (Se
 			m.LastDay = "" // back to every day: today counts again
 		}
 	}
-	if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+	if err := s.save(ctx, m); err != nil {
 		return Settings{}, err
 	}
 	return Settings{Time: m.Time, Level: m.Level}, nil
+}
+
+// save keeps the state. The count of notices is only ever changed by the notice itself
+// (see pushOnce), so a save made from an older read must not take it back: the count is
+// carried over from what is stored now, under the same lock the notice takes.
+func (s *Service) save(ctx context.Context, m domain.AssistantMorning) error {
+	s.counter.Lock()
+	defer s.counter.Unlock()
+	if fresh, err := s.store.GetAssistantMorning(ctx); err == nil {
+		m.NoticesDay, m.NoticesCount = fresh.NoticesDay, fresh.NoticesCount
+	}
+	return s.store.SaveAssistantMorning(ctx, m)
 }
 
 func dayOf(t time.Time) string { return t.In(time.Local).Format(time.DateOnly) }
@@ -209,7 +223,7 @@ func (s *Service) Tick(ctx context.Context) {
 	today := dayOf(now)
 	if m.LastDay != today && everyOtherDayAllows(m, today) {
 		m.LastDay = today
-		if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+		if err := s.save(ctx, m); err != nil {
 			s.log.Warn("morning: record the day", "err", err)
 			return
 		}
@@ -223,7 +237,7 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 	if now.In(time.Local).Weekday() == time.Monday && m.WeeklyDay != today {
 		m.WeeklyDay = today
-		if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+		if err := s.save(ctx, m); err != nil {
 			s.log.Warn("morning: record the week", "err", err)
 			return
 		}
@@ -248,7 +262,7 @@ func everyOtherDayAllows(m domain.AssistantMorning, today string) bool {
 // first, then the oldest. A card that waits on someone else, an information card,
 // and one set aside for a later day are not on the list.
 func (s *Service) waitsOnOwner(ctx context.Context, now time.Time) ([]domain.StandItem, error) {
-	items, err := s.store.ListStandItems(ctx)
+	items, err := s.stand.Visible(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +354,7 @@ func (s *Service) morning(ctx context.Context, now time.Time) error {
 		detail = append(detail, "Tik op een regel om die kaart te openen.")
 	}
 	if more := total - lines; more > 0 {
-		detail = append(detail, fmt.Sprintf("En nog %d andere. Loop ze door.", more))
+		detail = append(detail, fmt.Sprintf("En nog %d andere.", more))
 	}
 	if len(mailLines) > 0 {
 		detail = append(detail, "Post van gisteren:")
@@ -461,7 +475,7 @@ func quietMail(k domain.MailKept) bool {
 // weeks: answered ones, and information. Never a card that waits on someone, never
 // a card set aside for a later day, never the app's own cards.
 func (s *Service) oldCards(ctx context.Context, now time.Time) ([]domain.StandItem, error) {
-	items, err := s.store.ListStandItems(ctx)
+	items, err := s.stand.Visible(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +512,7 @@ func (s *Service) proposeCleanup(ctx context.Context, m *domain.AssistantMorning
 	}
 	if len(old) == 0 {
 		m.Cleanup = nil
-		if err := s.store.SaveAssistantMorning(ctx, *m); err != nil {
+		if err := s.save(ctx, *m); err != nil {
 			return err
 		}
 		return s.stand.RemoveNotice(ctx, CleanupCardID)
@@ -517,7 +531,7 @@ func (s *Service) proposeCleanup(ctx context.Context, m *domain.AssistantMorning
 		lines = append(lines, fmt.Sprintf("En nog %d andere; die komen de volgende keer.", extra))
 	}
 	lines = append(lines, "Alleen deze kaarten gaan weg, en alleen als ze nog zo zijn als hier getoond.")
-	if err := s.store.SaveAssistantMorning(ctx, *m); err != nil {
+	if err := s.save(ctx, *m); err != nil {
 		return err
 	}
 	_, _, err = s.stand.SetSystem(ctx, stand.SystemInput{ID: CleanupCardID, Category: domain.StandCategoryInfo, Title: "Oude kaarten opruimen?", Detail: strings.Join(lines, "\n"),
@@ -543,7 +557,7 @@ func (s *Service) SystemAnswered(ctx context.Context, item domain.StandItem, ans
 		if m.Level < domain.MorningStopped {
 			m.Level++
 		}
-		if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+		if err := s.save(ctx, m); err != nil {
 			s.log.Warn("morning: remember less of this", "err", err)
 		}
 	case item.ID == CleanupCardID && answer == CleanupYes:
@@ -556,12 +570,12 @@ func (s *Service) SystemAnswered(ctx context.Context, item domain.StandItem, ans
 		}
 		s.log.Info("morning: old cards cleared", "shown", len(m.Cleanup), "dismissed", gone)
 		m.Cleanup = nil
-		if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+		if err := s.save(ctx, m); err != nil {
 			s.log.Warn("morning: forget the proposal", "err", err)
 		}
 	case item.ID == CleanupCardID:
 		m.Cleanup = nil
-		if err := s.store.SaveAssistantMorning(ctx, m); err != nil {
+		if err := s.save(ctx, m); err != nil {
 			s.log.Warn("morning: forget the proposal", "err", err)
 		}
 	}

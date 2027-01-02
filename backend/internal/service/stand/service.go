@@ -932,6 +932,21 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 	return View{Items: items, Auto: auto}, nil
 }
 
+// Visible lists the cards the Stand shows the owner, for every project: the same list
+// as List without a filter. Whatever reads the Stand to say what waits (the morning
+// card, "where was I") uses this, so it never names a card the owner cannot see.
+func (s *Service) Visible(ctx context.Context) ([]domain.StandItem, error) {
+	view, err := s.List(ctx, ListFilter{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.StandItem, 0, len(view.Items))
+	for _, it := range view.Items {
+		out = append(out, it.StandItem)
+	}
+	return out, nil
+}
+
 func (s *Service) listItems(ctx context.Context, project domain.ProjectID, names map[domain.ProjectID]string, all []domain.SessionRecord) ([]Item, error) {
 	stored, err := s.store.ListStandItems(ctx)
 	if err != nil {
