@@ -244,7 +244,7 @@ func (s *Service) understandFailed(ctx context.Context) {
 	_ = s.store.ClearMailUnderstood(ctx)
 	s.log.Warn("mail: the chat without tools could not be confirmed; understanding is off")
 	if s.cards != nil {
-		s.cards.Remove(ctx, understandCardID)
+		s.cards.Erase(ctx, understandCardID)
 		s.cards.Put(ctx, understandOffCard, "Je assistent begrijpt je mail niet meer",
 			"De veilige chat zonder gereedschap kon niet worden gecontroleerd, dus de schakelaar is uitgezet. Er is niets van je mail naar Claude gegaan. Je meldingen over antwoorden werken gewoon.")
 	}
@@ -272,7 +272,7 @@ func (s *Service) SetUnderstandMail(ctx context.Context, on bool) error {
 		return err
 	}
 	if s.cards != nil {
-		s.cards.Remove(ctx, understandCardID)
+		s.cards.Erase(ctx, understandCardID)
 	}
 	return nil
 }
@@ -301,7 +301,7 @@ func (s *Service) refreshUnderstoodCard(ctx context.Context, fresh bool) {
 		}
 	}
 	if len(lines) == 0 {
-		s.cards.Remove(ctx, understandCardID)
+		s.cards.Erase(ctx, understandCardID)
 		return
 	}
 	title := "Mail die iets van je vraagt"

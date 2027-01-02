@@ -443,3 +443,39 @@ func TestAPollWhileTheModelHangsStillReadsMailAndGivesTheNotice(t *testing.T) {
 	}
 	cancel() // lets the hung run end
 }
+
+// The cards name senders: taking them off means erasing them from the file, on a wipe,
+// on removing a mailbox and on switching the understanding off.
+func TestTheMailCardsAreErasedAndNotJustRemoved(t *testing.T) {
+	ctx := context.Background()
+	for name, act := range map[string]func(r *rig, accountID string) error{
+		"switch off":     func(r *rig, _ string) error { return r.svc.SetUnderstandMail(ctx, false) },
+		"wipe":           func(r *rig, _ string) error { return r.svc.Wipe(ctx) },
+		"remove mailbox": func(r *rig, id string) error { return r.svc.RemoveAccount(ctx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, _ := understandRig(t, `{"mails":[{"n":1,"category":"ask","line":"Karin vraagt iets."}]}`)
+			r.switchOn(t)
+			r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Offerte", Snippet: "Hoi", At: r.now})
+			r.poll()
+			r.svc.Prepare(ctx)
+			if !r.c.Open(ctx, understandCardID) {
+				t.Fatal("setup: the understood card is on the Stand")
+			}
+			r.c.Put(ctx, answersCardID, "Antwoorden", "Karin heeft geantwoord")
+			accounts, _ := r.store.ListMailAccounts(ctx)
+			if err := act(r, accounts[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			r.c.mu.Lock()
+			erased := strings.Join(r.c.erased, ",")
+			r.c.mu.Unlock()
+			if !strings.Contains(erased, understandCardID) {
+				t.Errorf("%s: the understood card is erased, not only removed (erased: %q)", name, erased)
+			}
+			if name != "switch off" && !strings.Contains(erased, answersCardID) {
+				t.Errorf("%s: the answers card is erased, not only removed (erased: %q)", name, erased)
+			}
+		})
+	}
+}

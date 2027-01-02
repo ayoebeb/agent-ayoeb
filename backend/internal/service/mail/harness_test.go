@@ -539,6 +539,7 @@ type cards struct {
 	put     map[string]string
 	puts    int
 	removed []string
+	erased  []string
 }
 
 func (c *cards) Put(_ context.Context, id, title, detail string) {
@@ -555,6 +556,12 @@ func (c *cards) Open(_ context.Context, id string) bool {
 	defer c.mu.Unlock()
 	_, ok := c.put[id]
 	return ok
+}
+func (c *cards) Erase(ctx context.Context, id string) {
+	c.Remove(ctx, id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.erased = append(c.erased, id)
 }
 func (c *cards) Remove(_ context.Context, id string) {
 	c.mu.Lock()

@@ -63,6 +63,9 @@ type Notifier interface {
 type Cards interface {
 	Put(ctx context.Context, id, title, detail string)
 	Remove(ctx context.Context, id string)
+	// Erase is Remove for a card that holds mail text (sender names): it is also
+	// overwritten in the database file.
+	Erase(ctx context.Context, id string)
 	// Open says whether a card with this id is still on the Stand.
 	Open(ctx context.Context, id string) bool
 }
@@ -428,14 +431,31 @@ func (s *Service) RemoveAccount(ctx context.Context, id string) error {
 	}
 	s.revoke(ctx, a)
 	s.forget(id)
+	// The cards name senders and the mailbox, so they are erased from the file and not
+	// only removed; the two that may hold other mailboxes' mail are built again without it.
+	var hadAnswers, hadUnderstood bool
 	if s.cards != nil {
-		s.cards.Remove(ctx, signInCardID(id))
-		s.cards.Remove(ctx, apiCardID(id))
+		s.cardMu.Lock()
+		hadAnswers, hadUnderstood = s.cards.Open(ctx, answersCardID), s.cards.Open(ctx, understandCardID)
+		s.cards.Erase(ctx, signInCardID(id))
+		s.cards.Erase(ctx, apiCardID(id))
+		s.cards.Erase(ctx, answersCardID)
+		s.cards.Erase(ctx, understandCardID)
+		s.cardMu.Unlock()
 	}
 	if err := s.store.DeleteMailAccount(ctx, id); err != nil {
 		return err
 	}
-	s.refreshAnswersCard(ctx) // its answers went with it
+	if s.cards != nil {
+		if hadAnswers {
+			s.cardMu.Lock()
+			s.putAnswersCard(ctx) // what is left of the other mailboxes
+			s.cardMu.Unlock()
+		}
+		if hadUnderstood {
+			s.refreshUnderstoodCard(ctx, true)
+		}
+	}
 	return nil
 }
 
@@ -450,13 +470,13 @@ func (s *Service) Wipe(ctx context.Context) error {
 		s.revoke(ctx, a)
 		s.forget(a.ID)
 		if s.cards != nil {
-			s.cards.Remove(ctx, signInCardID(a.ID))
-			s.cards.Remove(ctx, apiCardID(a.ID))
+			s.cards.Erase(ctx, signInCardID(a.ID))
+			s.cards.Erase(ctx, apiCardID(a.ID))
 		}
 	}
 	if s.cards != nil {
-		s.cards.Remove(ctx, answersCardID)
-		s.cards.Remove(ctx, understandCardID)
+		s.cards.Erase(ctx, answersCardID)
+		s.cards.Erase(ctx, understandCardID)
 		s.cards.Remove(ctx, understandOffCard)
 	}
 	s.cancelSignIn()

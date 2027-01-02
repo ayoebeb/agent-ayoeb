@@ -113,3 +113,44 @@ func TestSwitchingOffAndWipingLeaveNoReadableMailText(t *testing.T) {
 		})
 	}
 }
+
+// The Stand cards of the mail name senders: erasing a card leaves no name in the file,
+// also not from the version before the last refresh.
+func TestErasingAMailCardLeavesNoSenderNameInTheFile(t *testing.T) {
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 5, 10, 0, 0, 0, time.UTC)
+	const first, second = "zzfirstsendermarkerqx", "zzsecondsendermarkerqx"
+	var last domain.StandItem
+	for _, name := range []string{first, second} {
+		item, err := s.UpsertStandItem(ctx, domain.StandItem{
+			ProjectID: domain.AssistantProjectID, ID: "mail-understood", SessionID: "system", Group: domain.StandGroupYou,
+			Title: name + " vraagt iets van je", Detail: name + " vraagt iets van je\nOpen je mail om te kijken.", CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = item
+	}
+	if !fileHas(t, dir, second) {
+		t.Fatal("the card is in the file before it is erased")
+	}
+	ok, err := s.EraseStandItem(ctx, domain.AssistantProjectID, "mail-understood", last.Revision)
+	if err != nil || !ok {
+		t.Fatalf("erase: %v %v", ok, err)
+	}
+	for _, name := range []string{first, second} {
+		if fileHas(t, dir, name) {
+			t.Errorf("%q is still readable in ao.db or ao.db-wal after the card was erased", name)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{first, second} {
+		if fileHas(t, dir, name) {
+			t.Errorf("%q is readable after a clean stop", name)
+		}
+	}
+}

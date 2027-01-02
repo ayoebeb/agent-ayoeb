@@ -92,7 +92,7 @@ func (s *Service) putAnswersCard(ctx context.Context) {
 		return
 	}
 	if len(list) == 0 {
-		s.cards.Remove(ctx, answersCardID)
+		s.cards.Erase(ctx, answersCardID)
 		return
 	}
 	accounts, _ := s.store.ListMailAccounts(ctx)
