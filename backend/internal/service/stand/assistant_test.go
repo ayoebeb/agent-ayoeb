@@ -257,3 +257,56 @@ func TestAppNoticeNeedsNoChatAndIsPlain(t *testing.T) {
 		t.Fatalf("a chat's card is not the app's to remove: %v", got)
 	}
 }
+
+type recordingSystem struct{ answers []string }
+
+func (r *recordingSystem) SystemAnswered(_ context.Context, _ domain.StandItem, answer string) {
+	r.answers = append(r.answers, answer)
+}
+
+func TestTheAppsOwnCardTakesAnAnswerWithoutAnyChat(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	handler := &recordingSystem{}
+	f.svc.SetSystemAnswerer(handler)
+	item, _, err := f.svc.SetSystem(ctx, stand.SystemInput{
+		ID: "ochtend", Category: domain.StandCategoryInfo, Title: "Goedemorgen", Detail: "Twee dingen.",
+		Options: []domain.StandOption{
+			{Label: "Kassa: kies een betaalprovider", OpenProject: "kas", OpenItem: "vraag"},
+			{Label: "Loop ze door", Deck: true},
+			{Label: "Minder hiervan"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.SessionID != "system" || item.Options[0].OpenItem != "vraag" || item.Options[0].OpenProject != "kas" || !item.Options[1].Deck {
+		t.Fatalf("the open and deck markers are kept: %+v", item)
+	}
+	// A line that opens a card sends no answer.
+	if _, err := f.answer(domain.AssistantProjectID, "ochtend", stand.AnswerInput{Kind: stand.AnswerOption, Option: 0}); err == nil {
+		t.Fatal("an option that opens a card is not an answer")
+	}
+	// Free text is not taken either.
+	if _, err := f.answer(domain.AssistantProjectID, "ochtend", stand.AnswerInput{Kind: stand.AnswerText, Text: "hoi"}); err == nil {
+		t.Fatal("a system card takes buttons only")
+	}
+	answered, err := f.answer(domain.AssistantProjectID, "ochtend", stand.AnswerInput{Kind: stand.AnswerOption, Option: 2})
+	if err != nil || !answered.Answered() {
+		t.Fatalf("answer: %+v %v", answered, err)
+	}
+	if len(handler.answers) != 1 || handler.answers[0] != "Minder hiervan" || len(f.sessions.sent) != 0 {
+		t.Fatalf("the handler acts, no chat is told: %v %v", handler.answers, f.sessions.sent)
+	}
+}
+
+func TestTheAppsOwnCardNeedsAHandler(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, _, err := f.svc.SetSystem(ctx, stand.SystemInput{ID: "ochtend", Category: domain.StandCategoryInfo, Title: "Hoi", Options: []domain.StandOption{{Label: "Ja"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.answer(domain.AssistantProjectID, "ochtend", stand.AnswerInput{Kind: stand.AnswerOption, Option: 0}); err == nil {
+		t.Fatal("without a handler nothing can act on the answer")
+	}
+}

@@ -148,6 +148,8 @@ type Service struct {
 	// usagePrompts is built after this service, so it is bound by SetUsagePrompts.
 	usagePrompts UsagePrompts
 	assistant    Assistant
+	// systemAnswerer acts on answers to the app's own cards.
+	systemAnswerer SystemAnswerer
 }
 
 // Deps configures a Service.
@@ -321,6 +323,76 @@ func (s *Service) SetNotice(ctx context.Context, in SetInput) (domain.StandItem,
 	item.ProjectID, item.SessionID = domain.AssistantProjectID, systemOwner
 	stored, _, err := s.upsert(ctx, item)
 	return stored, err
+}
+
+// SystemInput is a card the app itself puts on the Stand (no chat behind it). Its
+// options either answer (handled by the SystemAnswerer) or open a card or the deck.
+type SystemInput struct {
+	ID       string
+	Category domain.StandCategory
+	Title    string
+	Detail   string
+	Options  []domain.StandOption
+}
+
+// SystemAnswerer acts on the owner's answer to a card the app itself put. No chat
+// is told; the answer is whatever the chosen option says.
+type SystemAnswerer interface {
+	SystemAnswered(ctx context.Context, item domain.StandItem, answer string)
+}
+
+// SetSystemAnswerer registers who acts on answers to the app's own cards.
+func (s *Service) SetSystemAnswerer(a SystemAnswerer) {
+	s.mu.Lock()
+	s.systemAnswerer = a
+	s.mu.Unlock()
+}
+
+// SetSystem puts a card of the app itself on the Stand under the assistant's place,
+// with options. Unlike SetNotice it may ask a question; the answer goes to the
+// SystemAnswerer and never to a chat.
+func (s *Service) SetSystem(ctx context.Context, in SystemInput) (domain.StandItem, SetOutcome, error) {
+	if err := validateID(in.ID); err != nil {
+		return domain.StandItem{}, "", err
+	}
+	item, err := normalize(SetInput{ID: in.ID, Group: domain.StandGroupYou, Category: in.Category, Title: in.Title, Detail: in.Detail, Options: in.Options})
+	if err != nil {
+		return domain.StandItem{}, "", err
+	}
+	for i := range item.Options { // normalize keeps the order and the count
+		item.Options[i].OpenProject, item.Options[i].OpenItem, item.Options[i].Deck = in.Options[i].OpenProject, in.Options[i].OpenItem, in.Options[i].Deck
+	}
+	item.ProjectID, item.SessionID = domain.AssistantProjectID, systemOwner
+	return s.upsert(ctx, item)
+}
+
+// answerSystem takes the owner's answer to one of the app's own cards. The card is
+// closed for the answer, the SystemAnswerer acts, and nothing is sent to any chat.
+func (s *Service) answerSystem(ctx context.Context, seen domain.StandItem, in AnswerInput, answer string) (domain.StandItem, error) {
+	s.mu.RLock()
+	handler := s.systemAnswerer
+	s.mu.RUnlock()
+	if handler == nil || in.Kind != AnswerOption {
+		return domain.StandItem{}, apierr.Conflict("STAND_SYSTEM_CARD", "Deze kaart neemt alleen een keuze van de knoppen aan.", nil)
+	}
+	if seen.Options[in.Option].Opens() {
+		return domain.StandItem{}, apierr.Invalid("STAND_OPTION_OPENS", "This option opens a card; it is not an answer", nil)
+	}
+	token := uuid.NewString()
+	item, claimed, err := s.store.ClaimStandItem(ctx, seen.ProjectID, seen.ID, in.Revision, token, answer, s.now())
+	if err != nil {
+		return domain.StandItem{}, err
+	}
+	if !claimed {
+		return domain.StandItem{}, changedItem()
+	}
+	s.observe(func(o Observer) { o.ItemClosed(seen.ProjectID, seen.ID) })
+	handler.SystemAnswered(context.WithoutCancel(ctx), item, answer)
+	if _, err := s.store.AcceptStandClaim(context.WithoutCancel(ctx), seen.ProjectID, seen.ID, in.Revision, token); err != nil {
+		slog.Default().Warn("stand: record a system answer", "item", seen.ID, "err", err)
+	}
+	item.Unconfirmed = false
+	return item, nil
 }
 
 // NoticeOpen says whether a notice put by SetNotice is still on the Stand (the
@@ -588,6 +660,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	answer, err := answerText(seen, in)
 	if err != nil {
 		return domain.StandItem{}, err
+	}
+	if seen.SessionID == systemOwner && seen.ProjectID == domain.AssistantProjectID {
+		return s.answerSystem(ctx, seen, in, answer)
 	}
 	owner, err := s.liveOwner(ctx, seen)
 	if err != nil {

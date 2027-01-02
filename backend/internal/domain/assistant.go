@@ -63,3 +63,40 @@ type AssistantHandoff struct {
 
 // Sent reports whether the handoff was delivered.
 func (h AssistantHandoff) Sent() bool { return !h.SentAt.IsZero() }
+
+// DefaultMorningTime is when the morning card comes, as a local time of day.
+const DefaultMorningTime = "08:00"
+
+// The levels of the morning card. "Minder hiervan" on the card moves it one step
+// down; the owner moves it back in Settings.
+const (
+	MorningEveryDay      = 0
+	MorningEveryOtherDay = 1
+	MorningStopped       = 2
+)
+
+// MorningCleanupCard is an old card the weekly proposal showed. It is dismissed
+// only if it is still the version that was shown.
+type MorningCleanupCard struct {
+	Project  ProjectID `json:"project"`
+	ID       string    `json:"id"`
+	Revision string    `json:"revision"`
+	Title    string    `json:"title"`
+}
+
+// AssistantMorning is the state of the morning card and the weekly proposal. Plain
+// code builds both; no model is involved.
+type AssistantMorning struct {
+	// Time is a local time of day ("08:00"); empty means the morning card is off.
+	Time  string
+	Level int
+	// LastDay and WeeklyDay are the local days (YYYY-MM-DD) the morning card and the
+	// weekly proposal last came.
+	LastDay   string
+	WeeklyDay string
+	// NoticesDay and NoticesCount are the unrequested notices of one local day.
+	NoticesDay   string
+	NoticesCount int
+	// Cleanup is what the last weekly proposal showed.
+	Cleanup []MorningCleanupCard
+}

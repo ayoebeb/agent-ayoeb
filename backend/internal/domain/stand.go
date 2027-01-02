@@ -63,7 +63,17 @@ func IsStandQuestionID(id string) bool { return strings.HasPrefix(id, StandQuest
 type StandOption struct {
 	Label       string `json:"label"`
 	Recommended bool   `json:"recommended,omitempty"`
+	// OpenProject and OpenItem, when set, make the option open that card instead of
+	// answering. Only the app's own cards (the morning card) carry them.
+	OpenProject ProjectID `json:"openProject,omitempty"`
+	OpenItem    string    `json:"openItem,omitempty"`
+	// Deck makes the option start the swipe deck ("Doorlopen") instead of answering.
+	Deck bool `json:"deck,omitempty"`
 }
+
+// Opens reports whether choosing the option opens another card or the deck, which
+// sends no answer.
+func (o StandOption) Opens() bool { return o.Deck || o.OpenItem != "" }
 
 // StandItem is one item an orchestrator put on the Stand. ID is unique per
 // project, so a replacement orchestrator can update or remove it.
