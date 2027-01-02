@@ -11,7 +11,16 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	morningsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/morning"
+	whereamisvc "github.com/aoagents/agent-orchestrator/backend/internal/service/whereami"
 )
+
+type fakeWhere struct{ asked, closed int }
+
+func (f *fakeWhere) Visit(context.Context, domain.ProjectID, bool) (*whereamisvc.Line, error) {
+	f.asked++
+	return nil, nil
+}
+func (f *fakeWhere) Close(context.Context, domain.ProjectID) error { f.closed++; return nil }
 
 type fakeMorningSvc struct{ changed int }
 
@@ -31,16 +40,19 @@ func morningRouter(c *MorningController) http.Handler {
 
 func TestMorningSettingsNeedTheUserClientGate(t *testing.T) {
 	svc := &fakeMorningSvc{}
+	where := &fakeWhere{}
 	refuse := func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusForbidden) })
 	}
 	for name, ctl := range map[string]*MorningController{
-		"no gate":       {Svc: svc},
-		"refusing gate": {Svc: svc, UserClientGate: refuse},
+		"no gate":       {Svc: svc, Where: where},
+		"refusing gate": {Svc: svc, Where: where, UserClientGate: refuse},
 	} {
 		for _, req := range []*http.Request{
 			httptest.NewRequest(http.MethodGet, "/api/v1/assistant/morning", nil),
 			httptest.NewRequest(http.MethodPatch, "/api/v1/assistant/morning", strings.NewReader(`{"level":"stopped"}`)),
+			httptest.NewRequest(http.MethodPost, "/api/v1/assistant/projects/p1/visit", strings.NewReader(`{"opened":true}`)),
+			httptest.NewRequest(http.MethodPost, "/api/v1/assistant/projects/p1/visit/close", nil),
 		} {
 			rec := httptest.NewRecorder()
 			morningRouter(ctl).ServeHTTP(rec, req)
@@ -49,7 +61,7 @@ func TestMorningSettingsNeedTheUserClientGate(t *testing.T) {
 			}
 		}
 	}
-	if svc.changed != 0 {
+	if svc.changed != 0 || where.asked != 0 || where.closed != 0 {
 		t.Fatal("a refused request must change nothing")
 	}
 }

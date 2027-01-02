@@ -257,6 +257,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMorningResponse":                           "MorningResponse",
 	"ControllersUpdateMorningRequest":                      "UpdateMorningRequest",
 	"ControllersVisitResponse":                             "VisitResponse",
+	"ControllersVisitRequest":                              "VisitRequest",
+	"ControllersVisitTarget":                               "VisitTarget",
 	"ControllersMailSignInResponse":                        "MailSignInResponse",
 	"ControllersMailSignInParams":                          "MailSignInParams",
 	"ControllersMailSignInStatusResponse":                  "MailSignInStatusResponse",
@@ -3140,7 +3142,20 @@ func notificationOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/assistant/projects/{projectId}/visit", id: "visitProject", tag: "notifications",
-			summary:    "The owner opened a project: record it and, after three days away, return one line on where it stopped and the next step",
+			summary:    "The owner looks at a project: an opened one counts as a visit and, after three days away, gets one line on the last work and the next step; a line not closed yet is returned again",
+			pathParams: []any{controllers.VisitParams{}},
+			reqBody:    controllers.VisitRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.VisitResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/assistant/projects/{projectId}/visit/close", id: "closeVisitLine", tag: "notifications",
+			summary:    "The owner closed the where-was-I line or opened what it points at: it does not come back",
 			pathParams: []any{controllers.VisitParams{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.VisitResponse{}},

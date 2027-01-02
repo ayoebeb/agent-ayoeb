@@ -786,8 +786,9 @@ type ProjectPermissionRule struct {
 }
 
 type ProjectVisit struct {
-	ProjectID string
-	VisitedMs int64
+	ProjectID   string
+	VisitedMs   int64
+	PendingDays int64
 }
 
 type Report struct {

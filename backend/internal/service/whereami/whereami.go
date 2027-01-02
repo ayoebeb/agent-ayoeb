@@ -1,8 +1,9 @@
 // Package whereami answers "where was I" when the owner opens a project after a few
-// days away: one short line with where it stopped and the next step. Plain code builds
-// it from facts Ayo already keeps (worker reports, the Stand, the sessions and their
-// pull requests); no model is asked and no run is used. The line is shown on screen to
-// the owner only. It is never written to the Stand, so no agent can read it.
+// days away: one short line with the last work and the next step. Plain code builds it
+// from names the owner knows (the title of a Stand card, the name of a chat, the state
+// of its pull request); it never quotes a worker report, and no model is asked. The
+// line is shown on screen to the owner only. It is never written to the Stand, so no
+// agent can read it. It stays until the owner closes it or opens what it points at.
 package whereami
 
 import (
@@ -19,16 +20,18 @@ import (
 const AwayAfter = 3 * 24 * time.Hour
 
 const (
-	maxNote  = 140
 	maxTitle = 80
+	// systemOwner owns the app's own Stand cards; they are not the owner's work.
+	systemOwner domain.SessionID = "system"
 )
 
 // Store is what the line reads and keeps.
 type Store interface {
 	GetAssistantSettings(ctx context.Context) (domain.AssistantSettings, error)
-	GetProjectVisit(ctx context.Context, project domain.ProjectID) (time.Time, bool, error)
-	SaveProjectVisit(ctx context.Context, project domain.ProjectID, at time.Time) error
-	ListReportsByProject(ctx context.Context, id domain.ProjectID) ([]domain.ReportRecord, error)
+	// GetProjectVisit gives when the project was last opened and for how many days away
+	// the line that still waits for the owner was made (0: no line waits).
+	GetProjectVisit(ctx context.Context, project domain.ProjectID) (at time.Time, pendingDays int, seen bool, err error)
+	SaveProjectVisit(ctx context.Context, project domain.ProjectID, at time.Time, pendingDays int) error
 	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
 }
 
@@ -37,12 +40,22 @@ type Sessions interface {
 	Recent(ctx context.Context, project domain.ProjectID) ([]domain.Session, error)
 }
 
+// Target is what the line points at: a Stand card or a chat of the project.
+type Target struct {
+	// Kind is "card" or "session".
+	Kind      string
+	ProjectID domain.ProjectID
+	ID        string
+}
+
 // Line is the one line shown when the owner comes back.
 type Line struct {
 	// Days is how many whole days the project was left alone.
 	Days int
 	// Text is the whole line in plain Dutch.
 	Text string
+	// Target is what a tap on the line opens.
+	Target Target
 }
 
 // Service builds the line.
@@ -60,118 +73,167 @@ func New(store Store, sessions Sessions, now func() time.Time) *Service {
 	return &Service{store: store, sessions: sessions, now: now}
 }
 
-// Visit records that the owner opened the project and returns the line when the
-// project was left alone for three days or more. It returns nil for a first visit, a
-// short absence, a project without facts, or while the assistant is off (nothing is
-// recorded then).
-func (s *Service) Visit(ctx context.Context, project domain.ProjectID) (*Line, error) {
+// Visit answers the owner looking at a project. opened says the owner really opened
+// it (a click, a key) as opposed to the app coming back on its own; only that counts
+// as a visit. A line that waits is shown again on every look until it is closed. A new
+// line is made only on an opened project left alone for three days or more, and only
+// when there is something to say. It returns nil otherwise, and always while the
+// assistant is off (nothing is recorded then).
+func (s *Service) Visit(ctx context.Context, project domain.ProjectID, opened bool) (*Line, error) {
 	settings, err := s.store.GetAssistantSettings(ctx)
 	if err != nil || !settings.Enabled {
 		return nil, err
 	}
 	now := s.now()
-	last, seen, err := s.store.GetProjectVisit(ctx, project)
+	last, pending, seen, err := s.store.GetProjectVisit(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.SaveProjectVisit(ctx, project, now); err != nil {
-		return nil, err
+	if pending > 0 {
+		line, err := s.build(ctx, project, pending, now)
+		if err != nil {
+			return nil, err
+		}
+		if line == nil { // nothing is left to say: the line goes away
+			return nil, s.store.SaveProjectVisit(ctx, project, last, 0)
+		}
+		if opened {
+			err = s.store.SaveProjectVisit(ctx, project, now, pending)
+		}
+		return line, err
 	}
-	if !seen || now.Sub(last) < AwayAfter {
+	if !opened {
 		return nil, nil
 	}
-	stopped, next, err := s.facts(ctx, project, now)
-	if err != nil || (stopped == "" && next == "") {
-		return nil, err
+	var line *Line
+	if seen && now.Sub(last) >= AwayAfter {
+		if line, err = s.build(ctx, project, int(now.Sub(last)/(24*time.Hour)), now); err != nil {
+			return nil, err
+		}
 	}
-	days := int(now.Sub(last) / (24 * time.Hour))
-	parts := []string{fmt.Sprintf("Je was %d dagen weg.", days)}
-	if stopped != "" {
-		parts = append(parts, stopped)
+	days := 0
+	if line != nil {
+		days = line.Days
 	}
-	if next != "" {
-		parts = append(parts, "Volgende stap: "+next)
-	}
-	return &Line{Days: days, Text: strings.Join(parts, " ")}, nil
+	return line, s.store.SaveProjectVisit(ctx, project, now, days)
 }
 
-func (s *Service) facts(ctx context.Context, project domain.ProjectID, now time.Time) (stopped, next string, err error) {
-	reports, err := s.store.ListReportsByProject(ctx, project)
-	if err != nil {
-		return "", "", err
+// Close is the owner closing the line or opening what it points at: it is gone.
+func (s *Service) Close(ctx context.Context, project domain.ProjectID) error {
+	settings, err := s.store.GetAssistantSettings(ctx)
+	if err != nil || !settings.Enabled {
+		return err
 	}
+	last, pending, seen, err := s.store.GetProjectVisit(ctx, project)
+	if err != nil || !seen || pending == 0 {
+		return err
+	}
+	return s.store.SaveProjectVisit(ctx, project, last, 0)
+}
+
+func (s *Service) build(ctx context.Context, project domain.ProjectID, days int, now time.Time) (*Line, error) {
 	items, err := s.store.ListStandItems(ctx)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	var recent []domain.Session
 	if s.sessions != nil {
 		if recent, err = s.sessions.Recent(ctx, project); err != nil {
-			return "", "", err
+			return nil, err
 		}
 	}
+	next, nextTarget := nextStep(items, recent, project, now)
+	work, workTarget := lastWork(items, recent, project, now, nextTarget)
+	if work == "" && next == "" {
+		return nil, nil
+	}
+	target := nextTarget
+	if target.ID == "" {
+		target = workTarget
+	}
+	parts := []string{fmt.Sprintf("Je was %d dagen weg.", days)}
+	if work != "" {
+		parts = append(parts, "Laatste werk: "+work+".")
+	}
+	if next != "" {
+		parts = append(parts, "Nu: "+next+".")
+	}
+	return &Line{Days: days, Text: strings.Join(parts, " "), Target: target}, nil
+}
 
-	var last *domain.ReportRecord
-	for i := range reports {
-		if strings.TrimSpace(reports[i].Note) == "" {
+// lastWork names where the project stopped: the newest Stand card of the project by
+// its title, or else the newest chat by its name and when it stopped; whichever of the
+// two is the more recent. What the next step already points at is not named twice.
+func lastWork(items []domain.StandItem, recent []domain.Session, project domain.ProjectID, now time.Time, skip Target) (string, Target) {
+	var card *domain.StandItem
+	for i := range items {
+		it := &items[i]
+		if it.ProjectID != project || it.SessionID == systemOwner || short(it.Title) == "" || (skip.Kind == "card" && skip.ID == it.ID) {
 			continue
 		}
-		if last == nil || reports[i].CreatedAt.After(last.CreatedAt) {
-			last = &reports[i]
+		if card == nil || it.UpdatedAt.After(card.UpdatedAt) {
+			card = it
 		}
 	}
-	if last != nil {
-		if note := oneSentence(last.Note, maxNote); note != "" {
-			stopped = "Laatste stand: " + note
+	var chat *domain.Session
+	for i := range recent {
+		if short(recent[i].DisplayName) == "" || (skip.Kind == "session" && skip.ID == string(recent[i].ID)) {
+			continue
+		}
+		if chat == nil || recent[i].LastEventAt().After(chat.LastEventAt()) {
+			chat = &recent[i]
 		}
 	}
-	if stopped == "" && len(recent) > 0 {
-		if name := short(recent[0].DisplayName, maxTitle); name != "" {
-			stopped = "Laatst bezig met: " + name + "."
-		}
+	if card != nil && (chat == nil || !chat.LastEventAt().After(card.UpdatedAt)) {
+		return short(card.Title), Target{Kind: "card", ProjectID: project, ID: card.ID}
 	}
+	if chat != nil {
+		return short(chat.DisplayName) + ", " + when(chat.LastEventAt(), now), Target{Kind: "session", ProjectID: project, ID: string(chat.ID)}
+	}
+	return "", Target{}
+}
 
-	// The next step, most urgent first: a card that waits on the owner, then a pull
-	// request that needs a move, then a worker that asked for something.
-	if title, more := waitingCard(items, project, now); title != "" {
-		next = "beantwoord “" + title + "”"
+// nextStep is what waits on the owner, most urgent first: a card that waits on them,
+// then a chat whose pull request needs a move or that asked for something. It names
+// the chat, never a pull request number.
+func nextStep(items []domain.StandItem, recent []domain.Session, project domain.ProjectID, now time.Time) (string, Target) {
+	if card, more := waitingCard(items, project, now); card != nil {
+		text := "beantwoord “" + short(card.Title) + "”"
 		if more > 0 {
-			next += fmt.Sprintf(" (en nog %d)", more)
+			text += fmt.Sprintf(" (en nog %d)", more)
 		}
-		return stopped, next + ".", nil
+		return text, Target{Kind: "card", ProjectID: project, ID: card.ID}
 	}
 	for _, sess := range recent {
-		name := short(sess.DisplayName, maxTitle)
+		name := short(sess.DisplayName)
 		if name == "" {
 			continue
 		}
+		target := Target{Kind: "session", ProjectID: project, ID: string(sess.ID)}
 		switch sess.Status {
 		case domain.StatusCIFailed:
-			return stopped, "de tests van “" + name + "” falen.", nil
+			return "de tests van “" + name + "” geven een fout", target
 		case domain.StatusChangesRequested:
-			return stopped, "“" + name + "” wacht op aanpassingen na de review.", nil
+			return "“" + name + "” wacht op aanpassingen na de review", target
 		case domain.StatusNeedsInput:
-			return stopped, "“" + name + "” wacht op jou.", nil
+			return "“" + name + "” wacht op jou", target
 		case domain.StatusMergeable, domain.StatusApproved:
-			return stopped, "“" + name + "” staat klaar; jij beslist over samenvoegen.", nil
+			return "“" + name + "” is klaar om samen te voegen; jij beslist", target
 		}
 	}
-	if last != nil && (last.State == domain.ReportNeedsInput || last.State == domain.ReportStuck) {
-		return stopped, "kijk wat de werker nodig heeft.", nil
-	}
-	return stopped, "", nil
+	return "", Target{}
 }
 
-// waitingCard is the title of the oldest card of the project that waits on the owner
-// and is not set aside for a later day, and how many more there are.
-func waitingCard(items []domain.StandItem, project domain.ProjectID, now time.Time) (string, int) {
+// waitingCard is the oldest card of the project that waits on the owner and is not
+// set aside for a later day, and how many more there are.
+func waitingCard(items []domain.StandItem, project domain.ProjectID, now time.Time) (*domain.StandItem, int) {
 	today := now.In(time.Local).Format(time.DateOnly)
 	var first *domain.StandItem
 	count := 0
 	for i := range items {
 		it := &items[i]
-		if it.ProjectID != project || it.Group != domain.StandGroupYou || !it.StillWaits() || it.SessionID == "system" ||
-			it.EffectiveCategory() == domain.StandCategoryInfo || it.Due > today {
+		if it.ProjectID != project || it.Group != domain.StandGroupYou || !it.StillWaits() || it.SessionID == systemOwner ||
+			it.EffectiveCategory() == domain.StandCategoryInfo || it.Due > today || short(it.Title) == "" {
 			continue
 		}
 		count++
@@ -180,28 +242,28 @@ func waitingCard(items []domain.StandItem, project domain.ProjectID, now time.Ti
 		}
 	}
 	if first == nil {
-		return "", 0
+		return nil, 0
 	}
-	return short(first.Title, maxTitle), count - 1
+	return first, count - 1
 }
 
-// oneSentence cuts text to its first sentence (or line) and to a short length.
-func oneSentence(text string, limit int) string {
-	text = strings.Join(strings.Fields(text), " ")
-	if i := strings.IndexAny(text, ".!?"); i > 0 && i < len(text)-1 {
-		text = text[:i+1]
+// when says how long ago something stopped, in plain words.
+func when(at, now time.Time) string {
+	days := int(now.Sub(at) / (24 * time.Hour))
+	switch {
+	case days <= 0:
+		return "vandaag gestopt"
+	case days == 1:
+		return "gisteren gestopt"
+	default:
+		return fmt.Sprintf("%d dagen geleden gestopt", days)
 	}
-	text = short(text, limit)
-	if text != "" && !strings.HasSuffix(text, "…") && !strings.ContainsAny(text[len(text)-1:], ".!?") {
-		text += "."
-	}
-	return text
 }
 
-func short(text string, limit int) string {
+func short(text string) string {
 	text = strings.Join(strings.Fields(text), " ")
-	if utf8.RuneCountInString(text) > limit {
-		return string([]rune(text)[:limit-1]) + "…"
+	if utf8.RuneCountInString(text) > maxTitle {
+		return string([]rune(text)[:maxTitle-1]) + "…"
 	}
 	return text
 }

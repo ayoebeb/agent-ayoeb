@@ -48,6 +48,25 @@ describe("Projecten", () => {
 		expect(await screen.findByRole("dialog", { name: "advies.pdf" })).toBeInTheDocument();
 	});
 
+	it("toont de waar-was-ik-regel als lijstrij, opent de kaart waar hij naar wijst en sluit hem", async () => {
+		signedIn();
+		const visit = { line: "Je was 5 dagen weg. Laatste werk: Betaling koppelen. Nu: beantwoord “Welke provider?”.", target: { kind: "card", projectId: "kas", id: "q1" } };
+		const calls = fakePc({
+			...baseRoutes,
+			"POST /api/v1/assistant/projects/kas/visit": visit,
+			"POST /api/v1/assistant/projects/kas/visit/close": {},
+		});
+		renderApp();
+		await toProjecten();
+		await userEvent.click(await screen.findByRole("button", { name: /Kassa/ }));
+		const page = await screen.findByRole("dialog", { name: "Kassa" });
+		const row = await within(page).findByRole("button", { name: /Je was 5 dagen weg/ });
+		expect(calls.find((call) => call.path.endsWith("/kas/visit"))?.body).toEqual({ opened: true });
+		await userEvent.click(row);
+		expect(await screen.findByRole("heading", { name: "Welke provider?" })).toBeInTheDocument();
+		expect(calls.some((call) => call.path.endsWith("/kas/visit/close"))).toBe(true);
+	});
+
 	it("start een nieuwe taak met foto's en zegt waar hij begon", async () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, "POST /api/v1/orchestrators/delegate": { workerId: "w9" } });

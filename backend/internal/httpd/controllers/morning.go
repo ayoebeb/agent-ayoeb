@@ -33,6 +33,7 @@ func (c *MorningController) Register(r chi.Router) {
 	r.Get("/assistant/morning", c.userClient(c.get))
 	r.Patch("/assistant/morning", c.userClient(c.update))
 	r.Post("/assistant/projects/{projectId}/visit", c.userClient(c.visit))
+	r.Post("/assistant/projects/{projectId}/visit/close", c.userClient(c.closeVisit))
 }
 
 func (c *MorningController) userClient(h http.HandlerFunc) http.HandlerFunc {
@@ -126,14 +127,29 @@ func (c *MorningController) update(w http.ResponseWriter, r *http.Request) {
 
 // WhereWasIService is the controller-facing contract of "where was I".
 type WhereWasIService interface {
-	Visit(ctx context.Context, project domain.ProjectID) (*whereamisvc.Line, error)
+	Visit(ctx context.Context, project domain.ProjectID, opened bool) (*whereamisvc.Line, error)
+	Close(ctx context.Context, project domain.ProjectID) error
 }
 
-// VisitResponse is the answer to opening a project. The line is absent unless the
-// project was left alone for three days or more and Ayo knows something to say.
+// VisitRequest says how the project came on screen.
+type VisitRequest struct {
+	Opened bool `json:"opened" description:"True when the owner opened the project (a click or a key); false when the app came back on its own. Only an opened project counts as a visit."`
+}
+
+// VisitTarget is what the line opens when it is tapped: a Stand card or a chat of the project.
+type VisitTarget struct {
+	Kind      string `json:"kind" enum:"card,session"`
+	ProjectID string `json:"projectId"`
+	ID        string `json:"id"`
+}
+
+// VisitResponse is the answer to looking at a project. The line is absent unless the
+// project was left alone for three days or more and Ayo knows something to say, or the
+// line was not closed yet.
 type VisitResponse struct {
-	Line string `json:"line,omitempty" description:"One short line in Dutch: how long away, where it stopped, the next step. Shown on screen only."`
-	Days int    `json:"days,omitempty"`
+	Line   string       `json:"line,omitempty" description:"One short line in Dutch: how long away, the last work, the next step. Shown on screen only."`
+	Days   int          `json:"days,omitempty"`
+	Target *VisitTarget `json:"target,omitempty" description:"What a tap on the line opens."`
 }
 
 func (c *MorningController) visit(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +157,11 @@ func (c *MorningController) visit(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/assistant/projects/{projectId}/visit")
 		return
 	}
-	line, err := c.Where.Visit(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")))
+	var req VisitRequest
+	if !decodeConversationBodyLimit(w, r, &req, 1<<10) {
+		return
+	}
+	line, err := c.Where.Visit(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), req.Opened)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -149,8 +169,23 @@ func (c *MorningController) visit(w http.ResponseWriter, r *http.Request) {
 	out := VisitResponse{}
 	if line != nil {
 		out = VisitResponse{Line: line.Text, Days: line.Days}
+		if line.Target.ID != "" {
+			out.Target = &VisitTarget{Kind: line.Target.Kind, ProjectID: string(line.Target.ProjectID), ID: line.Target.ID}
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func (c *MorningController) closeVisit(w http.ResponseWriter, r *http.Request) {
+	if c.Where == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/assistant/projects/{projectId}/visit/close")
+		return
+	}
+	if err := c.Where.Close(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId"))); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, VisitResponse{})
 }
 
 // VisitParams addresses the project that was opened.

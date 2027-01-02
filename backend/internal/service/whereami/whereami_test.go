@@ -12,24 +12,22 @@ import (
 type fakeStore struct {
 	enabled bool
 	visit   time.Time
+	pending int
 	seen    bool
-	saved   []time.Time
-	reports []domain.ReportRecord
+	saves   int
 	items   []domain.StandItem
 }
 
 func (f *fakeStore) GetAssistantSettings(context.Context) (domain.AssistantSettings, error) {
 	return domain.AssistantSettings{Enabled: f.enabled}, nil
 }
-func (f *fakeStore) GetProjectVisit(context.Context, domain.ProjectID) (time.Time, bool, error) {
-	return f.visit, f.seen, nil
+func (f *fakeStore) GetProjectVisit(context.Context, domain.ProjectID) (time.Time, int, bool, error) {
+	return f.visit, f.pending, f.seen, nil
 }
-func (f *fakeStore) SaveProjectVisit(_ context.Context, _ domain.ProjectID, at time.Time) error {
-	f.saved = append(f.saved, at)
+func (f *fakeStore) SaveProjectVisit(_ context.Context, _ domain.ProjectID, at time.Time, pending int) error {
+	f.visit, f.pending, f.seen = at, pending, true
+	f.saves++
 	return nil
-}
-func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
-	return f.reports, nil
 }
 func (f *fakeStore) ListStandItems(context.Context) ([]domain.StandItem, error) { return f.items, nil }
 
@@ -45,106 +43,170 @@ func rig(away time.Duration) (*fakeStore, fakeSessions) {
 	return &fakeStore{enabled: true, seen: true, visit: now.Add(-away)}, nil
 }
 
-func visit(f *fakeStore, s fakeSessions) (*Line, error) {
-	return New(f, s, func() time.Time { return now }).Visit(context.Background(), "p1")
+func service(f *fakeStore, s fakeSessions) *Service {
+	return New(f, s, func() time.Time { return now })
 }
 
-func report(state domain.ReportState, note string, ago time.Duration) domain.ReportRecord {
-	return domain.ReportRecord{ID: "r", SessionID: "s1", ProjectID: "p1", State: state, Note: note, CreatedAt: now.Add(-ago)}
+func visit(f *fakeStore, s fakeSessions, opened bool) (*Line, error) {
+	return service(f, s).Visit(context.Background(), "p1", opened)
 }
 
 func card(id, title string, mods ...func(*domain.StandItem)) domain.StandItem {
-	it := domain.StandItem{ProjectID: "p1", ID: id, Title: title, Group: domain.StandGroupYou, SessionID: "s1", Category: domain.StandCategoryDecide, CreatedAt: now.Add(-50 * time.Hour)}
+	it := domain.StandItem{ProjectID: "p1", ID: id, Title: title, Group: domain.StandGroupYou, SessionID: "s1", Category: domain.StandCategoryDecide, CreatedAt: now.Add(-50 * time.Hour), UpdatedAt: now.Add(-50 * time.Hour)}
 	for _, m := range mods {
 		m(&it)
 	}
 	return it
 }
 
+func chat(id, name string, status domain.SessionStatus, ago time.Duration) domain.Session {
+	return domain.Session{ID: domain.SessionID(id), ProjectID: "p1", DisplayName: name, Status: status, CreatedAt: now.Add(-ago)}
+}
+
 func TestShortAbsenceFirstVisitAndAssistantOffGiveNoLine(t *testing.T) {
-	f, s := rig(2*24*time.Hour + 23*time.Hour)
-	f.reports = []domain.ReportRecord{report(domain.ReportCheckpoint, "Parser klaar.", 80*time.Hour)}
-	if line, _ := visit(f, s); line != nil {
-		t.Fatalf("under three days: no line, got %v", line)
+	f, s := rig(2 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	if line, err := visit(f, s, true); err != nil || line != nil {
+		t.Fatalf("two days away: %v %v", line, err)
 	}
-	if len(f.saved) != 1 {
-		t.Fatal("the visit is recorded even when there is no line")
+	f, s = rig(5 * 24 * time.Hour)
+	f.seen = false
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	if line, _ := visit(f, s, true); line != nil || f.saves != 1 {
+		t.Fatalf("a first visit has no line but is recorded: %v %d", line, f.saves)
 	}
-	first, s := rig(0)
-	first.seen = false
-	first.reports = f.reports
-	if line, _ := visit(first, s); line != nil || len(first.saved) != 1 {
-		t.Fatalf("a first visit has no line but is recorded: %v %v", line, first.saved)
-	}
-	off, s := rig(5 * 24 * time.Hour)
-	off.enabled = false
-	off.reports = f.reports
-	if line, _ := visit(off, s); line != nil || len(off.saved) != 0 {
-		t.Fatal("assistant off: no line and nothing recorded")
+	f, s = rig(5 * 24 * time.Hour)
+	f.enabled = false
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	if line, _ := visit(f, s, true); line != nil || f.saves != 0 {
+		t.Fatalf("assistant off: no line, nothing recorded: %v %d", line, f.saves)
 	}
 }
 
 func TestNoFactsNoLine(t *testing.T) {
 	f, s := rig(5 * 24 * time.Hour)
-	if line, err := visit(f, s); line != nil || err != nil {
-		t.Fatalf("no facts, no line: %v %v", line, err)
+	if line, err := visit(f, s, true); err != nil || line != nil {
+		t.Fatalf("nothing to say: %v %v", line, err)
 	}
 }
 
-func TestWhereItStoppedAndANextStepFromAWaitingCard(t *testing.T) {
-	f, s := rig(4*24*time.Hour + time.Hour)
-	f.reports = []domain.ReportRecord{
-		report(domain.ReportCheckpoint, "Old note that is not the latest.", 90*time.Hour),
-		report(domain.ReportCheckpoint, "Import step finished. More text after the first sentence.", 80*time.Hour),
+func TestTheLineNamesTheLastWorkAndTheNextStepAndPointsAtTheCard(t *testing.T) {
+	f, s := rig(12 * 24 * time.Hour)
+	f.items = []domain.StandItem{
+		card("old", "Nieuwe kassabon", func(i *domain.StandItem) {
+			i.UpdatedAt = now.Add(-13 * 24 * time.Hour)
+			i.AnsweredAt = now.Add(-13 * 24 * time.Hour)
+		}),
+		card("c2", "Kies de doos voor de webshop"),
 	}
-	f.items = []domain.StandItem{card("a", "Which format?"), card("b", "Second"), card("c", "Answered", func(i *domain.StandItem) { i.AnsweredAt = now }),
-		card("d", "Info", func(i *domain.StandItem) { i.Category = domain.StandCategoryInfo }),
-		card("e", "Other project", func(i *domain.StandItem) { i.ProjectID = "p2" })}
-	line, _ := visit(f, s)
-	if line == nil || line.Days != 4 {
-		t.Fatalf("line = %+v", line)
+	line, err := visit(f, s, true)
+	if err != nil || line == nil {
+		t.Fatalf("line = %v %v", line, err)
 	}
-	for _, want := range []string{"Je was 4 dagen weg.", "Laatste stand: Import step finished.", "Volgende stap: beantwoord “Which format?” (en nog 1)."} {
-		if !strings.Contains(line.Text, want) {
-			t.Fatalf("missing %q in %q", want, line.Text)
+	if line.Days != 12 || line.Text != "Je was 12 dagen weg. Laatste werk: Nieuwe kassabon. Nu: beantwoord “Kies de doos voor de webshop”." {
+		t.Fatalf("text = %q", line.Text)
+	}
+	if line.Target != (Target{Kind: "card", ProjectID: "p1", ID: "c2"}) {
+		t.Fatalf("target = %+v", line.Target)
+	}
+}
+
+func TestWithoutCardsTheLineNamesTheChatAndWhenItStopped(t *testing.T) {
+	f, _ := rig(6 * 24 * time.Hour)
+	s := fakeSessions{chat("w1", "Nieuwe kassabon", domain.StatusIdle, 4*24*time.Hour)}
+	line, err := visit(f, s, true)
+	if err != nil || line == nil {
+		t.Fatalf("line = %v %v", line, err)
+	}
+	if !strings.Contains(line.Text, "Laatste werk: Nieuwe kassabon, 4 dagen geleden gestopt.") || strings.Contains(line.Text, "Nu:") {
+		t.Fatalf("text = %q", line.Text)
+	}
+	if line.Target != (Target{Kind: "session", ProjectID: "p1", ID: "w1"}) {
+		t.Fatalf("target = %+v", line.Target)
+	}
+}
+
+func TestPullRequestsAreDescribedByChatNameNeverByNumberOrReportText(t *testing.T) {
+	cases := map[domain.SessionStatus]string{
+		domain.StatusMergeable: "Nu: “Nieuwe kassabon” is klaar om samen te voegen; jij beslist.",
+		domain.StatusCIFailed:  "Nu: de tests van “Nieuwe kassabon” geven een fout.",
+	}
+	for status, want := range cases {
+		f, _ := rig(5 * 24 * time.Hour)
+		s := fakeSessions{chat("w1", "Nieuwe kassabon", status, 4*24*time.Hour)}
+		line, err := visit(f, s, true)
+		if err != nil || line == nil || !strings.Contains(line.Text, want) || strings.Contains(line.Text, "#") {
+			t.Fatalf("%s: %v %v", status, line, err)
+		}
+		if line.Target.Kind != "session" || line.Target.ID != "w1" {
+			t.Fatalf("%s: target = %+v", status, line.Target)
 		}
 	}
-	if strings.Contains(line.Text, "More text") || strings.Contains(line.Text, "Old note") {
-		t.Fatalf("one sentence, latest report only: %q", line.Text)
-	}
 }
 
-func TestNextStepOrderWaitingCardBeforePullRequestBeforeReport(t *testing.T) {
+func TestAWaitingCardComesBeforeAPullRequestAndACardForLaterDoesNot(t *testing.T) {
 	f, _ := rig(5 * 24 * time.Hour)
-	f.reports = []domain.ReportRecord{report(domain.ReportStuck, "Blocked on a flaky test.", 100*time.Hour)}
-	sess := fakeSessions{{SessionRecord: domain.SessionRecord{DisplayName: "Add export"}, Status: domain.StatusCIFailed}}
-	line, _ := visit(f, sess)
-	if !strings.Contains(line.Text, "de tests van “Add export” falen.") {
-		t.Fatalf("a failing PR comes before the report: %q", line.Text)
+	s := fakeSessions{chat("w1", "Nieuwe kassabon", domain.StatusCIFailed, 4*24*time.Hour)}
+	f.items = []domain.StandItem{card("c1", "Later kiezen", func(i *domain.StandItem) { i.Due = "2027-02-01" })}
+	line, _ := visit(f, s, true)
+	if line == nil || !strings.Contains(line.Text, "de tests van “Nieuwe kassabon” geven een fout") {
+		t.Fatalf("a card set aside for later is no next step: %v", line)
 	}
-	f.items = []domain.StandItem{card("a", "Pick one")}
-	line, _ = visit(f, sess)
-	if !strings.Contains(line.Text, "beantwoord “Pick one”") || strings.Contains(line.Text, "tests") {
-		t.Fatalf("a waiting card comes first: %q", line.Text)
-	}
-	f.items = nil
-	ready := fakeSessions{{SessionRecord: domain.SessionRecord{DisplayName: "Add export"}, Status: domain.StatusMergeable}}
-	line, _ = visit(f, ready)
-	if !strings.Contains(line.Text, "jij beslist over samenvoegen") {
-		t.Fatalf("a mergeable PR is the owner's call: %q", line.Text)
-	}
-	line, _ = visit(f, nil)
-	if !strings.Contains(line.Text, "kijk wat de werker nodig heeft.") {
-		t.Fatalf("a stuck worker with nothing else: %q", line.Text)
+	f, _ = rig(5 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("c1", "Kies de doos"), card("c2", "Tweede vraag", func(i *domain.StandItem) { i.CreatedAt = now.Add(-10 * time.Hour) })}
+	line, _ = visit(f, s, true)
+	if line == nil || !strings.Contains(line.Text, "Nu: beantwoord “Kies de doos” (en nog 1).") || line.Target.ID != "c1" {
+		t.Fatalf("line = %+v", line)
 	}
 }
 
-func TestACardSetAsideForALaterDayIsNotTheNextStep(t *testing.T) {
+func TestTheAppsOwnCardsAreNeverTheWork(t *testing.T) {
 	f, s := rig(5 * 24 * time.Hour)
-	f.reports = []domain.ReportRecord{report(domain.ReportCheckpoint, "Did a thing.", 100*time.Hour)}
-	f.items = []domain.StandItem{card("a", "Later", func(i *domain.StandItem) { i.Category = domain.StandCategoryLater; i.Due = "2027-02-01" })}
-	line, _ := visit(f, s)
-	if strings.Contains(line.Text, "beantwoord") {
-		t.Fatalf("set aside until next month: %q", line.Text)
+	f.items = []domain.StandItem{card("m", "Goedemorgen", func(i *domain.StandItem) { i.SessionID = "system" })}
+	if line, _ := visit(f, s, true); line != nil {
+		t.Fatalf("own card gave a line: %v", line)
+	}
+}
+
+func TestOnlyAnOpenedProjectCountsAsAVisit(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	if line, _ := visit(f, s, false); line != nil || f.saves != 0 {
+		t.Fatalf("the app coming back on its own: no line, no visit: %v %d", line, f.saves)
+	}
+	if line, _ := visit(f, s, true); line == nil {
+		t.Fatal("an opened project shows the line")
+	}
+}
+
+func TestTheLineStaysUntilItIsClosed(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	first, _ := visit(f, s, true)
+	if first == nil || f.pending != 8 {
+		t.Fatalf("first = %v pending = %d", first, f.pending)
+	}
+	// Opened again the same day, and looked at without an open: the same line.
+	for _, opened := range []bool{true, false} {
+		again, err := visit(f, s, opened)
+		if err != nil || again == nil || again.Text != first.Text || again.Days != 8 {
+			t.Fatalf("opened=%v again = %v %v", opened, again, err)
+		}
+	}
+	if err := service(f, s).Close(context.Background(), "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if line, _ := visit(f, s, true); line != nil {
+		t.Fatalf("a closed line does not come back: %v", line)
+	}
+}
+
+func TestTheLineGoesAwayWhenNothingIsLeftToSay(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	visit(f, s, true) //nolint:errcheck // the test reads the state below
+	f.items = nil
+	if line, _ := visit(f, s, true); line != nil || f.pending != 0 {
+		t.Fatalf("line = %v pending = %d", line, f.pending)
 	}
 }

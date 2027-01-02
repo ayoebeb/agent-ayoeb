@@ -11,6 +11,7 @@ import { statusTone } from "../lib/status";
 import { running } from "../lib/time";
 import { useVoorJou } from "../lib/use-voor-jou";
 import type { SessionView } from "../lib/api";
+import { userHasActed } from "../../renderer/lib/user-acted";
 
 type Entry = { key: string; name: string; sessionId: string; path?: string; page?: string; at: string };
 
@@ -32,24 +33,42 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 	const orchestrators = useOrchestrators();
 	const workers = useWorkers();
 	const { model, runs, now } = useVoorJou();
-	// "Waar was ik": na drie dagen weg één regel over waar het bleef en de volgende stap. Het openen van het project legt het bezoek vast, dus er wordt één keer per project gevraagd.
+	// "Waar was ik": na drie dagen weg één regel over het laatste werk en de volgende stap. Alleen een project dat jij opent telt als bezoek. De regel blijft staan tot je hem sluit of opent waar hij naar wijst.
 	const { api } = useAppSession();
-	const [returnLine, setReturnLine] = useState<string>();
+	const [returnLine, setReturnLine] = useState<{ line: string; target?: { kind: string; projectId: string; id: string } }>();
 	const asked = useRef<string>(undefined);
 	useEffect(() => {
 		if (asked.current === projectId) return;
 		asked.current = projectId;
 		setReturnLine(undefined);
 		void Promise.resolve()
-			.then(() => api.post<{ line?: string }>(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit`))
-			.then((answer) => setReturnLine(answer.line || undefined))
+			.then(() => api.post<{ line?: string; target?: { kind: string; projectId: string; id: string } }>(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit`, { opened: userHasActed() }))
+			.then((answer) => setReturnLine(answer.line ? { line: answer.line, target: answer.target } : undefined))
 			.catch(() => undefined);
 	}, [api, projectId]);
+	const closeLine = () => {
+		setReturnLine(undefined);
+		void Promise.resolve()
+			.then(() => api.post(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit/close`))
+			.catch(() => undefined);
+	};
 	const project = projects.data?.find((entry) => entry.id === projectId);
 	const name = project?.name ?? "Project";
 	const chat = orchestrators.data?.find((session) => session.projectId === projectId);
 	const mine = useMemo(() => (workers.data ?? []).filter((worker) => worker.projectId === projectId), [workers.data, projectId]);
 	const waits = model.waits.filter((wait) => (wait.type === "item" ? wait.item.projectId : wait.auto.projectId) === projectId);
+	// Een tik op de regel opent de kaart, of anders de chat waar hij naar wijst, en sluit de regel.
+	const openLine = () => {
+		const target = returnLine?.target;
+		closeLine();
+		if (!target) return;
+		if (target.kind === "session") {
+			nav.openChat(target.id, undefined, target.projectId);
+			return;
+		}
+		const wait = model.waits.find((entry) => entry.type === "item" && entry.item.projectId === target.projectId && entry.item.id === target.id);
+		if (wait) nav.openItem(wait.key);
+	};
 	const busy = mine.filter((worker) => statusTone(worker.status) === "working");
 	const myRuns = (runs.data ?? []).filter((run) => run.projectId === projectId && isOpenRun(run));
 	const files = useMemo(() => projectFiles([...(chat ? [chat] : []), ...mine]), [chat, mine]);
@@ -64,7 +83,21 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 			}
 			title={name}
 		>
-			{returnLine ? <p className="pwa-note" role="status">{returnLine}</p> : null}
+			{returnLine ? (
+				<div className="pwa-gr" role="status">
+					{returnLine.target ? (
+						<button className="pwa-li" data-plain onClick={openLine} type="button">
+							<span className="pwa-li-x">{returnLine.line}</span>
+							<Icon name="go" small />
+						</button>
+					) : (
+						<div className="pwa-li" data-plain>
+							<span className="pwa-li-x">{returnLine.line}</span>
+						</div>
+					)}
+					<button className="pwa-li pwa-mu" data-plain onClick={closeLine} type="button">Sluiten</button>
+				</div>
+			) : null}
 			{chat ? (
 				<div style={{ padding: "0 16px 4px" }}>
 					<button className="pwa-bt" data-p onClick={() => nav.openChat(chat.id, name, projectId)} type="button">

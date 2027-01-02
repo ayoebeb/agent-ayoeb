@@ -38,24 +38,24 @@ func TestMorningStateStartsAtEightEveryDayAndKeepsWhatWasSaved(t *testing.T) {
 	}
 }
 
-func TestProjectVisitsKeepOnlyTheLastOpening(t *testing.T) {
+func TestProjectVisitsKeepTheLastOpeningAndTheLineThatWaits(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if _, found, err := s.GetProjectVisit(ctx, "p1"); err != nil || found {
+	if _, _, found, err := s.GetProjectVisit(ctx, "p1"); err != nil || found {
 		t.Fatalf("nothing on record yet: %v %v", found, err)
 	}
 	first := time.UnixMilli(1_800_000_000_000)
-	if err := s.SaveProjectVisit(ctx, "p1", first); err != nil {
+	if err := s.SaveProjectVisit(ctx, "p1", first, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveProjectVisit(ctx, "p1", first.Add(time.Hour)); err != nil {
+	if err := s.SaveProjectVisit(ctx, "p1", first.Add(time.Hour), 12); err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := s.GetProjectVisit(ctx, "p1")
-	if err != nil || !found || !got.Equal(first.Add(time.Hour)) {
-		t.Fatalf("visit = %v %v %v", got, found, err)
+	got, pending, found, err := s.GetProjectVisit(ctx, "p1")
+	if err != nil || !found || pending != 12 || !got.Equal(first.Add(time.Hour)) {
+		t.Fatalf("visit = %v %v %v %v", got, pending, found, err)
 	}
-	if _, found, _ := s.GetProjectVisit(ctx, "p2"); found {
+	if _, _, found, _ := s.GetProjectVisit(ctx, "p2"); found {
 		t.Fatal("another project has its own visit")
 	}
 }

@@ -972,8 +972,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The owner opened a project: record it and, after three days away, return one line on where it stopped and the next step */
+        /** The owner looks at a project: an opened one counts as a visit and, after three days away, gets one line on the last work and the next step; a line not closed yet is returned again */
         post: operations["visitProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/projects/{projectId}/visit/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The owner closed the where-was-I line or opened what it points at: it does not come back */
+        post: operations["closeVisitLine"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10860,10 +10877,22 @@ export interface components {
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch";
         };
+        VisitRequest: {
+            /** @description True when the owner opened the project (a click or a key); false when the app came back on its own. Only an opened project counts as a visit. */
+            opened: boolean;
+        };
         VisitResponse: {
             days?: number;
-            /** @description One short line in Dutch: how long away, where it stopped, the next step. Shown on screen only. */
+            /** @description One short line in Dutch: how long away, the last work, the next step. Shown on screen only. */
             line?: string;
+            /** @description What a tap on the line opens. */
+            target?: components["schemas"]["VisitTarget"];
+        };
+        VisitTarget: {
+            id: string;
+            /** @enum {string} */
+            kind: "card" | "session";
+            projectId: string;
         };
         WaitUsageLimitPromptResponse: {
             ok: boolean;
@@ -14394,6 +14423,68 @@ export interface operations {
         };
     };
     visitProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    closeVisitLine: {
         parameters: {
             query?: never;
             header?: never;
