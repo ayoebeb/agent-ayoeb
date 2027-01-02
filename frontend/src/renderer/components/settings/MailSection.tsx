@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { checkMailClient, mailSignInStatus, useMail, useMailActions, type MailProblem } from "../../hooks/useMail";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { formatRelativeTime } from "../../lib/usage-format";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -18,6 +19,24 @@ export const MAIL_SETUP_STEPS = [
 ] as const;
 
 const CHECK_AFTER_MS = 400;
+const CHECKED_TICK_MS = 30_000;
+/** Under this long ago counts as "just now": the mailbox is read every two minutes. */
+const JUST_CHECKED_SECONDS = 90;
+
+/** When the mailbox was last read, in words ("Just checked", "5 minutes ago"). */
+export function CheckedAt({ at }: { at: string }) {
+	const { t, i18n } = useTranslation();
+	const [now, setNow] = useState(() => new Date());
+	useEffect(() => {
+		const id = window.setInterval(() => setNow(new Date()), CHECKED_TICK_MS);
+		return () => window.clearInterval(id);
+	}, []);
+	const time = new Date(at).getTime();
+	// An account that was never read has the zero time.
+	if (!Number.isFinite(time) || time < Date.UTC(2000, 0, 1)) return <>{t("settings.mail.account.neverChecked")}</>;
+	if ((now.getTime() - time) / 1000 < JUST_CHECKED_SECONDS) return <>{t("settings.mail.account.checkedNow")}</>;
+	return <>{t("settings.mail.account.checked", { when: formatRelativeTime(at, now, i18n.language) })}</>;
+}
 const SIGN_IN_POLL_MS = 2000;
 
 /** The pasted values, checked as they are pasted: the daemon says in plain words what is wrong. */
@@ -239,7 +258,9 @@ export function MailSection() {
 								account.status === "needs_signin" ? (
 									<span role="alert" className="text-error">{t("settings.mail.account.needsSignIn")}</span>
 								) : (
-									t("settings.mail.account.ok")
+									<>
+										{t("settings.mail.account.ok")} <CheckedAt at={account.checkedAt} />
+									</>
 								)
 							}
 						>

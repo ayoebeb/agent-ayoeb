@@ -21,6 +21,10 @@ var (
 	ErrBadClient = errors.New("google does not know this client")
 	// ErrHistoryExpired means the change list is too old to continue from.
 	ErrHistoryExpired = errors.New("mail history expired")
+	// ErrAPIDisabled means the Gmail API is switched off in the owner's Google project.
+	ErrAPIDisabled = errors.New("the gmail api is off in the owner's google project")
+	// errUnauthorized is a 401 before it is decided whether a fresh token helps.
+	errUnauthorized = errors.New("google did not accept the access token")
 	// ErrTransient is a failure that may pass: no connection, a busy server.
 	ErrTransient = errors.New("mail service not reachable right now")
 )
@@ -61,9 +65,25 @@ type Reader struct {
 	hc    *http.Client
 	base  string
 	token func(context.Context) (string, error)
+	// forget drops the cached access token, so the next call fetches a fresh one.
+	forget func()
 }
 
+// get reads one answer. A 401 usually means the cached access token ran out early,
+// so it is asked once more with a fresh one before the sign-in is called dead.
 func (r *Reader) get(ctx context.Context, path string, q url.Values, out any) error {
+	err := r.getOnce(ctx, path, q, out)
+	if errors.Is(err, errUnauthorized) && r.forget != nil {
+		r.forget()
+		err = r.getOnce(ctx, path, q, out)
+	}
+	if errors.Is(err, errUnauthorized) {
+		return ErrNeedsSignIn
+	}
+	return err
+}
+
+func (r *Reader) getOnce(ctx context.Context, path string, q url.Values, out any) error {
 	token, err := r.token(ctx)
 	if err != nil {
 		return err
@@ -91,11 +111,21 @@ func (r *Reader) get(ctx context.Context, path string, q url.Values, out any) er
 		return nil
 	case resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/history"):
 		return ErrHistoryExpired
-	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden && !rateLimited(body):
+	case resp.StatusCode == http.StatusUnauthorized:
+		return errUnauthorized
+	case resp.StatusCode == http.StatusForbidden && apiDisabled(body):
+		return ErrAPIDisabled
+	case resp.StatusCode == http.StatusForbidden && !rateLimited(body):
 		return ErrNeedsSignIn
 	default:
 		return fmt.Errorf("%w: status %d", ErrTransient, resp.StatusCode)
 	}
+}
+
+// apiDisabled tells "the Gmail API is not switched on in this project" from a refused sign-in.
+func apiDisabled(body []byte) bool {
+	s := string(body)
+	return strings.Contains(s, "accessNotConfigured") || strings.Contains(s, "SERVICE_DISABLED") || strings.Contains(s, "has not been used in project")
 }
 
 // rateLimited tells a quota answer (try later) from a refusal (sign in again).

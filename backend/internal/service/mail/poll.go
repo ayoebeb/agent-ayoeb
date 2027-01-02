@@ -49,7 +49,7 @@ func (s *Service) PollAll(ctx context.Context) {
 		}
 		s.pollOne(ctx, a)
 	}
-	if err := s.store.PruneMail(ctx, s.now().AddDate(0, 0, -30)); err != nil {
+	if err := s.store.PruneMail(ctx, s.now().AddDate(0, 0, -30), s.now().AddDate(0, 0, -threadKeepDays)); err != nil {
 		s.log.Warn("mail: prune", "err", err)
 	}
 }
@@ -71,8 +71,12 @@ func (s *Service) pollOne(ctx context.Context, a domain.MailAccount) {
 	switch {
 	case err == nil:
 		s.mu.Lock()
+		f := s.failing[a.ID]
 		delete(s.failing, a.ID)
 		s.mu.Unlock()
+		if f.apiOff && s.cards != nil {
+			s.cards.Remove(ctx, apiCardID(a.ID))
+		}
 	case errors.Is(err, ErrNeedsSignIn), errors.Is(err, ErrBadClient):
 		s.markDead(ctx, a, err)
 	default:
@@ -81,8 +85,18 @@ func (s *Service) pollOne(ctx context.Context, a domain.MailAccount) {
 		f.count++
 		wait := s.pollEvery << min(f.count, 4)
 		f.until = s.now().Add(min(wait, 30*time.Minute))
+		putCard := errors.Is(err, ErrAPIDisabled) && !f.apiOff
+		if putCard {
+			f.apiOff = true
+		}
 		s.failing[a.ID] = f
 		s.mu.Unlock()
+		if putCard && s.cards != nil {
+			// Signing in again would not help; the switch is in the owner's Google project.
+			s.cards.Put(ctx, apiCardID(a.ID), "Mail: zet de Gmail API aan",
+				"Google zegt dat de Gmail API in je eigen project uit staat, dus ik kan de mail van "+a.Email+" niet lezen. "+
+					"Open je project in Google Cloud, kies Gmail API en druk op Enable. Daarna probeer ik het vanzelf opnieuw.")
+		}
 		s.log.Warn("mail: reading a mailbox failed, will retry", "err", err)
 	}
 }
@@ -111,26 +125,40 @@ func (s *Service) markDead(ctx context.Context, a domain.MailAccount, cause erro
 // baseline makes a new mailbox current: where the change list stands now, and the
 // threads the owner started. Nothing that is already there gives a notice.
 func (s *Service) baseline(ctx context.Context, a domain.MailAccount, r *Reader, p Profile) error {
-	if err := s.learnStarted(ctx, a, r); err != nil {
+	if err := s.learnSentThreads(ctx, a, r); err != nil {
 		return err
 	}
 	return s.store.SetMailAccountState(ctx, a.ID, p.HistoryID, domain.MailAccountOK, "", s.now())
 }
 
-// learnStarted finds the threads the owner started: in Gmail the first mail of a
-// thread has the same id as the thread, so a sent mail with that id began one.
-func (s *Service) learnStarted(ctx context.Context, a domain.MailAccount, r *Reader) error {
-	sent, err := r.Find(ctx, sentLookback, []string{labelSent}, maxSentThreads)
+// learnSentThreads finds the threads the owner has written in: every thread with a
+// mail of the owner in it is followed, whoever began it, and the moment of the
+// owner's latest mail is kept, because only mail that arrives after it is an answer.
+func (s *Service) learnSentThreads(ctx context.Context, a domain.MailAccount, r *Reader) error {
+	sent, err := r.Find(ctx, sentLookback, []string{labelSent}, maxSentMails)
 	if err != nil {
 		return err
 	}
-	var threads []string
-	for _, m := range sent {
-		if m.ID == m.ThreadID {
-			threads = append(threads, m.ThreadID)
+	done := map[string]bool{}
+	var threads []domain.MailSent
+	for _, ref := range sent { // newest first: the first mail of a thread is its latest
+		if ref.ThreadID == "" || done[ref.ThreadID] {
+			continue
+		}
+		done[ref.ThreadID] = true
+		msg, err := r.Message(ctx, ref.ID)
+		if err != nil {
+			if err := skipMissing(err); err != nil {
+				return err
+			}
+			continue
+		}
+		threads = append(threads, domain.MailSent{ThreadID: ref.ThreadID, At: msg.ReceivedAt})
+		if len(threads) >= maxSentThreads {
+			break
 		}
 	}
-	return s.store.AddMailThreads(ctx, a.ID, threads, s.now())
+	return s.store.AddMailSent(ctx, a.ID, threads, s.now())
 }
 
 // readChanges follows the mailbox's change list from where it stopped.
@@ -166,10 +194,22 @@ func (s *Service) readChanges(ctx context.Context, a domain.MailAccount, r *Read
 	// Mails the owner sent come first, so a thread they just started is known
 	// before the answer that arrives in the same batch.
 	for _, m := range added {
-		if has(m.Labels, labelSent) && m.ID == m.ThreadID && !has(m.Labels, labelDraft) {
-			if err := s.store.AddMailThreads(ctx, a.ID, []string{m.ThreadID}, s.now()); err != nil {
+		if !has(m.Labels, labelSent) || has(m.Labels, labelDraft) {
+			continue
+		}
+		msg, err := r.Message(ctx, m.ID)
+		if err != nil {
+			if err := skipMissing(err); err != nil {
 				return err
 			}
+			continue
+		}
+		at := msg.ReceivedAt
+		if at.IsZero() {
+			at = s.now()
+		}
+		if err := s.store.AddMailSent(ctx, a.ID, []domain.MailSent{{ThreadID: m.ThreadID, At: at}}, s.now()); err != nil {
+			return err
 		}
 	}
 	for _, m := range added {
@@ -188,7 +228,7 @@ func (s *Service) resync(ctx context.Context, a domain.MailAccount, r *Reader) e
 	if err != nil {
 		return err
 	}
-	if err := s.learnStarted(ctx, a, r); err != nil {
+	if err := s.learnSentThreads(ctx, a, r); err != nil {
 		return err
 	}
 	recent, err := r.Find(ctx, resyncLookback, nil, 50)
@@ -201,11 +241,11 @@ func (s *Service) resync(ctx context.Context, a domain.MailAccount, r *Reader) e
 	}
 	notices := 0
 	for _, m := range recent {
-		started, err := s.store.MailThreadStarted(ctx, a.ID, m.ThreadID)
+		_, followed, err := s.store.MailThreadSent(ctx, a.ID, m.ThreadID)
 		if err != nil {
 			return err
 		}
-		if !started {
+		if !followed {
 			continue
 		}
 		notified, err := s.handle(ctx, a, r, m, settings, notices < maxResyncNotices)
@@ -231,13 +271,13 @@ func (s *Service) handle(ctx context.Context, a domain.MailAccount, r *Reader, r
 		}
 		labels = m.Labels
 	}
-	started, err := s.store.MailThreadStarted(ctx, a.ID, ref.ThreadID)
+	sentAt, followed, err := s.store.MailThreadSent(ctx, a.ID, ref.ThreadID)
 	if err != nil {
 		return false, err
 	}
-	switch Classify(labels, started) {
+	switch Classify(labels, followed) {
 	case Reply:
-		return s.reply(ctx, a, r, ref, settings, mayNotify)
+		return s.reply(ctx, a, r, ref, sentAt, settings, mayNotify)
 	case Updates:
 		return false, s.keepUpdate(ctx, a, r, ref)
 	default:
@@ -253,7 +293,7 @@ func skipMissing(err error) error {
 	return nil
 }
 
-func (s *Service) reply(ctx context.Context, a domain.MailAccount, r *Reader, ref MessageRef, settings domain.MailSettings, mayNotify bool) (bool, error) {
+func (s *Service) reply(ctx context.Context, a domain.MailAccount, r *Reader, ref MessageRef, sentAt time.Time, settings domain.MailSettings, mayNotify bool) (bool, error) {
 	msg, err := r.Message(ctx, ref.ID)
 	if err != nil {
 		return false, skipMissing(err)
@@ -261,6 +301,14 @@ func (s *Service) reply(ctx context.Context, a domain.MailAccount, r *Reader, re
 	notify := mayNotify && s.notifier != nil
 	// The owner's own reply from another device is not news.
 	if address(msg.From) == address(a.Email) {
+		notify = false
+	}
+	// Only mail that arrives after the owner's own mail in the thread is an answer.
+	if !msg.ReceivedAt.IsZero() && !sentAt.IsZero() && !msg.ReceivedAt.After(sentAt) {
+		notify = false
+	}
+	// An out-of-office message or a bulk mail is not an answer from a person.
+	if msg.Bulk {
 		notify = false
 	}
 	if notify {
@@ -274,7 +322,13 @@ func (s *Service) reply(ctx context.Context, a domain.MailAccount, r *Reader, re
 	if err != nil || !fresh || !notify {
 		return false, err
 	}
-	s.notifier.Reply(ctx, "mail:"+a.ID+":"+ref.ID, NoticeText(SenderName(msg.From), settings.NotifySender))
+	who := ""
+	if settings.NotifySender {
+		who = SenderName(msg.From)
+	}
+	s.notifier.Reply(ctx, "mail:"+a.ID+":"+ref.ID, NoticeText(who, settings.NotifySender), func(delivered bool) {
+		s.replyDelivered(context.WithoutCancel(ctx), delivered, who)
+	})
 	return true, nil
 }
 

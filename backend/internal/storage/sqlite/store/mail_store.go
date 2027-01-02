@@ -157,38 +157,44 @@ func (s *Store) WipeMail(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// AddMailThreads records threads the owner started.
-func (s *Store) AddMailThreads(ctx context.Context, account string, threads []string, at time.Time) error {
-	if len(threads) == 0 {
+// AddMailSent records the owner's mails: a thread with one of them is followed, and
+// only mail after the latest of them in it is an answer.
+func (s *Store) AddMailSent(ctx context.Context, account string, sent []domain.MailSent, at time.Time) error {
+	if len(sent) == 0 {
 		return nil
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("add mail threads: %w", err)
+		return fmt.Errorf("add mail sent: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, t := range threads {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO mail_threads (account_id, thread_id, created_at) VALUES (?, ?, ?)`,
-			account, t, mailStamp(at)); err != nil {
-			return fmt.Errorf("add mail thread: %w", err)
+	for _, m := range sent {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mail_threads (account_id, thread_id, created_at, sent_ms) VALUES (?, ?, ?, ?)
+			ON CONFLICT(account_id, thread_id) DO UPDATE SET sent_ms = MAX(sent_ms, excluded.sent_ms)`,
+			account, m.ThreadID, mailStamp(at), m.At.UnixMilli()); err != nil {
+			return fmt.Errorf("add mail sent: %w", err)
 		}
 	}
 	return tx.Commit()
 }
 
-// MailThreadStarted says whether the owner started this thread.
-func (s *Store) MailThreadStarted(ctx context.Context, account, thread string) (bool, error) {
-	var one int
-	err := s.readDB.QueryRowContext(ctx, `SELECT 1 FROM mail_threads WHERE account_id = ? AND thread_id = ?`, account, thread).Scan(&one)
+// MailThreadSent says whether the owner has a mail in this thread and when the
+// latest one was sent (the zero time when that is not known).
+func (s *Store) MailThreadSent(ctx context.Context, account, thread string) (time.Time, bool, error) {
+	var ms int64
+	err := s.readDB.QueryRowContext(ctx, `SELECT sent_ms FROM mail_threads WHERE account_id = ? AND thread_id = ?`, account, thread).Scan(&ms)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read mail thread: %w", err)
+		return time.Time{}, false, fmt.Errorf("read mail thread: %w", err)
 	}
-	return true, nil
+	if ms == 0 {
+		return time.Time{}, true, nil
+	}
+	return time.UnixMilli(ms), true, nil
 }
 
 // ClaimMailMessage records that a mail was looked at. It returns false when it
@@ -252,14 +258,20 @@ func (s *Store) ListMailKept(ctx context.Context, since time.Time) ([]domain.Mai
 	return out, rows.Err()
 }
 
-// PruneMail forgets what is older than the cutoff: seen ids and kept mails.
-func (s *Store) PruneMail(ctx context.Context, before time.Time) error {
+// PruneMail forgets what is older than the cutoff: seen ids and kept mails, and
+// threads where the owner's latest mail is older than threadsBefore.
+func (s *Store) PruneMail(ctx context.Context, before, threadsBefore time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	for _, q := range []string{`DELETE FROM mail_seen WHERE seen_at < ?`, `DELETE FROM mail_kept WHERE received_at < ?`} {
 		if _, err := s.writeDB.ExecContext(ctx, q, mailStamp(before)); err != nil {
 			return fmt.Errorf("prune mail: %w", err)
 		}
+	}
+	// A thread from before the column existed (no time known) goes by when it was learned.
+	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_threads WHERE (sent_ms > 0 AND sent_ms < ?) OR (sent_ms = 0 AND created_at < ?)`,
+		threadsBefore.UnixMilli(), mailStamp(threadsBefore)); err != nil {
+		return fmt.Errorf("prune mail threads: %w", err)
 	}
 	return nil
 }

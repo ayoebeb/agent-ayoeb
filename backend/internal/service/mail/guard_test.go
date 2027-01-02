@@ -36,6 +36,8 @@ func TestTheClientCanOnlyRead(t *testing.T) {
 	for _, u := range []string{
 		ep.Gmail + "/messages/abc?format=full",
 		ep.Gmail + "/messages/abc?format=raw",
+		ep.Gmail + "/messages/abc?format=metadata&format=full",
+		ep.Gmail + "/messages/abc?format=full&format=metadata",
 		ep.Gmail + "/messages/abc",
 		ep.Gmail + "/messages/abc/attachments/a1?format=metadata",
 		ep.Gmail + "/drafts",

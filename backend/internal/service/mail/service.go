@@ -31,19 +31,21 @@ type Store interface {
 	SetMailAccountState(ctx context.Context, id, historyID string, status domain.MailAccountStatus, note string, at time.Time) error
 	DeleteMailAccount(ctx context.Context, id string) error
 	WipeMail(ctx context.Context) error
-	AddMailThreads(ctx context.Context, account string, threads []string, at time.Time) error
-	MailThreadStarted(ctx context.Context, account, thread string) (bool, error)
+	AddMailSent(ctx context.Context, account string, sent []domain.MailSent, at time.Time) error
+	MailThreadSent(ctx context.Context, account, thread string) (time.Time, bool, error)
 	ClaimMailMessage(ctx context.Context, account, message string, notified bool, at time.Time) (bool, error)
 	MailNoticesSince(ctx context.Context, since time.Time) (int, error)
 	AddMailKept(ctx context.Context, k domain.MailKept) error
 	ListMailKept(ctx context.Context, since time.Time) ([]domain.MailKept, error)
-	PruneMail(ctx context.Context, before time.Time) error
+	PruneMail(ctx context.Context, before, threadsBefore time.Time) error
 }
 
 // Notifier gives the one calm notice. It follows the existing quiet hours and
 // bundling; nothing here decides when it is shown.
 type Notifier interface {
-	Reply(ctx context.Context, key, text string)
+	// Reply offers the notice. report is called once: true when a phone got it,
+	// false when none can (not set up, off, or the delivery failed for good).
+	Reply(ctx context.Context, key, text string, report func(delivered bool))
 }
 
 // Cards puts and removes a plain card for the owner (a sign-in that died). It
@@ -51,6 +53,8 @@ type Notifier interface {
 type Cards interface {
 	Put(ctx context.Context, id, title, detail string)
 	Remove(ctx context.Context, id string)
+	// Open says whether a card with this id is still on the Stand.
+	Open(ctx context.Context, id string) bool
 }
 
 // Deps configures a Service.
@@ -73,7 +77,9 @@ const (
 	defaultPollEvery   = 2 * time.Minute
 	maxHistoryPages    = 5
 	maxMessagesPerPoll = 100
-	maxSentThreads     = 200
+	maxSentThreads     = 100
+	maxSentMails       = 200
+	threadKeepDays     = 90
 	sentLookback       = "newer_than:30d"
 	resyncLookback     = "in:inbox newer_than:2d"
 	maxResyncNotices   = 3
@@ -96,6 +102,7 @@ type Service struct {
 	pollEvery time.Duration
 
 	mu      sync.Mutex
+	answers []string // who answered while no phone could be told; shown on one card
 	tokens  map[string]cachedToken
 	failing map[string]failure
 	signIn  *signInRun
@@ -109,6 +116,8 @@ type cachedToken struct {
 type failure struct {
 	count int
 	until time.Time
+	// apiOff is set once the card about a switched-off Gmail API was put.
+	apiOff bool
 }
 
 // New builds the service.
@@ -346,7 +355,12 @@ func (s *Service) accessToken(ctx context.Context, a domain.MailAccount) (string
 }
 
 func (s *Service) reader(a domain.MailAccount) *Reader {
-	return &Reader{hc: s.hc, base: s.ep.Gmail, token: func(ctx context.Context) (string, error) { return s.accessToken(ctx, a) }}
+	return &Reader{hc: s.hc, base: s.ep.Gmail, token: func(ctx context.Context) (string, error) { return s.accessToken(ctx, a) },
+		forget: func() {
+			s.mu.Lock()
+			delete(s.tokens, a.ID)
+			s.mu.Unlock()
+		}}
 }
 
 // grantedOnlyRead is true when Google granted the read scope and nothing more.
@@ -422,3 +436,5 @@ func (s *Service) revoke(ctx context.Context, a domain.MailAccount) {
 }
 
 func signInCardID(account string) string { return "mail-signin-" + account }
+
+func apiCardID(account string) string { return "mail-api-" + account }

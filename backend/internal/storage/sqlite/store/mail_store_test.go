@@ -38,14 +38,21 @@ func TestMailStoreKeepsAccountsThreadsAndNoticesAndWipesThemAll(t *testing.T) {
 		t.Fatalf("account = %+v ok=%v err=%v", back, ok, err)
 	}
 
-	if err := s.AddMailThreads(ctx, "a1", []string{"t1", "t2"}, now); err != nil {
+	sentAt := now.Add(-time.Hour).Truncate(time.Millisecond)
+	if err := s.AddMailSent(ctx, "a1", []domain.MailSent{{ThreadID: "t1", At: sentAt}, {ThreadID: "t2", At: sentAt}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if started, _ := s.MailThreadStarted(ctx, "a1", "t1"); !started {
-		t.Fatal("t1 is the owner's")
+	if at, ok, _ := s.MailThreadSent(ctx, "a1", "t1"); !ok || !at.Equal(sentAt) {
+		t.Fatalf("t1 has the owner's mail at %v, got %v %v", sentAt, at, ok)
 	}
-	if started, _ := s.MailThreadStarted(ctx, "a1", "other"); started {
-		t.Fatal("an unknown thread is not the owner's")
+	if _, ok, _ := s.MailThreadSent(ctx, "a1", "other"); ok {
+		t.Fatal("an unknown thread has no mail of the owner")
+	}
+	// A later mail of the owner moves the moment on; an earlier one never moves it back.
+	_ = s.AddMailSent(ctx, "a1", []domain.MailSent{{ThreadID: "t1", At: sentAt.Add(time.Minute)}}, now)
+	_ = s.AddMailSent(ctx, "a1", []domain.MailSent{{ThreadID: "t1", At: sentAt.Add(-time.Minute)}}, now)
+	if at, _, _ := s.MailThreadSent(ctx, "a1", "t1"); !at.Equal(sentAt.Add(time.Minute)) {
+		t.Fatalf("latest mail wins, got %v", at)
 	}
 
 	fresh, _ := s.ClaimMailMessage(ctx, "a1", "m1", true, now)
@@ -64,8 +71,16 @@ func TestMailStoreKeepsAccountsThreadsAndNoticesAndWipesThemAll(t *testing.T) {
 	if kept, _ := s.ListMailKept(ctx, now.Add(-time.Hour)); len(kept) != 1 || kept[0].Subject != "Bestelling" {
 		t.Fatalf("kept = %+v", kept)
 	}
-	if err := s.PruneMail(ctx, now.Add(time.Hour)); err != nil {
+	// Old threads go, recent ones stay.
+	_ = s.AddMailSent(ctx, "a1", []domain.MailSent{{ThreadID: "old", At: now.AddDate(0, 0, -200)}}, now)
+	if err := s.PruneMail(ctx, now.Add(time.Hour), now.AddDate(0, 0, -90)); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok, _ := s.MailThreadSent(ctx, "a1", "old"); ok {
+		t.Fatal("a thread with no mail of the owner for 200 days is forgotten")
+	}
+	if _, ok, _ := s.MailThreadSent(ctx, "a1", "t2"); !ok {
+		t.Fatal("a recent thread stays")
 	}
 	if kept, _ := s.ListMailKept(ctx, time.Time{}); len(kept) != 0 {
 		t.Fatalf("pruned, kept = %+v", kept)
@@ -75,13 +90,13 @@ func TestMailStoreKeepsAccountsThreadsAndNoticesAndWipesThemAll(t *testing.T) {
 	if err := s.DeleteMailAccount(ctx, "a1"); err != nil {
 		t.Fatal(err)
 	}
-	if started, _ := s.MailThreadStarted(ctx, "a1", "t1"); started {
+	if _, ok, _ := s.MailThreadSent(ctx, "a1", "t1"); ok {
 		t.Fatal("threads go with the account")
 	}
 
 	// Wipe empties everything, including the client.
 	_ = s.SaveMailAccount(ctx, a)
-	_ = s.AddMailThreads(ctx, "a1", []string{"t9"}, now)
+	_ = s.AddMailSent(ctx, "a1", []domain.MailSent{{ThreadID: "t9", At: now}}, now)
 	_, _ = s.ClaimMailMessage(ctx, "a1", "m9", true, now)
 	if err := s.WipeMail(ctx); err != nil {
 		t.Fatal(err)

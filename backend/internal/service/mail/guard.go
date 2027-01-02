@@ -88,7 +88,9 @@ func (g guard) allowed(req *http.Request) bool {
 		}
 		// A single mail is only ever read as headers, never as a body.
 		if strings.HasPrefix(rest, "/messages/") || strings.HasPrefix(rest, "/threads/") {
-			if f := u.Query().Get("format"); f != "metadata" && f != "minimal" {
+			// Exactly one format, and it is a headers-only one: a repeated parameter
+			// could be read differently by Google than by this check.
+			if f := u.Query()["format"]; len(f) != 1 || (f[0] != "metadata" && f[0] != "minimal") {
 				return false
 			}
 		}

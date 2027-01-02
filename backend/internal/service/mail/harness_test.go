@@ -22,6 +22,8 @@ type fakeMessage struct {
 	From         string
 	Subject      string
 	At           time.Time
+	// Headers are extra headers, such as Auto-Submitted.
+	Headers map[string]string
 }
 
 // fakeGoogle stands in for Google's token address and one Gmail mailbox per token.
@@ -47,9 +49,14 @@ type fakeGoogle struct {
 	historyOld bool
 	// historyPage, when above zero, is how many changes one answer holds.
 	historyPage int
-	revoked     []string
-	requests    []string
-	bodyReads   int
+	// apiOff makes Gmail answer that the API is off in the project.
+	apiOff bool
+	// unauthorizedOnce makes the next Gmail call answer 401, as an expired token does.
+	unauthorizedOnce bool
+	tick             int
+	revoked          []string
+	requests         []string
+	bodyReads        int
 }
 
 type fakeChange struct {
@@ -76,7 +83,9 @@ func (f *fakeGoogle) add(m fakeMessage) {
 		m.ThreadID = m.ID
 	}
 	if m.At.IsZero() {
-		m.At = time.Now()
+		// Every mail is a second later than the one before, so "after" is never a tie.
+		f.tick++
+		m.At = time.Date(2027, 1, 5, 8, 0, 0, 0, time.UTC).Add(time.Duration(f.tick) * time.Second)
 	}
 	f.messages = append(f.messages, m)
 	f.historyID++
@@ -142,6 +151,15 @@ func (f *fakeGoogle) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/gmail/v1/users/me/"):
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer access-") {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		if f.apiOff {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"code": 403, "errors": []map[string]string{{"reason": "accessNotConfigured"}}}})
+			return
+		}
+		if f.unauthorizedOnce {
+			f.unauthorizedOnce = false
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "expired"})
 			return
 		}
 		f.gmail(w, r, strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me"))
@@ -214,10 +232,18 @@ func (f *fakeGoogle) gmail(w http.ResponseWriter, r *http.Request, path string) 
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": m.ID, "threadId": m.ThreadID, "labelIds": m.Labels,
 			"internalDate": strconv.FormatInt(m.At.UnixMilli(), 10),
-			"payload":      map[string]any{"headers": []map[string]string{{"name": "From", "value": m.From}, {"name": "Subject", "value": m.Subject}}}})
+			"payload":      map[string]any{"headers": headersOf(m)}})
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func headersOf(m fakeMessage) []map[string]string {
+	out := []map[string]string{{"name": "From", "value": m.From}, {"name": "Subject", "value": m.Subject}}
+	for k, v := range m.Headers {
+		out = append(out, map[string]string{"name": k, "value": v})
+	}
+	return out
 }
 
 // ---- in-memory store ----
@@ -228,14 +254,14 @@ type memStore struct {
 	// settingsErr makes reading the settings fail, like a busy database.
 	settingsErr error
 	accounts    map[string]domain.MailAccount
-	threads     map[string]bool
+	threads     map[string]time.Time
 	seen        map[string]bool
 	notified    map[string]time.Time
 	kept        map[string]domain.MailKept
 }
 
 func newMemStore() *memStore {
-	return &memStore{settings: domain.MailSettings{NotifySender: true}, accounts: map[string]domain.MailAccount{}, threads: map[string]bool{},
+	return &memStore{settings: domain.MailSettings{NotifySender: true}, accounts: map[string]domain.MailAccount{}, threads: map[string]time.Time{},
 		seen: map[string]bool{}, notified: map[string]time.Time{}, kept: map[string]domain.MailKept{}}
 }
 
@@ -320,21 +346,25 @@ func (m *memStore) WipeMail(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.settings = domain.MailSettings{NotifySender: true}
-	m.accounts, m.threads, m.seen, m.notified, m.kept = map[string]domain.MailAccount{}, map[string]bool{}, map[string]bool{}, map[string]time.Time{}, map[string]domain.MailKept{}
+	m.accounts, m.threads, m.seen, m.notified, m.kept = map[string]domain.MailAccount{}, map[string]time.Time{}, map[string]bool{}, map[string]time.Time{}, map[string]domain.MailKept{}
 	return nil
 }
-func (m *memStore) AddMailThreads(_ context.Context, account string, threads []string, _ time.Time) error {
+func (m *memStore) AddMailSent(_ context.Context, account string, sent []domain.MailSent, _ time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, t := range threads {
-		m.threads[account+"|"+t] = true
+	for _, t := range sent {
+		k := account + "|" + t.ThreadID
+		if at, ok := m.threads[k]; !ok || t.At.After(at) {
+			m.threads[k] = t.At
+		}
 	}
 	return nil
 }
-func (m *memStore) MailThreadStarted(_ context.Context, account, thread string) (bool, error) {
+func (m *memStore) MailThreadSent(_ context.Context, account, thread string) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.threads[account+"|"+thread], nil
+	at, ok := m.threads[account+"|"+thread]
+	return at, ok, nil
 }
 func (m *memStore) ClaimMailMessage(_ context.Context, account, message string, notified bool, at time.Time) (bool, error) {
 	m.mu.Lock()
@@ -377,7 +407,7 @@ func (m *memStore) ListMailKept(_ context.Context, since time.Time) ([]domain.Ma
 	}
 	return out, nil
 }
-func (m *memStore) PruneMail(context.Context, time.Time) error { return nil }
+func (m *memStore) PruneMail(context.Context, time.Time, time.Time) error { return nil }
 
 // ---- recorders ----
 
@@ -385,13 +415,17 @@ type notices struct {
 	mu   sync.Mutex
 	list []string
 	keys []string
+	// noPhone makes the notice report that no phone could be told.
+	noPhone bool
 }
 
-func (n *notices) Reply(_ context.Context, key, text string) {
+func (n *notices) Reply(_ context.Context, key, text string, report func(bool)) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	n.keys = append(n.keys, key)
 	n.list = append(n.list, text)
+	phone := !n.noPhone
+	n.mu.Unlock()
+	report(phone)
 }
 
 type cards struct {
@@ -409,6 +443,12 @@ func (c *cards) Put(_ context.Context, id, title, detail string) {
 	}
 	c.put[id] = title + "\n" + detail
 	c.puts++
+}
+func (c *cards) Open(_ context.Context, id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.put[id]
+	return ok
 }
 func (c *cards) Remove(_ context.Context, id string) {
 	c.mu.Lock()

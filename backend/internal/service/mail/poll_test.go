@@ -1,8 +1,10 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,8 +36,8 @@ func TestFirstSignInAnnouncesNothingOldAndLearnsTheThreadsTheOwnerStarted(t *tes
 	if kept, _ := r.store.ListMailKept(context.Background(), time.Time{}); len(kept) != 0 {
 		t.Fatalf("old mail must not be kept: %v", kept)
 	}
-	if started, _ := r.store.MailThreadStarted(context.Background(), a.ID, "t1"); !started {
-		t.Fatal("the thread the owner started must be known")
+	if _, followed, _ := r.store.MailThreadSent(context.Background(), a.ID, "t1"); !followed {
+		t.Fatal("the thread the owner wrote in must be known")
 	}
 	if got, _, _ := r.store.GetMailAccount(context.Background(), a.ID); got.HistoryID == "" || got.Status != domain.MailAccountOK {
 		t.Fatalf("account after sign-in = %+v", got)
@@ -157,15 +159,77 @@ func TestAThreadStartedAndAnsweredInOneBatchIsRecognised(t *testing.T) {
 	}
 }
 
-func TestAReplyToAThreadSomeoneElseStartedGivesNoNotice(t *testing.T) {
+func TestAThreadSomeoneElseStartedIsFollowedOnceTheOwnerHasAnswered(t *testing.T) {
 	r := newRig(t)
 	r.signedIn(t)
+	// The customer writes: nothing yet, the owner has not written.
+	r.g.add(fakeMessage{ID: "o1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if len(r.n.list) != 0 {
+		t.Fatalf("a mail in a thread the owner never wrote in is no answer: %v", r.n.list)
+	}
+	// The owner answers, and then the customer answers back.
+	r.g.add(fakeMessage{ID: "o2", ThreadID: "o1", Labels: []string{"SENT"}, From: "owner@example.org"})
+	r.poll()
+	r.g.add(fakeMessage{ID: "o3", ThreadID: "o1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if len(r.n.list) != 1 {
+		t.Fatalf("the customer answered the owner's mail: want one notice, got %v", r.n.list)
+	}
+}
+
+func TestOnlyMailAfterTheOwnersOwnMailInTheThreadIsAnAnswer(t *testing.T) {
+	r := newRig(t)
+	r.signedIn(t)
+	// All three arrive in one batch, in this order: the customer's first mail came
+	// before the owner wrote, so it is not an answer; the last one is.
 	r.g.add(fakeMessage{ID: "o1", Labels: []string{"INBOX"}, From: friendFrom})
 	r.g.add(fakeMessage{ID: "o2", ThreadID: "o1", Labels: []string{"SENT"}, From: "owner@example.org"})
 	r.g.add(fakeMessage{ID: "o3", ThreadID: "o1", Labels: []string{"INBOX"}, From: friendFrom})
 	r.poll()
-	if len(r.n.list) != 0 {
-		t.Fatalf("only threads the owner started count: %v", r.n.list)
+	if len(r.n.list) != 1 || r.n.keys[0] != "mail:"+accountID("owner@example.org")+":o3" {
+		t.Fatalf("only the mail after the owner's is an answer: keys %v", r.n.keys)
+	}
+}
+
+func TestAnOwnerThreadFromBeforeSignInIsFollowedWhoeverBeganIt(t *testing.T) {
+	r := newRig(t)
+	r.g.add(fakeMessage{ID: "c1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.g.add(fakeMessage{ID: "c2", ThreadID: "c1", Labels: []string{"SENT"}, From: "owner@example.org"})
+	a := r.signedIn(t)
+	if _, followed, _ := r.store.MailThreadSent(context.Background(), a.ID, "c1"); !followed {
+		t.Fatal("the look-back must follow a thread the owner answered, whoever began it")
+	}
+	r.g.add(fakeMessage{ID: "c3", ThreadID: "c1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if len(r.n.list) != 1 {
+		t.Fatalf("want one notice, got %v", r.n.list)
+	}
+}
+
+func TestOutOfOfficeAndBulkMailInAFollowedThreadStaySilent(t *testing.T) {
+	cases := map[string]map[string]string{
+		"out of office": {"Auto-Submitted": "auto-replied"},
+		"newsletter":    {"List-Unsubscribe": "<https://lists.example/unsub>"},
+		"bulk":          {"Precedence": "bulk"},
+	}
+	for name, h := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.startedThread("t1")
+			r.signedIn(t)
+			r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom, Headers: h})
+			r.poll()
+			if len(r.n.list) != 0 {
+				t.Fatalf("automatic and bulk mail gives no notice: %v", r.n.list)
+			}
+			// A real person in the same thread still does.
+			r.g.add(fakeMessage{ID: "r2", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom})
+			r.poll()
+			if len(r.n.list) != 1 {
+				t.Fatalf("a person's answer still counts: %v", r.n.list)
+			}
+		})
 	}
 }
 
@@ -536,5 +600,132 @@ func TestAReplyOnAPastTheLastAllowedPageIsStillAnnounced(t *testing.T) {
 	r.poll()
 	if len(r.n.list) != 1 {
 		t.Fatalf("and not again: %v", r.n.list)
+	}
+}
+
+func logOf(r *rig) *bytes.Buffer {
+	var buf bytes.Buffer
+	r.svc.log = slog.New(slog.NewTextHandler(&buf, nil))
+	return &buf
+}
+
+func TestWithAWorkingPhoneOnlyThePushHappensAndNoCardIsPut(t *testing.T) {
+	r := newRig(t)
+	log := logOf(r)
+	r.startedThread("t1")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom, Subject: "geheim onderwerp"})
+	r.poll()
+	if len(r.n.list) != 1 || len(r.c.put) != 0 {
+		t.Fatalf("a working phone: one push, no card: %v %v", r.n.list, r.c.put)
+	}
+	out := log.String()
+	if !strings.Contains(out, "via=phone") || strings.Contains(out, "Anna") || strings.Contains(out, "geheim") {
+		t.Fatalf("the log says it went by phone and holds no name or subject: %q", out)
+	}
+}
+
+func TestWithoutAPhoneTheAnswersGoOnOneCardThatIsUpdated(t *testing.T) {
+	r := newRig(t)
+	log := logOf(r)
+	r.n.noPhone = true
+	for _, id := range []string{"t1", "t2", "t3"} {
+		r.startedThread(id)
+	}
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: "Anna de Vries <anna@example.org>", Subject: "geheim onderwerp"})
+	r.poll()
+	card := r.c.put[answersCardID]
+	if !strings.Contains(card, "Antwoord van Anna de Vries op een mail van jou") {
+		t.Fatalf("one answer: the card says it like the notice: %q", card)
+	}
+	r.g.add(fakeMessage{ID: "r2", ThreadID: "t2", Labels: []string{"INBOX"}, From: "Bram <bram@example.org>"})
+	r.g.add(fakeMessage{ID: "r3", ThreadID: "t3", Labels: []string{"INBOX"}, From: "Carla <carla@example.org>"})
+	r.poll()
+	card = r.c.put[answersCardID]
+	if !strings.HasPrefix(card, "3 antwoorden op je mail\n") || !strings.Contains(card, "Anna de Vries") || !strings.Contains(card, "Bram") || !strings.Contains(card, "Carla") {
+		t.Fatalf("three answers: the same card is updated with the names: %q", card)
+	}
+	if len(r.c.put) != 1 {
+		t.Fatalf("one card, not one per answer: %v", r.c.put)
+	}
+	out := log.String()
+	if !strings.Contains(out, "via=card") || strings.Contains(out, "Anna") || strings.Contains(out, "geheim") {
+		t.Fatalf("the log says it went by card and holds no name or subject: %q", out)
+	}
+	if strings.Contains(card, "geheim") {
+		t.Fatalf("no subject on the card: %q", card)
+	}
+}
+
+func TestTheAnswerCardShowsAtMostFiveLinesAndStartsAgainWhenClosed(t *testing.T) {
+	who := []string{"A", "B", "C", "D", "E", "F", "G"}
+	title, detail := answersCard(who)
+	if title != "7 antwoorden op je mail" || len(strings.Split(detail, "\n")) != maxAnswerLines || !strings.Contains(detail, "en nog 3 anderen") {
+		t.Fatalf("at most five lines: %q / %q", title, detail)
+	}
+	r := newRig(t)
+	r.n.noPhone = true
+	r.startedThread("t1")
+	r.startedThread("t2")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	delete(r.c.put, answersCardID) // the owner closed the card
+	r.g.add(fakeMessage{ID: "r2", ThreadID: "t2", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if card := r.c.put[answersCardID]; !strings.HasPrefix(card, "Antwoord van") {
+		t.Fatalf("a closed card starts again from one answer: %q", card)
+	}
+}
+
+func TestWithTheSenderNameOffTheCardHasNoNames(t *testing.T) {
+	r := newRig(t)
+	r.n.noPhone = true
+	r.store.settings.NotifySender = false
+	r.startedThread("t1")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.poll()
+	if card := r.c.put[answersCardID]; strings.Contains(card, "Anna") || !strings.Contains(card, "Antwoord op een mail van jou") {
+		t.Fatalf("no name when the switch is off: %q", card)
+	}
+}
+
+func TestAnExpiredAccessTokenIsRenewedOnceAndTheSignInStaysAlive(t *testing.T) {
+	r := newRig(t)
+	r.startedThread("t1")
+	a := r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom})
+	r.g.unauthorizedOnce = true
+	r.poll()
+	got, _, _ := r.store.GetMailAccount(context.Background(), a.ID)
+	if got.Status != domain.MailAccountOK || len(r.c.put) != 0 {
+		t.Fatalf("one 401 must not kill the sign-in: %q %v", got.Status, r.c.put)
+	}
+	if len(r.n.list) != 1 {
+		t.Fatalf("and the read went on with a fresh token: %v", r.n.list)
+	}
+}
+
+func TestAGmailApiThatIsOffGivesOneClearCardAndNoDeadSignIn(t *testing.T) {
+	r := newRig(t)
+	a := r.signedIn(t)
+	r.g.apiOff = true
+	r.poll()
+	got, _, _ := r.store.GetMailAccount(context.Background(), a.ID)
+	card := r.c.put[apiCardID(a.ID)]
+	if got.Status != domain.MailAccountOK || !strings.Contains(card, "Gmail API") || !strings.Contains(card, "Enable") {
+		t.Fatalf("a clear card, and the sign-in itself is fine: %q %q", got.Status, card)
+	}
+	if _, wrong := r.c.put[signInCardID(a.ID)]; wrong {
+		t.Fatal("it is not a sign-in problem")
+	}
+	// Once the owner switched it on, it works again and the card goes.
+	r.g.apiOff = false
+	r.now = r.now.Add(time.Hour)
+	r.poll()
+	if _, still := r.c.put[apiCardID(a.ID)]; still {
+		t.Fatalf("the card goes when reading works again: %v", r.c.put)
 	}
 }

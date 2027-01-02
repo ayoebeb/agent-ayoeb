@@ -16,11 +16,12 @@ type mailNotifier struct {
 	alerts *standalerts.Engine
 }
 
-func (n mailNotifier) Reply(_ context.Context, key, text string) {
+func (n mailNotifier) Reply(_ context.Context, key, text string, report func(delivered bool)) {
 	if n.alerts == nil {
+		report(false)
 		return
 	}
-	n.alerts.Offer(standalerts.Candidate{Key: key, ProjectID: domain.AssistantProjectID, Title: text})
+	n.alerts.Offer(standalerts.Candidate{Key: key, ProjectID: domain.AssistantProjectID, Title: text, Report: report})
 }
 
 // mailCards puts the one "sign in again" card on the Stand. It needs no assistant.
@@ -34,6 +35,8 @@ func (c mailCards) Put(ctx context.Context, id, title, detail string) {
 		c.log.Warn("mail: put the sign-in card", "err", err)
 	}
 }
+
+func (c mailCards) Open(ctx context.Context, id string) bool { return c.stand.NoticeOpen(ctx, id) }
 
 func (c mailCards) Remove(ctx context.Context, id string) {
 	if err := c.stand.RemoveNotice(ctx, id); err != nil {

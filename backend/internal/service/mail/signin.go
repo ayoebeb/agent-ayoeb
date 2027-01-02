@@ -213,7 +213,7 @@ func (s *Service) finishSignIn(ctx context.Context, clientID, secret, redirect, 
 		// The same mailbox signing in again: carry on where reading stopped, so a reply
 		// that came while the sign-in was dead is still announced (a history id that has
 		// aged out is handled by the bounded resync).
-		if err := s.learnStarted(ctx, a, static); err != nil {
+		if err := s.learnSentThreads(ctx, a, static); err != nil {
 			s.log.Warn("mail: reading the sent mail of a returning mailbox failed", "err", err)
 		}
 		return profile.Email, ""

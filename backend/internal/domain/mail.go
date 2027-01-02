@@ -46,3 +46,10 @@ type MailKept struct {
 	Subject    string
 	ReceivedAt time.Time
 }
+
+// MailSent is the owner's latest mail in a thread: from then on, mail in that
+// thread is an answer.
+type MailSent struct {
+	ThreadID string
+	At       time.Time
+}

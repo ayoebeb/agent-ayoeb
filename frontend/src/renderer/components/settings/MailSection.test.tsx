@@ -131,6 +131,24 @@ describe("MailSection", () => {
 		expect(apiMocks.del).toHaveBeenCalledWith("/api/v1/mail/accounts/{accountId}", { params: { path: { accountId: "a1" } } });
 	});
 
+	it("says in words when a mailbox was last read", async () => {
+		const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+		apiMocks.get.mockResolvedValue({
+			data: state({
+				clientConfigured: true,
+				accounts: [
+					{ id: "a1", email: "one@example.org", status: "ok", checkedAt: ago(20_000) },
+					{ id: "a2", email: "two@example.org", status: "ok", checkedAt: ago(5 * 60_000) },
+					{ id: "a3", email: "three@example.org", status: "ok", checkedAt: "0001-01-01T00:00:00Z" },
+				],
+			}),
+		});
+		renderSection();
+		expect(await screen.findByText(/Just checked/)).toBeTruthy();
+		expect(screen.getByText(/Last checked 5 minutes ago/)).toBeTruthy();
+		expect(screen.getByText(/Not checked yet/)).toBeTruthy();
+	});
+
 	it("wipes only after a second press", async () => {
 		apiMocks.get.mockResolvedValue({ data: state({ clientConfigured: true }) });
 		apiMocks.del.mockResolvedValue({ data: {} });
