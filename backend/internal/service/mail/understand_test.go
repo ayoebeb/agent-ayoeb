@@ -357,6 +357,9 @@ func TestSensitive(t *testing.T) {
 		{"a@example.org", "Betaalcode 7741", "Gebruik die in de app"},
 		{"a@example.org", "Hallo", "Kode login anda 48213"},
 		{"a@example.org", "Hallo", "Uw codes: 4821"},
+		// A plain code word does not excuse another code word in the same mail.
+		{"a@example.org", "Bestelling", "Barcode 87123 op de doos, je smscode 4821 voor de app"},
+		{"a@example.org", "Levering", "Postcode 1234 AB, toegangscode 5512"},
 	}
 	for _, c := range sensitive {
 		if !Sensitive(c.from, c.subject, c.start) {
@@ -375,6 +378,10 @@ func TestSensitive(t *testing.T) {
 		{"a@example.org", "Planning", "We hebben een goede bankstel-deal voor de winkel"},
 		// A word with code in it but no number, or a number but no code word.
 		{"a@example.org", "Offerte", "De barcode staat op de doos, 20 stuks voor vrijdag"},
+		// Postcode, barcode, streepjescode and artikelcode next to a number are no secret.
+		{"Webshop <info@shop.example>", "Uw bestelling", "Bezorgd op postcode 1234 AB, 5 dozen"},
+		{"Webshop <info@shop.example>", "Uw bestelling", "Barcode 8712345 staat op het pakket"},
+		{"Magazijn <info@shop.example>", "Levering", "Streepjescode 87123456 en artikelcode 4521 kloppen"},
 		{"a@example.org", "Offerte", "Kunnen we maandag om 1430 bellen over 4500 stuks?"},
 		{"Bakker <bakker@example.org>", "Factuur 2027-003", "Bijgaand de factuur voor de levering van maandag"},
 	} {

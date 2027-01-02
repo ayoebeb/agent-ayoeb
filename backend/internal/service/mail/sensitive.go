@@ -90,9 +90,22 @@ func Sensitive(from, subject, start string) bool {
 	return false
 }
 
-// mentionsCode says whether any word is, or ends in, "code" or "kode".
+// plainCodes are code words that are no secret and fill order and delivery mail: a
+// mail is not held back for these alone. Any other code word in the mail still counts.
+var plainCodes = map[string]bool{
+	"postcode": true, "postcodes": true,
+	"barcode": true, "barcodes": true,
+	"streepjescode": true, "streepjescodes": true,
+	"artikelcode": true, "artikelcodes": true,
+}
+
+// mentionsCode says whether any word is, or ends in, "code" or "kode", apart from the
+// plain ones above.
 func mentionsCode(text string) bool {
 	for _, w := range strings.Fields(text) {
+		if plainCodes[w] {
+			continue
+		}
 		if strings.HasSuffix(w, "code") || strings.HasSuffix(w, "kode") ||
 			strings.HasSuffix(w, "codes") || strings.HasSuffix(w, "kodes") {
 			return true
