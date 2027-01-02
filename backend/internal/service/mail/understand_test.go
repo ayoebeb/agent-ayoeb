@@ -351,6 +351,12 @@ func TestSensitive(t *testing.T) {
 		{"a@example.org", "Betaling", "IBAN NL91ABNA0417164300"},
 		{"noreply@belastingdienst.nl", "Bericht", "x"},
 		{"a@example.org", "Hallo", "Wij hebben je wachtwoord gereset"},
+		// Compounds with code/kode and a short number are codes too.
+		{"a@example.org", "Hallo", "Je smscode 4821 is maar kort geldig"},
+		{"a@example.org", "Toegang", "Toegangscode 5512"},
+		{"a@example.org", "Betaalcode 7741", "Gebruik die in de app"},
+		{"a@example.org", "Hallo", "Kode login anda 48213"},
+		{"a@example.org", "Hallo", "Uw codes: 4821"},
 	}
 	for _, c := range sensitive {
 		if !Sensitive(c.from, c.subject, c.start) {
@@ -367,6 +373,9 @@ func TestSensitive(t *testing.T) {
 		{"KVK Helpdesk <helpdesk@kvk.example>", "Uw uittreksel", "Het uittreksel staat klaar"},
 		{"Tan Wei <tan@example.org>", "Offerte", "Zie bijlage"},
 		{"a@example.org", "Planning", "We hebben een goede bankstel-deal voor de winkel"},
+		// A word with code in it but no number, or a number but no code word.
+		{"a@example.org", "Offerte", "De barcode staat op de doos, 20 stuks voor vrijdag"},
+		{"a@example.org", "Offerte", "Kunnen we maandag om 1430 bellen over 4500 stuks?"},
 		{"Bakker <bakker@example.org>", "Factuur 2027-003", "Bijgaand de factuur voor de levering van maandag"},
 	} {
 		if Sensitive(c.from, c.subject, c.start) {

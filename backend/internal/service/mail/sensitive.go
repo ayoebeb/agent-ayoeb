@@ -82,9 +82,21 @@ func Sensitive(from, subject, start string) bool {
 	if ibanLike.MatchString(subject + " " + start) {
 		return true
 	}
-	// A short number next to the word "code" is a code whatever the language.
-	if looseCode.MatchString(text) && (strings.Contains(text, " code ") || strings.Contains(text, " kode ")) {
+	// A short number in a mail that talks about a code is a code whatever the
+	// language, also in compounds ("smscode 4821", "toegangscode 5512").
+	if looseCode.MatchString(text) && mentionsCode(text) {
 		return true
+	}
+	return false
+}
+
+// mentionsCode says whether any word is, or ends in, "code" or "kode".
+func mentionsCode(text string) bool {
+	for _, w := range strings.Fields(text) {
+		if strings.HasSuffix(w, "code") || strings.HasSuffix(w, "kode") ||
+			strings.HasSuffix(w, "codes") || strings.HasSuffix(w, "kodes") {
+			return true
+		}
 	}
 	return false
 }
