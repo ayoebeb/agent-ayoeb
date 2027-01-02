@@ -45,8 +45,13 @@ describe("MailSection", () => {
 	it("shows numbered setup steps, each with one link to the right Google page", async () => {
 		renderSection();
 		expect(await screen.findByText(/Step 1: Make a Google project/)).toBeTruthy();
-		expect(screen.getByText(/Step 4: Make a client/)).toBeTruthy();
-		expect(screen.getByText(/Step 5: Paste the client here/)).toBeTruthy();
+		expect(screen.getByText(/Step 4: Publish the app/)).toBeTruthy();
+		expect(screen.getByText(/Step 5: Make a client/)).toBeTruthy();
+		expect(screen.getByText(/Step 6: Paste the client here/)).toBeTruthy();
+		// Publishing is its own step, with its own page, and the project check is on the Google steps.
+		await userEvent.click(screen.getByRole("button", { name: "Open Audience" }));
+		expect(bridge.openExternal).toHaveBeenCalledWith("https://console.cloud.google.com/auth/audience");
+		expect(screen.getAllByText(/Check that your new project is chosen at the top of the page/).length).toBe(4);
 		await userEvent.click(screen.getByRole("button", { name: "Open Gmail API" }));
 		expect(bridge.openExternal).toHaveBeenCalledWith("https://console.cloud.google.com/apis/library/gmail.googleapis.com");
 		// The 7-day warning for a project that stays in Testing is on the page.

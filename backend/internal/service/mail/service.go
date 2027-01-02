@@ -33,6 +33,10 @@ type Store interface {
 	WipeMail(ctx context.Context) error
 	AddMailSent(ctx context.Context, account string, sent []domain.MailSent, at time.Time) error
 	MailThreadSent(ctx context.Context, account, thread string) (time.Time, bool, error)
+	AddMailAnswer(ctx context.Context, a domain.MailAnswer) error
+	ListMailAnswers(ctx context.Context) ([]domain.MailAnswer, error)
+	DeleteMailAnswers(ctx context.Context, account, thread string, upTo time.Time) (int, error)
+	ClearMailAnswers(ctx context.Context) error
 	ClaimMailMessage(ctx context.Context, account, message string, notified bool, at time.Time) (bool, error)
 	MailNoticesSince(ctx context.Context, since time.Time) (int, error)
 	AddMailKept(ctx context.Context, k domain.MailKept) error
@@ -101,8 +105,8 @@ type Service struct {
 	log       *slog.Logger
 	pollEvery time.Duration
 
+	cardMu  sync.Mutex // one card operation at a time (the answers card)
 	mu      sync.Mutex
-	answers []string // who answered while no phone could be told; shown on one card
 	tokens  map[string]cachedToken
 	failing map[string]failure
 	signIn  *signInRun
@@ -396,8 +400,13 @@ func (s *Service) RemoveAccount(ctx context.Context, id string) error {
 	s.forget(id)
 	if s.cards != nil {
 		s.cards.Remove(ctx, signInCardID(id))
+		s.cards.Remove(ctx, apiCardID(id))
 	}
-	return s.store.DeleteMailAccount(ctx, id)
+	if err := s.store.DeleteMailAccount(ctx, id); err != nil {
+		return err
+	}
+	s.refreshAnswersCard(ctx) // its answers went with it
+	return nil
 }
 
 // Wipe is "Mail uit en wissen": every sign-in is revoked and everything mail
@@ -412,7 +421,11 @@ func (s *Service) Wipe(ctx context.Context) error {
 		s.forget(a.ID)
 		if s.cards != nil {
 			s.cards.Remove(ctx, signInCardID(a.ID))
+			s.cards.Remove(ctx, apiCardID(a.ID))
 		}
+	}
+	if s.cards != nil {
+		s.cards.Remove(ctx, answersCardID)
 	}
 	s.cancelSignIn()
 	return s.store.WipeMail(ctx)

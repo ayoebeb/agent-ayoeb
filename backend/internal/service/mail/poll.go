@@ -158,7 +158,19 @@ func (s *Service) learnSentThreads(ctx context.Context, a domain.MailAccount, r 
 			break
 		}
 	}
-	return s.store.AddMailSent(ctx, a.ID, threads, s.now())
+	return s.noteSent(ctx, a, threads)
+}
+
+// noteSent keeps the owner's mails, and takes the answers in those threads off the
+// card: the owner has dealt with them.
+func (s *Service) noteSent(ctx context.Context, a domain.MailAccount, sent []domain.MailSent) error {
+	if err := s.store.AddMailSent(ctx, a.ID, sent, s.now()); err != nil {
+		return err
+	}
+	for _, m := range sent {
+		s.ownerAnswered(ctx, a.ID, m.ThreadID, m.At)
+	}
+	return nil
 }
 
 // readChanges follows the mailbox's change list from where it stopped.
@@ -208,7 +220,7 @@ func (s *Service) readChanges(ctx context.Context, a domain.MailAccount, r *Read
 		if at.IsZero() {
 			at = s.now()
 		}
-		if err := s.store.AddMailSent(ctx, a.ID, []domain.MailSent{{ThreadID: m.ThreadID, At: at}}, s.now()); err != nil {
+		if err := s.noteSent(ctx, a, []domain.MailSent{{ThreadID: m.ThreadID, At: at}}); err != nil {
 			return err
 		}
 	}
@@ -327,7 +339,11 @@ func (s *Service) reply(ctx context.Context, a domain.MailAccount, r *Reader, re
 		who = SenderName(msg.From)
 	}
 	s.notifier.Reply(ctx, "mail:"+a.ID+":"+ref.ID, NoticeText(who, settings.NotifySender), func(delivered bool) {
-		s.replyDelivered(context.WithoutCancel(ctx), delivered, who)
+		at := msg.ReceivedAt
+		if at.IsZero() {
+			at = s.now()
+		}
+		s.replyDelivered(context.WithoutCancel(ctx), delivered, domain.MailAnswer{AccountID: a.ID, MessageID: ref.ID, ThreadID: ref.ThreadID, Who: who, At: at})
 	})
 	return true, nil
 }

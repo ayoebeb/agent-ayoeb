@@ -47,6 +47,17 @@ type MailKept struct {
 	ReceivedAt time.Time
 }
 
+// MailAnswer is an answer to a mail of the owner that no phone could be told about.
+// It is shown on one card until the owner answers in that thread or closes the card.
+// Who is the sender's name, or empty when the owner keeps names out of notices.
+type MailAnswer struct {
+	AccountID string
+	MessageID string
+	ThreadID  string
+	Who       string
+	At        time.Time
+}
+
 // MailSent is the owner's latest mail in a thread: from then on, mail in that
 // thread is an answer.
 type MailSent struct {

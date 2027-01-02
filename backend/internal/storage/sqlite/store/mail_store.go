@@ -148,7 +148,7 @@ func (s *Store) WipeMail(ctx context.Context) error {
 		return fmt.Errorf("wipe mail: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, table := range []string{"mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
+	for _, table := range []string{"mail_answers", "mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
 		//nolint:gosec // table names come from the fixed list above
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 			return fmt.Errorf("wipe mail %s: %w", table, err)
@@ -178,6 +178,60 @@ func (s *Store) AddMailSent(ctx context.Context, account string, sent []domain.M
 		}
 	}
 	return tx.Commit()
+}
+
+// AddMailAnswer keeps an answer the phone could not be told about.
+func (s *Store) AddMailAnswer(ctx context.Context, a domain.MailAnswer) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.writeDB.ExecContext(ctx, `INSERT OR IGNORE INTO mail_answers (account_id, message_id, thread_id, who, at_ms) VALUES (?, ?, ?, ?, ?)`,
+		a.AccountID, a.MessageID, a.ThreadID, a.Who, a.At.UnixMilli()); err != nil {
+		return fmt.Errorf("add mail answer: %w", err)
+	}
+	return nil
+}
+
+// ListMailAnswers returns the kept answers, oldest first.
+func (s *Store) ListMailAnswers(ctx context.Context) ([]domain.MailAnswer, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT account_id, message_id, thread_id, who, at_ms FROM mail_answers ORDER BY at_ms, message_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list mail answers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.MailAnswer
+	for rows.Next() {
+		var a domain.MailAnswer
+		var ms int64
+		if err := rows.Scan(&a.AccountID, &a.MessageID, &a.ThreadID, &a.Who, &ms); err != nil {
+			return nil, fmt.Errorf("read mail answer: %w", err)
+		}
+		a.At = time.UnixMilli(ms)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// DeleteMailAnswers forgets the answers in one thread that came before the owner's
+// own mail (upTo), and says how many went.
+func (s *Store) DeleteMailAnswers(ctx context.Context, account, thread string, upTo time.Time) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers WHERE account_id = ? AND thread_id = ? AND at_ms <= ?`, account, thread, upTo.UnixMilli())
+	if err != nil {
+		return 0, fmt.Errorf("delete mail answers: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// ClearMailAnswers forgets every kept answer (the owner closed the card).
+func (s *Store) ClearMailAnswers(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers`); err != nil {
+		return fmt.Errorf("clear mail answers: %w", err)
+	}
+	return nil
 }
 
 // MailThreadSent says whether the owner has a mail in this thread and when the
@@ -267,6 +321,9 @@ func (s *Store) PruneMail(ctx context.Context, before, threadsBefore time.Time) 
 		if _, err := s.writeDB.ExecContext(ctx, q, mailStamp(before)); err != nil {
 			return fmt.Errorf("prune mail: %w", err)
 		}
+	}
+	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers WHERE at_ms < ?`, before.UnixMilli()); err != nil {
+		return fmt.Errorf("prune mail answers: %w", err)
 	}
 	// A thread from before the column existed (no time known) goes by when it was learned.
 	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_threads WHERE (sent_ms > 0 AND sent_ms < ?) OR (sent_ms = 0 AND created_at < ?)`,

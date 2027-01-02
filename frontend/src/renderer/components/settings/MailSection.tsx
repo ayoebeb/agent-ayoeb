@@ -15,6 +15,7 @@ export const MAIL_SETUP_STEPS = [
 	{ key: "project", url: "https://console.cloud.google.com/projectcreate" },
 	{ key: "api", url: "https://console.cloud.google.com/apis/library/gmail.googleapis.com" },
 	{ key: "consent", url: "https://console.cloud.google.com/auth/overview" },
+	{ key: "publish", url: "https://console.cloud.google.com/auth/audience" },
 	{ key: "client", url: "https://console.cloud.google.com/auth/clients/create" },
 ] as const;
 

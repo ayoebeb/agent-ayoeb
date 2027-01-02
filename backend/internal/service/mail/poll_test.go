@@ -643,7 +643,7 @@ func TestWithoutAPhoneTheAnswersGoOnOneCardThatIsUpdated(t *testing.T) {
 	r.g.add(fakeMessage{ID: "r3", ThreadID: "t3", Labels: []string{"INBOX"}, From: "Carla <carla@example.org>"})
 	r.poll()
 	card = r.c.put[answersCardID]
-	if !strings.HasPrefix(card, "3 antwoorden op je mail\n") || !strings.Contains(card, "Anna de Vries") || !strings.Contains(card, "Bram") || !strings.Contains(card, "Carla") {
+	if !strings.HasPrefix(card, "3 antwoorden op je mail\n") || !strings.HasSuffix(card, "Open je mail om te antwoorden.") || !strings.Contains(card, "Anna de Vries") || !strings.Contains(card, "Bram") || !strings.Contains(card, "Carla") {
 		t.Fatalf("three answers: the same card is updated with the names: %q", card)
 	}
 	if len(r.c.put) != 1 {
@@ -659,10 +659,14 @@ func TestWithoutAPhoneTheAnswersGoOnOneCardThatIsUpdated(t *testing.T) {
 }
 
 func TestTheAnswerCardShowsAtMostFiveLinesAndStartsAgainWhenClosed(t *testing.T) {
-	who := []string{"A", "B", "C", "D", "E", "F", "G"}
-	title, detail := answersCard(who)
-	if title != "7 antwoorden op je mail" || len(strings.Split(detail, "\n")) != maxAnswerLines || !strings.Contains(detail, "en nog 3 anderen") {
-		t.Fatalf("at most five lines: %q / %q", title, detail)
+	var list []domain.MailAnswer
+	for _, w := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+		list = append(list, domain.MailAnswer{AccountID: "x", Who: w})
+	}
+	title, detail := answersCard(list, nil, false)
+	lines := strings.Split(detail, "\n")
+	if title != "7 antwoorden op je mail" || len(lines) != maxAnswerLines+1 || !strings.Contains(detail, "en nog 3 anderen") || lines[maxAnswerLines] != answersAction {
+		t.Fatalf("at most five name lines, then what to do: %q / %q", title, detail)
 	}
 	r := newRig(t)
 	r.n.noPhone = true
@@ -727,5 +731,79 @@ func TestAGmailApiThatIsOffGivesOneClearCardAndNoDeadSignIn(t *testing.T) {
 	r.poll()
 	if _, still := r.c.put[apiCardID(a.ID)]; still {
 		t.Fatalf("the card goes when reading works again: %v", r.c.put)
+	}
+}
+
+func TestTheAnswerCardSaysWhatToDoAndWhichMailboxWhenThereAreSeveral(t *testing.T) {
+	list := []domain.MailAnswer{{AccountID: "a", Who: "Anna"}, {AccountID: "b", Who: "Bram"}}
+	emails := map[string]string{"a": "one@example.org", "b": "two@example.org"}
+	_, detail := answersCard(list, emails, true)
+	if !strings.Contains(detail, "Anna (one@example.org)") || !strings.Contains(detail, "Bram (two@example.org)") || !strings.HasSuffix(detail, answersAction) {
+		t.Fatalf("with two mailboxes each line names its mailbox: %q", detail)
+	}
+	_, detail = answersCard(list, emails, false)
+	if strings.Contains(detail, "example.org") {
+		t.Fatalf("with one mailbox there is no mailbox on the lines: %q", detail)
+	}
+}
+
+func TestANameGoesOffTheCardOnceTheOwnerAnsweredInThatThread(t *testing.T) {
+	r := newRig(t)
+	r.n.noPhone = true
+	r.startedThread("t1")
+	r.startedThread("t2")
+	a := r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: "Anna <anna@example.org>"})
+	r.g.add(fakeMessage{ID: "r2", ThreadID: "t2", Labels: []string{"INBOX"}, From: "Bram <bram@example.org>"})
+	r.poll()
+	if card := r.c.put[answersCardID]; !strings.HasPrefix(card, "2 antwoorden") {
+		t.Fatalf("two answers first: %q", card)
+	}
+	// The owner answers Anna: her name goes, Bram stays.
+	r.g.add(fakeMessage{ID: "s1", ThreadID: "t1", Labels: []string{"SENT"}, From: "owner@example.org"})
+	r.poll()
+	card := r.c.put[answersCardID]
+	if strings.Contains(card, "Anna") || !strings.Contains(card, "Bram") || !strings.HasPrefix(card, "Antwoord van Bram") {
+		t.Fatalf("Anna's line goes, Bram's stays: %q", card)
+	}
+	// The owner answers Bram too: nobody is left, so the card goes.
+	r.g.add(fakeMessage{ID: "s2", ThreadID: "t2", Labels: []string{"SENT"}, From: "owner@example.org"})
+	r.poll()
+	if _, still := r.c.put[answersCardID]; still {
+		t.Fatalf("no one left: the card is removed: %v", r.c.put)
+	}
+	if left, _ := r.store.ListMailAnswers(context.Background()); len(left) != 0 {
+		t.Fatalf("nothing kept: %+v (account %s)", left, a.ID)
+	}
+}
+
+func TestTheCountSurvivesARestartOfAyo(t *testing.T) {
+	r := newRig(t)
+	r.n.noPhone = true
+	r.startedThread("t1")
+	r.startedThread("t2")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: "Anna <anna@example.org>"})
+	r.poll()
+	// Ayo restarts: a new service on the same stored data, the card still on the Stand.
+	again := New(Deps{Store: r.store, Vault: fakeVault{}, Endpoints: r.g.endpoints(), Notifier: r.n, Cards: r.c, Clock: func() time.Time { return r.now }, PollEvery: time.Minute})
+	r.svc = again
+	r.g.add(fakeMessage{ID: "r2", ThreadID: "t2", Labels: []string{"INBOX"}, From: "Bram <bram@example.org>"})
+	r.poll()
+	card := r.c.put[answersCardID]
+	if !strings.HasPrefix(card, "2 antwoorden op je mail") || !strings.Contains(card, "Anna") || !strings.Contains(card, "Bram") {
+		t.Fatalf("after a restart the second answer makes two, not one: %q", card)
+	}
+}
+
+func TestTheAnswerCardNeverHoldsTheSubject(t *testing.T) {
+	r := newRig(t)
+	r.n.noPhone = true
+	r.startedThread("t1")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: "Anna <anna@example.org>", Subject: "geheim onderwerp"})
+	r.poll()
+	if card := r.c.put[answersCardID]; strings.Contains(card, "geheim") {
+		t.Fatalf("no subject on the card: %q", card)
 	}
 }

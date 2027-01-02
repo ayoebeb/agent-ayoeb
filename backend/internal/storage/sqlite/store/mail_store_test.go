@@ -111,3 +111,47 @@ func TestMailStoreKeepsAccountsThreadsAndNoticesAndWipesThemAll(t *testing.T) {
 		t.Fatalf("notices left: %d", n)
 	}
 }
+
+func TestMailStoreKeepsTheAnswersForTheCardAndDropsThemPerThread(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	if err := s.SaveMailAccount(ctx, domain.MailAccount{ID: "a1", Email: "one@example.org", RefreshSealed: []byte("r"), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, thread, who string, at time.Time) {
+		t.Helper()
+		if err := s.AddMailAnswer(ctx, domain.MailAnswer{AccountID: "a1", MessageID: id, ThreadID: thread, Who: who, At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("m1", "t1", "Anna", now)
+	add("m1", "t1", "Anna", now) // the same answer twice is one
+	add("m2", "t2", "", now.Add(time.Minute))
+	list, err := s.ListMailAnswers(ctx)
+	if err != nil || len(list) != 2 || list[0].Who != "Anna" || !list[0].At.Equal(now) || list[1].ThreadID != "t2" {
+		t.Fatalf("answers = %+v, %v", list, err)
+	}
+	// The owner wrote in t1 before a later answer: only the earlier answers go.
+	add("m3", "t1", "Anna", now.Add(time.Hour))
+	n, _ := s.DeleteMailAnswers(ctx, "a1", "t1", now.Add(time.Minute))
+	if n != 1 {
+		t.Fatalf("one answer came before the owner's mail, %d went", n)
+	}
+	if list, _ := s.ListMailAnswers(ctx); len(list) != 2 {
+		t.Fatalf("the later answer and the other thread stay: %+v", list)
+	}
+	if err := s.ClearMailAnswers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListMailAnswers(ctx); len(list) != 0 {
+		t.Fatalf("cleared: %+v", list)
+	}
+	add("m4", "t9", "Bram", now)
+	if err := s.DeleteMailAccount(ctx, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListMailAnswers(ctx); len(list) != 0 {
+		t.Fatalf("answers go with the mailbox: %+v", list)
+	}
+}

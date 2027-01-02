@@ -258,6 +258,7 @@ type memStore struct {
 	seen        map[string]bool
 	notified    map[string]time.Time
 	kept        map[string]domain.MailKept
+	answers     []domain.MailAnswer
 }
 
 func newMemStore() *memStore {
@@ -346,6 +347,7 @@ func (m *memStore) WipeMail(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.settings = domain.MailSettings{NotifySender: true}
+	m.answers = nil
 	m.accounts, m.threads, m.seen, m.notified, m.kept = map[string]domain.MailAccount{}, map[string]time.Time{}, map[string]bool{}, map[string]time.Time{}, map[string]domain.MailKept{}
 	return nil
 }
@@ -406,6 +408,43 @@ func (m *memStore) ListMailKept(_ context.Context, since time.Time) ([]domain.Ma
 		}
 	}
 	return out, nil
+}
+func (m *memStore) AddMailAnswer(_ context.Context, a domain.MailAnswer) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, have := range m.answers {
+		if have.AccountID == a.AccountID && have.MessageID == a.MessageID {
+			return nil
+		}
+	}
+	m.answers = append(m.answers, a)
+	return nil
+}
+func (m *memStore) ListMailAnswers(context.Context) ([]domain.MailAnswer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.MailAnswer(nil), m.answers...), nil
+}
+func (m *memStore) DeleteMailAnswers(_ context.Context, account, thread string, upTo time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var keep []domain.MailAnswer
+	n := 0
+	for _, a := range m.answers {
+		if a.AccountID == account && a.ThreadID == thread && !a.At.After(upTo) {
+			n++
+			continue
+		}
+		keep = append(keep, a)
+	}
+	m.answers = keep
+	return n, nil
+}
+func (m *memStore) ClearMailAnswers(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.answers = nil
+	return nil
 }
 func (m *memStore) PruneMail(context.Context, time.Time, time.Time) error { return nil }
 
