@@ -73,6 +73,8 @@ func (s *Service) SetCard(ctx context.Context, caller domain.SessionID, in CardI
 		input.Group = domain.StandGroupYou
 		input.Options = []domain.StandOption{{Label: YesLabel}, {Label: NoLabel}}
 		input.Confirm = true
+		// "Ja, geef door" is a choice, whatever category the model sent.
+		input.Category = domain.StandCategoryDecide
 		in.HandoffTask = task
 	} else {
 		for _, label := range in.Options {
