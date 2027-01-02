@@ -498,11 +498,11 @@ func (m *memStore) SaveMailUnderstood(_ context.Context, account, message string
 	m.understood[k] = u
 	return nil
 }
-func (m *memStore) DropStaleMailUnderstood(_ context.Context, before time.Time) error {
+func (m *memStore) DropStaleMailUnderstood(_ context.Context, before, doneBefore time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, u := range m.understood {
-		if u.Category == "" && u.ReceivedAt.Before(before) {
+		if (u.Category == "" && u.ReceivedAt.Before(before)) || (u.Category != "" && u.ReceivedAt.Before(doneBefore)) {
 			delete(m.understood, k)
 		}
 	}
@@ -578,6 +578,7 @@ func newRig(t *testing.T) *rig {
 	g := newFakeGoogle(t)
 	r := &rig{g: g, store: newMemStore(), n: &notices{}, c: &cards{}, now: time.Date(2027, 1, 5, 9, 0, 0, 0, time.Local)}
 	r.svc = New(Deps{Store: r.store, Vault: fakeVault{}, Endpoints: g.endpoints(), Notifier: r.n, Cards: r.c, Clock: func() time.Time { return r.now }, PollEvery: time.Minute})
+	r.svc.spawn = func(f func()) { f() }
 	return r
 }
 

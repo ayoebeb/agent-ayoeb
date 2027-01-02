@@ -74,11 +74,14 @@ func (s *Store) ClearMailUnderstood(ctx context.Context) error {
 	return nil
 }
 
-// DropStaleMailUnderstood removes mails that waited for a run too long.
-func (s *Store) DropStaleMailUnderstood(ctx context.Context, before time.Time) error {
+// DropStaleMailUnderstood removes mails that waited for a run too long and results
+// that are past the few days they are shown.
+func (s *Store) DropStaleMailUnderstood(ctx context.Context, pendingBefore, doneBefore time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_understood WHERE category = '' AND received_at < ?`, mailStamp(before)); err != nil {
+	if _, err := s.writeDB.ExecContext(ctx,
+		`DELETE FROM mail_understood WHERE (category = '' AND received_at < ?) OR (category <> '' AND received_at < ?)`,
+		mailStamp(pendingBefore), mailStamp(doneBefore)); err != nil {
 		return fmt.Errorf("drop stale mail: %w", err)
 	}
 	return nil

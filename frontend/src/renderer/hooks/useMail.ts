@@ -7,7 +7,7 @@ export type MailState = components["schemas"]["MailResponse"];
 export type MailProblem = components["schemas"]["MailProblemResponse"];
 export type MailSignInStatus = components["schemas"]["MailSignInStatusResponse"];
 
-export type UnderstoodMail = components["schemas"]["UnderstoodMailResponse"];
+export type UnderstoodMail = components["schemas"]["ControllersUnderstoodMailResponse"];
 
 export const mailQueryKey = ["mail"] as const;
 export const understoodMailQueryKey = ["mail", "understood"] as const;

@@ -263,6 +263,82 @@ func TestWipingTheMailRemovesCategoriesAndLines(t *testing.T) {
 	}
 }
 
+// hungRunner never answers until released, like a chat that hangs.
+type hungRunner struct{ release chan struct{} }
+
+func (h hungRunner) Run(context.Context, string, string) (string, error) {
+	<-h.release
+	return "", nil
+}
+
+func TestAHungRunNeverHoldsUpPollingOrTheMorningCard(t *testing.T) {
+	r, _, gate := understandRig(t, "")
+	hung := hungRunner{release: make(chan struct{})}
+	defer close(hung.release)
+	r.svc.runner = hung
+	r.switchOn(t)
+	gate.left = 0
+	r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Offerte", Snippet: "Hoi", At: r.now})
+	r.poll()
+	gate.left = 100
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	done := make(chan struct{})
+	go func() { r.svc.Understand(ctx, true); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	// While the first run hangs, the morning card's call and the poller do not wait.
+	quick := time.Now()
+	r.svc.Prepare(context.Background())
+	r.poll()
+	if time.Since(quick) > 2*time.Second {
+		t.Fatal("a running model call must not block Prepare or polling")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the run has a time limit")
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatalf("too slow: %v", time.Since(started))
+	}
+	if len(r.store.understood) != 1 {
+		t.Fatalf("the mail is kept for a later run: %+v", r.store.understood)
+	}
+}
+
+func TestSensitiveAlsoLooksAtTheDisplayNameAndNumbersAreHiddenBeforeTheCut(t *testing.T) {
+	if !Sensitive("Mijn Bank <info@example.org>", "Bericht", "Er staat iets klaar") {
+		t.Error("a bank in the display name counts")
+	}
+	r, run, _ := understandRig(t, `{"mails":[]}`)
+	r.switchOn(t)
+	long := strings.Repeat("a ", 90) + "ref 1234567890123"
+	r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Vraag", Snippet: long, At: r.now})
+	r.poll()
+	r.svc.Prepare(context.Background())
+	if run.calls() != 1 || strings.Contains(run.prompts[0], "12345678") {
+		t.Fatalf("long numbers never reach the model: %v", run.prompts)
+	}
+}
+
+func TestResultsAreDroppedAfterTheDaysTheyAreShown(t *testing.T) {
+	r, _, _ := understandRig(t, `{"mails":[{"n":1,"category":"ask","line":"x"}]}`)
+	r.switchOn(t)
+	r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Vraag", Snippet: "Hoi", At: r.now})
+	r.poll()
+	r.svc.Prepare(context.Background())
+	r.now = r.now.AddDate(0, 0, 4)
+	r.g.add(fakeMessage{ID: "m2", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Nog", Snippet: "Hoi", At: r.now})
+	r.poll()
+	r.svc.Prepare(context.Background())
+	for k := range r.store.understood {
+		if strings.HasSuffix(k, "|m1") {
+			t.Fatalf("the old result is gone: %v", r.store.understood)
+		}
+	}
+}
+
 func TestSensitive(t *testing.T) {
 	sensitive := []struct{ from, subject, start string }{
 		{"a@example.org", "Uw verificatiecode", "1234"},

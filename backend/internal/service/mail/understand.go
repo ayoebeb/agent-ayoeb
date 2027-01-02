@@ -39,6 +39,7 @@ const (
 	maxRunsPerDay      = 4
 	maxMailsPerRun     = 10
 	runSpacing         = 3 * time.Hour
+	runTimeout         = 3 * time.Minute
 	pendingKeepHours   = 48
 	understoodKeepDays = 3
 	maxLine            = 140
@@ -65,14 +66,18 @@ func (s *Service) Understand(ctx context.Context, force bool) {
 	if s.runner == nil || s.gate == nil {
 		return
 	}
-	s.understandMu.Lock()
+	// One run at a time. A run that is still going is not waited for: polling, the
+	// notices and the morning card never queue behind the model.
+	if !s.understandMu.TryLock() {
+		return
+	}
 	defer s.understandMu.Unlock()
 	settings, err := s.store.GetMailSettings(ctx)
 	if err != nil || !settings.UnderstandMail {
 		return
 	}
 	now := s.now()
-	if err := s.store.DropStaleMailUnderstood(ctx, now.Add(-pendingKeepHours*time.Hour)); err != nil {
+	if err := s.store.DropStaleMailUnderstood(ctx, now.Add(-pendingKeepHours*time.Hour), now.AddDate(0, 0, -understoodKeepDays)); err != nil {
 		s.log.Warn("mail: drop stale mail", "err", err)
 	}
 	pending, err := s.store.PendingMailUnderstood(ctx, maxMailsPerRun)
@@ -95,7 +100,7 @@ func (s *Service) Understand(ctx context.Context, force bool) {
 		reqs[i] = understandRequest{N: i + 1, From: m.Sender, Subject: m.Subject, Start: m.Snippet}
 	}
 	in, _ := json.Marshal(reqs)
-	answer, err := s.runner.Run(ctx, understandSystem, string(in))
+	answer, err := s.runWithin(ctx, string(in))
 	switch {
 	case errors.Is(err, ErrUnsafeChat):
 		s.understandFailed(ctx)
@@ -118,6 +123,28 @@ func (s *Service) Understand(ctx context.Context, force bool) {
 		}
 	}
 	s.refreshUnderstoodCard(ctx, fresh)
+}
+
+// runWithin runs the chat with a hard time limit, also when the runner does not
+// watch its context: the caller goes on when the time is up.
+func (s *Service) runWithin(ctx context.Context, input string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	type result struct {
+		answer string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		a, err := s.runner.Run(ctx, understandSystem, input)
+		done <- result{a, err}
+	}()
+	select {
+	case r := <-done:
+		return r.answer, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("the run took too long: %w", ctx.Err())
+	}
 }
 
 // Prepare is called before the morning card so it has the latest reading. It is a
@@ -320,14 +347,16 @@ func (s *Service) queueUnderstand(ctx context.Context, a domain.MailAccount, msg
 	}
 	sender := cleanText(SenderName(msg.From), 60)
 	subject := cleanText(msg.Subject, 120)
-	start := cleanText(msg.Snippet, 200)
-	if Sensitive(msg.From, subject, start) {
+	rawStart := cleanText(msg.Snippet, 400)
+	if Sensitive(msg.From, subject, rawStart) {
 		return nil
 	}
+	// Long numbers are hidden before the text is cut, so a number is never half cut.
+	start := cleanText(redactNumbers(rawStart), 200)
 	received := msg.ReceivedAt
 	if received.IsZero() {
 		received = s.now()
 	}
 	return s.store.AddMailUnderstood(ctx, domain.MailUnderstood{AccountID: a.ID, MessageID: msg.ID,
-		Sender: sender, Subject: redactNumbers(subject), Snippet: redactNumbers(start), ReceivedAt: received})
+		Sender: sender, Subject: redactNumbers(subject), Snippet: start, ReceivedAt: received})
 }

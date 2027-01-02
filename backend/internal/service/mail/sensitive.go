@@ -35,7 +35,8 @@ var (
 // Sensitive says whether a mail must stay away from the model.
 func Sensitive(from, subject, start string) bool {
 	addr := address(from)
-	text := strings.ToLower(subject + " " + start + " " + addr)
+	// The sender's display name counts too ("Mijn Bank", "Belastingdienst").
+	text := strings.ToLower(subject + " " + start + " " + from + " " + addr)
 	for _, d := range bankDomains {
 		if strings.Contains(addr, d) {
 			return true

@@ -46,7 +46,7 @@ type Store interface {
 	PendingMailUnderstood(ctx context.Context, limit int) ([]domain.MailUnderstood, error)
 	ListMailUnderstood(ctx context.Context, since time.Time) ([]domain.MailUnderstood, error)
 	SaveMailUnderstood(ctx context.Context, account, message string, category domain.MailCategory, summary string) error
-	DropStaleMailUnderstood(ctx context.Context, before time.Time) error
+	DropStaleMailUnderstood(ctx context.Context, pendingBefore, doneBefore time.Time) error
 	ClearMailUnderstood(ctx context.Context) error
 }
 
@@ -116,6 +116,8 @@ type Service struct {
 
 	runner Runner
 	gate   RunGate
+	// spawn starts background work; tests run it inline.
+	spawn func(func())
 
 	understandMu      sync.Mutex // one understanding run at a time
 	lastUnderstand    time.Time
@@ -156,7 +158,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		store: d.Store, vault: d.Vault, ep: d.Endpoints, hc: newHTTPClient(d.Transport, d.Endpoints),
-		notifier: d.Notifier, cards: d.Cards, runner: d.Runner, gate: d.Gate, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
+		notifier: d.Notifier, cards: d.Cards, runner: d.Runner, gate: d.Gate, spawn: func(f func()) { go f() }, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
 		tokens: map[string]cachedToken{}, failing: map[string]failure{},
 	}
 }

@@ -181,7 +181,7 @@ func TestMailUnderstoodQueueResultAndWipe(t *testing.T) {
 	if err := s.AddMailUnderstood(ctx, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DropStaleMailUnderstood(ctx, now.Add(-48*time.Hour)); err != nil {
+	if err := s.DropStaleMailUnderstood(ctx, now.Add(-48*time.Hour), now.AddDate(0, 0, -3)); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.PendingMailUnderstood(ctx, 10)

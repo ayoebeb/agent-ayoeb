@@ -52,7 +52,8 @@ func (s *Service) PollAll(ctx context.Context) {
 	if err := s.store.PruneMail(ctx, s.now().AddDate(0, 0, -30), s.now().AddDate(0, 0, -threadKeepDays)); err != nil {
 		s.log.Warn("mail: prune", "err", err)
 	}
-	s.Understand(ctx, false)
+	// Its own goroutine: a slow model never holds up reading the mailboxes.
+	s.spawn(func() { s.Understand(ctx, false) })
 }
 
 func (s *Service) pollOne(ctx context.Context, a domain.MailAccount) {
