@@ -1,5 +1,5 @@
 ---
 kind: Nieuw
 ---
-**Je eigen assistent in Ayo.** Hij houdt bij wat openstaat en bereidt voor; jij beslist.
-Staat uit tot jij hem aanzet, in Instellingen of in het tabblad Assistent.
+**Je eigen assistent in Ayo.** Je praat met hem op je telefoon en je pc, hij bereidt dingen voor en doet niets zonder jouw ja.
+Hij staat uit tot jij hem aanzet, in Instellingen of in het tabblad Assistent.
