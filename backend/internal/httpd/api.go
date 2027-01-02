@@ -64,6 +64,8 @@ type APIDeps struct {
 	Mail controllers.MailService
 	// Morning is the morning card's settings.
 	Morning controllers.MorningService
+	// WhereWasI answers when the owner opens a project after a few days away.
+	WhereWasI controllers.WhereWasIService
 	// Autopilot runs a task to completion without the user: start, stop, the
 	// agent's own commands, and the run log.
 	Autopilot controllers.AutopilotService
@@ -266,7 +268,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		stand:             &controllers.StandController{Svc: deps.Stand, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		assistant:         &controllers.AssistantController{Svc: deps.Assistant, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		mail:              &controllers.MailController{Svc: deps.Mail, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
-		morning:           &controllers.MorningController{Svc: deps.Morning, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		morning:           &controllers.MorningController{Svc: deps.Morning, Where: deps.WhereWasI, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},

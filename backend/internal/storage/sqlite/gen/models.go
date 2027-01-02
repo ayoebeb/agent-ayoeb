@@ -785,6 +785,11 @@ type ProjectPermissionRule struct {
 	CreatedAt       time.Time
 }
 
+type ProjectVisit struct {
+	ProjectID string
+	VisitedMs int64
+}
+
 type Report struct {
 	ID                 string
 	SessionID          string

@@ -7,10 +7,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	morningsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/morning"
+	whereamisvc "github.com/aoagents/agent-orchestrator/backend/internal/service/whereami"
 )
 
 // MorningService is the controller-facing contract of the morning card's settings.
@@ -22,6 +24,7 @@ type MorningService interface {
 // MorningController owns the morning card's settings: when it comes and how often.
 type MorningController struct {
 	Svc            MorningService
+	Where          WhereWasIService
 	UserClientGate func(http.Handler) http.Handler
 }
 
@@ -29,6 +32,7 @@ type MorningController struct {
 func (c *MorningController) Register(r chi.Router) {
 	r.Get("/assistant/morning", c.userClient(c.get))
 	r.Patch("/assistant/morning", c.userClient(c.update))
+	r.Post("/assistant/projects/{projectId}/visit", c.userClient(c.visit))
 }
 
 func (c *MorningController) userClient(h http.HandlerFunc) http.HandlerFunc {
@@ -118,4 +122,38 @@ func (c *MorningController) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.respond(w, s)
+}
+
+// WhereWasIService is the controller-facing contract of "where was I".
+type WhereWasIService interface {
+	Visit(ctx context.Context, project domain.ProjectID) (*whereamisvc.Line, error)
+}
+
+// VisitResponse is the answer to opening a project. The line is absent unless the
+// project was left alone for three days or more and Ayo knows something to say.
+type VisitResponse struct {
+	Line string `json:"line,omitempty" description:"One short line in Dutch: how long away, where it stopped, the next step. Shown on screen only."`
+	Days int    `json:"days,omitempty"`
+}
+
+func (c *MorningController) visit(w http.ResponseWriter, r *http.Request) {
+	if c.Where == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/assistant/projects/{projectId}/visit")
+		return
+	}
+	line, err := c.Where.Visit(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := VisitResponse{}
+	if line != nil {
+		out = VisitResponse{Line: line.Text, Days: line.Days}
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+// VisitParams addresses the project that was opened.
+type VisitParams struct {
+	ProjectID string `path:"projectId"`
 }

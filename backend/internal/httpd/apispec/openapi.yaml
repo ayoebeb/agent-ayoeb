@@ -2485,6 +2485,44 @@ paths:
       summary: Correct one line the assistant remembers
       tags:
       - notifications
+  /api/v1/assistant/projects/{projectId}/visit:
+    post:
+      operationId: visitProject
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The owner opened a project: record it and, after three days away,
+        return one line on where it stopped and the next step'
+      tags:
+      - notifications
   /api/v1/automations:
     get:
       operationId: listAutomations
@@ -30690,6 +30728,15 @@ components:
           type: string
       required:
       - status
+      type: object
+    VisitResponse:
+      properties:
+        days:
+          type: integer
+        line:
+          description: 'One short line in Dutch: how long away, where it stopped,
+            the next step. Shown on screen only.'
+          type: string
       type: object
     WaitUsageLimitPromptResponse:
       properties:

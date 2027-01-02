@@ -283,6 +283,7 @@ var shippedMigrations = map[int64]string{
 	20270103120000000: "20270103120000000_mail_thread_sent.sql",
 	20270104120000000: "20270104120000000_mail_answers.sql",
 	20270105120000000: "20270105120000000_assistant_morning.sql",
+	20270106120000000: "20270106120000000_project_visits.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

@@ -80,6 +80,7 @@ import (
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	mailsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/mail"
 	morningsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/morning"
+	whereamisvc "github.com/aoagents/agent-orchestrator/backend/internal/service/whereami"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/permissionmemory"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -1294,6 +1295,7 @@ func Run(buildVersion string) error {
 	})
 	standSvc.SetSystemAnswerer(morningSvc)
 	go morningSvc.Run(ctx)
+	whereWasISvc := whereamisvc.New(store, recentSessions{svc: sessionSvc}, nil)
 
 	// One presence tracker instance shared by APIDeps.Presence (the
 	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster
@@ -1421,6 +1423,7 @@ func Run(buildVersion string) error {
 		Assistant:              assistantSvc,
 		Mail:                   mailSvc,
 		Morning:                morningSvc,
+		WhereWasI:              whereWasISvc,
 		Autopilot:              autopilotSvc,
 		AutopilotLearning:      autopilotLearningAPI,
 		Reports:                reportSvc,

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -34,5 +35,27 @@ func TestMorningStateStartsAtEightEveryDayAndKeepsWhatWasSaved(t *testing.T) {
 	}
 	if got, _ = s.GetAssistantMorning(ctx); got.Time != "" {
 		t.Fatalf("empty time means off, got %q", got.Time)
+	}
+}
+
+func TestProjectVisitsKeepOnlyTheLastOpening(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, found, err := s.GetProjectVisit(ctx, "p1"); err != nil || found {
+		t.Fatalf("nothing on record yet: %v %v", found, err)
+	}
+	first := time.UnixMilli(1_800_000_000_000)
+	if err := s.SaveProjectVisit(ctx, "p1", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProjectVisit(ctx, "p1", first.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.GetProjectVisit(ctx, "p1")
+	if err != nil || !found || !got.Equal(first.Add(time.Hour)) {
+		t.Fatalf("visit = %v %v %v", got, found, err)
+	}
+	if _, found, _ := s.GetProjectVisit(ctx, "p2"); found {
+		t.Fatal("another project has its own visit")
 	}
 }
