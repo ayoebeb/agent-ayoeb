@@ -28,7 +28,7 @@ var (
 		"belastingdienst.", "digid.", "overheid.", "rijksoverheid.", "pajak.", ".gov", "kvk.", "uwv.",
 	}
 	longDigits = regexp.MustCompile(`\d[\d .-]{4,}\d`)
-	ibanLike   = regexp.MustCompile(`(?i)\b[a-z]{2}\d{2}[ ]?[a-z0-9]{4}[ ]?[a-z0-9 ]{6,}\b`)
+	ibanLike   = regexp.MustCompile(`(?i)\b[a-z]{2}\d{2} ?[a-z0-9]{4} ?[a-z0-9 ]{6,}\b`)
 	looseCode  = regexp.MustCompile(`\b\d{4,8}\b`)
 )
 

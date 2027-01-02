@@ -199,7 +199,7 @@ func StandLine(c domain.MailCategory, sender string) string {
 	case domain.MailCategoryDelivery:
 		return sender + ": een bezorging of bestelling"
 	default:
-		return sender + ": alleen informatie"
+		return sender + ": alleen informatie" //nolint:misspell // Dutch
 	}
 }
 
