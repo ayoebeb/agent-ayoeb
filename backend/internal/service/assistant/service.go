@@ -84,6 +84,9 @@ type Stand interface {
 	List(ctx context.Context, filter standsvc.ListFilter) (standsvc.View, error)
 	Set(ctx context.Context, sessionID domain.SessionID, in standsvc.SetInput) (domain.StandItem, standsvc.SetOutcome, error)
 	Remove(ctx context.Context, sessionID domain.SessionID, id string) (bool, error)
+	// SetNotice puts a plain notice on the assistant's place on the Stand with no
+	// session as its owner: it works while the assistant is off or stopped.
+	SetNotice(ctx context.Context, in standsvc.SetInput) (domain.StandItem, error)
 }
 
 // Decisions lists what AO learned from the owner's earlier answers.
@@ -127,13 +130,13 @@ type Service struct {
 	// startMu only keeps two callers from starting two chats at once.
 	startMu sync.Mutex
 	// wakeMu makes "is there room under the daily cap" and "count this run" one step.
-	wakeMu   sync.Mutex
+	wakeMu sync.Mutex
 	// handoffMu makes "card set, handoff stored" and "answer delivered" one step each.
 	handoffMu sync.Mutex
 	// failedHandoffs remembers tasks that could not be delivered until the card is
 	// reopened, keyed by card and version.
 	failedHandoffs map[string]string
-	session  atomic.Value
+	session        atomic.Value
 	// verified is the chat whose tools and servers passed the start check. Until
 	// then (and again after any new report that fails) every tool call is refused.
 	verified atomic.Value
@@ -275,7 +278,9 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	}
 	running := false
 	if st.SessionID != "" {
-		if rec, ok, err := s.store.GetSession(ctx, st.SessionID); err == nil && ok && !rec.IsTerminated {
+		// Running means it can take a message: a chat whose start failed does not.
+		if rec, ok, err := s.store.GetSession(ctx, st.SessionID); err == nil && ok && !rec.IsTerminated &&
+			rec.ProvisionState.WithDefault() != domain.SessionProvisionFailed {
 			running = true
 		}
 	}

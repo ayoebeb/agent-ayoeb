@@ -104,7 +104,7 @@ func assistantTools() []map[string]any {
 				"group":           map[string]any{"type": "string", "enum": []string{"you", "others"}, "description": "\"you\" (default) or \"others\""},
 				"due":             textProp("Day a later card comes back, YYYY-MM-DD"),
 				"options":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Answer buttons"},
-				"handoff_project": textProp("Project id whose orchestrator gets the task after a yes"),
+				"handoff_project": textProp("Project id (from assistant_context) whose orchestrator gets the task after a yes. A project name that is unique also works, in any case."),
 				"handoff_task":    textProp("The task text, exactly as it will be sent"),
 			}), false),
 		tool("assistant_card_rm", "Remove one of your cards", "Remove one of your own cards from the Stand.",
@@ -198,9 +198,9 @@ func (c *commandContext) callAssistant(ctx context.Context, name string, raw jso
 
 func formatAssistantContext(out assistantContextResponse) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Projects (%d):\n", len(out.Projects))
+	fmt.Fprintf(&b, "Projects (%d). Use the id for a handoff; a unique name also works:\n", len(out.Projects))
 	for _, p := range out.Projects {
-		fmt.Fprintf(&b, "- %s (%s)\n", p.Name, p.ID)
+		fmt.Fprintf(&b, "- id: %s | name: %s\n", p.ID, p.Name)
 	}
 	fmt.Fprintf(&b, "\nOpen sessions (%d):\n", len(out.Sessions))
 	for _, s := range out.Sessions {

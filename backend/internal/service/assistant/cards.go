@@ -63,10 +63,11 @@ func (s *Service) SetCard(ctx context.Context, caller domain.SessionID, in CardI
 		if in.HandoffProject == "" || strings.TrimSpace(in.HandoffTask) == "" {
 			return domain.StandItem{}, apierr.Invalid("HANDOFF_INCOMPLETE", "Give both the project and the task", nil)
 		}
-		name, err := s.projectName(ctx, in.HandoffProject)
+		project, name, err := s.resolveProject(ctx, string(in.HandoffProject))
 		if err != nil {
 			return domain.StandItem{}, err
 		}
+		in.HandoffProject = project
 		task := multiLine(in.HandoffTask, maxTask)
 		detail = strings.TrimSpace(detail + fmt.Sprintf("\n\nDit stuur ik naar %s:\n%s", name, task))
 		input.Group = domain.StandGroupYou
@@ -121,23 +122,51 @@ func (s *Service) RemoveCard(ctx context.Context, caller domain.SessionID, id st
 	return removed, s.store.DeleteAssistantHandoff(ctx, strings.TrimSpace(id))
 }
 
-func (s *Service) projectName(ctx context.Context, project domain.ProjectID) (string, error) {
-	if project == domain.AssistantProjectID {
-		return "", apierr.Invalid("HANDOFF_PROJECT_INVALID", "A task goes to a project, not to the assistant itself", nil)
+// resolveProject finds the project a handoff names. The id is the safe way and
+// wins; a name also works, in any case, when exactly one project has it. Two
+// projects with the same name are refused with their ids, never guessed.
+func (s *Service) resolveProject(ctx context.Context, ref string) (domain.ProjectID, string, error) {
+	ref = strings.TrimSpace(ref)
+	if domain.ProjectID(ref) == domain.AssistantProjectID {
+		return "", "", apierr.Invalid("HANDOFF_PROJECT_INVALID", "A task goes to a project, not to the assistant itself", nil)
 	}
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	shown := func(p domain.ProjectRecord) string {
+		if name := strings.TrimSpace(p.DisplayName); name != "" {
+			return name
+		}
+		return p.ID
 	}
 	for _, p := range projects {
-		if domain.ProjectID(p.ID) == project {
-			if name := strings.TrimSpace(p.DisplayName); name != "" {
-				return name, nil
-			}
-			return p.ID, nil
+		if p.ID == ref {
+			return domain.ProjectID(p.ID), shown(p), nil
 		}
 	}
-	return "", apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	var same []domain.ProjectRecord
+	for _, p := range projects {
+		if strings.EqualFold(p.ID, ref) || strings.EqualFold(strings.TrimSpace(p.DisplayName), ref) {
+			same = append(same, p)
+		}
+	}
+	switch len(same) {
+	case 1:
+		return domain.ProjectID(same[0].ID), shown(same[0]), nil
+	case 0:
+		ids := make([]string, 0, len(projects))
+		for _, p := range projects {
+			ids = append(ids, p.ID)
+		}
+		return "", "", apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project. Use one of these ids: "+strings.Join(ids, ", "))
+	}
+	ids := make([]string, 0, len(same))
+	for _, p := range same {
+		ids = append(ids, p.ID)
+	}
+	return "", "", apierr.Invalid("HANDOFF_PROJECT_AMBIGUOUS",
+		fmt.Sprintf("More than one project is called %q. Use the id: %s", ref, strings.Join(ids, ", ")), nil)
 }
 
 // AnswerNote is called by the Stand while it builds the one message the assistant's

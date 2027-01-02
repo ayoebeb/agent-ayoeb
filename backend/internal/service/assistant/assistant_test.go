@@ -23,11 +23,11 @@ type fakeStore struct {
 	has      bool
 	// failIDSave makes saving the chat id fail, as a full disk would.
 	failIDSave bool
-	notes    []domain.AssistantNote
-	handoffs map[string]domain.AssistantHandoff
-	runs     map[string]map[string]int
-	sessions map[domain.SessionID]domain.SessionRecord
-	projects []domain.ProjectRecord
+	notes      []domain.AssistantNote
+	handoffs   map[string]domain.AssistantHandoff
+	runs       map[string]map[string]int
+	sessions   map[domain.SessionID]domain.SessionRecord
+	projects   []domain.ProjectRecord
 }
 
 func newFakeStore() *fakeStore {
@@ -210,6 +210,16 @@ func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, m
 type fakeStand struct {
 	items map[string]domain.StandItem
 	rev   int
+	// owner says which session the Stand takes as the assistant's. Like the real
+	// Stand, Set refuses any other session: a card written with a chat that is no
+	// longer the cached assistant must fail here as it does there.
+	owner func() domain.SessionID
+}
+
+func (f *fakeStand) SetNotice(_ context.Context, in standsvc.SetInput) (domain.StandItem, error) {
+	in.Group, in.Category = domain.StandGroupYou, domain.StandCategoryInfo
+	item, _, err := f.put(in)
+	return item, err
 }
 
 func (f *fakeStand) List(context.Context, standsvc.ListFilter) (standsvc.View, error) {
@@ -219,7 +229,14 @@ func (f *fakeStand) List(context.Context, standsvc.ListFilter) (standsvc.View, e
 	}
 	return v, nil
 }
-func (f *fakeStand) Set(_ context.Context, _ domain.SessionID, in standsvc.SetInput) (domain.StandItem, standsvc.SetOutcome, error) {
+func (f *fakeStand) Set(_ context.Context, caller domain.SessionID, in standsvc.SetInput) (domain.StandItem, standsvc.SetOutcome, error) {
+	if f.owner != nil && (caller == "" || caller != f.owner()) {
+		return domain.StandItem{}, "", apierr.Invalid("NOT_AN_ORCHESTRATOR", "Only a project orchestrator can change the Stand", nil)
+	}
+	return f.put(in)
+}
+
+func (f *fakeStand) put(in standsvc.SetInput) (domain.StandItem, standsvc.SetOutcome, error) {
 	f.rev++
 	item := domain.StandItem{
 		ProjectID: domain.AssistantProjectID, ID: in.ID, Group: in.Group, Title: in.Title, Detail: in.Detail,
@@ -256,6 +273,7 @@ func newFixture(t *testing.T) *fixture {
 	fx := &fixture{store: store, sessions: &fakeSessions{store: store}, stand: &fakeStand{}, limits: &fakeLimits{},
 		now: time.Date(2027, 1, 5, 10, 0, 0, 0, time.Local)}
 	fx.svc = New(Deps{Store: store, Sessions: fx.sessions, Stand: fx.stand, Limits: fx.limits, Clock: func() time.Time { return fx.now }})
+	fx.stand.owner = fx.svc.SessionID
 	return fx
 }
 
@@ -922,5 +940,45 @@ func TestTwoCallersStartOnlyOneChat(t *testing.T) {
 	wg.Wait()
 	if len(fx.sessions.spawned) != 1 {
 		t.Fatalf("spawned %d chats, want 1", len(fx.sessions.spawned))
+	}
+}
+
+// A model that read "Proefwinkel (repo)" took the name for the id and was refused.
+// The id is the safe way, but a unique name works too, in any case; two projects
+// with one name are refused with their ids, never guessed.
+func TestHandoffAcceptsAUniqueProjectNameInAnyCase(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	id := fx.enable(t)
+	fx.store.projects = append(fx.store.projects, domain.ProjectRecord{ID: "repo", DisplayName: "Proefwinkel"})
+	for _, ref := range []string{"repo", "REPO", "Proefwinkel", "  proefwinkel "} {
+		card, err := fx.svc.SetCard(ctx, id, CardInput{ID: "h", Title: "t", HandoffProject: domain.ProjectID(ref), HandoffTask: "taak"})
+		if err != nil {
+			t.Fatalf("%q: %v", ref, err)
+		}
+		if !strings.Contains(card.Detail, "Proefwinkel") {
+			t.Fatalf("%q: the owner must see the project: %q", ref, card.Detail)
+		}
+		h, found, _ := fx.store.GetAssistantHandoff(ctx, "h")
+		if !found || h.ProjectID != "repo" {
+			t.Fatalf("%q: the handoff must name the id, got %+v", ref, h)
+		}
+	}
+	// Two projects with one name: refused, ids listed.
+	fx.store.projects = append(fx.store.projects, domain.ProjectRecord{ID: "repo-2", DisplayName: "proefwinkel"})
+	_, err := fx.svc.SetCard(ctx, id, CardInput{ID: "h2", Title: "t", HandoffProject: "Proefwinkel", HandoffTask: "taak"})
+	wantCode(t, err, "HANDOFF_PROJECT_AMBIGUOUS")
+	if err == nil || !strings.Contains(err.Error(), "repo") || !strings.Contains(err.Error(), "repo-2") {
+		t.Fatalf("the ids must be listed: %v", err)
+	}
+	// The id still works when names clash.
+	if _, err := fx.svc.SetCard(ctx, id, CardInput{ID: "h3", Title: "t", HandoffProject: "repo-2", HandoffTask: "taak"}); err != nil {
+		t.Fatal(err)
+	}
+	// An unknown project lists the ids it could have been.
+	_, err = fx.svc.SetCard(ctx, id, CardInput{ID: "h4", Title: "t", HandoffProject: "bestaat-niet", HandoffTask: "taak"})
+	wantCode(t, err, "PROJECT_NOT_FOUND")
+	if !strings.Contains(err.Error(), "shop") {
+		t.Fatalf("list the known ids: %v", err)
 	}
 }

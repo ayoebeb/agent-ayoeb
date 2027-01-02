@@ -34,8 +34,17 @@ func (s *Service) EnsureSession(ctx context.Context) (domain.SessionID, error) {
 		if err != nil {
 			return "", err
 		}
-		if ok && !rec.IsTerminated {
+		if ok && !rec.IsTerminated && rec.ProvisionState.WithDefault() != domain.SessionProvisionFailed {
 			return st.SessionID, nil
+		}
+		if ok && !rec.IsTerminated {
+			// The start failed (a file held by another process, say). That chat can
+			// never take a message and nothing was said in it yet: end it and start a
+			// new one, instead of leaving the assistant "on" and broken.
+			s.logf("assistant: the chat %s did not start (%s); starting again", rec.ID, rec.ProvisionError)
+			s.session.Store(domain.SessionID(""))
+			s.endSession(ctx, rec.ID)
+			ok = false
 		}
 		if ok && s.sessionsSvc() != nil {
 			switch s.resume(ctx, rec) {
@@ -231,9 +240,10 @@ func (s *Service) Wake(ctx context.Context, in WakeInput) (Outcome, error) {
 		return "", apierr.Invalid("WAKE_MESSAGE_REQUIRED", "A run needs a message", nil)
 	}
 	// Checking the cap and counting the run are one step, so several events that
-	// arrive together cannot all pass the check. Counted before the send: a send
-	// that fails still spent the chance to try, and a loop of failing sends must
-	// not run past the cap.
+	// arrive together cannot all pass the check. An automatic run is counted before
+	// the send: a send that fails still spent the chance to try, and a loop of
+	// failing sends must not run past the cap. The owner's own message is counted
+	// only when it got through: a refused one is not "use".
 	outcome, err := s.admit(ctx, st, reason, in)
 	if err != nil || outcome != "" {
 		return outcome, err
@@ -242,10 +252,32 @@ func (s *Service) Wake(ctx context.Context, in WakeInput) (Outcome, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.sessionsSvc().SendWithOptions(ctx, id, message, nil, ports.MessageDeliveryOptions{AuthoredByUser: in.Owner}); err != nil {
+	send := func(to domain.SessionID) error {
+		return s.sessionsSvc().SendWithOptions(ctx, to, message, nil, ports.MessageDeliveryOptions{AuthoredByUser: in.Owner})
+	}
+	err = send(id)
+	if notReady(err) {
+		// The chat is there but its controller is not (after a restart, say): bring it
+		// back once and send again.
+		if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok && s.resume(ctx, rec) == resumed {
+			err = send(id)
+		}
+	}
+	if err != nil {
 		return "", err
 	}
+	if in.Owner {
+		if err := s.store.AddAssistantRun(ctx, s.localDay(), reason); err != nil {
+			s.logf("assistant: could not count the owner's message: %v", err)
+		}
+	}
 	return OutcomeSent, nil
+}
+
+// notReady says the chat's controller is not running.
+func notReady(err error) bool {
+	var refusal *apierr.Error
+	return errors.As(err, &refusal) && refusal.Code == "CHAT_CONTROLLER_NOT_READY"
 }
 
 // admit is the run gate: it says no (cap, near the plan limit) or counts the run.
@@ -264,6 +296,9 @@ func (s *Service) admit(ctx context.Context, st domain.AssistantSettings, reason
 		if use.NearLimit && !in.Urgent {
 			return OutcomeLimit, nil
 		}
+	}
+	if in.Owner {
+		return "", nil
 	}
 	if err := s.store.AddAssistantRun(ctx, s.localDay(), reason); err != nil {
 		return "", err

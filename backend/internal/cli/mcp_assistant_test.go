@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -103,5 +104,17 @@ func TestAssistantToolsNeedTheirOwnSession(t *testing.T) {
 	reply := runMCP(t, mcpCall("assistant_context", map[string]any{}))[0]
 	if !reply.Result.IsError {
 		t.Fatalf("without a session the tool must fail: %+v", reply)
+	}
+}
+
+func TestAssistantContextLabelsTheIdAndTheName(t *testing.T) {
+	var out assistantContextResponse
+	out.Projects = append(out.Projects, struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}{ID: "repo", Name: "Proefwinkel"})
+	text := formatAssistantContext(out)
+	if !strings.Contains(text, "- id: repo | name: Proefwinkel") || strings.Contains(text, "Proefwinkel (repo)") {
+		t.Fatalf("id and name must be labelled, not a bare pair: %q", text)
 	}
 }

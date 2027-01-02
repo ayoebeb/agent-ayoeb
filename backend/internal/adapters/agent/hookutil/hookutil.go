@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // GitignoreSentinel marks a workspace .gitignore as AO-managed so
@@ -119,7 +120,29 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return renameRetrying(tmpName, path, os.Rename, time.Sleep)
+}
+
+// renameAttempts and renameBackoff bound the wait for another process (a file
+// watcher, an indexer, a phone asking for the folder at the same moment) to let go
+// of the file on Windows. The wait is well under a second in all.
+const (
+	renameAttempts = 8
+	renameBackoff  = 10 * time.Millisecond
+)
+
+// renameRetrying renames, and tries again a few times, shortly, when Windows says
+// another process has the file open. Any other error, and every error on another
+// system, is returned at once.
+func renameRetrying(from, to string, rename func(string, string) error, sleep func(time.Duration)) error {
+	var err error
+	for attempt := 0; attempt < renameAttempts; attempt++ {
+		if err = rename(from, to); err == nil || !isSharingViolation(err) {
+			return err
+		}
+		sleep(min(renameBackoff<<attempt, 100*time.Millisecond))
+	}
+	return err
 }
 
 // FinalAssistantTextJS is shared by the JavaScript extensions AO installs for
