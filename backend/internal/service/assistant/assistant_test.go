@@ -180,6 +180,7 @@ type fakeSessions struct {
 	store    *fakeStore
 	spawned  []ports.SpawnConfig
 	messages []sent
+	sendMu   sync.Mutex
 	sendErr  error
 	killed   []domain.SessionID
 	next     int
@@ -204,7 +205,10 @@ func (f *fakeSessions) SendWithOptions(_ context.Context, id domain.SessionID, m
 	if f.sendErr != nil {
 		return f.sendErr
 	}
+	// Several wakes send at once in the cap test: the list needs its lock.
+	f.sendMu.Lock()
 	f.messages = append(f.messages, sent{to: id, message: message, opts: opts})
+	f.sendMu.Unlock()
 	return nil
 }
 
