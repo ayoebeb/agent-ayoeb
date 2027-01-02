@@ -210,8 +210,9 @@ func TestAnOwnerThreadFromBeforeSignInIsFollowedWhoeverBeganIt(t *testing.T) {
 func TestOutOfOfficeAndBulkMailInAFollowedThreadStaySilent(t *testing.T) {
 	cases := map[string]map[string]string{
 		"out of office": {"Auto-Submitted": "auto-replied"},
-		"newsletter":    {"List-Unsubscribe": "<https://lists.example/unsub>"},
 		"bulk":          {"Precedence": "bulk"},
+		"list":          {"Precedence": "list"},
+		"junk":          {"Precedence": "junk"},
 	}
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -805,5 +806,16 @@ func TestTheAnswerCardNeverHoldsTheSubject(t *testing.T) {
 	r.poll()
 	if card := r.c.put[answersCardID]; strings.Contains(card, "geheim") {
 		t.Fatalf("no subject on the card: %q", card)
+	}
+}
+
+func TestAListUnsubscribeHeaderDoesNotSilenceARealAnswer(t *testing.T) {
+	r := newRig(t)
+	r.startedThread("t1")
+	r.signedIn(t)
+	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom, Headers: map[string]string{"List-Unsubscribe": "<https://shop.example/unsub>"}})
+	r.poll()
+	if len(r.n.list) != 1 {
+		t.Fatalf("a supplier's answer with an unsubscribe header is still an answer: %v", r.n.list)
 	}
 }

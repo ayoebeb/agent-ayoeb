@@ -55,7 +55,9 @@ type Message struct {
 	From       string
 	Subject    string
 	ReceivedAt time.Time
-	// Bulk is set for mail sent to many (a list, a newsletter, an automatic message).
+	// Bulk is set for mail that is not from a person: Auto-Submitted (an out-of-office
+	// or other automatic message) or Precedence bulk, list or junk. List-Unsubscribe
+	// does not count: suppliers and webshops put it on real answers.
 	Bulk bool
 }
 
@@ -205,7 +207,7 @@ func (r *Reader) Find(ctx context.Context, query string, labels []string, limit 
 // Message reads the headers of one mail: who it is from, the subject, its labels.
 func (r *Reader) Message(ctx context.Context, id string) (Message, error) {
 	q := url.Values{"format": {"metadata"}}
-	for _, h := range []string{"From", "Subject", "List-Unsubscribe", "Precedence", "Auto-Submitted"} {
+	for _, h := range []string{"From", "Subject", "Precedence", "Auto-Submitted"} {
 		q.Add("metadataHeaders", h)
 	}
 	var resp struct {
@@ -233,8 +235,6 @@ func (r *Reader) Message(ctx context.Context, id string) (Message, error) {
 			m.From = h.Value
 		case "subject":
 			m.Subject = h.Value
-		case "list-unsubscribe":
-			m.Bulk = true
 		case "precedence":
 			if v := strings.ToLower(strings.TrimSpace(h.Value)); v == "bulk" || v == "list" || v == "junk" {
 				m.Bulk = true
