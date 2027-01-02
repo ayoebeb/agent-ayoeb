@@ -67,18 +67,37 @@ export function useAssistantActions() {
 }
 
 /**
+ * A short fingerprint of what is being handed over. The id of an attempt belongs to
+ * this content: a capture that was changed (other text, another photo) is a new
+ * capture with a new id, so it is never taken for a repeat of the old one.
+ */
+export function captureKey(text: string, attachments: { mimeType?: string; data: string }[]): string {
+	const hash = (value: string, seed: number): string => {
+		let h = seed >>> 0;
+		for (let i = 0; i < value.length; i++) {
+			h = Math.imul(h ^ value.charCodeAt(i), 16777619) >>> 0;
+		}
+		return h.toString(36);
+	};
+	const parts = [text, ...attachments.map((a) => `${a.mimeType ?? ""}|${a.data}`)];
+	return parts.map((p) => `${p.length}:${hash(p, 2166136261)}:${hash(p, 40503)}`).join("/");
+}
+
+/**
  * Hand the assistant a line or photos to file. The id stays the same until the
  * capture has arrived, so sending again after a lost answer never reaches the
  * assistant twice.
  */
 export function useAssistantCapture() {
-	const attempt = useRef<string | null>(null);
+	const attempt = useRef<{ key: string; id: string } | null>(null);
 	return useMutation({
 		mutationFn: async (input: { text: string; attachments: { mimeType: string; data: string }[] }) => {
-			attempt.current ??= `pc-${crypto.randomUUID()}`;
+			const key = captureKey(input.text, input.attachments);
+			// The same content keeps its id until it arrived; changed content gets a new one.
+			if (attempt.current?.key !== key) attempt.current = { key, id: `pc-${crypto.randomUUID()}` };
 			const { data, error } = await apiClient.POST("/api/v1/assistant/capture", {
 				body: {
-					id: attempt.current,
+					id: attempt.current.id,
 					source: "desktop",
 					...(input.text ? { text: input.text } : {}),
 					...(input.attachments.length ? { attachments: input.attachments } : {}),

@@ -78,16 +78,16 @@ func readFile(roots []string, path string) (ReadResult, error) {
 	if len(roots) == 0 {
 		return ReadResult{}, errOutside
 	}
-	real, err := resolveInside(roots, path)
+	resolved, err := resolveInside(roots, path)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	info, err := os.Stat(real)
+	info, err := os.Stat(resolved)
 	if err != nil {
 		return ReadResult{}, errMissing
 	}
 	if info.IsDir() {
-		entries, err := os.ReadDir(real)
+		entries, err := os.ReadDir(resolved)
 		if err != nil {
 			return ReadResult{}, apierr.Invalid("ASSISTANT_READ_FAILED", "That folder cannot be read", nil)
 		}
@@ -101,14 +101,14 @@ func readFile(roots []string, path string) (ReadResult, error) {
 		}
 		sort.Strings(names)
 		if len(names) > maxListed {
-			names = append(names[:maxListed], fmt.Sprintf("... and %d more", len(entries)-maxListed))
+			names = append(append([]string(nil), names[:maxListed]...), fmt.Sprintf("... and %d more", len(entries)-maxListed))
 		}
 		return ReadResult{Text: strings.Join(names, "\n")}, nil
 	}
 	if !info.Mode().IsRegular() {
 		return ReadResult{}, errOutside
 	}
-	file, err := os.Open(real)
+	file, err := os.Open(resolved)
 	if err != nil {
 		return ReadResult{}, apierr.Invalid("ASSISTANT_READ_FAILED", "That file cannot be read", nil)
 	}
@@ -130,12 +130,13 @@ func readFile(roots []string, path string) (ReadResult, error) {
 	if err != nil {
 		return ReadResult{}, apierr.Invalid("ASSISTANT_READ_FAILED", "That file cannot be read", nil)
 	}
-	data := append(head, rest...)
+	head = append(head, rest...)
+	data := head
 	if mime != "" {
 		if len(data) > MaxPhotoBytes {
 			return ReadResult{}, apierr.Invalid("ASSISTANT_READ_TOO_BIG", "That photo is too big to look at", nil)
 		}
-		return ReadResult{Text: "Photo: " + filepath.Base(real), MIMEType: mime, Data: data}, nil
+		return ReadResult{Text: "Photo: " + filepath.Base(resolved), MIMEType: mime, Data: data}, nil
 	}
 	truncated := len(data) > MaxReadBytes
 	if truncated {
@@ -165,7 +166,7 @@ func photoType(data []byte) string {
 	return ""
 }
 
-// resolveInside returns the real path of `path` when it lies inside one of the
+// resolveInside returns the resolved path of `path` when it lies inside one of the
 // roots. A relative path is taken relative to the first root.
 func resolveInside(roots []string, path string) (string, error) {
 	candidates := []string{path}
@@ -179,7 +180,7 @@ func resolveInside(roots []string, path string) (string, error) {
 	}
 	missing := false
 	for _, candidate := range candidates {
-		real, err := realPath(candidate)
+		resolved, err := realPath(candidate)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				return "", errOutside
@@ -193,8 +194,8 @@ func resolveInside(roots []string, path string) (string, error) {
 			}
 			return "", errOutside
 		}
-		if withinAny(roots, real) {
-			return real, nil
+		if withinAny(roots, resolved) {
+			return resolved, nil
 		}
 		return "", errOutside
 	}
@@ -206,11 +207,11 @@ func resolveInside(roots []string, path string) (string, error) {
 
 var errMissing = apierr.Invalid("ASSISTANT_READ_MISSING", "There is nothing at that path", nil)
 
-// nearestExisting returns the real path of the closest folder above path that exists.
+// nearestExisting returns the resolved path of the closest folder above path that exists.
 func nearestExisting(path string) (string, bool) {
 	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
-		if real, err := realPath(dir); err == nil {
-			return real, true
+		if resolved, err := realPath(dir); err == nil {
+			return resolved, true
 		}
 		if dir == filepath.Dir(dir) {
 			return "", false

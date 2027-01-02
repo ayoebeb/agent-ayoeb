@@ -46,17 +46,36 @@ export type CaptureResult = components["schemas"]["AssistantCaptureResponse"];
 export const CAPTURE_DRAFT_KEY = "assistant-capture";
 
 /**
+ * A short fingerprint of what is being handed over. The id of an attempt belongs to
+ * this content: a capture that was changed (other text, another photo) is a new
+ * capture with a new id, so it is never taken for a repeat of the old one.
+ */
+export function captureKey(text: string, attachments: { mimeType?: string; data: string }[]): string {
+	const hash = (value: string, seed: number): string => {
+		let h = seed >>> 0;
+		for (let i = 0; i < value.length; i++) {
+			h = Math.imul(h ^ value.charCodeAt(i), 16777619) >>> 0;
+		}
+		return h.toString(36);
+	};
+	const parts = [text, ...attachments.map((a) => `${a.mimeType ?? ""}|${a.data}`)];
+	return parts.map((p) => `${p.length}:${hash(p, 2166136261)}:${hash(p, 40503)}`).join("/");
+}
+
+/**
  * Iets doorgeven aan je assistent: een regel, een foto of allebei. Elke poging heeft een eigen
  * nummer dat blijft staan tot het is aangekomen, zodat een antwoord dat verloren ging nooit
  * twee keer bij je assistent aankomt.
  */
 export function useAssistantCapture() {
 	const { api } = useAppSession();
-	const attempt = useRef<string | undefined>(undefined);
+	const attempt = useRef<{ key: string; id: string } | undefined>(undefined);
 	return useMutation({
 		mutationFn: async ({ text, attachments }: { text: string; attachments: { mimeType?: string; data: string }[] }) => {
-			attempt.current ??= `tel-${newId()}`;
-			const body = { id: attempt.current, source: "phone", ...(text ? { text } : {}), ...(attachments.length ? { attachments } : {}) };
+			const key = captureKey(text, attachments);
+			// The same content keeps its id until it arrived; changed content gets a new one.
+			if (attempt.current?.key !== key) attempt.current = { key, id: `tel-${newId()}` };
+			const body = { id: attempt.current.id, source: "phone", ...(text ? { text } : {}), ...(attachments.length ? { attachments } : {}) };
 			const result = await api.post<CaptureResult>("/api/v1/assistant/capture", body, attachments.length ? { "X-AO-Attachment-Upload": "1" } : undefined);
 			attempt.current = undefined;
 			return result;

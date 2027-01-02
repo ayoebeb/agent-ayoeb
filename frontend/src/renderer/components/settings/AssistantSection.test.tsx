@@ -144,6 +144,21 @@ describe("AssistantSection", () => {
 		expect(apiMocks.post.mock.calls[1][1].body.id).toBe(apiMocks.post.mock.calls[0][1].body.id);
 	});
 
+	it("uses a new id when the line is edited after a failed hand-over", async () => {
+		apiMocks.get.mockResolvedValue({ data: state({ enabled: true, running: true }), error: undefined });
+		apiMocks.post.mockResolvedValueOnce({ data: undefined, error: { message: "The assistant is off" } });
+		renderSection();
+		const field = await screen.findByLabelText("Hand something over");
+		await userEvent.type(field, "First version");
+		await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The assistant is off");
+		await userEvent.type(field, " and more");
+		await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+		await waitFor(() => expect(apiMocks.post).toHaveBeenCalledTimes(2));
+		expect(apiMocks.post.mock.calls[1][1].body.text).toBe("First version and more");
+		expect(apiMocks.post.mock.calls[1][1].body.id).not.toBe(apiMocks.post.mock.calls[0][1].body.id);
+	});
+
 	it("sends nothing when the field is empty", async () => {
 		apiMocks.get.mockResolvedValue({ data: state({ enabled: true, running: true }), error: undefined });
 		renderSection();

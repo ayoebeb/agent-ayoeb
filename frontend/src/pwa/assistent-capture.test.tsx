@@ -73,6 +73,30 @@ describe("Iets doorgeven aan je assistent", () => {
 		expect(ids[0]).toBe(ids[1]);
 	});
 
+	it("geeft een aangepaste tekst een nieuw nummer, zodat hij niet voor een herhaling wordt aangezien", async () => {
+		signedIn();
+		let fail = true;
+		const calls = fakePc({
+			...baseRoutes,
+			"GET /api/v1/assistant": state(true),
+			"POST /api/v1/assistant/capture": () => (fail ? errorReply(409, "ASSISTANT_OFF", "The assistant is off") : { repeated: false }),
+		});
+		renderApp();
+		await toAssistent();
+		const box = await screen.findByLabelText("Iets doorgeven");
+		await userEvent.type(box, "Factuur bewaren");
+		await userEvent.click(screen.getByRole("button", { name: "Geef door" }));
+		expect(await screen.findByText(/Doorgeven is niet gelukt. Je tekst blijft hier staan/)).toBeInTheDocument();
+		await userEvent.type(box, " en betalen");
+		fail = false;
+		await userEvent.click(screen.getByRole("button", { name: "Geef door" }));
+		expect(await screen.findByText("Doorgegeven aan je assistent")).toBeInTheDocument();
+		const sent = calls.filter((c) => c.path === "/api/v1/assistant/capture");
+		expect(sent).toHaveLength(2);
+		expect(sent[1].body?.text).toBe("Factuur bewaren en betalen");
+		expect(sent[1].body?.id).not.toBe(sent[0].body?.id);
+	});
+
 	it("geeft een foto door zonder tekst, met het uploadteken erbij", async () => {
 		signedIn();
 		const calls = fakePc({ ...baseRoutes, "GET /api/v1/assistant": state(true), "POST /api/v1/assistant/capture": { repeated: false } });

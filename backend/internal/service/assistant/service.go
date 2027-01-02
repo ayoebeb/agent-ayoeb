@@ -133,6 +133,9 @@ type Service struct {
 	wakeMu   sync.Mutex
 	// handoffMu makes "card set, handoff stored" and "answer delivered" one step each.
 	handoffMu sync.Mutex
+	// captureMu guards captureLocks: one lock per capture id that is being delivered.
+	captureMu    sync.Mutex
+	captureLocks map[string]*captureLock
 	// failedHandoffs remembers tasks that could not be delivered until the card is
 	// reopened, keyed by card and version.
 	failedHandoffs map[string]string

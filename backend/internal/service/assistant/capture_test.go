@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 
 var (
 	captureClaims = map[*fakeStore]map[string]bool{}
+	// captureMarkFails makes marking a capture as delivered fail for a store.
+	captureMarkFails = map[*fakeStore]bool{}
+	// stageDirs makes the fake stage real files in that folder, so removal can be seen.
+	stageDirs = map[*fakeSessions]string{}
 )
 
 func (f *fakeStore) ClaimAssistantCapture(_ context.Context, id, _ string, _ time.Time) (bool, error) {
@@ -34,6 +39,9 @@ func (f *fakeStore) ClaimAssistantCapture(_ context.Context, id, _ string, _ tim
 func (f *fakeStore) MarkAssistantCaptureDelivered(_ context.Context, id string, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if captureMarkFails[f] {
+		return errors.New("disk full")
+	}
 	captureClaims[f][id] = true
 	return nil
 }
@@ -43,6 +51,10 @@ func (f *fakeSessions) StageAttachments(_ context.Context, _ domain.SessionID, i
 	out := make([]string, len(in))
 	for i := range in {
 		out[i] = fmt.Sprintf(".ao-attachments/photo-%d%s", i+1, in[i].Ext)
+		if dir := stageDirs[f]; dir != "" {
+			out[i] = filepath.Join(dir, fmt.Sprintf("photo-%d%s", i+1, in[i].Ext))
+			_ = os.WriteFile(out[i], in[i].Data, 0o600)
+		}
 	}
 	return out, nil
 }
@@ -240,4 +252,100 @@ func TestAPhotoOutsideTheTwoFoldersOrTooBigIsNotServed(t *testing.T) {
 	}
 	_, err := readFile([]string{own}, "groot.png")
 	wantCode(t, err, "ASSISTANT_READ_TOO_BIG")
+}
+
+func TestTwoSendsWithTheSameIdAtTheSameTimeReachTheAssistantOnce(t *testing.T) {
+	fx := newFixture(t)
+	fx.enable(t)
+	ctx := context.Background()
+	in := CaptureInput{ID: "cap-00000010", Source: SourcePhone, Text: "tegelijk"}
+	var wg sync.WaitGroup
+	results := make([]CaptureResult, 8)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			res, err := fx.svc.Capture(ctx, in)
+			if err != nil {
+				t.Error(err)
+			}
+			results[i] = res
+		}(i)
+	}
+	wg.Wait()
+	if n := len(fx.sessions.messages); n != 1 {
+		t.Fatalf("%d messages reached the assistant, want exactly one", n)
+	}
+	repeated := 0
+	for _, r := range results {
+		if r.Repeated {
+			repeated++
+		}
+	}
+	if repeated != len(results)-1 {
+		t.Fatalf("%d of %d were repeats, want all but one", repeated, len(results))
+	}
+	if len(fx.svc.captureLocks) != 0 {
+		t.Fatal("the per-id locks must be released")
+	}
+}
+
+func TestAPhotoOverTheLimitIsRefusedAtTheDoorInPlainWords(t *testing.T) {
+	fx := newFixture(t)
+	fx.enable(t)
+	big := append([]byte("\xff\xd8\xff\xe0"), make([]byte, MaxPhotoBytes)...)
+	_, err := fx.svc.Capture(context.Background(), CaptureInput{ID: "cap-00000011", Source: SourcePhone,
+		Attachments: []ports.SpawnAttachment{{Ext: ".jpg", Data: big}}})
+	wantCode(t, err, "ASSISTANT_CAPTURE_PHOTO_TOO_BIG")
+	if fx.sessions.staged != 0 || len(fx.sessions.messages) != 0 {
+		t.Fatal("nothing may be staged or sent for a photo that is too big")
+	}
+	// Exactly at the limit is fine.
+	ok := append([]byte("\xff\xd8\xff\xe0"), make([]byte, MaxPhotoBytes-4)...)
+	if _, err := fx.svc.Capture(context.Background(), CaptureInput{ID: "cap-00000012", Source: SourcePhone,
+		Attachments: []ports.SpawnAttachment{{Ext: ".jpg", Data: ok}}}); err != nil {
+		t.Fatalf("a photo at the limit: %v", err)
+	}
+}
+
+func TestAFailedSendLeavesNoStagedPhotoBehind(t *testing.T) {
+	fx := newFixture(t)
+	fx.enable(t)
+	dir := t.TempDir()
+	stageDirs[fx.sessions] = dir
+	fx.sessions.sendErr = errors.New("chat is not reachable")
+	_, err := fx.svc.Capture(context.Background(), CaptureInput{ID: "cap-00000013", Source: SourcePhone,
+		Attachments: []ports.SpawnAttachment{{Ext: ".jpg", Data: jpegBytes}}})
+	if err == nil {
+		t.Fatal("the failure must be reported")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("%d staged files left behind", len(left))
+	}
+	// A send that works keeps its photo.
+	fx.sessions.sendErr = nil
+	if _, err := fx.svc.Capture(context.Background(), CaptureInput{ID: "cap-00000013", Source: SourcePhone,
+		Attachments: []ports.SpawnAttachment{{Ext: ".jpg", Data: jpegBytes}}}); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Fatalf("a delivered photo must stay, got %d files", len(left))
+	}
+}
+
+func TestADeliveredCaptureThatCannotBeMarkedIsStillSuccessAndIsLogged(t *testing.T) {
+	fx := newFixture(t)
+	fx.enable(t)
+	var logged []string
+	fx.svc.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	captureMarkFails[fx.store] = true
+	if _, err := fx.svc.Capture(context.Background(), CaptureInput{ID: "cap-00000014", Source: SourcePhone, Text: "één keer"}); err != nil {
+		t.Fatalf("the assistant has it, so the owner is told it is sent: %v", err)
+	}
+	if len(fx.sessions.messages) != 1 {
+		t.Fatal("one message")
+	}
+	if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "could not be marked") {
+		t.Fatalf("the failed mark must be logged: %v", logged)
+	}
 }
