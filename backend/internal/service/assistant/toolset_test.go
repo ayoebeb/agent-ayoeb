@@ -105,8 +105,8 @@ func TestTurningItOffEndsTheChatAndKeepsWhatItRemembers(t *testing.T) {
 		t.Fatal("no wake may get through while it is off")
 	}
 	// Another settings change does not end a chat that is already off.
-	cap := 5
-	if _, err := fx.svc.Update(ctx, UpdateInput{DailyRunCap: &cap}); err != nil {
+	limit := 5
+	if _, err := fx.svc.Update(ctx, UpdateInput{DailyRunCap: &limit}); err != nil {
 		t.Fatal(err)
 	}
 	if len(fx.sessions.killed) != 1 {

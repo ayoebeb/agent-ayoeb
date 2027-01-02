@@ -143,7 +143,7 @@ type Service struct {
 func New(d Deps) *Service {
 	s := &Service{store: d.Store, sessions: d.Sessions, stand: d.Stand, decisions: d.Decisions, limits: d.Limits, clock: d.Clock, logf: d.Logf}
 	if s.clock == nil {
-		s.clock = func() time.Time { return time.Now() }
+		s.clock = time.Now
 	}
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
@@ -440,26 +440,26 @@ func (s *Service) ForgetNote(ctx context.Context, id string) error {
 	return nil
 }
 
-// oneLine collapses whitespace and cuts to max runes.
-func oneLine(text string, max int) string {
+// oneLine collapses whitespace and cuts to limit runes.
+func oneLine(text string, limit int) string {
 	text = strings.Join(strings.Fields(text), " ")
 	r := []rune(text)
-	if len(r) > max {
-		return string(r[:max-1]) + "…"
+	if len(r) > limit {
+		return string(r[:limit-1]) + "…"
 	}
 	return text
 }
 
-// multiLine keeps line breaks, trims each line and cuts to max runes.
-func multiLine(text string, max int) string {
+// multiLine keeps line breaks, trims each line and cuts to limit runes.
+func multiLine(text string, limit int) string {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " \t")
 	}
 	text = strings.TrimSpace(strings.Join(lines, "\n"))
 	r := []rune(text)
-	if len(r) > max {
-		return string(r[:max-1]) + "…"
+	if len(r) > limit {
+		return string(r[:limit-1]) + "…"
 	}
 	return text
 }
@@ -481,18 +481,18 @@ func checkMemoryFolder(folder string) error {
 	if folder == "" || len(folder) > 500 || strings.ContainsAny(folder, "\x00\r\n") {
 		return nil // the length and character rules have their own message
 	}
-	real, err := realPath(folder)
+	resolved, err := realPath(folder)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_MISSING", "Die map bestaat niet. Kies een map die er al is.", nil)
 		}
 		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_UNREADABLE", "Die map kan ik niet openen. Kies een andere map.", nil)
 	}
-	info, err := os.Stat(real)
+	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
 		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_NOT_A_FOLDER", "Dit is geen map. Kies een map.", nil)
 	}
-	dir, err := os.Open(real)
+	dir, err := os.Open(resolved)
 	if err != nil {
 		return apierr.Invalid("ASSISTANT_MEMORY_FOLDER_UNREADABLE", "Die map kan ik niet lezen. Kies een andere map.", nil)
 	}

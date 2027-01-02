@@ -29,16 +29,17 @@ func realPath(path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
-	buf := make([]uint16, 512)
+	size := uint32(512)
 	for {
-		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+		buf := make([]uint16, size)
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], size, 0)
 		if err != nil {
 			return "", err
 		}
-		if int(n) <= len(buf) {
+		if n <= size {
 			return trimExtendedPrefix(windows.UTF16ToString(buf[:n])), nil
 		}
-		buf = make([]uint16, n)
+		size = n
 	}
 }
 

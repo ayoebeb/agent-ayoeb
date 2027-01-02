@@ -46,15 +46,15 @@ func TestAFileReachedThroughALinkOutsideIsRefusedAsOutsideNotAsMissing(t *testin
 
 func TestAMemoryFolderThatIsOrLiesBelowALinkCanBeRead(t *testing.T) {
 	base := t.TempDir()
-	real := filepath.Join(base, "echt")
-	if err := os.MkdirAll(filepath.Join(real, "sub"), 0o755); err != nil {
+	resolved := filepath.Join(base, "echt")
+	if err := os.MkdirAll(filepath.Join(resolved, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(real, "sub", "notitie.txt"), []byte("hallo"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(resolved, "sub", "notitie.txt"), []byte("hallo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "schijf")
-	makeLink(t, link, real)
+	makeLink(t, link, resolved)
 	for name, root := range map[string]string{"the folder is the link": link, "the folder lies below the link": filepath.Join(link, "sub")} {
 		file := "notitie.txt"
 		if name == "the folder is the link" {
@@ -91,12 +91,12 @@ func TestPickingAMemoryFolderThatCannotBeReadIsRefusedInPlainDutch(t *testing.T)
 		}
 	}
 	// A folder below a link is accepted and stored as the owner typed it.
-	real := filepath.Join(base, "echt")
-	if err := os.MkdirAll(filepath.Join(real, "sub"), 0o755); err != nil {
+	resolved := filepath.Join(base, "echt")
+	if err := os.MkdirAll(filepath.Join(resolved, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "schijf")
-	makeLink(t, link, real)
+	makeLink(t, link, resolved)
 	below := filepath.Join(link, "sub")
 	if _, err := fx.svc.Update(ctx, UpdateInput{MemoryFolder: &below}); err != nil {
 		t.Fatalf("a folder below a link must be accepted: %v", err)

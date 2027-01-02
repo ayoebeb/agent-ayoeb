@@ -68,8 +68,8 @@ func TestAssistantToolsCallTheDaemonAsTheirOwnSession(t *testing.T) {
 		hits = append(hits, r.Method+" "+r.URL.RequestURI())
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/api/v1/assistant-sessions/chat-1/read":
+		switch r.URL.Path {
+		case "/api/v1/assistant-sessions/chat-1/read":
 			_, _ = w.Write([]byte(`{"text":"inhoud"}`))
 		default:
 			_, _ = w.Write([]byte(`{"removed":true,"id":"n1"}`))

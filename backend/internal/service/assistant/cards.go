@@ -205,7 +205,7 @@ func (s *Service) CardAnswered(ctx context.Context, item domain.StandItem) {
 		detail = strings.TrimSpace(detail[:at])
 	}
 	detail = strings.TrimSpace(detail + failedMarker + " " + reason + ". Kies opnieuw als het nu kan.")
-	card, _, err := s.standSvc().Set(ctx, domain.SessionID(s.SessionID()), standsvc.SetInput{
+	card, _, err := s.standSvc().Set(ctx, s.SessionID(), standsvc.SetInput{
 		ID: item.ID, Group: domain.StandGroupYou, Title: item.Title, Detail: multiLine(detail, maxDetail),
 		Category: item.Category, Due: item.Due, Confirm: true,
 		Options: []domain.StandOption{{Label: YesLabel}, {Label: NoLabel}},

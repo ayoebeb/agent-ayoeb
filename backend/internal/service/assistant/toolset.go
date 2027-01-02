@@ -76,8 +76,14 @@ func CheckToolset(tools, servers []string) error {
 	if len(extra) > 8 {
 		extra = append(extra[:8], fmt.Sprintf("en nog %d", len(extra)-8))
 	}
-	return fmt.Errorf("Dit zat er te veel bij: %s.", strings.Join(extra, ", "))
+	return toolsetError{found: strings.Join(extra, ", ")}
 }
+
+// toolsetError says, in plain Dutch, what a chat had that it may not have. The
+// names come last.
+type toolsetError struct{ found string }
+
+func (e toolsetError) Error() string { return "Dit zat er te veel bij: " + e.found + "." }
 
 // ToolsetReport is called with what a started session reports it can use. It is
 // only called for a session that was launched with the closed toolset. What the

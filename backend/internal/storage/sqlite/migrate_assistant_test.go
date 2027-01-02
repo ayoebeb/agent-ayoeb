@@ -94,6 +94,9 @@ func TestAssistantMigrationKeepsEveryColumnOfEveryCard(t *testing.T) {
 			}
 			out = append(out, fmt.Sprint(columns, values))
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	want := dump()
