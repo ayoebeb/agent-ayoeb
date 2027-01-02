@@ -206,12 +206,12 @@ function SignInRow({ hasAccounts }: { hasAccounts: boolean }) {
 export function MailSection() {
 	const { t } = useTranslation();
 	const { data } = useMail();
-	const { setNotifySender, removeAccount, wipe } = useMailActions();
+	const { setNotifySender, setUnderstandMail, removeAccount, wipe } = useMailActions();
 	const [confirmingWipe, setConfirmingWipe] = useState(false);
 	if (!data) return null;
 
-	const busy = setNotifySender.isPending || removeAccount.isPending || wipe.isPending;
-	const failure = [setNotifySender, removeAccount, wipe].find((m) => m.error)?.error;
+	const busy = setNotifySender.isPending || setUnderstandMail.isPending || removeAccount.isPending || wipe.isPending;
+	const failure = [setNotifySender, setUnderstandMail, removeAccount, wipe].find((m) => m.error)?.error;
 
 	return (
 		<SettingsSection title={t("settings.mail.section")} grouped>
@@ -280,6 +280,14 @@ export function MailSection() {
 							checked={data.notifySender}
 							disabled={busy}
 							onCheckedChange={(on) => setNotifySender.mutate(on)}
+						/>
+					</SettingsRow>
+					<SettingsRow label={t("settings.mail.understand.label")} description={t("settings.mail.understand.description")}>
+						<Switch
+							aria-label={t("settings.mail.understand.label")}
+							checked={data.understandMail}
+							disabled={busy}
+							onCheckedChange={(on) => setUnderstandMail.mutate(on)}
 						/>
 					</SettingsRow>
 				</>

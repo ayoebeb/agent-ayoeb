@@ -28,6 +28,7 @@ import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation"
 import { cn } from "../../lib/utils";
 import { AttachmentThumbnail } from "../chat/StagedAttachmentItems";
 import { StandExplanation } from "./StandExplanation";
+import { UnderstoodMailSummary } from "./UnderstoodMailSummary";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -446,6 +447,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 						</div>
 					) : null}
 					{item.detail ? <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{item.detail}</p> : null}
+					{ownCard && item.id === "mail-understood" ? <UnderstoodMailSummary /> : null}
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} copied={copied} onCopy={showActions ? undefined : copyCommand} /> : null}
 					{item.link && !showActions ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}

@@ -20,6 +20,7 @@ function state(over: Record<string, unknown> = {}) {
 		secureStorage: true,
 		clientConfigured: false,
 		notifySender: true,
+		understandMail: false,
 		accounts: [],
 		keptCount: 0,
 		...over,
@@ -132,6 +133,11 @@ describe("MailSection", () => {
 		expect(screen.getByText("Add another mailbox")).toBeTruthy();
 		await userEvent.click(screen.getByRole("switch", { name: "Show the sender's name in the notice" }));
 		expect(apiMocks.patch).toHaveBeenCalledWith("/api/v1/mail", { body: { notifySender: false } });
+		const understand = screen.getByRole("switch", { name: "Laat je assistent je mail begrijpen" });
+		expect(understand.getAttribute("aria-checked")).toBe("false");
+		expect(screen.getByText(/Codes en mail van banken gaan nooit mee/)).toBeTruthy();
+		await userEvent.click(understand);
+		expect(apiMocks.patch).toHaveBeenCalledWith("/api/v1/mail", { body: { understandMail: true } });
 		await userEvent.click(screen.getAllByRole("button", { name: "Sign out" })[0]);
 		expect(apiMocks.del).toHaveBeenCalledWith("/api/v1/mail/accounts/{accountId}", { params: { path: { accountId: "a1" } } });
 	});
