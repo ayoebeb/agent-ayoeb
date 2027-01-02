@@ -69,14 +69,14 @@ type MailAccountResponse struct {
 
 // MailResponse is what the mail settings page shows. It never holds a secret.
 type MailResponse struct {
-	SecureStorage    bool                  `json:"secureStorage" description:"False when this system cannot keep a sign-in safely. Nothing is read then."`
-	ClientConfigured bool                  `json:"clientConfigured"`
-	ClientHint       string                `json:"clientHint,omitempty" description:"The start of the client id, enough to recognise it."`
-	NotifySender     bool                  `json:"notifySender" description:"Put the sender's name in the notice about a reply."`
-	UnderstandAvailable bool `json:"understandAvailable" description:"False when this app cannot run the chat without tools, so the understand-mail switch does nothing."`
-	UnderstandMail   bool                  `json:"understandMail" description:"The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default."`
-	Accounts         []MailAccountResponse `json:"accounts"`
-	KeptCount        int                   `json:"keptCount" description:"Updates mails (orders, invoices) kept as sender and subject for the morning card."`
+	SecureStorage       bool                  `json:"secureStorage" description:"False when this system cannot keep a sign-in safely. Nothing is read then."`
+	ClientConfigured    bool                  `json:"clientConfigured"`
+	ClientHint          string                `json:"clientHint,omitempty" description:"The start of the client id, enough to recognise it."`
+	NotifySender        bool                  `json:"notifySender" description:"Put the sender's name in the notice about a reply."`
+	UnderstandAvailable bool                  `json:"understandAvailable" description:"False when this app cannot run the chat without tools, so the understand-mail switch does nothing."`
+	UnderstandMail      bool                  `json:"understandMail" description:"The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default."`
+	Accounts            []MailAccountResponse `json:"accounts"`
+	KeptCount           int                   `json:"keptCount" description:"Updates mails (orders, invoices) kept as sender and subject for the morning card."`
 }
 
 // MailClientRequest is the client of the owner's own Google project. The id field

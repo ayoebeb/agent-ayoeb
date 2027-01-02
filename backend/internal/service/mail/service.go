@@ -199,7 +199,7 @@ type State struct {
 	// (the assistant does not run on Claude here); the switch then does nothing.
 	UnderstandAvailable bool
 	Accounts            []AccountView
-	KeptCount      int
+	KeptCount           int
 }
 
 // State reads the page's state.
