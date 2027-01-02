@@ -38,15 +38,18 @@ type Launch struct {
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
-	ReconnectOnly   bool
-	SessionID       domain.SessionID
-	DataDir         string
-	WorkspacePath   string
-	Env             map[string]string
-	Model           string
-	Permissions     ports.PermissionMode
-	SystemPrompt    string
-	DisableTools    bool
+	ReconnectOnly bool
+	SessionID     domain.SessionID
+	DataDir       string
+	WorkspacePath string
+	Env           map[string]string
+	Model         string
+	Permissions   ports.PermissionMode
+	SystemPrompt  string
+	DisableTools  bool
+	// ClosedToolset: the session gets no built-in tool, no other tool server and
+	// none of the user's settings (see ports.ChatMCPServerConfig.ClosedToolset).
+	ClosedToolset   bool
 	ProviderScopeID string
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
@@ -108,6 +111,10 @@ type Config struct {
 	// copy then looks like a mode that flips under the user whenever the
 	// approval choice moves.
 	SuppressSessionModes bool
+	// GuaranteesClosedToolset says the binding can start a session with no tool
+	// beyond the servers AO passes (ports.ChatMCPServerConfig.ClosedToolset). A
+	// binding that cannot refuses such a session instead of starting it loose.
+	GuaranteesClosedToolset bool
 	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
 	// is the whole workspace root through its own process (a shell-executing
 	// agent bound to the session cwd), so multi-repo workspaces' child
@@ -397,6 +404,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		DisableTools:    cfg.DisableTools,
+		ClosedToolset:   ClosedToolset(cfg.MCPServers),
 		ProviderScopeID: cfg.ProviderScopeID,
 	}
 	connectStarted := time.Now()
@@ -564,6 +572,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ProviderScopeID: cfg.ProviderScopeID,
 		ReconnectOnly:   cfg.ReconnectOnly,
+		ClosedToolset:   ClosedToolset(cfg.MCPServers),
 		// The connect below spawns a fresh process, so a resumed conversation's
 		// provider-side history has to be reachable from the new process home.
 		ProviderConversationID: cfg.ProviderConversationID,
@@ -760,6 +769,9 @@ func (d *Driver) connect(
 	cfg LaunchConfig,
 	prepareEnv func(context.Context) (map[string]string, error),
 ) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
+	if err := d.requireClosedToolset(cfg); err != nil {
+		return nil, acpsdk.InitializeResponse{}, nil, err
+	}
 	if cfg.ReconnectOnly && (cfg.DataDir == "" || cfg.SessionID == "") {
 		return nil, acpsdk.InitializeResponse{}, nil, ports.ErrChatHostNotRunning
 	}
@@ -838,10 +850,15 @@ func (d *Driver) initialize(
 	cfg LaunchConfig,
 	proc *process,
 ) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
+	if err := d.requireClosedToolset(cfg); err != nil {
+		return nil, acpsdk.InitializeResponse{}, nil, err
+	}
 	conv := newConversation(
 		proc, d.log, cfg.ProviderScopeID, d.cfg.ClientExtension, d.cfg.ClientExtensionAliases,
 	)
 	conv.harness = d.cfg.Harness
+	conv.closedToolset = cfg.ClosedToolset
+	conv.aoSessionID = cfg.SessionID
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.onAuthRejected = d.cfg.OnAuthRejected
@@ -1158,4 +1175,24 @@ func normalizeACPLoadError(operation string, err error) error {
 		return fmt.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
 	}
 	return normalizeACPError(operation, err)
+}
+
+// ClosedToolset reports whether one of the session's tool servers asks for the
+// closed toolset.
+func ClosedToolset(servers []ports.ChatMCPServerConfig) bool {
+	for _, server := range servers {
+		if server.ClosedToolset {
+			return true
+		}
+	}
+	return false
+}
+
+// requireClosedToolset refuses a closed-toolset session on a binding that cannot
+// keep it closed.
+func (d *Driver) requireClosedToolset(cfg LaunchConfig) error {
+	if cfg.ClosedToolset && !d.cfg.GuaranteesClosedToolset {
+		return fmt.Errorf("%s cannot run a session with a closed set of tools", d.cfg.Harness)
+	}
+	return nil
 }

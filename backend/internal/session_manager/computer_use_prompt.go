@@ -11,6 +11,10 @@ import (
 // computer-use tools. The name is defined once, in config, for the CLI too.
 const envComputerUse = config.EnvComputerUse
 
+// envAssistant on a chat session's `ao mcp` server makes it offer only the
+// personal assistant's tools.
+const envAssistant = config.EnvAssistant
+
 // SetComputerUseEnabled supplies the "Let agents use this computer" setting.
 // While it reports true, new chat sessions get the computer-use tools and
 // standing instruction; sessions already running keep what they started with.

@@ -159,10 +159,11 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				Env:     env,
 			}, nil
 		},
-		ServedModel:    claudeServedModel,
-		SessionMeta:    claudeSessionMeta,
-		SessionMode:    claudeSessionMode,
-		SessionOptions: claudeSessionOptions,
+		ServedModel:             claudeServedModel,
+		SessionMeta:             claudeSessionMeta,
+		GuaranteesClosedToolset: true,
+		SessionMode:             claudeSessionMode,
+		SessionOptions:          claudeSessionOptions,
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
 			return claudeValidateModel(ctx, plugin, model)
 		},
@@ -459,11 +460,17 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 			"type": "preset", "preset": "claude_code", "append": standing,
 		}
 	}
+	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}}
+	if cfg.ClosedToolset {
+		// The init message lists the tools and tool servers the session really
+		// has. AO checks it on every start, resume and turn.
+		rawMessages = append(rawMessages, map[string]string{"type": "system", "subtype": "init"})
+	}
 	// Claude Code starts cycles on its own after an AO turn, for example to answer
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
 	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}},
+		"emitRawSDKMessages": rawMessages,
 	}
 	meta["claudeCode"] = claudeCode
 	// Also per session, so a choice made after the adapter started still applies.
@@ -475,6 +482,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
+	}
+	if cfg.ClosedToolset {
+		applyClosedToolset(options)
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
@@ -631,4 +641,44 @@ func requireNodeVersion(ctx context.Context, node string) error {
 	}
 	nodeVersionsChecked.Store(node, struct{}{})
 	return nil
+}
+
+// closedToolsetServerAllow is the one pattern the closed toolset allows up front:
+// the tools of the `ao` tool server, which offers only what the session is meant
+// to have (cli/mcp_assistant.go).
+const closedToolsetServerAllow = "mcp__ao__*"
+
+// applyClosedToolset sets the Claude Agent SDK options of a session that may
+// use one tool server and nothing else. Each switch is there for a reason:
+//
+//   - tools [] is the exact list of built-in tools: none. No shell, no file
+//     tools, no web.
+//   - strictMcpConfig ignores every MCP server except those passed to the
+//     session (project .mcp.json, user settings, plugins).
+//   - settingSources [] loads no user, project or local settings, so none of the
+//     user's plugins, hooks, skills, permission rules or default permission mode.
+//   - skills [] and plugins [] say the same outright.
+//   - ENABLE_CLAUDEAI_MCP_SERVERS=false turns off the connectors of the signed-in
+//     account (mail, calendar, payments, databases, hosting).
+//   - allowedTools names the one server's tools, so they never ask. Anything
+//     else that reaches a permission request is refused by AO.
+//   - disable-slash-commands drops the commands that would load more.
+//
+// The adapter forces the permission mode from the user's settings, which can be
+// bypassPermissions. That does not matter here: a mode only decides whether a
+// tool that exists is asked about, and no tool outside the list exists.
+func applyClosedToolset(options map[string]any) {
+	options["tools"] = []string{}
+	options["strictMcpConfig"] = true
+	options["settingSources"] = []string{}
+	options["skills"] = []string{}
+	options["plugins"] = []any{}
+	options["allowedTools"] = []string{closedToolsetServerAllow}
+	options["extraArgs"] = map[string]any{"disable-slash-commands": nil}
+	env, _ := options["env"].(map[string]string)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+	options["env"] = env
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { isStandQuestion, standCategory, standItemKey, type StandAutoItem, type StandItem } from "../../renderer/lib/stand-model";
 import { copyText } from "../lib/clipboard";
 import { clearDraft, replyDraftKey, useDraft } from "../lib/drafts";
-import { autoLabel, autoTitle, firstLine } from "../lib/labels";
+import { ASSISTANT_PROJECT_ID, autoLabel, autoTitle, firstLine, senderName } from "../lib/labels";
 import { classifyLink, PC_ONLY_NOTE } from "../lib/links";
 import { hasChat, isUsagePrompt } from "../lib/limit-prompts";
 import { useNav } from "../lib/nav";
@@ -67,8 +67,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	return (
 		<article className="pwa-gr pwa-card" data-card={quiet}>
 			<div className="pwa-pj">
-				<Mark id={item.projectId} name={item.projectName || item.projectId} small />
-				{item.projectName || item.projectId}
+				<Mark id={item.projectId} name={senderName(item)} small />
+				{senderName(item)}
 				<time>{ago(item.updatedAt, now)}</time>
 			</div>
 			<h2>{item.title}</h2>
@@ -147,7 +147,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 					</>
 				)}
 				{item.sessionId ? (
-					<button onClick={() => nav.openChat(item.sessionId, item.projectName || undefined, item.projectId)} type="button">
+					<button onClick={() => (item.projectId === ASSISTANT_PROJECT_ID ? nav.openAssistant() : nav.openChat(item.sessionId, item.projectName || undefined, item.projectId))} type="button">
 						<Icon name="chats" small />
 						Naar de chat
 					</button>
@@ -292,8 +292,8 @@ export function AutoCard({ auto, now }: { auto: StandAutoItem; now: number }) {
 	return (
 		<article className="pwa-gr pwa-card" data-card={auto.key}>
 			<div className="pwa-pj">
-				<Mark id={auto.projectId} name={auto.projectName || auto.projectId} small />
-				{[auto.projectName || auto.projectId, auto.who].filter(Boolean).join(", ")}
+				<Mark id={auto.projectId} name={senderName(auto)} small />
+				{[senderName(auto), auto.who].filter(Boolean).join(", ")}
 				<time>{ago(auto.since ?? undefined, now)}</time>
 			</div>
 			<h2>{autoTitle(auto)}</h2>

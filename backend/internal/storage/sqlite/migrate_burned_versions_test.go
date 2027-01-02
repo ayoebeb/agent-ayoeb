@@ -276,6 +276,9 @@ var shippedMigrations = map[int64]string{
 	20270101023328925: "20270101023328925_live_session_indexes.sql",
 	20261201145148611: "20261201145148611_storage_limits.sql",
 	20270101070426698: "20270101070426698_limit_stop_failed_turn_index.sql",
+	20270101150000000: "20270101150000000_assistant.sql",
+	20270101151500000: "20270101151500000_session_closed_toolset.sql",
+	20270101160000000: "20270101160000000_assistant_captures.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

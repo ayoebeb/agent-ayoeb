@@ -57,6 +57,12 @@ func (c *conversation) RequestPermission(
 	if len(params.Options) == 0 {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
+	c.mu.Lock()
+	closed := c.closedToolset
+	c.mu.Unlock()
+	if closed {
+		return refuseClosedPermission(params.Options), nil
+	}
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
@@ -635,14 +641,31 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	var payload struct {
 		SessionID string `json:"sessionId"`
 		Message   struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
-			State   string `json:"state"`
+			Type       string   `json:"type"`
+			Subtype    string   `json:"subtype"`
+			State      string   `json:"state"`
+			Tools      []string `json:"tools"`
+			MCPServers []struct {
+				Name string `json:"name"`
+			} `json:"mcp_servers"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
+	}
+	if payload.Message.Type == "system" && payload.Message.Subtype == "init" {
+		c.mu.Lock()
+		closed, aoID := c.closedToolset, c.aoSessionID
+		c.mu.Unlock()
+		if closed {
+			servers := make([]string, 0, len(payload.Message.MCPServers))
+			for _, server := range payload.Message.MCPServers {
+				servers = append(servers, server.Name)
+			}
+			reportToolset(aoID, payload.Message.Tools, servers)
+		}
+		return nil
 	}
 	if payload.Message.Type != "system" || payload.Message.Subtype != "session_state_changed" {
 		return nil

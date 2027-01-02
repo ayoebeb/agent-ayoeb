@@ -2,7 +2,14 @@
 const PATHS = {
 	now: <path d="M4 13h4l2 3h4l2-3h4M5.5 5h13L21 13v5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-5z" />,
 	chats: <path d="M4 5.5h16v11H11l-5 4v-4H4z" />,
+	assistant: (
+		<>
+			<path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6z" />
+			<path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+		</>
+	),
 	projects: <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />,
+	more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" strokeWidth="3.4" />,
 	plus: <path d="M12 5v14M5 12h14" />,
 	close: <path d="M6 6l12 12M18 6 6 18" />,
 	back: <path d="m15 5-7 7 7 7" />,

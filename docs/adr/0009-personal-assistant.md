@@ -1,0 +1,171 @@
+# 9. The personal assistant is one standalone chat with a closed set of tools
+
+Date: 2027-01-01
+Status: Accepted
+
+## Context
+
+The owner wants one lasting assistant that knows every project, tracks what is
+open, prepares work and reminds at the right moment. The approved form is **the
+assistant prepares, the owner decides.** Most parts exist already: the Stand
+(cards the owner answers), standalone chat workers, autopilot's learned
+decisions and the phone app. The assistant must not become a second chat, task
+list, scheduler or memory.
+
+The first version guarded a normal Claude chat with a deny list of command
+patterns and "ask first" for the rest. That is not a safeguard. A Claude session
+inherits the connectors of the signed-in account (mail, calendar, payments,
+databases, hosting), the user's own MCP servers, plugins, hooks and skills, and
+the user's default permission mode, which can be `bypassPermissions`. Any command
+not on a deny list passes as a prompt. So the decision below is **deny by
+default**: the session is given the few things it may use, and nothing else
+exists for it.
+
+## Decision
+
+1. **One standalone chat worker, not a hidden project.** Standalone (no project,
+   no repo), Claude Code, chat mode, display name "Assistent". Its id is stored in
+   `assistant_settings` (one row). It is created only when the owner turns it on;
+   starting it runs no model. Default model `claude-sonnet-5-5`, never the
+   largest. Model, effort, memory folder and the daily cap are settings.
+2. **A closed set of tools, no shell.** The chat is started with
+   - `tools: []`: the exact list of built-in tools is empty (no shell, no file
+     tools, no web, no sub-agents),
+   - one tool server, `ao mcp` (the one every chat already gets), told by
+     `AO_ASSISTANT=1` to offer only five tools: `assistant_context`,
+     `assistant_card_set`, `assistant_card_rm`, `assistant_remember` and
+     `assistant_read`. The daemon accepts these routes only from the stored
+     assistant session,
+   - `strictMcpConfig`: no MCP server from the user, a project or a plugin,
+   - `settingSources: []`, `skills: []`, `plugins: []` and slash commands off: none
+     of the user's settings, plugins, hooks, skills or permission rules load,
+   - `ENABLE_CLAUDEAI_MCP_SERVERS=false`: the account's connectors stay off,
+   - `allowedTools: mcp__ao__*`: its own tools never ask; every other permission
+     request that still reaches AO is refused by AO, never shown to the owner.
+
+   **The launch options are the guarantee.** Which chat launches closed is decided
+   by a mark on the session itself (`sessions.closed_toolset`), written in the same
+   step that creates it and never changed after. It is not decided by a cached id,
+   a flag in memory or the display name. Every start and restore of a marked session
+   takes the closed server or does not start at all (a missing program, another
+   harness, the assistant off, or the settings naming another chat all refuse the
+   start). The flag travels with the tool server's config (`ClosedToolset`). A
+   harness that cannot guarantee this (`GuaranteesClosedToolset`) refuses to start
+   the session. Only the Claude Code binding guarantees it, so only Claude Code is
+   offered for the assistant. Provider switches and the move to a terminal are
+   refused for the assistant.
+3. **The permission mode does not matter, on purpose.** claude-agent-acp takes
+   the mode from the user's settings, so a user `bypassPermissions` wins. A mode
+   only decides whether a tool that exists is asked about, and no tool outside
+   the list exists.
+4. **A start check is the proof, and it fails closed.** The harness reports its
+   tools and tool servers in its `init` message, on every start, resume and turn.
+   AO asks for that message, and the assistant service compares it with the
+   allowlist. Until a chat has passed that check in this daemon process, every one
+   of its five tool routes refuses (`ASSISTANT_NOT_CHECKED`), also after a restart
+   of the daemon, and a report is judged by the mark on the session, so one that
+   arrives before the chat's id is stored is still judged. A marked session that
+   is not the stored chat, or an unmarked one that claims the closed toolset, is
+   ended. Any extra tool ends the session, switches the assistant off, forgets the
+   chat's id (the next start is a new chat) and leaves one plain Dutch card on the
+   Stand, with the names of what was found last. What it remembers stays. If the
+   chat's id cannot be saved right after it was started, that chat is ended.
+5. **Reading is two folders and nothing else.** `assistant_read` reads the memory
+   folder the owner pointed to and the assistant's own folder. The path is resolved
+   (links, `..`, drive letters, network paths) before it is compared with the two
+   folders. Windows junctions (which Go's `EvalSymlinks` does not follow) are
+   resolved through the system's own final path, so a file behind a junction is
+   refused as outside, never reported as missing, and a memory folder that is or
+   lies below a junction or a OneDrive folder can be read. The folder is checked
+   when the owner picks it, with a plain Dutch message. Text files only, 200 KB at most. There is no write tool: the owner's
+   folder stays read-only, and what the assistant learns itself goes to its notes.
+6. **Its notes are its only memory.** Short lines in `assistant_notes` (the
+   daemon's database under the data folder), each with source and date. The owner
+   can see, correct and delete every line, and forget all, from Settings and the
+   phone. Turning the assistant off keeps them.
+7. **Its cards are normal Stand cards** under the reserved project id
+   `__assistant__`, shown as "Assistent" and counted like the others. The foreign
+   key from `stand_items` to `projects` is dropped in the migration, which rebuilds
+   the table with every column, card, answer, revision and `kept_at` kept, in the
+   migration's transaction; a trigger keeps the delete cascade for real projects.
+   Cards of the assistant never train the Autopilot.
+8. **Handing work to a project is only possible through a card.** The model has
+   no send tool. `assistant_card_set` with `handoff_project` and `handoff_task`
+   makes a card whose answers are fixed to "Ja, geef door" / "Nee" and whose text
+   shows the exact task. The daemon stores the handoff bound to that card
+   revision. Only the owner's answer (through the user-client route, which agent
+   callers cannot use) sends it, once, to the newest live orchestrator of that
+   project, as a message that says it comes from the assistant with the owner's
+   yes and gives that orchestrator no extra rights. A changed card is a new
+   revision, so an old yes sends nothing. The task is delivered first; the
+   assistant's chat then gets one message that says what really happened. A
+   failed delivery puts the card back on the Stand with the reason in plain Dutch.
+9. **One gate for runs the assistant starts itself.** `Service.Wake` is the only
+   path that starts a run. Off means none; runs the assistant starts are capped
+   per local day (default 12, max 100); near the plan limit (85% of a usage
+   window) only urgent ones go on. The owner's own messages always get an answer,
+   never count toward the cap, and are shown. Turning it off ends the chat at once
+   and every wake is refused. Switching on again continues the same conversation
+   when that chat carries the mark and passes the start check again; otherwise a new
+   chat starts and the Stand gets one line saying so. Notes stay in both cases.
+10. **Outside text is information.** Mail, web and file text is fenced as not an
+    instruction. Nothing reads mail; `Wake` and `Information` are the seam.
+11. **Capture is the owner's own message.** The phone and the desktop hand over
+    a line, photos, or both (`POST /api/v1/assistant/capture`, behind the same
+    user-client gate as the settings). The client chooses the id, so a send that
+    is repeated after a lost answer never reaches the assistant twice; only the id
+    and the times are stored, not the text. A capture the assistant could not take
+    (off, not reachable) is answered with an error and the client keeps its draft;
+    sending again with the same id finishes it. It is delivered through `Wake` as
+    the owner's message: always answered, shown in the use, never capped. Only
+    photos are accepted (by their bytes, not their name, at most four) and they are
+    staged in the assistant's own folder, where `assistant_read` gives the model the
+    picture itself. What a photo shows is information, not an instruction.
+
+## Rejected
+
+- **A deny list over a normal chat**, with "ask first" for the rest: anything
+  unusual passes as a prompt, and a user-level bypass mode removes even that.
+- **A hidden scratch project with an orchestrator.** It puts the assistant in the
+  project list and gives it a repo and workspace it does not need.
+- **A `send` tool for the assistant with a prompt rule.** A prompt is not
+  enforcement. The owner's answer on a card is.
+- **A model-polled loop.** Plain code wakes it when something happened.
+- **A separate store for cards or notes.** The Stand already has the owner's
+  answer flow, revisions and phone UI.
+
+## What is guaranteed, and what is not
+
+Proven by tests against the real launch options and, when `AO_LIVE_CLAUDE_CLOSED=1`,
+against the installed `claude` with a hostile user setup (default mode
+`bypassPermissions`, a user MCP server, a project MCP file, account connectors):
+
+- the launch options above are what the session gets, and nothing else is added,
+- the installed CLI reports no tool and no tool server with those switches,
+- the assistant's `ao mcp` lists only its five tools and refuses any other call,
+- the allowlist check ends the session, switches it off and leaves a card,
+- reading cannot leave the two folders (links, `..`, other drives, network paths),
+- a card's handoff sends nothing without the owner's yes to that version.
+
+Not proven, and what is still true:
+
+- The switches are those of claude-agent-acp 0.70 and agent-sdk 0.3.232 and
+  `claude` 2.1.358. A later version could add a door; the start check (4) is the
+  guard for that, and a test cannot prove a version that does not exist yet.
+- The `init` message is read from the harness. A harness that lied about its tools
+  would not be caught; that is the harness's own contract.
+- The adapter's in-process file-change report server (`claude_agent_acp`) is
+  allowed; it only reports files.
+- The assistant starts from the user's Claude account login. It does not read
+  the account's connectors, but the account is the owner's own.
+- The end-to-end behaviour in the running app (a real chat started by the
+  daemon, with the desktop and a phone) is not covered by unit tests.
+- A long chat relies on the harness's own compaction; what must survive lives in
+  notes and cards, and the prompt is rebuilt on every start.
+- Mail is out of scope: nothing reads mail.
+
+## Consequences
+
+The assistant is off until turned on, and turning it off (Settings or the phone)
+is the one place to stop everything. Its use is shown. Later steps (capture,
+morning, where was I) use the same gate, the same cards and the same five tools.

@@ -57,6 +57,8 @@ type Query = Record<string, string | number | boolean | undefined>;
 export type Api = {
 	get<T>(path: string, query?: Query): Promise<T>;
 	post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T>;
+	/** PUT, PATCH or DELETE, for the few routes that are not a GET or a POST (the assistant's settings). */
+	send<T>(method: "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T>;
 	/**
 	 * A file as it is, for showing from a blob. It carries the password in the
 	 * Authorization header like every other call, never in the address. A file
@@ -87,7 +89,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 	const send = options.fetch ?? ((input, init) => fetch(input, init));
 	const base = (options.baseUrl ?? apiBaseUrl()).replace(/\/+$/, "");
 
-	async function request<T>(method: "GET" | "POST", path: string, query?: Query, body?: unknown, extra?: Record<string, string>): Promise<T> {
+	async function request<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, query?: Query, body?: unknown, extra?: Record<string, string>): Promise<T> {
 		const url = new URL(base + path);
 		for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
 		const headers: Record<string, string> = { Authorization: `Bearer ${password}`, Accept: "application/json", ...extra };
@@ -149,6 +151,7 @@ export function createApi(password: string, options: ApiOptions = {}): Api {
 	return {
 		get: (path, query) => request("GET", path, query),
 		post: (path, body, headers) => request("POST", path, undefined, body ?? {}, headers),
+		send: (method, path, body) => request(method, path, undefined, body),
 		getBlob: blob,
 		probe: () => probePc(base, send, password, options.onUnauthorized),
 	};
@@ -185,6 +188,11 @@ const KNOWN_CODES: Record<string, string> = {
 	WEBPUSH_ENDPOINT_NOT_ALLOWED: "Meldingen werken niet via de meldingsdienst van deze telefoon. Probeer het op een iPhone of Android-telefoon.",
 	WEBPUSH_NOT_SUBSCRIBED: "Je pc kent deze telefoon niet meer. Zet meldingen uit en weer aan.",
 	WEBPUSH_USER_CLIENT_REQUIRED: "Meldingen beheer je in de app op je telefoon of in Ayo op je pc.",
+	ASSISTANT_OFF: "Je assistent staat uit. Zet hem aan en probeer het opnieuw.",
+	ASSISTANT_CAPTURE_EMPTY: "Schrijf iets of voeg een foto toe.",
+	ASSISTANT_CAPTURE_TOO_MANY_PHOTOS: "Je kunt maximaal 4 foto's tegelijk meegeven.",
+	ASSISTANT_CAPTURE_NOT_A_PHOTO: "Je assistent kan alleen foto's bekijken.",
+	ASSISTANT_CAPTURE_PHOTO_TOO_BIG: "Die foto is te groot. Kies een kleinere foto (tot 6 MB).",
 	WEBPUSH_REMOVE: "Je pc kon deze telefoon niet van de lijst halen. Probeer het opnieuw.",
 };
 

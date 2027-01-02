@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { baseRoutes, cleanPhone, signedIn } from "./test-app";
-import { errorReply, fakePc, renderApp, standItem } from "./test-pc";
+import { errorReply, fakePc, message, renderApp, snapshot, standItem } from "./test-pc";
 import { readDraft, replyDraftKey } from "./lib/drafts";
 import { hideToast, showToast, toastNow } from "./lib/toast";
 
@@ -209,13 +209,19 @@ describe("Ongedaan maken blijft staan", () => {
 describe("een mislukt antwoord dat je niet mag missen", () => {
 	it("zegt het ook als je het antwoord vanuit een chat gaf", async () => {
 		signedIn();
-		fakePc({ ...baseRoutes, [ANSWER]: () => errorReply(500, "BOOM", "kapot") });
+		// De kaart hoort zeker bij het bericht van deze chat (zijn beurt), dus de knoppen staan in de chat.
+		const turn = (entry: ReturnType<typeof message>) => ({ ...entry, turnId: "t1" });
+		fakePc({
+			...withStand([ownItem({ sourceSessionId: "kas-orch", sourceTurnId: "t1", options: [{ label: "Mollie", recommended: true }, { label: "Stripe", recommended: false }] })]),
+			"GET /api/v1/sessions/kas-orch/conversation": snapshot([turn(message(1, "user", "Status?")), turn(message(2, "assistant", "Welke provider wil je?"))]),
+			[ANSWER]: () => errorReply(500, "BOOM", "kapot"),
+		});
 		renderApp();
 		const bar = await screen.findByRole("navigation", { name: "Hoofdmenu" }, SLOW);
 		await userEvent.click(within(bar).getByRole("button", { name: /Chats/ }));
 		await userEvent.click(await screen.findByRole("button", { name: /Kassa/ }, SLOW));
 		const chat = await screen.findByRole("dialog", { name: "Kassa" }, SLOW);
-		const group = await within(chat).findByRole("group", { name: "Snelle antwoorden" }, SLOW);
+		const group = await within(chat).findByRole("group", { name: "Antwoord op: Welke provider?" }, SLOW);
 		await userEvent.click(within(group).getByRole("button", { name: "Mollie" }));
 		// Na 5 seconden gaat het weg, mislukt, en dan staat er een melding terwijl je nog in de chat zit.
 		expect(await screen.findByText("Versturen is niet gelukt: Mollie", {}, { timeout: 9000 })).toBeInTheDocument();

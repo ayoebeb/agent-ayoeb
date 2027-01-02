@@ -58,6 +58,8 @@ type APIDeps struct {
 	OrchestratorWaiting controllers.OrchestratorWaitingService
 	// Stand serves the Stand screen: what waits on the user, and what runs.
 	Stand controllers.StandService
+	// Assistant is the owner's personal assistant: its switch, settings and memory.
+	Assistant controllers.AssistantService
 	// Autopilot runs a task to completion without the user: start, stop, the
 	// agent's own commands, and the run log.
 	Autopilot controllers.AutopilotService
@@ -178,6 +180,7 @@ type API struct {
 	notifications          *controllers.NotificationsController
 	orchWaiting            *controllers.OrchestratorWaitingController
 	stand                  *controllers.StandController
+	assistant              *controllers.AssistantController
 	autopilot              *controllers.AutopilotController
 	autopilotLearning      *controllers.AutopilotLearningController
 	reports                *controllers.ReportsController
@@ -255,6 +258,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications:     &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		orchWaiting:       &controllers.OrchestratorWaitingController{Svc: deps.OrchestratorWaiting},
 		stand:             &controllers.StandController{Svc: deps.Stand, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		assistant:         &controllers.AssistantController{Svc: deps.Assistant, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},
@@ -422,6 +426,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.orchWaiting.Register(r)
 			a.stand.Register(r)
+			a.assistant.Register(r)
 			a.autopilot.Register(r)
 			a.autopilotLearning.Register(r)
 			a.reports.Register(r)
@@ -490,6 +495,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 		"/api/v1/sessions/{sessionId}/conversation/steer-or-send",
 		"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit",
 		"/api/v1/reviews/{reviewId}/conversation/messages",
+		"/api/v1/assistant/capture",
 		"/api/v1/stand/projects/{projectId}/items/{itemId}/answer":
 		return true
 	default:

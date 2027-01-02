@@ -122,6 +122,20 @@ type Observer interface {
 	ItemClosed(project domain.ProjectID, id string)
 }
 
+// Assistant is the personal assistant as the Stand sees it: its chat owns the
+// cards under domain.AssistantProjectID, and it hears the owner's answers on them.
+// *assistant.Service satisfies it.
+type Assistant interface {
+	// SessionID is the assistant's chat, empty while it has none.
+	SessionID() domain.SessionID
+	// AnswerNote acts on an answer (it may deliver a task the card asked for) and
+	// returns one line about the real result, which goes in the one message the
+	// assistant's chat gets. It is called before that message is sent.
+	AnswerNote(ctx context.Context, item domain.StandItem, answer string) string
+	// CardAnswered is told about a card answer that was sent.
+	CardAnswered(ctx context.Context, item domain.StandItem)
+}
+
 // Service stores, derives and answers Stand items.
 type Service struct {
 	store Store
@@ -133,6 +147,7 @@ type Service struct {
 	observer Observer
 	// usagePrompts is built after this service, so it is bound by SetUsagePrompts.
 	usagePrompts UsagePrompts
+	assistant    Assistant
 }
 
 // Deps configures a Service.
@@ -195,7 +210,7 @@ func (s *Service) learn(item domain.StandItem, owner domain.SessionID, kind Answ
 	s.mu.RLock()
 	learner := s.learner
 	s.mu.RUnlock()
-	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou {
+	if learner == nil || kind == AnswerDone || item.Group != domain.StandGroupYou || item.ProjectID == domain.AssistantProjectID {
 		return
 	}
 	card := autopilotlearn.CardAnswer{
@@ -209,6 +224,24 @@ func (s *Service) learn(item domain.StandItem, owner domain.SessionID, kind Answ
 		}
 	}
 	learner.RecordCard(card)
+}
+
+// SetAssistant binds the personal assistant, which is built after this service.
+func (s *Service) SetAssistant(a Assistant) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assistant = a
+}
+
+// assistantSession is the assistant's chat, or empty.
+func (s *Service) assistantSession() domain.SessionID {
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a == nil {
+		return ""
+	}
+	return a.SessionID()
 }
 
 func (s *Service) bound() Sessions {
@@ -267,6 +300,46 @@ func (s *Service) Set(ctx context.Context, sessionID domain.SessionID, in SetInp
 	}
 	item.ProjectID, item.SessionID = rec.ProjectID, rec.ID
 	return s.upsert(ctx, item)
+}
+
+// systemOwner marks a notice the app itself put on the Stand. No chat owns it, so
+// it shows while the assistant is off, and the owner clears it with Dismiss.
+const systemOwner domain.SessionID = "system"
+
+// SetNotice puts one plain notice (no options) on the Stand under the assistant's
+// place, without any chat. The mail sign-in uses it for a card that must appear
+// with the assistant switched off.
+func (s *Service) SetNotice(ctx context.Context, in SetInput) (domain.StandItem, error) {
+	if err := validateID(in.ID); err != nil {
+		return domain.StandItem{}, err
+	}
+	in.Group, in.Category, in.Options, in.Confirm, in.Command = domain.StandGroupYou, domain.StandCategoryInfo, nil, false, ""
+	item, err := normalize(in)
+	if err != nil {
+		return domain.StandItem{}, err
+	}
+	item.ProjectID, item.SessionID = domain.AssistantProjectID, systemOwner
+	stored, _, err := s.upsert(ctx, item)
+	return stored, err
+}
+
+// RemoveNotice takes a notice put by SetNotice off the Stand, if it is still there.
+func (s *Service) RemoveNotice(ctx context.Context, id string) error {
+	for range 3 {
+		existing, found, err := s.store.GetStandItem(ctx, domain.AssistantProjectID, id)
+		if err != nil || !found || existing.SessionID != systemOwner {
+			return err
+		}
+		removed, err := s.store.DeleteStandItem(ctx, domain.AssistantProjectID, id, existing.Revision)
+		if err != nil {
+			return err
+		}
+		if removed {
+			s.observe(func(o Observer) { o.ItemClosed(domain.AssistantProjectID, id) })
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *Service) upsert(ctx context.Context, item domain.StandItem) (domain.StandItem, SetOutcome, error) {
@@ -537,6 +610,9 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// terminal hook takes it for a reply to whatever the orchestrator asks by
 	// then.
 	message := Message(item.Title, answer)
+	if note := s.assistantNote(ctx, item, answer); note != "" {
+		message += "\n" + note
+	}
 	if len(in.Attachments) > 0 {
 		refs, err := sessions.StageAttachments(ctx, owner, in.Attachments)
 		if err != nil {
@@ -565,6 +641,7 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 	// Only a sent answer is learned. The card may have been replaced meanwhile:
 	// item is still the version that was answered.
 	s.learn(item, owner, in.Kind, answer)
+	s.tellAssistant(ctx, item)
 	item.Unconfirmed = false
 	if owner != item.SessionID {
 		if err := s.store.SetStandItemOwner(ctx, project, id, in.Revision, owner); err != nil {
@@ -573,6 +650,35 @@ func (s *Service) Answer(ctx context.Context, project domain.ProjectID, id strin
 		item.SessionID = owner
 	}
 	return item, nil
+}
+
+// assistantNote lets the assistant act on an answer to one of its own cards
+// before the chat is told, and returns what really happened.
+func (s *Service) assistantNote(ctx context.Context, item domain.StandItem, answer string) string {
+	if item.ProjectID != domain.AssistantProjectID {
+		return ""
+	}
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a == nil {
+		return ""
+	}
+	return a.AnswerNote(context.WithoutCancel(ctx), item, answer)
+}
+
+// tellAssistant lets the assistant act on an answer to one of its own cards. The
+// owner's answer is the only thing that can trigger what the card asked for.
+func (s *Service) tellAssistant(ctx context.Context, item domain.StandItem) {
+	if item.ProjectID != domain.AssistantProjectID {
+		return
+	}
+	s.mu.RLock()
+	a := s.assistant
+	s.mu.RUnlock()
+	if a != nil {
+		a.CardAnswered(context.WithoutCancel(ctx), item)
+	}
 }
 
 // Dismiss removes the version of an item the owner saw. It sends nothing and
@@ -629,6 +735,16 @@ func notDelivered(err error) bool {
 // liveOwner is the orchestrator an answer goes to: the one that set the item,
 // or the project's current orchestrator when that one ended.
 func (s *Service) liveOwner(ctx context.Context, item domain.StandItem) (domain.SessionID, error) {
+	if item.ProjectID == domain.AssistantProjectID {
+		// Only the assistant's running chat can take an answer to its card, never a
+		// chat that was stopped or switched off, nor the app itself.
+		if id := s.assistantSession(); id != "" {
+			if rec, ok, err := s.store.GetSession(ctx, id); err == nil && ok && !rec.IsTerminated {
+				return id, nil
+			}
+		}
+		return "", apierr.Conflict("STAND_NO_ORCHESTRATOR", "De assistent staat uit. Zet hem eerst aan; deze kaart blijft open staan.", nil)
+	}
 	rec, ok, err := s.store.GetSession(ctx, item.SessionID)
 	if err != nil {
 		return "", fmt.Errorf("stand: read session %s: %w", item.SessionID, err)
@@ -701,6 +817,9 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 			return View{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 		}
 		filter.ProjectID = rec.ProjectID
+		if assistant := s.assistantSession(); assistant != "" && rec.ID == assistant {
+			filter.ProjectID = domain.AssistantProjectID
+		}
 	}
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
@@ -714,6 +833,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (View, error) {
 		}
 		names[domain.ProjectID(p.ID)] = name
 	}
+	// Always named: the assistant's cards stay on the Stand whether or not it runs.
+	names[domain.AssistantProjectID] = domain.AssistantDisplayName
 	all, err := s.store.ListAllSessions(ctx)
 	if err != nil {
 		return View{}, fmt.Errorf("stand: list sessions: %w", err)
@@ -739,6 +860,9 @@ func (s *Service) listItems(ctx context.Context, project domain.ProjectID, names
 		live[rec.ID] = !rec.IsTerminated
 	}
 	current := currentOrchestrators(all)
+	if assistant := s.assistantSession(); assistant != "" && live[assistant] {
+		current[domain.AssistantProjectID] = assistant
+	}
 	now := s.now()
 	out := make([]Item, 0, len(stored))
 	for _, item := range stored {
@@ -746,14 +870,20 @@ func (s *Service) listItems(ctx context.Context, project domain.ProjectID, names
 		if !active || (project != "" && item.ProjectID != project) || expired(item, now) {
 			continue
 		}
-		if !live[item.SessionID] {
+		if !live[item.SessionID] && item.SessionID != systemOwner {
 			// Items pass to the project's next orchestrator, which can update or
-			// remove them; with none, nobody can act and they are not shown.
+			// remove them; with none, nobody can act and they are not shown. The
+			// assistant's cards are the exception: they stay visible while it is off,
+			// stopped or has no chat, so the owner can still read and dismiss them.
+			// Answering one needs the assistant to run (see liveOwner).
 			owner, ok := current[item.ProjectID]
-			if !ok {
+			switch {
+			case ok:
+				item.SessionID = owner
+			case item.ProjectID == domain.AssistantProjectID:
+			default:
 				continue
 			}
-			item.SessionID = owner
 		}
 		if item.SourceSessionID != item.SessionID && item.SourceSessionID != "" {
 			item.SourceSessionID = s.sourceSession(ctx, item)
@@ -785,6 +915,13 @@ func (s *Service) orchestrator(ctx context.Context, id domain.SessionID) (domain
 	}
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if assistant := s.assistantSession(); assistant != "" && rec.ID == assistant {
+		if rec.IsTerminated {
+			return domain.SessionRecord{}, apierr.Conflict("SESSION_TERMINATED", "The assistant session has ended", nil)
+		}
+		rec.ProjectID = domain.AssistantProjectID
+		return rec, nil
 	}
 	if rec.Kind != domain.KindOrchestrator {
 		return domain.SessionRecord{}, apierr.Invalid("NOT_AN_ORCHESTRATOR",

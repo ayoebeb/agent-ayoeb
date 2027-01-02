@@ -1,8 +1,8 @@
 import { createContext, useContext } from "react";
 import type { FileRef } from "./files";
 
-export type Tab = "voorjou" | "chats" | "projecten";
-export const TABS: readonly Tab[] = ["voorjou", "chats", "projecten"];
+export type Tab = "voorjou" | "chats" | "assistent" | "projecten";
+export const TABS: readonly Tab[] = ["voorjou", "chats", "assistent", "projecten"];
 
 /** Een scherm dat van rechts over de tabs komt. Ze stapelen: een chat, een bestand daaruit, een andere chat daaruit. */
 export type PageSpec = { id: number } & (
@@ -15,12 +15,14 @@ export type PageSpec = { id: number } & (
 );
 
 /** Een blad van onder. */
-export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "notifications" } | { kind: "local-page"; url: string };
+export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "notifications" } | { kind: "assistant" } | { kind: "local-page"; url: string };
 
 export type Nav = {
 	tab: Tab;
 	setTab: (tab: Tab) => void;
 	openChat: (sessionId: string, title?: string, projectId?: string) => void;
+	/** De chat van je assistent is het tabblad Assistent: dit sluit wat er bovenop ligt en gaat erheen. */
+	openAssistant: () => void;
 	openProject: (projectId: string) => void;
 	openItem: (key: string) => void;
 	openUsage: () => void;

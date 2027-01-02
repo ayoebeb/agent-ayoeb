@@ -9,7 +9,8 @@ import { NotifyInvite } from "../components/NotifyInvite";
 import { Offline } from "../components/Offline";
 import { Skeleton } from "../components/Skeleton";
 import { isOpenRun, runBadge } from "../lib/autopilot";
-import { autoLabel, autoTitle, categoryLabel } from "../lib/labels";
+import { ASSISTANT_PROJECT_ID, autoLabel, autoTitle, categoryLabel, senderName } from "../lib/labels";
+import { useAssistantSessionId } from "../lib/assistant";
 import { useNav } from "../lib/nav";
 import { useProjects, useWorkers } from "../lib/queries";
 import { useReach } from "../lib/reach";
@@ -24,11 +25,14 @@ export function VoorJou() {
 	const { stand, runs, now, model, data } = useVoorJou();
 	const projects = useProjects();
 	const workers = useWorkers();
+	// Je assistent heeft zijn eigen tabblad: hij staat niet ook nog bij "Loopt nu".
+	const assistantId = useAssistantSessionId();
 	const { online } = useReach();
 	const names = useMemo(() => new Map((projects.data ?? []).map((project) => [project.id, project.name])), [projects.data]);
 	const [first, ...rest] = model.waits;
 	const openRuns = (runs.data ?? []).filter(isOpenRun);
-	const busy = (workers.data ?? []).filter((worker) => statusTone(worker.status) === "working");
+	const busy = (workers.data ?? []).filter((worker) => statusTone(worker.status) === "working" && worker.id !== assistantId);
+	const others = model.others.filter((wait) => wait.type !== "auto" || (wait.auto.sessionId !== assistantId && wait.auto.projectId !== ASSISTANT_PROJECT_ID));
 	const empty = !stand.isPending && !stand.isError && model.waits.length === 0;
 	const unknown = !data && (stand.isPending || stand.isError);
 
@@ -68,10 +72,10 @@ export function VoorJou() {
 					<div className="pwa-gr">
 						{model.info.map((item) => (
 							<button className="pwa-li" key={standItemKey(item)} onClick={() => nav.openItem(standItemKey(item))} type="button">
-								<Mark id={item.projectId} name={item.projectName || item.projectId} />
+								<Mark id={item.projectId} name={senderName(item)} />
 								<span className="pwa-li-x">
 									{item.title}
-									<small>{item.projectName || item.projectId}</small>
+									<small>{senderName(item)}</small>
 								</span>
 								<Icon name="go" small />
 							</button>
@@ -80,7 +84,7 @@ export function VoorJou() {
 				</>
 			) : null}
 
-			{openRuns.length + busy.length + model.others.length > 0 ? (
+			{openRuns.length + busy.length + others.length > 0 ? (
 				<>
 					<h2 className="pwa-h2">Loopt nu</h2>
 					<div className="pwa-gr">
@@ -103,7 +107,7 @@ export function VoorJou() {
 								<time>{running(worker.createdAt, now)}</time>
 							</button>
 						))}
-						{model.others.map((wait) => (
+						{others.map((wait) => (
 							<WaitRow key={wait.key} onOpen={() => (wait.type === "item" ? nav.openItem(wait.key) : wait.auto.sessionId && nav.openChat(wait.auto.sessionId, wait.auto.projectName || undefined, wait.auto.projectId))} wait={wait} />
 						))}
 					</div>
@@ -116,10 +120,10 @@ export function VoorJou() {
 					<div className="pwa-gr">
 						{model.later.map((item) => (
 							<button className="pwa-li" key={standItemKey(item)} onClick={() => nav.openItem(standItemKey(item))} type="button">
-								<Mark id={item.projectId} name={item.projectName || item.projectId} />
+								<Mark id={item.projectId} name={senderName(item)} />
 								<span className="pwa-li-x">
 									{item.title}
-									<small>{item.projectName || item.projectId}</small>
+									<small>{senderName(item)}</small>
 								</span>
 								{item.due ? <time>{dayText(item.due)}</time> : null}
 							</button>
@@ -182,7 +186,7 @@ function Leaving({ wait, now, onDone }: { wait: Wait; now: number; onDone: () =>
 function WaitRow({ wait, onOpen }: { wait: Wait; onOpen: () => void }) {
 	const item = wait.type === "item" ? wait.item : undefined;
 	const auto = wait.type === "auto" ? wait.auto : undefined;
-	const project = item ? item.projectName || item.projectId : (auto?.projectName ?? "");
+	const project = item ? senderName(item) : auto ? senderName(auto) : "";
 	return (
 		<button className="pwa-li" onClick={onOpen} type="button">
 			<Mark id={item?.projectId ?? auto?.projectId ?? ""} name={project} />

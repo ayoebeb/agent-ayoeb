@@ -70,6 +70,9 @@ type SpawnConfig struct {
 	// RequestedOutput is the deliverable the caller asks for. Empty is the ordinary
 	// task flow; artifact adds an artifact-delivery section to the worker prompt.
 	RequestedOutput domain.RequestedOutput
+	// ClosedToolset creates the session marked for the closed toolset (see
+	// domain.SessionRecord.ClosedToolset). Only the personal assistant sets it.
+	ClosedToolset bool
 
 	// DisplayName is the user-facing sidebar label. Empty falls back to the
 	// session id in the read model (e.g. orchestrator sessions).

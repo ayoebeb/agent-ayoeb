@@ -403,6 +403,11 @@ type ChatMCPServerConfig struct {
 	Env     map[string]string
 	URL     string
 	Headers map[string]string
+	// ClosedToolset marks the session's only tool server: the provider starts with
+	// no built-in tools and no other tool server, and it must not load the user's
+	// settings, plugins, hooks, skills or account connectors. Only a driver that
+	// can guarantee that accepts it (Claude Code); another one refuses to start.
+	ClosedToolset bool
 }
 
 // ChatInternalReplayResourceURI is reserved for AO's reconstructed edit context.

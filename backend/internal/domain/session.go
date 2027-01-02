@@ -360,7 +360,11 @@ type SessionRecord struct {
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
-	Metadata        SessionMetadata `json:"-"`
+	// ClosedToolset marks a chat created with the closed toolset (the personal
+	// assistant's). It is written in the insert that creates the session and never
+	// updated, so what the chat may use does not depend on a cache, a flag or a name.
+	ClosedToolset bool            `json:"-"`
+	Metadata      SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
 	// durable cleanup facts with the generation they were written for so a

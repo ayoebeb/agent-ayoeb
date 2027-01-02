@@ -27,6 +27,37 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 	return { body: text.slice(0, match.index), attachments };
 }
 
+// The personal assistant's capture route wraps what the owner handed over before it
+// reaches the chat: a first line "Vastleggen (bron: telefoon, datum: ...)" and, for
+// photos, a closing block "Foto's om te bekijken (...):" with the staged paths. Both
+// are for the assistant, not for the owner, so they are cut off at display time only;
+// the stored text is never changed.
+const CAPTURE_HEADER = /^Vastleggen \(bron: [^,\n)]{1,40}, datum: [^)\n]{1,40}\)(?:\n|$)/;
+const CAPTURE_PHOTO_BLOCK = /(?:^|\n\n)Foto's om te bekijken \([^)\n]{0,200}\):\n((?:- [^\n]+(?:\n|$))+)$/;
+
+/**
+ * What a message shows to the person who wrote it: the words they wrote and their files.
+ * Strips the capture wrapper of the personal assistant, then reads the staged files as
+ * `stagedAttachmentParts` does. Text that only looks like the wrapper (paths that AO did
+ * not stage) stays as it is.
+ */
+export function visibleMessageParts(text: string): { body: string; attachments: string[] } {
+	const header = CAPTURE_HEADER.exec(text);
+	if (!header) return stagedAttachmentParts(text);
+	const rest = text.slice(header[0].length).replace(/^\n+/, "");
+	const block = CAPTURE_PHOTO_BLOCK.exec(rest);
+	if (block?.[1]) {
+		const attachments = block[1]
+			.trimEnd()
+			.split("\n")
+			.map((line) => line.slice(2));
+		if (attachments.length > 0 && attachments.every((path) => STAGED_ATTACHMENT_PATH.test(path))) {
+			return { body: rest.slice(0, block.index), attachments };
+		}
+	}
+	return stagedAttachmentParts(rest);
+}
+
 /**
  * Tell the agent to open the attached files. Mirrors the wording spawn uses for a task
  * brief, so the same instruction reaches the agent whether a file was attached at

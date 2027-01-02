@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "rea
 import { standItemKey } from "../../renderer/lib/stand-model";
 import { cardTransform, labelStrength, leftPlan, rightPlan, shortLabel, swipeVerdict, TILT } from "../lib/deck";
 import { VelocityTracker } from "../lib/gesture";
-import { autoLabel, autoTitle, firstLine } from "../lib/labels";
+import { autoLabel, autoTitle, firstLine, senderName } from "../lib/labels";
 import { LinkScopeContext } from "../lib/open-context";
 import { EDGE_PX } from "../lib/panel";
 import { place, prefersReducedMotion, runFade, runSpring, SPRING_FLICK, SPRING_SMOOTH, type Motion, type Target } from "../lib/motion";
@@ -53,7 +53,7 @@ function DeckFace({ wait, now, detail }: { wait: Wait; now: number; detail: bool
 	const auto = wait.type === "auto" ? wait.auto : undefined;
 	const scope = useMemo(() => ({ sessionId: item?.sessionId || undefined }), [item?.sessionId]);
 	const title = item ? item.title : autoTitle(auto!);
-	const project = item ? item.projectName || item.projectId : auto?.projectName || auto?.projectId || "";
+	const project = item ? senderName(item) : auto ? senderName(auto) : "";
 	return (
 		<>
 			<div className="pwa-pj">

@@ -1,6 +1,15 @@
 import { standCategory, type StandAutoItem, type StandItem } from "../../renderer/lib/stand-model";
 import { isUsagePrompt, usagePromptTitle } from "./limit-prompts";
 
+/** De plek van de kaarten van je eigen assistent: geen project, een afzender. */
+export const ASSISTANT_PROJECT_ID = "__assistant__";
+
+/** Van wie of waar een kaart komt: de naam van het project, of "Assistent" bij de kaarten van je assistent. */
+export function senderName(entry: { projectId: string; projectName?: string }): string {
+	if (entry.projectId === ASSISTANT_PROJECT_ID) return "Assistent";
+	return entry.projectName || entry.projectId;
+}
+
 /** Wat een kaart van je vraagt, in één woord. */
 export function categoryLabel(item: StandItem): string {
 	if (item.group === "others") return "Wacht op iets anders";

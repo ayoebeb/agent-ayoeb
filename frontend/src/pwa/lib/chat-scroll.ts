@@ -83,12 +83,27 @@ export function useChatScroll({ changeKey, prependKey }: { changeKey: string | n
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
-			if (stuck.current) pin();
-			else lastHeight.current = el.scrollHeight;
+			if (stuck.current) {
+				pin();
+				// Iets dat groeit wordt soms pas een beeld later getekend: eind dan opnieuw.
+				window.requestAnimationFrame(() => {
+					if (stuck.current) pin();
+				});
+			} else lastHeight.current = el.scrollHeight;
 		});
 		observer?.observe(el);
 		if (content) observer?.observe(content);
+		// Een foto die klaar is met laden groeit soms pas daarna een beetje (iOS): ook dat telt, en één beeld later nog eens kijken.
+		const onLoad = () => {
+			if (!stuck.current) return;
+			pin();
+			window.requestAnimationFrame(() => {
+				if (stuck.current) pin();
+			});
+		};
+		content?.addEventListener("load", onLoad, true);
 		return () => {
+			content?.removeEventListener("load", onLoad, true);
 			el.removeEventListener("scroll", onScroll);
 			observer?.disconnect();
 		};

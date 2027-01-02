@@ -1602,13 +1602,23 @@ html[data-kb] .pwa-sb {
 	margin: 4px 0;
 	overflow: hidden;
 	border-radius: 14px;
+	background: var(--gr2);
 }
 
-.pwa-inline-image img {
+/* Het vak heeft zijn maat al (FileImage); de foto vult het. */
+.pwa-inline-image img,
+.pwa-bu .pwa-inline-image img {
 	display: block;
-	max-width: 100%;
-	max-height: 320px;
-	border-radius: 14px;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	object-fit: cover;
+	border-radius: 0;
+}
+
+.pwa-inline-wait {
+	opacity: 0.6;
 }
 
 .pwa-inline-note {
@@ -2313,4 +2323,162 @@ html[data-kb] .pwa-sb {
 
 .pwa-uitleg-t[data-full] {
 	max-height: none;
+}
+
+/* ------------------------------------------------------------------ tabblad Assistent: het gesprek */
+
+/* De chat vult het tabblad: de titel blijft staan, de berichten scrollen, het invoervak zit boven de tabbalk. */
+.pwa-root[data-fill] {
+	padding: 52px 0 calc(var(--sb) + 72px);
+}
+
+.pwa-root[data-fill] > .pwa-big {
+	flex: none;
+	padding-bottom: 8px;
+}
+
+.pwa-fill {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	scrollbar-width: none;
+}
+
+.pwa-fill::-webkit-scrollbar {
+	display: none;
+}
+
+.pwa-root[data-fill] .pwa-chat-log {
+	padding-top: 6px;
+}
+
+.pwa-root[data-fill] .pwa-cm {
+	padding-bottom: 8px;
+}
+
+/* Met het toetsenbord open is er geen plaats voor de titel en de tabbalk: het vak rijdt op de toetsen. */
+html[data-kb] .pwa-root[data-fill] {
+	top: var(--pwa-vv-top, 0px);
+	bottom: auto;
+	height: var(--pwa-vv-height, 100%);
+	padding-bottom: 0;
+}
+
+html[data-kb] .pwa-root[data-fill] > .pwa-big {
+	display: none;
+}
+
+html[data-kb] .pwa-base:has(.pwa-root[data-fill]:not([hidden])) :is(.pwa-tb, .pwa-fade) {
+	display: none;
+}
+
+/* Uit: een rustige pagina met één knop. */
+.pwa-aoff {
+	display: grid;
+	gap: 18px;
+	padding: 0 20px 24px;
+}
+
+.pwa-aoff-l {
+	display: grid;
+	gap: 12px;
+	padding: 0 6px;
+	list-style: none;
+	line-height: 1.32;
+}
+
+.pwa-aoff-l li {
+	position: relative;
+	padding-left: 20px;
+}
+
+.pwa-aoff-l li::before {
+	content: "";
+	position: absolute;
+	left: 2px;
+	top: 0.55em;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--ac);
+}
+
+/* Aan, nog niets gezegd: voorbeelden die alleen het vak vullen. */
+.pwa-ex {
+	display: grid;
+	gap: 14px;
+	justify-items: center;
+	padding: 22px 16px 8px;
+	text-align: center;
+	color: var(--mu);
+}
+
+.pwa-ex .pwa-chips {
+	justify-content: center;
+}
+
+/* Een kaart in de chat: de titel opent de hele kaart, de knoppen staan alleen bij het bericht waar ze bij horen. */
+.pwa-cc {
+	align-self: stretch;
+	overflow: hidden;
+	border-radius: 18px;
+	background: var(--gr);
+	box-shadow: inset 0 0 0 1px var(--ln);
+}
+
+.pwa-cc-h {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 56px;
+	padding: 10px 14px;
+	text-align: left;
+}
+
+.pwa-cc-h[data-pressed] {
+	background: var(--gr2);
+}
+
+.pwa-cc-t {
+	flex: 1;
+	display: grid;
+	gap: 2px;
+}
+
+.pwa-cc-t small {
+	font-size: 0.82rem;
+	color: var(--mu);
+}
+
+.pwa-cc-t b {
+	font-weight: 600;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+.pwa-cc .pwa-chips {
+	padding: 0 14px 14px;
+}
+
+/* Over je assistent (het blad). */
+.pwa-sh-h {
+	margin: 22px 0 8px;
+	font-size: 1.05rem;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+.pwa-sh-foot {
+	margin-top: 18px;
+}
+
+.pwa-sure {
+	display: grid;
+	gap: 4px;
+	margin-top: 14px;
+	font-weight: 600;
 }
