@@ -86,6 +86,19 @@ func (m *Manager) RunBackgroundTask(
 	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunBackgroundTask)
 }
 
+// RunNoToolsTask is RunBackgroundTask for a chat with no tool at all, whose own tools
+// are checked before the prompt goes in (service/chat RunNoToolsTask). It runs with id's
+// harness and account and creates no AO session or terminal.
+func (m *Manager) RunNoToolsTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	runner, ok := m.chat.(interface {
+		RunNoToolsTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	})
+	if !ok {
+		return "", ports.ErrChatUnsupported
+	}
+	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunNoToolsTask)
+}
+
 // RunPromptSuggestionTask preserves the requested turn's native context when available.
 func (m *Manager) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turnID, systemPrompt, prompt string) (string, error) {
 	runner, ok := m.chat.(interface {

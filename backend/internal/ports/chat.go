@@ -28,6 +28,9 @@ import (
 var (
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
+	// ErrNoToolsUnchecked means a chat that must have no tools never reported what it
+	// has, so nothing was sent to it.
+	ErrNoToolsUnchecked = errors.New("the tools of the chat were not reported")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
 	// bridge is missing.
 	ErrChatDriverUnavailable = errors.New("chat driver unavailable")
@@ -331,6 +334,13 @@ type ChatStartConfig struct {
 	// DisableTools requests text-only generation for background tasks from
 	// providers that expose a native tool-selection option.
 	DisableTools bool
+	// NoTools starts the session with no tool at all and no tool server, and none of
+	// the user's settings, plugins, hooks, skills or account connectors. Only a driver
+	// that can guarantee that accepts it (Claude Code); another one refuses to start.
+	// OnToolset receives the tools and tool servers the session reports on its init
+	// message. It is a check of this one conversation, never of a stored session.
+	NoTools   bool
+	OnToolset func(tools, servers []string)
 	// SystemPrompt carries AO's standing instructions for the session.
 	SystemPrompt string
 	// ProviderScopeID identifies the AO ownership boundary for opaque provider

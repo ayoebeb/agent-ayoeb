@@ -132,6 +132,10 @@ type conversation struct {
 	// provider asks permission for is outside that list and is refused, and what
 	// the session reports it can use goes to the toolset reporter.
 	closedToolset     bool
+	// noTools: a session with no tool at all. What it reports goes to onToolset, its own
+	// check, and never to the assistant's reporter.
+	noTools           bool
+	onToolset         func(tools, servers []string)
 	aoSessionID       domain.SessionID
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
