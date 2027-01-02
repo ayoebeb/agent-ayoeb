@@ -202,6 +202,13 @@ type AppSetting struct {
 	MinFreeDiskGb                      int64
 }
 
+type AssistantCapture struct {
+	ID          string
+	Source      string
+	CreatedAt   string
+	DeliveredAt sql.NullString
+}
+
 type AssistantHandoff struct {
 	CardID       string
 	CardRevision string
