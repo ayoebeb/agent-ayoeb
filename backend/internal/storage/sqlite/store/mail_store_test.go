@@ -155,3 +155,53 @@ func TestMailStoreKeepsTheAnswersForTheCardAndDropsThemPerThread(t *testing.T) {
 		t.Fatalf("answers go with the mailbox: %+v", list)
 	}
 }
+
+func TestMailUnderstoodQueueResultAndWipe(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 5, 10, 0, 0, 0, time.UTC)
+	if err := s.SaveMailSettings(ctx, domain.MailSettings{NotifySender: true, UnderstandMail: true, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetMailSettings(ctx); !got.UnderstandMail {
+		t.Fatalf("the switch is stored: %+v", got)
+	}
+	if got, _ := newTestStore(t).GetMailSettings(ctx); got.UnderstandMail {
+		t.Fatal("a fresh install has the switch off")
+	}
+	if err := s.SaveMailAccount(ctx, domain.MailAccount{ID: "a1", Email: "one@example.org", RefreshSealed: []byte("r"), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	u := domain.MailUnderstood{AccountID: "a1", MessageID: "m1", Sender: "Karin", Subject: "Offerte", Snippet: "Hoi", ReceivedAt: now}
+	if err := s.AddMailUnderstood(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	old := u
+	old.MessageID, old.ReceivedAt = "m0", now.Add(-72*time.Hour)
+	if err := s.AddMailUnderstood(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropStaleMailUnderstood(ctx, now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.PendingMailUnderstood(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].MessageID != "m1" || pending[0].Snippet != "Hoi" {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if err := s.SaveMailUnderstood(ctx, "a1", "m1", domain.MailCategoryAsk, "Karin wil een offerte."); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ = s.PendingMailUnderstood(ctx, 10); len(pending) != 0 {
+		t.Fatalf("a result leaves the queue: %+v", pending)
+	}
+	done, err := s.ListMailUnderstood(ctx, now.Add(-time.Hour))
+	if err != nil || len(done) != 1 || done[0].Category != domain.MailCategoryAsk || done[0].Summary != "Karin wil een offerte." || done[0].Snippet != "" {
+		t.Fatalf("done = %+v, %v (the first lines are cleared)", done, err)
+	}
+	if err := s.WipeMail(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if done, _ = s.ListMailUnderstood(ctx, time.Time{}); len(done) != 0 {
+		t.Fatalf("wiping the mail removes categories and lines: %+v", done)
+	}
+}

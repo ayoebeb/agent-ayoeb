@@ -52,6 +52,7 @@ func (s *Service) PollAll(ctx context.Context) {
 	if err := s.store.PruneMail(ctx, s.now().AddDate(0, 0, -30), s.now().AddDate(0, 0, -threadKeepDays)); err != nil {
 		s.log.Warn("mail: prune", "err", err)
 	}
+	s.Understand(ctx, false)
 }
 
 func (s *Service) pollOne(ctx context.Context, a domain.MailAccount) {
@@ -291,10 +292,28 @@ func (s *Service) handle(ctx context.Context, a domain.MailAccount, r *Reader, r
 	case Reply:
 		return s.reply(ctx, a, r, ref, sentAt, settings, mayNotify)
 	case Updates:
-		return false, s.keepUpdate(ctx, a, r, ref)
+		if err := s.keepUpdate(ctx, a, r, ref); err != nil {
+			return false, err
+		}
+		return false, s.understandMail(ctx, a, r, ref, settings)
+	case Other:
+		return false, s.understandMail(ctx, a, r, ref, settings)
 	default:
 		return false, nil
 	}
+}
+
+// understandMail queues a mail for the assistant when the owner allowed it. Without
+// the switch nothing here reads more than before.
+func (s *Service) understandMail(ctx context.Context, a domain.MailAccount, r *Reader, ref MessageRef, settings domain.MailSettings) error {
+	if !settings.UnderstandMail || s.runner == nil {
+		return nil
+	}
+	msg, err := r.Message(ctx, ref.ID)
+	if err != nil {
+		return skipMissing(err)
+	}
+	return s.queueUnderstand(ctx, a, msg)
 }
 
 // skipMissing lets a mail that was deleted meanwhile go by; anything else stops the read.

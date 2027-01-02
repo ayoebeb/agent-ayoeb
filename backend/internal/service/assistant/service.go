@@ -513,3 +513,37 @@ func checkMemoryFolder(folder string) error {
 	}
 	return nil
 }
+
+// ReasonMailUnderstand names the short no-tools runs that read mail.
+const ReasonMailUnderstand = "mail-understand"
+
+// Admit is the run gate for a short background run that is not a message of the
+// owner: the assistant must be on and started, the daily cap of automatic runs must
+// have room, the plan limit must not be near, and this kind of run has its own
+// per-day limit inside the cap. It counts the run when it says yes.
+func (s *Service) Admit(ctx context.Context, perDay int) (bool, error) {
+	st, err := s.store.GetAssistantSettings(ctx)
+	if err != nil || !st.Enabled || st.SessionID == "" {
+		return false, err
+	}
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	use, err := s.use(ctx, st)
+	if err != nil {
+		return false, err
+	}
+	if use.Automatic >= st.DailyRunCap || use.NearLimit {
+		return false, nil
+	}
+	runs, err := s.store.AssistantRuns(ctx, use.Day)
+	if err != nil {
+		return false, err
+	}
+	if runs[ReasonMailUnderstand] >= perDay {
+		return false, nil
+	}
+	if err := s.store.AddAssistantRun(ctx, use.Day, ReasonMailUnderstand); err != nil {
+		return false, err
+	}
+	return true, nil
+}

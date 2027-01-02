@@ -34,6 +34,7 @@ func TestLANNeverServesTheMailSettings(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/mail"},
 		{http.MethodPatch, "/api/v1/mail"},
+		{http.MethodGet, "/api/v1/mail/understood"},
 		{http.MethodDelete, "/api/v1/mail"},
 		{http.MethodPut, "/api/v1/mail/client"},
 		{http.MethodPost, "/api/v1/mail/client/check"},

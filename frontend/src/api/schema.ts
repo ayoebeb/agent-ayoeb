@@ -2012,7 +2012,7 @@ export interface paths {
         delete: operations["wipeMail"];
         options?: never;
         head?: never;
-        /** Change a mail setting (the sender's name in the notice) */
+        /** Change a mail setting (the sender's name in the notice, letting the assistant understand mail) */
         patch: operations["updateMail"];
         trace?: never;
     };
@@ -2093,6 +2093,23 @@ export interface paths {
         };
         /** How a sign-in is doing */
         get: operations["getMailSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mail/understood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The mail the assistant looked at in the last days, with its summary line, for the owner only */
+        get: operations["getUnderstoodMail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7490,6 +7507,20 @@ export interface components {
         ControllersSetSessionAutoReviewRequest: {
             enabled: boolean;
         };
+        ControllersUnderstoodMailListResponse: {
+            mails: components["schemas"]["ControllersUnderstoodMailResponse"][];
+        };
+        ControllersUnderstoodMailResponse: {
+            /** @enum {string} */
+            category: "ask" | "pay" | "date" | "delivery" | "info";
+            /** Format: date-time */
+            receivedAt: string;
+            sender: string;
+            /** @description The model's own one-line summary of the mail. It is never on the Stand; show it only to the owner, marked as a summary. */
+            summary?: string;
+            /** @description The line made by code from the category and the sender. This is also what the Stand shows. */
+            text: string;
+        };
         ConversationAccountPayload: {
             authFailureId?: string;
             authMode?: string;
@@ -8778,6 +8809,8 @@ export interface components {
             notifySender: boolean;
             /** @description False when this system cannot keep a sign-in safely. Nothing is read then. */
             secureStorage: boolean;
+            /** @description The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default. */
+            understandMail: boolean;
         };
         MailSignInResponse: {
             id: string;
@@ -10631,6 +10664,7 @@ export interface components {
         };
         UpdateMailRequest: {
             notifySender?: null | boolean;
+            understandMail?: null | boolean;
         };
         UpdateMorningRequest: {
             /** @enum {null|string} */
@@ -18689,6 +18723,62 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getUnderstoodMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersUnderstoodMailListResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

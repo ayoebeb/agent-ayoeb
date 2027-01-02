@@ -42,6 +42,12 @@ type Store interface {
 	AddMailKept(ctx context.Context, k domain.MailKept) error
 	ListMailKept(ctx context.Context, since time.Time) ([]domain.MailKept, error)
 	PruneMail(ctx context.Context, before, threadsBefore time.Time) error
+	AddMailUnderstood(ctx context.Context, u domain.MailUnderstood) error
+	PendingMailUnderstood(ctx context.Context, limit int) ([]domain.MailUnderstood, error)
+	ListMailUnderstood(ctx context.Context, since time.Time) ([]domain.MailUnderstood, error)
+	SaveMailUnderstood(ctx context.Context, account, message string, category domain.MailCategory, summary string) error
+	DropStaleMailUnderstood(ctx context.Context, before time.Time) error
+	ClearMailUnderstood(ctx context.Context) error
 }
 
 // Notifier gives the one calm notice. It follows the existing quiet hours and
@@ -70,8 +76,11 @@ type Deps struct {
 	Transport http.RoundTripper
 	Notifier  Notifier
 	Cards     Cards
-	Clock     func() time.Time
-	Log       *slog.Logger
+	// Runner and Gate let the assistant understand mail (both nil: never).
+	Runner Runner
+	Gate   RunGate
+	Clock  func() time.Time
+	Log    *slog.Logger
 	// PollEvery is how often the mailboxes are read; zero means two minutes.
 	PollEvery time.Duration
 }
@@ -105,11 +114,18 @@ type Service struct {
 	log       *slog.Logger
 	pollEvery time.Duration
 
-	cardMu  sync.Mutex // one card operation at a time (the answers card)
-	mu      sync.Mutex
-	tokens  map[string]cachedToken
-	failing map[string]failure
-	signIn  *signInRun
+	runner Runner
+	gate   RunGate
+
+	understandMu      sync.Mutex // one understanding run at a time
+	lastUnderstand    time.Time
+	understandBackoff time.Time
+	settingsMu        sync.Mutex // switch changes read and write the settings row
+	cardMu            sync.Mutex // one card operation at a time (the answers card)
+	mu                sync.Mutex
+	tokens            map[string]cachedToken
+	failing           map[string]failure
+	signIn            *signInRun
 }
 
 type cachedToken struct {
@@ -140,7 +156,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		store: d.Store, vault: d.Vault, ep: d.Endpoints, hc: newHTTPClient(d.Transport, d.Endpoints),
-		notifier: d.Notifier, cards: d.Cards, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
+		notifier: d.Notifier, cards: d.Cards, runner: d.Runner, gate: d.Gate, now: d.Clock, log: d.Log, pollEvery: d.PollEvery,
 		tokens: map[string]cachedToken{}, failing: map[string]failure{},
 	}
 }
@@ -175,8 +191,10 @@ type State struct {
 	// ClientHint is the start of the client id, enough to recognise it.
 	ClientHint   string
 	NotifySender bool
-	Accounts     []AccountView
-	KeptCount    int
+	// UnderstandMail is the owner's switch for letting the assistant understand mail.
+	UnderstandMail bool
+	Accounts       []AccountView
+	KeptCount      int
 }
 
 // State reads the page's state.
@@ -196,7 +214,7 @@ func (s *Service) State(ctx context.Context) (State, error) {
 	_, sealErr := s.vault.Seal([]byte("probe"))
 	st := State{
 		SecureStorage: sealErr == nil, ClientConfigured: settings.ClientID != "" && len(settings.ClientSecretSealed) > 0,
-		NotifySender: settings.NotifySender, KeptCount: len(kept),
+		NotifySender: settings.NotifySender, UnderstandMail: settings.UnderstandMail, KeptCount: len(kept),
 	}
 	if st.ClientConfigured {
 		st.ClientHint = settings.ClientID[:min(len(settings.ClientID), 8)] + "…"
@@ -433,6 +451,8 @@ func (s *Service) Wipe(ctx context.Context) error {
 	}
 	if s.cards != nil {
 		s.cards.Remove(ctx, answersCardID)
+		s.cards.Remove(ctx, understandCardID)
+		s.cards.Remove(ctx, understandOffCard)
 	}
 	s.cancelSignIn()
 	return s.store.WipeMail(ctx)

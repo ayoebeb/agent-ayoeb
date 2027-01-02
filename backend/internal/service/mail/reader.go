@@ -55,6 +55,10 @@ type Message struct {
 	From       string
 	Subject    string
 	ReceivedAt time.Time
+	// Snippet is the first lines Gmail itself puts in its metadata answer. It is the
+	// only text of the mail that is ever seen, and only used when the owner turned on
+	// "let your assistant understand your mail".
+	Snippet string
 	// Bulk is set for mail that is not from a person: Auto-Submitted (an out-of-office
 	// or other automatic message) or Precedence bulk, list or junk. List-Unsubscribe
 	// does not count: suppliers and webshops put it on real answers.
@@ -215,6 +219,7 @@ func (r *Reader) Message(ctx context.Context, id string) (Message, error) {
 		ThreadID     string   `json:"threadId"`
 		Labels       []string `json:"labelIds"`
 		InternalDate string   `json:"internalDate"`
+		Snippet      string   `json:"snippet"`
 		Payload      struct {
 			Headers []struct {
 				Name  string `json:"name"`
@@ -225,7 +230,7 @@ func (r *Reader) Message(ctx context.Context, id string) (Message, error) {
 	if err := r.get(ctx, "/messages/"+url.PathEscape(id), q, &resp); err != nil {
 		return Message{}, err
 	}
-	m := Message{MessageRef: MessageRef{ID: resp.ID, ThreadID: resp.ThreadID, Labels: resp.Labels}}
+	m := Message{MessageRef: MessageRef{ID: resp.ID, ThreadID: resp.ThreadID, Labels: resp.Labels}, Snippet: resp.Snippet}
 	if ms, err := strconv.ParseInt(resp.InternalDate, 10, 64); err == nil {
 		m.ReceivedAt = time.UnixMilli(ms)
 	}

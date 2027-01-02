@@ -39,6 +39,10 @@ func (f *fakeMailSvc) SetNotifySender(_ context.Context, on bool) error {
 	f.sender = append(f.sender, on)
 	return nil
 }
+func (f *fakeMailSvc) SetUnderstandMail(context.Context, bool) error { return nil }
+func (f *fakeMailSvc) Understood(context.Context) ([]mailsvc.UnderstoodView, error) {
+	return nil, nil
+}
 func (f *fakeMailSvc) BeginSignIn(context.Context) (mailsvc.SignInStart, error) {
 	f.signed++
 	return mailsvc.SignInStart{ID: "s1", URL: "https://accounts.example.org/auth"}, nil

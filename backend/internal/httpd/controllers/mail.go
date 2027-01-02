@@ -18,6 +18,8 @@ type MailService interface {
 	CheckClient(idField, secretField string) []mailsvc.Problem
 	SaveClient(ctx context.Context, idField, secretField string) error
 	SetNotifySender(ctx context.Context, on bool) error
+	SetUnderstandMail(ctx context.Context, on bool) error
+	Understood(ctx context.Context) ([]mailsvc.UnderstoodView, error)
 	BeginSignIn(ctx context.Context) (mailsvc.SignInStart, error)
 	SignInStatus(id string) (mailsvc.SignInState, bool)
 	RemoveAccount(ctx context.Context, id string) error
@@ -38,6 +40,7 @@ func (c *MailController) Register(r chi.Router) {
 	r.Post("/mail/client/check", c.userClient(c.check))
 	r.Put("/mail/client", c.userClient(c.saveClient))
 	r.Patch("/mail", c.userClient(c.update))
+	r.Get("/mail/understood", c.userClient(c.understood))
 	r.Post("/mail/sign-in", c.userClient(c.signIn))
 	r.Get("/mail/sign-in/{signInId}", c.userClient(c.signInStatus))
 	r.Delete("/mail/accounts/{accountId}", c.userClient(c.removeAccount))
@@ -70,6 +73,7 @@ type MailResponse struct {
 	ClientConfigured bool                  `json:"clientConfigured"`
 	ClientHint       string                `json:"clientHint,omitempty" description:"The start of the client id, enough to recognise it."`
 	NotifySender     bool                  `json:"notifySender" description:"Put the sender's name in the notice about a reply."`
+	UnderstandMail   bool                  `json:"understandMail" description:"The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default."`
 	Accounts         []MailAccountResponse `json:"accounts"`
 	KeptCount        int                   `json:"keptCount" description:"Updates mails (orders, invoices) kept as sender and subject for the morning card."`
 }
@@ -94,7 +98,22 @@ type MailCheckResponse struct {
 
 // UpdateMailRequest changes a setting. A field left out stays as it is.
 type UpdateMailRequest struct {
-	NotifySender *bool `json:"notifySender,omitempty"`
+	NotifySender   *bool `json:"notifySender,omitempty"`
+	UnderstandMail *bool `json:"understandMail,omitempty"`
+}
+
+// UnderstoodMailResponse is one mail the assistant looked at, for the owner only.
+type UnderstoodMailResponse struct {
+	Sender     string    `json:"sender"`
+	Category   string    `json:"category" enum:"ask,pay,date,delivery,info"`
+	Text       string    `json:"text" description:"The line made by code from the category and the sender. This is also what the Stand shows."`
+	Summary    string    `json:"summary,omitempty" description:"The model's own one-line summary of the mail. It is never on the Stand; show it only to the owner, marked as a summary."`
+	ReceivedAt time.Time `json:"receivedAt"`
+}
+
+// UnderstoodMailListResponse lists the last days' understood mail.
+type UnderstoodMailListResponse struct {
+	Mails []UnderstoodMailResponse `json:"mails"`
 }
 
 // MailSignInResponse is the address to open to sign in, and the id to ask about.
@@ -136,7 +155,7 @@ func (c *MailController) respondState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := MailResponse{
 		SecureStorage: st.SecureStorage, ClientConfigured: st.ClientConfigured, ClientHint: st.ClientHint,
-		NotifySender: st.NotifySender, KeptCount: st.KeptCount, Accounts: []MailAccountResponse{},
+		NotifySender: st.NotifySender, UnderstandMail: st.UnderstandMail, KeptCount: st.KeptCount, Accounts: []MailAccountResponse{},
 	}
 	for _, a := range st.Accounts {
 		out.Accounts = append(out.Accounts, MailAccountResponse{ID: a.ID, Email: a.Email, Status: string(a.Status), Note: a.Note, CheckedAt: a.CheckedAt})
@@ -194,7 +213,29 @@ func (c *MailController) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.UnderstandMail != nil {
+		if err := c.Svc.SetUnderstandMail(r.Context(), *req.UnderstandMail); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
 	c.respondState(w, r)
+}
+
+func (c *MailController) understood(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r, "GET", "/api/v1/mail/understood") {
+		return
+	}
+	list, err := c.Svc.Understood(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := UnderstoodMailListResponse{Mails: []UnderstoodMailResponse{}}
+	for _, m := range list {
+		out.Mails = append(out.Mails, UnderstoodMailResponse{Sender: m.Sender, Category: string(m.Category), Text: m.Text, Summary: m.Summary, ReceivedAt: m.ReceivedAt})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
 func (c *MailController) signIn(w http.ResponseWriter, r *http.Request) {

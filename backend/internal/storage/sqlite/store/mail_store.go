@@ -20,11 +20,11 @@ func mailTime(s string) time.Time {
 // GetMailSettings returns the mail settings; a fresh install has none and gets the defaults.
 func (s *Store) GetMailSettings(ctx context.Context) (domain.MailSettings, error) {
 	var out domain.MailSettings
-	var notify int
+	var notify, understand int
 	var updated string
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT client_id, client_secret_sealed, notify_sender, updated_at FROM mail_settings WHERE id = 1`).
-		Scan(&out.ClientID, &out.ClientSecretSealed, &notify, &updated)
+		`SELECT client_id, client_secret_sealed, notify_sender, understand_mail, updated_at FROM mail_settings WHERE id = 1`).
+		Scan(&out.ClientID, &out.ClientSecretSealed, &notify, &understand, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.MailSettings{NotifySender: true}, nil
 	}
@@ -32,6 +32,7 @@ func (s *Store) GetMailSettings(ctx context.Context) (domain.MailSettings, error
 		return domain.MailSettings{}, fmt.Errorf("read mail settings: %w", err)
 	}
 	out.NotifySender = notify != 0
+	out.UnderstandMail = understand != 0
 	out.UpdatedAt = mailTime(updated)
 	return out, nil
 }
@@ -40,15 +41,18 @@ func (s *Store) GetMailSettings(ctx context.Context) (domain.MailSettings, error
 func (s *Store) SaveMailSettings(ctx context.Context, in domain.MailSettings) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	notify := 0
+	notify, understand := 0, 0
 	if in.NotifySender {
 		notify = 1
 	}
+	if in.UnderstandMail {
+		understand = 1
+	}
 	if _, err := s.writeDB.ExecContext(ctx,
-		`INSERT INTO mail_settings (id, client_id, client_secret_sealed, notify_sender, updated_at) VALUES (1, ?, ?, ?, ?)
+		`INSERT INTO mail_settings (id, client_id, client_secret_sealed, notify_sender, understand_mail, updated_at) VALUES (1, ?, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET client_id = excluded.client_id, client_secret_sealed = excluded.client_secret_sealed,
-		   notify_sender = excluded.notify_sender, updated_at = excluded.updated_at`,
-		in.ClientID, in.ClientSecretSealed, notify, mailStamp(in.UpdatedAt)); err != nil {
+		   notify_sender = excluded.notify_sender, understand_mail = excluded.understand_mail, updated_at = excluded.updated_at`,
+		in.ClientID, in.ClientSecretSealed, notify, understand, mailStamp(in.UpdatedAt)); err != nil {
 		return fmt.Errorf("save mail settings: %w", err)
 	}
 	return nil
@@ -148,7 +152,7 @@ func (s *Store) WipeMail(ctx context.Context) error {
 		return fmt.Errorf("wipe mail: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, table := range []string{"mail_answers", "mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
+	for _, table := range []string{"mail_answers", "mail_understood", "mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
 		//nolint:gosec // table names come from the fixed list above
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 			return fmt.Errorf("wipe mail %s: %w", table, err)
@@ -317,7 +321,7 @@ func (s *Store) ListMailKept(ctx context.Context, since time.Time) ([]domain.Mai
 func (s *Store) PruneMail(ctx context.Context, before, threadsBefore time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	for _, q := range []string{`DELETE FROM mail_seen WHERE seen_at < ?`, `DELETE FROM mail_kept WHERE received_at < ?`} {
+	for _, q := range []string{`DELETE FROM mail_seen WHERE seen_at < ?`, `DELETE FROM mail_kept WHERE received_at < ?`, `DELETE FROM mail_understood WHERE received_at < ?`} {
 		if _, err := s.writeDB.ExecContext(ctx, q, mailStamp(before)); err != nil {
 			return fmt.Errorf("prune mail: %w", err)
 		}

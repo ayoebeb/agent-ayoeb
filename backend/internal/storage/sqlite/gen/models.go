@@ -603,6 +603,7 @@ type MailSetting struct {
 	ClientSecretSealed []byte
 	NotifySender       int64
 	UpdatedAt          string
+	UnderstandMail     int64
 }
 
 type MailThread struct {
@@ -610,6 +611,17 @@ type MailThread struct {
 	ThreadID  string
 	CreatedAt string
 	SentMs    int64
+}
+
+type MailUnderstood struct {
+	AccountID  string
+	MessageID  string
+	Sender     string
+	Subject    string
+	Snippet    string
+	ReceivedAt string
+	Category   string
+	Summary    string
 }
 
 type ManagedHarnessRelease struct {

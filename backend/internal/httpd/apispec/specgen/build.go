@@ -3199,10 +3199,21 @@ func notificationOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/mail", id: "updateMail", tag: "notifications",
-			summary: "Change a mail setting (the sender's name in the notice)",
+			summary: "Change a mail setting (the sender's name in the notice, letting the assistant understand mail)",
 			reqBody: controllers.UpdateMailRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MailResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/mail/understood", id: "getUnderstoodMail", tag: "notifications",
+			summary: "The mail the assistant looked at in the last days, with its summary line, for the owner only",
+			resps: []respUnit{
+				{http.StatusOK, controllers.UnderstoodMailListResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
