@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -56,22 +57,28 @@ func (s *Store) queryMailUnderstood(ctx context.Context, query string, arg any) 
 func (s *Store) SaveMailUnderstood(ctx context.Context, account, message string, category domain.MailCategory, summary string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx,
-		`UPDATE mail_understood SET category = ?, summary = ?, snippet = '' WHERE account_id = ? AND message_id = ?`,
-		string(category), summary, account, message); err != nil {
-		return fmt.Errorf("save understood mail: %w", err)
-	}
-	return nil
+	// The first lines are cleared with secure_delete on, so they are overwritten in the
+	// file and not left behind as readable text.
+	return s.eraseMail(ctx, true, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx,
+			`UPDATE mail_understood SET category = ?, summary = ?, snippet = '' WHERE account_id = ? AND message_id = ?`,
+			string(category), summary, account, message); err != nil {
+			return fmt.Errorf("save understood mail: %w", err)
+		}
+		return nil
+	})
 }
 
 // ClearMailUnderstood removes every queued and understood mail (the switch went off).
 func (s *Store) ClearMailUnderstood(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_understood`); err != nil {
-		return fmt.Errorf("clear understood mail: %w", err)
-	}
-	return nil
+	return s.eraseMail(ctx, true, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM mail_understood`); err != nil {
+			return fmt.Errorf("clear understood mail: %w", err)
+		}
+		return nil
+	})
 }
 
 // DropStaleMailUnderstood removes mails that waited for a run too long and results
@@ -79,10 +86,12 @@ func (s *Store) ClearMailUnderstood(ctx context.Context) error {
 func (s *Store) DropStaleMailUnderstood(ctx context.Context, pendingBefore, doneBefore time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx,
-		`DELETE FROM mail_understood WHERE (category = '' AND received_at < ?) OR (category <> '' AND received_at < ?)`,
-		mailStamp(pendingBefore), mailStamp(doneBefore)); err != nil {
-		return fmt.Errorf("drop stale mail: %w", err)
-	}
-	return nil
+	return s.eraseMail(ctx, false, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx,
+			`DELETE FROM mail_understood WHERE (category = '' AND received_at < ?) OR (category <> '' AND received_at < ?)`,
+			mailStamp(pendingBefore), mailStamp(doneBefore)); err != nil {
+			return fmt.Errorf("drop stale mail: %w", err)
+		}
+		return nil
+	})
 }

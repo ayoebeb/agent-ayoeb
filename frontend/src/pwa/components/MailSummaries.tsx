@@ -1,20 +1,28 @@
+import { useMemo } from "react";
+import { mailSummaryRows, type MailRows } from "../../renderer/lib/mail-summary-rows";
 import { useMailSummaries } from "../lib/mail-summary";
 
-/** De korte samenvattingen van je mail op de mailkaart, duidelijk als samenvatting gemarkeerd. */
-export function MailSummaries() {
-	const { data } = useMailSummaries(true);
-	const lines = (data ?? []).filter((mail) => mail.summary);
-	if (lines.length === 0) return null;
+/** De mails van de mailkaart als rijen, zoals de rijen van de ochtendkaart: zolang er geen samenvattingen zijn, is er niets. */
+export function useMailRows(enabled: boolean): MailRows {
+	const { data } = useMailSummaries(enabled);
+	return useMemo(() => mailSummaryRows(data), [data]);
+}
+
+/** Eén rij per mail die iets vraagt, betaald wil worden of een datum heeft: de afzender vet, de samenvatting eronder. */
+export function MailSummaries({ rows, more }: MailRows) {
+	if (rows.length === 0) return null;
 	return (
 		<div className="pwa-card-d" data-testid="mail-summaries">
-			<p className="pwa-small">Samenvatting van de mail, door Claude gemaakt</p>
-			<ul>
-				{lines.map((mail, index) => (
+			<ul className="pwa-mail-rows">
+				{rows.map((mail, index) => (
 					<li key={`${mail.receivedAt}:${index}`}>
-						<b>{mail.sender}</b>: {mail.summary}
+						<b>{mail.sender}</b>
+						<span>{mail.summary}</span>
 					</li>
 				))}
 			</ul>
+			{more > 0 ? <p className="pwa-small">en nog {more} andere</p> : null}
+			<p className="pwa-small">Samenvatting door Claude gemaakt</p>
 		</div>
 	);
 }

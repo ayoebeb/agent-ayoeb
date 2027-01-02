@@ -16,7 +16,7 @@ import { pasteImages, usePhotos } from "../lib/use-photos";
 import { ago } from "../lib/time";
 import { Icon } from "./Icon";
 import { LimitSheet } from "./LimitSheet";
-import { MailSummaries } from "./MailSummaries";
+import { MailSummaries, useMailRows } from "./MailSummaries";
 import { Mark } from "./Mark";
 import { MessageText } from "./MessageText";
 import { PhotoPicker, Thumbs } from "./Photos";
@@ -58,6 +58,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const shown = item.options.map((option) => !option.openItem || !opensCards || !allItems || waitingKeys.has(`${item.hostId}:${option.openProject}:${option.openItem}`));
 	// De eigen kaarten van de app (ochtend, opruimen, post, assistent gestopt) hebben geen chat erachter.
 	const own = item.sessionId === "system";
+	// De mailkaart toont per mail een rij met de samenvatting; de regels uit de code staan er alleen als die er niet zijn.
+	const mailRows = useMailRows(own && item.id === "mail-understood");
 	const lessIndex = own ? item.options.findIndex((option) => option.label === "Minder hiervan") : -1;
 	const recommended = item.options.findIndex((option) => option.recommended);
 	const deckIndex = item.options.findIndex((option) => option.deck);
@@ -90,15 +92,15 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 				<time>{ago(item.updatedAt, now)}</time>
 			</div>
 			<h2>{item.title}</h2>
-			{item.detail ? (
-				<div className="pwa-card-d">
+			{item.detail && mailRows.rows.length === 0 ? (
+				<div className={own && item.id === "mail-understood" ? "pwa-card-d pwa-card-lines" : "pwa-card-d"}>
 					<LinkScopeContext.Provider value={scope}>
 						<MessageText text={item.detail} />
 					</LinkScopeContext.Provider>
 				</div>
 			) : null}
 
-			{own && item.id === "mail-understood" ? <MailSummaries /> : null}
+			{own && item.id === "mail-understood" ? <MailSummaries {...mailRows} /> : null}
 
 			{item.command ? (
 				<div className="pwa-code-box">

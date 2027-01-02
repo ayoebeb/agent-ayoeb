@@ -137,28 +137,34 @@ func (s *Store) SetMailAccountState(ctx context.Context, id, historyID string, s
 func (s *Store) DeleteMailAccount(ctx context.Context, id string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_accounts WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("delete mail account: %w", err)
-	}
-	return nil
+	return s.eraseMail(ctx, true, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM mail_accounts WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("delete mail account: %w", err)
+		}
+		return nil
+	})
 }
 
 // WipeMail removes every mailbox, everything kept for them, and the client settings.
 func (s *Store) WipeMail(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	tx, err := s.writeDB.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("wipe mail: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, table := range []string{"mail_answers", "mail_understood", "mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
-		//nolint:gosec // table names come from the fixed list above
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
-			return fmt.Errorf("wipe mail %s: %w", table, err)
+	// The rows are overwritten in the file and the log is truncated, so the text of
+	// the mail is gone from ao.db and ao.db-wal, not only marked free.
+	return s.eraseMail(ctx, true, func(conn *sql.Conn) error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("wipe mail: %w", err)
 		}
-	}
-	return tx.Commit()
+		defer func() { _ = tx.Rollback() }()
+		for _, table := range []string{"mail_answers", "mail_understood", "mail_kept", "mail_seen", "mail_threads", "mail_accounts", "mail_settings"} {
+			//nolint:gosec // table names come from the fixed list above
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+				return fmt.Errorf("wipe mail %s: %w", table, err)
+			}
+		}
+		return tx.Commit()
+	})
 }
 
 // AddMailSent records the owner's mails: a thread with one of them is followed, and
@@ -220,22 +226,28 @@ func (s *Store) ListMailAnswers(ctx context.Context) ([]domain.MailAnswer, error
 func (s *Store) DeleteMailAnswers(ctx context.Context, account, thread string, upTo time.Time) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers WHERE account_id = ? AND thread_id = ? AND at_ms <= ?`, account, thread, upTo.UnixMilli())
-	if err != nil {
-		return 0, fmt.Errorf("delete mail answers: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	var n int64
+	err := s.eraseMail(ctx, false, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `DELETE FROM mail_answers WHERE account_id = ? AND thread_id = ? AND at_ms <= ?`, account, thread, upTo.UnixMilli())
+		if err != nil {
+			return fmt.Errorf("delete mail answers: %w", err)
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return int(n), err
 }
 
 // ClearMailAnswers forgets every kept answer (the owner closed the card).
 func (s *Store) ClearMailAnswers(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers`); err != nil {
-		return fmt.Errorf("clear mail answers: %w", err)
-	}
-	return nil
+	return s.eraseMail(ctx, false, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM mail_answers`); err != nil {
+			return fmt.Errorf("clear mail answers: %w", err)
+		}
+		return nil
+	})
 }
 
 // MailThreadSent says whether the owner has a mail in this thread and when the
@@ -321,18 +333,20 @@ func (s *Store) ListMailKept(ctx context.Context, since time.Time) ([]domain.Mai
 func (s *Store) PruneMail(ctx context.Context, before, threadsBefore time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	for _, q := range []string{`DELETE FROM mail_seen WHERE seen_at < ?`, `DELETE FROM mail_kept WHERE received_at < ?`, `DELETE FROM mail_understood WHERE received_at < ?`} {
-		if _, err := s.writeDB.ExecContext(ctx, q, mailStamp(before)); err != nil {
-			return fmt.Errorf("prune mail: %w", err)
+	return s.eraseMail(ctx, false, func(conn *sql.Conn) error {
+		for _, q := range []string{`DELETE FROM mail_seen WHERE seen_at < ?`, `DELETE FROM mail_kept WHERE received_at < ?`, `DELETE FROM mail_understood WHERE received_at < ?`} {
+			if _, err := conn.ExecContext(ctx, q, mailStamp(before)); err != nil {
+				return fmt.Errorf("prune mail: %w", err)
+			}
 		}
-	}
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_answers WHERE at_ms < ?`, before.UnixMilli()); err != nil {
-		return fmt.Errorf("prune mail answers: %w", err)
-	}
-	// A thread from before the column existed (no time known) goes by when it was learned.
-	if _, err := s.writeDB.ExecContext(ctx, `DELETE FROM mail_threads WHERE (sent_ms > 0 AND sent_ms < ?) OR (sent_ms = 0 AND created_at < ?)`,
-		threadsBefore.UnixMilli(), mailStamp(threadsBefore)); err != nil {
-		return fmt.Errorf("prune mail threads: %w", err)
-	}
-	return nil
+		if _, err := conn.ExecContext(ctx, `DELETE FROM mail_answers WHERE at_ms < ?`, before.UnixMilli()); err != nil {
+			return fmt.Errorf("prune mail answers: %w", err)
+		}
+		// A thread from before the column existed (no time known) goes by when it was learned.
+		if _, err := conn.ExecContext(ctx, `DELETE FROM mail_threads WHERE (sent_ms > 0 AND sent_ms < ?) OR (sent_ms = 0 AND created_at < ?)`,
+			threadsBefore.UnixMilli(), mailStamp(threadsBefore)); err != nil {
+			return fmt.Errorf("prune mail threads: %w", err)
+		}
+		return nil
+	})
 }

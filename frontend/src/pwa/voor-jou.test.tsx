@@ -186,20 +186,59 @@ describe("Voor jou: eigen kaarten van de app", () => {
 });
 
 describe("Voor jou: de mailkaart met samenvattingen", () => {
-	it("toont de samenvatting van Claude gemarkeerd op de mailkaart, niet op andere kaarten", async () => {
-		signedIn();
-		const mail = item({
+	const mailItem = () =>
+		item({
 			projectId: "assistent", projectName: "Assistent", sessionId: "system", id: "mail-understood",
-			title: "Karin Jansen vraagt iets van je", detail: "Karin Jansen vraagt iets van je\nOpen je mail om te kijken.", options: [],
+			title: "Mail die iets van je vraagt", detail: "Karin Jansen vraagt iets van je\nBakker wil betaald worden\nOpen je mail om te kijken.", options: [],
 		});
+	const row = (sender: string, category: string, summary?: string, minute = 0) => ({
+		sender, category, text: `${sender}: ${category}`, ...(summary ? { summary } : {}), receivedAt: `2027-01-05T09:${String(minute).padStart(2, "0")}:00Z`,
+	});
+
+	it("toont per mail die iets vraagt een rij: afzender vet, samenvatting eronder, en de regels uit de code niet", async () => {
+		signedIn();
 		fakePc({
-			...stand([mail]),
-			"GET /api/v1/mail/understood": { mails: [{ sender: "Karin Jansen", category: "ask", text: "Karin Jansen vraagt iets van je", summary: "Karin wil de offerte voor vrijdag.", receivedAt: "2027-01-05T09:00:00Z" }] },
+			...stand([mailItem()]),
+			"GET /api/v1/mail/understood": {
+				mails: [
+					row("Karin Jansen", "ask", "Karin wil de offerte voor vrijdag.", 5),
+					row("Bakker", "pay", "Factuur 2027-003 staat open.", 4),
+					row("Catering", "delivery", "De bestelling komt maandag.", 3),
+					row("Piet", "info", "Alleen de nieuwsbrief.", 2),
+				],
+			},
 		});
 		renderApp();
-		expect(await screen.findByRole("heading", { name: "Karin Jansen vraagt iets van je" })).toBeInTheDocument();
 		expect(await screen.findByText(/Karin wil de offerte voor vrijdag/)).toBeInTheDocument();
-		expect(screen.getByText("Samenvatting van de mail, door Claude gemaakt")).toBeInTheDocument();
+		expect(screen.getByText("Karin Jansen").tagName).toBe("B");
+		expect(screen.getByText(/Factuur 2027-003/)).toBeInTheDocument();
+		// Levering en alleen-informatie horen niet op de kaart.
+		expect(screen.queryByText(/De bestelling komt maandag/)).toBeNull();
+		expect(screen.queryByText(/nieuwsbrief/)).toBeNull();
+		// De regels uit de code staan er niet dubbel bij.
+		expect(screen.queryByText(/Open je mail om te kijken/)).toBeNull();
+		expect(screen.getByText("Samenvatting door Claude gemaakt")).toBeInTheDocument();
+	});
+
+	it("laat hooguit 5 rijen zien en zegt hoeveel er nog zijn", async () => {
+		signedIn();
+		fakePc({
+			...stand([mailItem()]),
+			"GET /api/v1/mail/understood": { mails: Array.from({ length: 7 }, (_, i) => row(`Afzender ${i + 1}`, "ask", `Vraag ${i + 1}`, 30 - i)) },
+		});
+		renderApp();
+		expect(await screen.findByText("Vraag 5")).toBeInTheDocument();
+		expect(screen.queryByText("Vraag 6")).toBeNull();
+		expect(screen.getByText("en nog 2 andere")).toBeInTheDocument();
+	});
+
+	it("toont de regels uit de code met regeleinden als er geen samenvattingen zijn", async () => {
+		signedIn();
+		fakePc({ ...stand([mailItem()]), "GET /api/v1/mail/understood": { mails: [row("Karin Jansen", "ask")] } });
+		const { container } = renderApp();
+		expect(await screen.findByText(/Open je mail om te kijken/)).toBeInTheDocument();
+		expect(container.querySelector(".pwa-card-lines")).not.toBeNull();
+		expect(screen.queryByText("Samenvatting door Claude gemaakt")).toBeNull();
 	});
 
 	it("laat een andere kaart zonder samenvatting en vraagt de route dan niet", async () => {

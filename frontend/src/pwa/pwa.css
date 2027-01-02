@@ -566,6 +566,30 @@ button.pwa-li[data-pressed] {
 	overflow-wrap: anywhere;
 }
 
+/* De regels van de mailkaart komen uit de code met een regeleinde ertussen. */
+.pwa-card-lines {
+	white-space: pre-line;
+}
+
+/* Eén rij per mail: de afzender vet, de samenvatting eronder. */
+.pwa-mail-rows {
+	list-style: none;
+	margin: 0 0 10px;
+	padding: 0;
+	display: grid;
+	gap: 12px;
+}
+
+.pwa-mail-rows li {
+	display: grid;
+	gap: 2px;
+}
+
+.pwa-mail-rows b {
+	color: var(--tx, inherit);
+	font-weight: 650;
+}
+
 .pwa-card-d .pwa-md a,
 .pwa-card-d .pwa-link {
 	color: var(--ac);

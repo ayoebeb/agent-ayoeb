@@ -1,26 +1,33 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useUnderstoodMail } from "../../hooks/useMail";
+import { mailSummaryRows, type MailRows } from "../../lib/mail-summary-rows";
 
 /**
- * The assistant's own one-line summaries of the mail on the mail card. They come from
- * the daemon for this computer's owner only and are never part of the Stand card, so
- * an agent reading the Stand cannot see them. They are marked as a summary.
+ * The mail rows of the mail card (desktop): see `mailSummaryRows`. They come from the daemon
+ * for this computer's owner only and are never part of the Stand card, so an agent reading
+ * the Stand cannot see them. They are marked as a summary.
  */
-export function UnderstoodMailSummary() {
+export function useMailRows(enabled: boolean): MailRows {
+	const { data } = useUnderstoodMail(enabled);
+	return useMemo(() => mailSummaryRows(data), [data]);
+}
+
+export function UnderstoodMailSummary({ rows, more }: MailRows) {
 	const { t } = useTranslation();
-	const { data } = useUnderstoodMail(true);
-	const lines = (data ?? []).filter((mail) => mail.summary);
-	if (lines.length === 0) return null;
+	if (rows.length === 0) return null;
 	return (
-		<div className="flex min-w-0 flex-col gap-1 rounded-md border border-border px-3 py-2" data-testid="understood-mail-summary">
-			<p className="text-caption text-muted-foreground">{t("settings.mail.understood.summary")}</p>
-			<ul className="flex min-w-0 flex-col gap-1">
-				{lines.map((mail, index) => (
-					<li className="break-words text-sm text-foreground" key={`${mail.receivedAt}:${index}`}>
-						<span className="font-medium">{mail.sender}</span>: {mail.summary}
+		<div className="flex min-w-0 flex-col gap-1.5" data-testid="understood-mail-summary">
+			<ul className="flex min-w-0 flex-col gap-2">
+				{rows.map((mail, index) => (
+					<li className="flex min-w-0 flex-col break-words text-sm" key={`${mail.receivedAt}:${index}`}>
+						<span className="font-semibold text-foreground">{mail.sender}</span>
+						<span className="text-muted-foreground">{mail.summary}</span>
 					</li>
 				))}
 			</ul>
+			{more > 0 ? <p className="text-caption text-muted-foreground">{t("settings.mail.understood.more", { count: more })}</p> : null}
+			<p className="text-caption text-muted-foreground">{t("settings.mail.understood.summary")}</p>
 		</div>
 	);
 }
