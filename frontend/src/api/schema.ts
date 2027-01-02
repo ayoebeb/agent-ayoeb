@@ -910,6 +910,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/morning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The morning card: when it comes and how often */
+        get: operations["getMorning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the morning card's time (empty is off) or how often it comes */
+        patch: operations["updateMorning"];
+        trace?: never;
+    };
     "/api/v1/assistant/notes": {
         parameters: {
             query?: never;
@@ -8828,6 +8846,15 @@ export interface components {
             running: boolean;
             supported: boolean;
         };
+        MorningResponse: {
+            /**
+             * @description How often it comes. The card's 'Minder hiervan' button moves this one step down; here the owner sets it back.
+             * @enum {string}
+             */
+            level: "daily" | "every_other_day" | "stopped";
+            /** @description Local time of day as HH:MM. Empty means the morning card is off. */
+            time: string;
+        };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];
         };
@@ -10234,7 +10261,10 @@ export interface components {
             who: string;
         };
         StandOptionResponse: {
+            deck?: boolean;
             label: string;
+            openItem?: string;
+            openProject?: string;
             recommended: boolean;
         };
         StandPRResponse: {
@@ -10567,6 +10597,12 @@ export interface components {
         };
         UpdateMailRequest: {
             notifySender?: null | boolean;
+        };
+        UpdateMorningRequest: {
+            /** @enum {null|string} */
+            level?: "daily" | "every_other_day" | "stopped" | null;
+            /** @description HH:MM, or empty to turn the morning card off. */
+            time?: null | string;
         };
         UpdateOrchestratorWaitingRequest: {
             enabled: null | boolean;
@@ -14025,6 +14061,113 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMorning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MorningResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMorning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMorningRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MorningResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

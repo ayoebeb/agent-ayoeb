@@ -62,6 +62,8 @@ type APIDeps struct {
 	Assistant controllers.AssistantService
 	// Mail is reading the owner's mail: sign-in, settings, wipe.
 	Mail controllers.MailService
+	// Morning is the morning card's settings.
+	Morning controllers.MorningService
 	// Autopilot runs a task to completion without the user: start, stop, the
 	// agent's own commands, and the run log.
 	Autopilot controllers.AutopilotService
@@ -184,6 +186,7 @@ type API struct {
 	stand                  *controllers.StandController
 	assistant              *controllers.AssistantController
 	mail                   *controllers.MailController
+	morning                *controllers.MorningController
 	autopilot              *controllers.AutopilotController
 	autopilotLearning      *controllers.AutopilotLearningController
 	reports                *controllers.ReportsController
@@ -263,6 +266,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		stand:             &controllers.StandController{Svc: deps.Stand, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		assistant:         &controllers.AssistantController{Svc: deps.Assistant, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		mail:              &controllers.MailController{Svc: deps.Mail, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		morning:           &controllers.MorningController{Svc: deps.Morning, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},
@@ -432,6 +436,7 @@ func (a *API) Register(root chi.Router) {
 			a.stand.Register(r)
 			a.assistant.Register(r)
 			a.mail.Register(r)
+			a.morning.Register(r)
 			a.autopilot.Register(r)
 			a.autopilotLearning.Register(r)
 			a.reports.Register(r)

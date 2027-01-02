@@ -43,3 +43,20 @@ func (c mailCards) Remove(ctx context.Context, id string) {
 		c.log.Warn("mail: remove the sign-in card", "err", err)
 	}
 }
+
+// morningNotice hands the one calm good-morning notice to the phone notification
+// engine, which owns quiet hours, bundling and the phone that already shows the
+// card. It says whether the notice was offered; with no phone set up it is not.
+func morningNotice(alerts *standalerts.Engine, id string, open func(context.Context) bool) func(key, title string) bool {
+	return func(key, title string) bool {
+		if alerts == nil {
+			return false
+		}
+		return alerts.Offer(standalerts.Candidate{
+			Key: key, ProjectID: domain.AssistantProjectID, Title: title,
+			Target: standalerts.Target("item", domain.AssistantProjectID, id),
+			Open:   standalerts.CardLink("item", domain.AssistantProjectID, id),
+			StillOpen: open,
+		})
+	}
+}

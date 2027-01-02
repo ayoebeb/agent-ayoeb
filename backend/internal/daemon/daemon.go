@@ -79,6 +79,7 @@ import (
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	mailsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/mail"
+	morningsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/morning"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/permissionmemory"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -1278,6 +1279,22 @@ func Run(buildVersion string) error {
 	})
 	go mailSvc.Run(ctx)
 
+	// The morning card and the weekly "old cards" proposal: plain code, no model.
+	morningSvc := morningsvc.New(morningsvc.Deps{
+		Store: store, Stand: standSvc, Mail: mailSvc,
+		Notify: morningNotice(mailAlerts, morningsvc.CardID, func(c context.Context) bool { return standSvc.NoticeOpen(c, morningsvc.CardID) }),
+		ProjectName: func(c context.Context, id domain.ProjectID) string {
+			project, ok, err := store.GetProject(c, string(id))
+			if err != nil || !ok {
+				return ""
+			}
+			return project.DisplayName
+		},
+		Log: log,
+	})
+	standSvc.SetSystemAnswerer(morningSvc)
+	go morningSvc.Run(ctx)
+
 	// One presence tracker instance shared by APIDeps.Presence (the
 	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster
 	// controller that reads it) — must be the same instance or every device
@@ -1403,6 +1420,7 @@ func Run(buildVersion string) error {
 		Stand:                  standSvc,
 		Assistant:              assistantSvc,
 		Mail:                   mailSvc,
+		Morning:                morningSvc,
 		Autopilot:              autopilotSvc,
 		AutopilotLearning:      autopilotLearningAPI,
 		Reports:                reportSvc,

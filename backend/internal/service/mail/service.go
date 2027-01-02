@@ -207,6 +207,13 @@ func (s *Service) State(ctx context.Context) (State, error) {
 	return st, nil
 }
 
+// Connected says whether at least one mailbox is linked. The morning card uses it
+// to know whether it may show a mail part at all.
+func (s *Service) Connected(ctx context.Context) bool {
+	accounts, err := s.store.ListMailAccounts(ctx)
+	return err == nil && len(accounts) > 0
+}
+
 // CheckClient checks the look of what was pasted, with no network and nothing saved.
 func (s *Service) CheckClient(idField, secretField string) []Problem {
 	_, _, problems := CleanClient(idField, secretField)

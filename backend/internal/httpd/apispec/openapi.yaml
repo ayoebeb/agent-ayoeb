@@ -2284,6 +2284,79 @@ paths:
       summary: Hand the assistant a line or a photo to file
       tags:
       - notifications
+  /api/v1/assistant/morning:
+    get:
+      operationId: getMorning
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MorningResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The morning card: when it comes and how often'
+      tags:
+      - notifications
+    patch:
+      operationId: updateMorning
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMorningRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MorningResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Change the morning card's time (empty is off) or how often it comes
+      tags:
+      - notifications
   /api/v1/assistant/notes:
     delete:
       operationId: forgetAssistantNotes
@@ -25609,6 +25682,24 @@ components:
       - location
       - lastError
       type: object
+    MorningResponse:
+      properties:
+        level:
+          description: How often it comes. The card's 'Minder hiervan' button moves
+            this one step down; here the owner sets it back.
+          enum:
+          - daily
+          - every_other_day
+          - stopped
+          type: string
+        time:
+          description: Local time of day as HH:MM. Empty means the morning card is
+            off.
+          type: string
+      required:
+      - time
+      - level
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -29112,7 +29203,13 @@ components:
       type: object
     StandOptionResponse:
       properties:
+        deck:
+          type: boolean
         label:
+          type: string
+        openItem:
+          type: string
+        openProject:
           type: string
         recommended:
           type: boolean
@@ -29981,6 +30078,22 @@ components:
           type:
           - "null"
           - boolean
+      type: object
+    UpdateMorningRequest:
+      properties:
+        level:
+          enum:
+          - daily
+          - every_other_day
+          - stopped
+          type:
+          - "null"
+          - string
+        time:
+          description: HH:MM, or empty to turn the morning card off.
+          type:
+          - "null"
+          - string
       type: object
     UpdateOrchestratorWaitingRequest:
       properties:
