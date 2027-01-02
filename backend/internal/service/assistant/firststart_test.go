@@ -107,3 +107,20 @@ func TestThePromptSaysAQuestionIsNotATask(t *testing.T) {
 		}
 	}
 }
+
+// A card that asks "Ja, geef door" is a choice: the daemon stores it as decide,
+// whatever category the model sent.
+func TestAHandoffCardIsAlwaysADecision(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	id := fx.enable(t)
+	for _, category := range []domain.StandCategory{domain.StandCategoryDo, domain.StandCategoryInfo, domain.StandCategoryLater, ""} {
+		item, err := fx.svc.SetCard(ctx, id, CardInput{ID: "h", Title: "t", Category: category, HandoffProject: "shop", HandoffTask: "taak"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Category != domain.StandCategoryDecide {
+			t.Fatalf("category %q: stored as %q, want decide", category, item.Category)
+		}
+	}
+}
