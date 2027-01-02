@@ -92,9 +92,9 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) build() {
 	r.svc = New(Deps{Store: r.store, Stand: r.stand, Mail: r.mail,
-		Notify: func(key, title string) bool {
+		Notify: func(key, title string, report func(bool)) {
 			r.notes = append(r.notes, key+"|"+title)
-			return r.notify
+			report(r.notify)
 		},
 		ProjectName: func(_ context.Context, id domain.ProjectID) string { return "Proj-" + string(id) },
 		Clock:       func() time.Time { return r.now }})
@@ -158,7 +158,7 @@ func TestMoreThanThreeThingsShowThree(t *testing.T) {
 	if !c.Options[len(c.Options)-2].Deck {
 		t.Fatal("'Loop ze door' starts the deck")
 	}
-	if len(r.notes) != 1 || !strings.Contains(r.notes[0], "3 dingen wachten op je") {
+	if len(r.notes) != 1 || !strings.Contains(r.notes[0], "5 dingen wachten op je") {
 		t.Fatalf("one calm notice that says why, got %v", r.notes)
 	}
 }
@@ -435,5 +435,38 @@ func TestCleanupDismissesOnlyTheVersionThatWasShownAndOnlyOnYes(t *testing.T) {
 	r2.svc.SystemAnswered(ctx, card, CleanupYes)
 	if len(r2.stand.dismissed) != 2 {
 		t.Fatal("a second yes dismisses nothing more")
+	}
+}
+
+func TestTheNoticeAndTheCardSayTheRealTotal(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < 5; i++ {
+		r.wait(fmt.Sprintf("a%d", i), at(1, 10, i))
+	}
+	r.tick()
+	if !strings.Contains(r.card().Detail, "En nog 2 andere. Loop ze door.") {
+		t.Fatalf("the card says how many more there are: %q", r.card().Detail)
+	}
+	if len(r.notes) != 1 || !strings.Contains(r.notes[0], "5 dingen wachten op je") {
+		t.Fatalf("the notice counts all of them: %v", r.notes)
+	}
+	if r.store.morning.NoticesCount != 1 {
+		t.Fatalf("a delivered notice is counted, got %d", r.store.morning.NoticesCount)
+	}
+	r2 := newRig(t)
+	r2.wait("a", at(1, 10, 0))
+	r2.tick()
+	if strings.Contains(r2.card().Detail, "En nog") {
+		t.Fatalf("nothing more to say: %q", r2.card().Detail)
+	}
+}
+
+func TestACardTitledLikeAButtonGetsNoLine(t *testing.T) {
+	r := newRig(t)
+	r.wait("x", at(1, 9, 0), func(i *domain.StandItem) { i.Title = "Minder hiervan" })
+	r.wait("y", at(1, 9, 1), func(i *domain.StandItem) { i.Title = "loop ze door" })
+	r.tick()
+	if r.stand.sets != 0 {
+		t.Fatalf("with only such cards there is nothing to say: %v", labels(r.card()))
 	}
 }

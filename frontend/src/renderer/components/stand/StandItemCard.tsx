@@ -1,12 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
+import { AlertTriangle, Check, ChevronRight, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
+import { useNavigate } from "@tanstack/react-router";
 import { useStand } from "../../hooks/useStand";
+import { requestStandCard } from "../../lib/stand-open";
 import {
 	answerStandItem,
 	dismissStandItem,
@@ -39,14 +41,12 @@ type Draft = { revision: string; text: string; hadImages?: boolean };
 // can leave the screen the card is on.
 const replyDrafts = new Map<string, Draft>();
 
-/** Bring another card on this screen into view: what a line of the morning card does. */
-function focusStandCard(key: string) {
-	const target = [...document.querySelectorAll<HTMLElement>("[data-stand-key]")].find((element) => element.dataset.standKey === key);
-	target?.scrollIntoView({ block: "center", behavior: "smooth" });
-	target?.querySelector<HTMLElement>("button")?.focus();
-}
 
-type MenuEntry = { key: string; label: string; onSelect: () => void };
+type MenuEntry = { key: string; label: string; onSelect: () => void; /** The app's own cards: a line that opens another card, or the quiet "Minder hiervan". */ kind?: "line" | "less" };
+
+/** The app's own cards (morning, clean-up, mail answers, stopped assistant) have no chat behind them. */
+const OWN_CARD_OWNER = "system";
+const LESS_OF_THIS = "Minder hiervan";
 
 /**
  * One thing that waits on the user: a title, a line of meta, one button and a
@@ -170,6 +170,13 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		() => new Set(stillWaiting.items.filter((entry) => !entry.answeredAt || entry.unconfirmed).map((entry) => standItemKey(entry))),
 		[stillWaiting.items],
 	);
+	const ownCard = item.sessionId === OWN_CARD_OWNER;
+	const navigate = useNavigate();
+	// A line opens that card in its project's Stand: the project board, the Stand view, the card selected.
+	const openLine = (projectId: string, id: string) => {
+		requestStandCard({ hostId: item.hostId, projectId, id });
+		void navigate({ to: "/projects/$projectId", params: { projectId } });
+	};
 	const stale = isStandItemStale(item, now);
 	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
 
@@ -216,8 +223,9 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	const option = (entry: StandItem["options"][number], index: number): MenuEntry => ({
 		key: `option-${index}`,
 		label: entry.label,
+		kind: entry.openItem ? "line" : ownCard && entry.label === LESS_OF_THIS ? "less" : undefined,
 		onSelect: entry.openItem
-			? () => focusStandCard(`${item.hostId}:${entry.openProject}:${entry.openItem}`)
+			? () => openLine(entry.openProject ?? "", entry.openItem ?? "")
 			: () => pick({ kind: "option", option: index }, entry.label),
 	});
 	const optionEntries = item.options.flatMap((entry, index) => {
@@ -242,10 +250,16 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		: [];
 	const link: MenuEntry[] = item.link ? [{ key: "link", label: t("stand.openLink"), onSelect: () => openLink(item.link) }] : [];
 	// What runs or waits on someone else is not answered: it can be read, opened and removed.
-	const all = item.group === "others" ? [...link, dismissEntry] : [...optionEntries, reply, ...done, ...copy, ...link, dismissEntry];
+	// The app's own cards have no chat behind them: no reply, no "done", no explanation.
+	// Lines first, then the answers, the quiet "Minder hiervan" last.
+	const all = item.group === "others"
+		? [...link, dismissEntry]
+		: ownCard
+			? [...optionEntries.filter((entry) => entry.kind === "line"), ...optionEntries.filter((entry) => !entry.kind), ...link, dismissEntry, ...optionEntries.filter((entry) => entry.kind === "less")]
+			: [...optionEntries, reply, ...done, ...copy, ...link, dismissEntry];
 	const recommended = item.options.findIndex((entry) => entry.recommended);
 	const primaryKey = item.group === "others" ? (link.length > 0 ? "link" : "dismiss") : item.options.length > 0
-		? (recommended >= 0 ? `option-${recommended}` : optionEntries[0]?.key ?? "reply")
+		? (recommended >= 0 ? `option-${recommended}` : (ownCard ? optionEntries.find((entry) => !entry.kind)?.key : optionEntries[0]?.key) ?? (ownCard ? "dismiss" : "reply"))
 		: isStandQuestion(item) ? "reply"
 		: copy.length > 0 ? "copy"
 		: link.length > 0 ? "link"
@@ -254,7 +268,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	const primary = all.find((entry) => entry.key === primaryKey);
 	const menu: MenuEntry[] = [
 		...all.filter((entry) => entry.key !== primaryKey),
-		{ key: "explanation", label: t("stand.showExplanation"), onSelect: showExplanation },
+		...(ownCard ? [] : [{ key: "explanation", label: t("stand.showExplanation"), onSelect: showExplanation }]),
 	];
 	// A started reply or confirmation shows what it is about.
 	const expanded = opened || writing || Boolean(pending);
@@ -264,16 +278,17 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 	const actionButton = (entry: MenuEntry) => (
 		<Button
 			aria-expanded={entry.key === "reply" ? writing : undefined}
-			className="h-auto min-h-6 min-w-0 max-w-full shrink whitespace-normal py-0.5 text-left"
+			className={cn("h-auto min-h-6 min-w-0 max-w-full shrink whitespace-normal py-0.5 text-left", entry.kind === "line" && "w-full justify-start")}
 			data-recommended={(entry.key === primaryKey && recommended >= 0) || undefined}
 			disabled={sending}
 			key={entry.key}
 			onClick={entry.onSelect}
 			size="xs"
 			title={entry.key === "link" ? item.link : undefined}
-			variant={entry.key === "dismiss" ? "quiet" : entry.key === primaryKey ? "accent" : "secondary"}
+			variant={entry.kind === "less" ? "link" : entry.kind === "line" || entry.key === "dismiss" ? "quiet" : entry.key === primaryKey ? "accent" : "secondary"}
 		>
 			{entry.label}
+			{entry.kind === "line" ? <ChevronRight aria-hidden="true" className="ml-auto shrink-0" /> : null}
 		</Button>
 	);
 	const meta = [
@@ -422,10 +437,10 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 						<div className="flex w-full min-w-0 flex-col gap-2 rounded-md border border-accent bg-interactive-active px-3 py-2" data-testid="stand-next-action">
 							<div className="min-w-0">
 								<p className="text-caption text-muted-foreground">{t("stand.whatToDo")}</p>
-								<p className="break-words text-sm font-medium text-foreground">{primary?.key === "dismiss" ? t("stand.nothingToDo") : item.title}</p>
+								<p className="break-words text-sm font-medium text-foreground">{primary?.key === "dismiss" && !ownCard ? t("stand.nothingToDo") : item.title}</p>
 							</div>
 							<div className="flex min-w-0 flex-wrap gap-1.5" data-testid="stand-actions">
-								{[...(primary ? [primary] : []), ...all.filter((entry) => entry.key !== primaryKey)].map(actionButton)}
+								{(ownCard ? all : [...(primary ? [primary] : []), ...all.filter((entry) => entry.key !== primaryKey)]).map(actionButton)}
 							</div>
 							{replyBox}
 						</div>
@@ -434,7 +449,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 					{item.who ? <p className="break-words text-caption text-passive">{item.who}</p> : null}
 					{item.command ? <CopyableCommand command={item.command} copied={copied} onCopy={showActions ? undefined : copyCommand} /> : null}
 					{item.link && !showActions ? <ItemLink link={item.link} remoteHost={remoteHost} /> : null}
-					{panel ? null : (
+					{panel || ownCard ? null : (
 						<Button aria-expanded={explaining} className="h-auto px-0" onClick={() => setExplaining(!explaining)} size="xs" variant="link">
 							<MessageSquare aria-hidden="true" className="shrink-0" />
 							{t(explaining ? "stand.hideExplanation" : "stand.showExplanation")}

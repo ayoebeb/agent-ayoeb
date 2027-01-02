@@ -7,6 +7,7 @@ import { useStand } from "../../hooks/useStand";
 import { compactAge } from "../../lib/crew";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
+import { clearStandCardRequest, usePendingStandCard } from "../../lib/stand-open";
 import {
 	dismissStandItem,
 	isStandItemStale,
@@ -78,6 +79,17 @@ export function useStandSelection({ items, auto, now, projectKey }: { items: Sta
 		...model.info.map((item) => ({ item, column: "info" as const })),
 	];
 	const selected = selectedKey ? every.find(({ item }) => standItemKey(item) === selectedKey) : undefined;
+
+	// A line of the morning card asked for a card of this board: select it once it is here.
+	const wanted = usePendingStandCard();
+	useEffect(() => {
+		if (!wanted) return;
+		const hit = every.find(({ item }) => item.hostId === wanted.hostId && item.projectId === wanted.projectId && item.id === wanted.id);
+		if (!hit) return;
+		setSelectedKey(standItemKey(hit.item));
+		clearStandCardRequest(wanted);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- `every` is rebuilt from `model` on each render
+	}, [wanted, model]);
 
 	useEffect(() => {
 		if (!selected) return;

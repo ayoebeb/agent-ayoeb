@@ -50,6 +50,7 @@ import { ProjectTerminationFeedback } from "./SessionTopbarActions";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { StandTab } from "./stand/StandKanban";
 import { BoardViewToggle } from "./BoardViewToggle";
+import { usePendingStandCard } from "../lib/stand-open";
 import { readBoardView, writeBoardView, type BoardView } from "../lib/board-view";
 import { useStand } from "../hooks/useStand";
 import { standProjectKey } from "../lib/stand-board";
@@ -172,6 +173,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// Stand or agents: remembered per project, so the board opens where it was left.
 	const [boardView, setBoardView] = useState<BoardView>(() => readBoardView(scopeKey));
 	useEffect(() => setBoardView(readBoardView(scopeKey)), [scopeKey]);
+	// A line of the morning card that points at a card of this project shows the Stand first.
+	const wantedCard = usePendingStandCard();
+	const wantsStand = Boolean(wantedCard && projectId && wantedCard.projectId === projectId && wantedCard.hostId === (hostId ?? LOCAL_HOST));
+	useEffect(() => {
+		if (wantsStand && boardView !== "stand") setBoardView("stand");
+	}, [wantsStand, boardView]);
 	const chooseBoardView = (view: BoardView) => {
 		setBoardView(view);
 		writeBoardView(scopeKey, view);

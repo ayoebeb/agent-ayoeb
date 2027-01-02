@@ -69,8 +69,9 @@ type Deps struct {
 	Store Store
 	Stand Stand
 	Mail  Mail
-	// Notify offers the one calm notice to the phone engine; true means it was queued.
-	Notify func(key, title string) bool
+	// Notify offers the one calm notice to the phone engine. report says whether a phone
+	// was told (false when no phone is registered); it may come later than the call.
+	Notify func(key, title string, report func(delivered bool))
 	// ProjectName is the display name of a project, or empty.
 	ProjectName func(ctx context.Context, id domain.ProjectID) string
 	Clock       func() time.Time
@@ -82,7 +83,8 @@ type Service struct {
 	store  Store
 	stand  Stand
 	mail   Mail
-	notify func(key, title string) bool
+	notify func(key, title string, report func(delivered bool))
+	counter sync.Mutex
 	name   func(ctx context.Context, id domain.ProjectID) string
 	now    func() time.Time
 	log    *slog.Logger
@@ -211,8 +213,12 @@ func (s *Service) Tick(ctx context.Context) {
 			s.log.Warn("morning: record the day", "err", err)
 			return
 		}
-		if err := s.morning(ctx, &m, now); err != nil {
+		if err := s.morning(ctx, now); err != nil {
 			s.log.Warn("morning: build the card", "err", err)
+		}
+		// The notice may have counted itself: read the state again before going on.
+		if fresh, err := s.store.GetAssistantMorning(ctx); err == nil {
+			m = fresh
 		}
 	}
 	if now.In(time.Local).Weekday() == time.Monday && m.WeeklyDay != today {
@@ -298,22 +304,24 @@ func (s *Service) lineText(ctx context.Context, it domain.StandItem) string {
 }
 
 // morning builds today's card, or takes yesterday's off when there is nothing to say.
-func (s *Service) morning(ctx context.Context, m *domain.AssistantMorning, now time.Time) error {
+func (s *Service) morning(ctx context.Context, now time.Time) error {
 	waiting, err := s.waitsOnOwner(ctx, now)
 	if err != nil {
 		return err
 	}
 	var options []domain.StandOption
 	seen := map[string]bool{}
+	total := 0
 	for _, it := range waiting {
 		text := s.lineText(ctx, it)
-		if seen[strings.ToLower(text)] {
+		// A card whose title is the same as a fixed button would look like that button.
+		if isFixedLabel(text) || isFixedLabel(it.Title) || seen[strings.ToLower(text)] {
 			continue
 		}
 		seen[strings.ToLower(text)] = true
-		options = append(options, domain.StandOption{Label: text, OpenProject: it.ProjectID, OpenItem: it.ID})
-		if len(options) == maxLines {
-			break
+		total++
+		if len(options) < maxLines {
+			options = append(options, domain.StandOption{Label: text, OpenProject: it.ProjectID, OpenItem: it.ID})
 		}
 	}
 	lines := len(options)
@@ -331,6 +339,9 @@ func (s *Service) morning(ctx context.Context, m *domain.AssistantMorning, now t
 	if lines > 0 {
 		detail = append(detail, "Tik op een regel om die kaart te openen.")
 	}
+	if more := total - lines; more > 0 {
+		detail = append(detail, fmt.Sprintf("En nog %d andere. Loop ze door.", more))
+	}
 	if len(mailLines) > 0 {
 		detail = append(detail, "Post van gisteren:")
 		for _, l := range mailLines {
@@ -340,38 +351,64 @@ func (s *Service) morning(ctx context.Context, m *domain.AssistantMorning, now t
 	const title = "Goedemorgen"
 	var push string
 	switch {
-	case lines == 1:
+	case total == 1:
 		push = "Goedemorgen. Eén ding wacht op je."
-	case lines > 1:
-		push = fmt.Sprintf("Goedemorgen. %d dingen wachten op je.", lines)
+	case total > 1:
+		push = fmt.Sprintf("Goedemorgen. %d dingen wachten op je.", total)
 	default:
 		push = "Goedemorgen. Er kwam gisteren post binnen."
 	}
 	if _, _, err := s.stand.SetSystem(ctx, stand.SystemInput{ID: CardID, Category: domain.StandCategoryInfo, Title: title, Detail: strings.Join(detail, "\n"), Options: options}); err != nil {
 		return err
 	}
-	s.pushOnce(ctx, m, now, push)
+	s.pushOnce(ctx, now, push)
 	return nil
 }
 
-// pushOnce offers the calm notice, at most three unrequested notices a day.
-func (s *Service) pushOnce(ctx context.Context, m *domain.AssistantMorning, now time.Time, title string) {
+// isFixedLabel says whether text is the same as one of the card's own buttons.
+func isFixedLabel(text string) bool {
+	text = strings.TrimSpace(text)
+	for _, label := range []string{WalkThrough, LessOfThis, CleanupYes, CleanupNo} {
+		if strings.EqualFold(text, label) {
+			return true
+		}
+	}
+	return false
+}
+
+// pushOnce offers the calm notice, at most three unrequested notices a day. Only a
+// notice that a phone was told about is counted: with no phone registered nothing was
+// sent, so nothing is used up.
+func (s *Service) pushOnce(ctx context.Context, now time.Time, title string) {
 	if s.notify == nil {
 		return
 	}
 	today := dayOf(now)
-	if m.NoticesDay != today {
-		m.NoticesDay, m.NoticesCount = today, 0
-	}
-	if m.NoticesCount >= maxNoticesPerDay {
+	m, err := s.store.GetAssistantMorning(ctx)
+	if err != nil {
 		return
 	}
-	if s.notify("morning:"+today, title) {
-		m.NoticesCount++
-		if err := s.store.SaveAssistantMorning(ctx, *m); err != nil {
+	if m.NoticesDay == today && m.NoticesCount >= maxNoticesPerDay {
+		return
+	}
+	s.notify("morning:"+today, title, func(delivered bool) {
+		if !delivered {
+			return
+		}
+		s.counter.Lock()
+		defer s.counter.Unlock()
+		fresh, err := s.store.GetAssistantMorning(context.WithoutCancel(ctx))
+		if err != nil {
+			return
+		}
+		if fresh.NoticesDay != today {
+			fresh.NoticesDay, fresh.NoticesCount = today, 0
+		}
+		fresh.NoticesCount++
+		if err := s.store.SaveAssistantMorning(context.WithoutCancel(ctx), fresh); err != nil {
 			s.log.Warn("morning: count the notice", "err", err)
 		}
-	}
+	})
 }
 
 // mailLines are up to three senders of invoices, orders or deliveries of the last

@@ -46,17 +46,20 @@ func (c mailCards) Remove(ctx context.Context, id string) {
 
 // morningNotice hands the one calm good-morning notice to the phone notification
 // engine, which owns quiet hours, bundling and the phone that already shows the
-// card. It says whether the notice was offered; with no phone set up it is not.
-func morningNotice(alerts *standalerts.Engine, id string, open func(context.Context) bool) func(key, title string) bool {
-	return func(key, title string) bool {
+// card. report says whether a phone was told: false at once when no phone is
+// registered, so nothing is counted that was not sent.
+func morningNotice(alerts *standalerts.Engine, id string, open func(context.Context) bool) func(key, title string, report func(delivered bool)) {
+	return func(key, title string, report func(delivered bool)) {
 		if alerts == nil {
-			return false
+			report(false)
+			return
 		}
-		return alerts.Offer(standalerts.Candidate{
+		alerts.Offer(standalerts.Candidate{
 			Key: key, ProjectID: domain.AssistantProjectID, Title: title,
-			Target: standalerts.Target("item", domain.AssistantProjectID, id),
-			Open:   standalerts.CardLink("item", domain.AssistantProjectID, id),
+			Target:    standalerts.Target("item", domain.AssistantProjectID, id),
+			Open:      standalerts.CardLink("item", domain.AssistantProjectID, id),
 			StillOpen: open,
+			Report:    report,
 		})
 	}
 }

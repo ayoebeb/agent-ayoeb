@@ -4595,7 +4595,7 @@
 	"settings.assistant.morning.often.label": "How often",
 	"settings.assistant.morning.often.daily": "It comes every morning.",
 	"settings.assistant.morning.often.every_other_day": "It comes every other day, because you pressed “Minder hiervan”. Pick “Every morning” to undo that.",
-	"settings.assistant.morning.often.stopped": "It has stopped, because you pressed “Minder hiervan” twice. Pick “Every morning” to get it back.",
+	"settings.assistant.morning.often.stopped": "It has stopped, because you pressed “Minder hiervan” twice. It also stops the Monday question about old cards. Pick “Every morning” to get it back.",
 	"settings.assistant.morning.level.daily": "Every morning",
 	"settings.assistant.morning.level.every_other_day": "Every other day",
 	"settings.assistant.morning.level.stopped": "Stopped",

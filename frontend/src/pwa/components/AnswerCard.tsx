@@ -55,8 +55,14 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 		[allItems],
 	);
 	const shown = item.options.map((option) => !option.openItem || !opensCards || !allItems || waitingKeys.has(`${item.hostId}:${option.openProject}:${option.openItem}`));
+	// De eigen kaarten van de app (ochtend, opruimen, post, assistent gestopt) hebben geen chat erachter.
+	const own = item.sessionId === "system";
+	const lessIndex = own ? item.options.findIndex((option) => option.label === "Minder hiervan") : -1;
 	const recommended = item.options.findIndex((option) => option.recommended);
-	const primary = recommended >= 0 ? recommended : Math.max(shown.indexOf(true), 0);
+	const deckIndex = item.options.findIndex((option) => option.deck);
+	// Op een eigen kaart is "Loop ze door" de ene blauwe knop; de regels hebben geen hoofdkleur.
+	const plainIndex = item.options.findIndex((option, index) => !option.openItem && !option.deck && index !== lessIndex);
+	const primary = own ? (deckIndex >= 0 ? deckIndex : plainIndex) : recommended >= 0 ? recommended : Math.max(shown.indexOf(true), 0);
 	const quiet = standItemKey(item);
 	const failure = useSendFailure(quiet);
 	// De foto's blijven bewaard (ook als het blad dichtgaat of de kaart even weg is voor Ongedaan maken) tot het antwoord echt is verstuurd.
@@ -119,8 +125,9 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 
 			{others ? null : (
 				<div className="pwa-ops">
+					{own ? item.options.map((option, index) => (shown[index] && option.openItem ? <ItemRow item={item} key={`row:${index}`} option={option} /> : null)) : null}
 					{item.options.map((option, index) =>
-						shown[index] ? (
+						shown[index] && !(own && (option.openItem || index === lessIndex)) ? (
 							<button
 								className="pwa-bt"
 								data-p={index === primary || undefined}
@@ -138,12 +145,12 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 							</button>
 						) : null,
 					)}
-					{item.options.length === 0 && question ? (
+					{!own && item.options.length === 0 && question ? (
 						<button className="pwa-bt" data-p onClick={() => setSheet({ kind: "own" })} type="button">
 							Typ je antwoord
 						</button>
 					) : null}
-					{item.options.length === 0 && !question ? (
+					{!own && item.options.length === 0 && !question ? (
 						<button className="pwa-bt" data-p onClick={() => answer({ kind: "done" }, "Gedaan")} type="button">
 							{standCategory(item) === "info" ? "Gelezen" : "Gedaan"}
 						</button>
@@ -159,7 +166,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 					</button>
 				) : (
 					<>
-						{question ? null : (
+						{question || own ? null : (
 							<button onClick={() => setSheet({ kind: "own" })} type="button">
 								<Icon name="pencil" small />
 								Zelf typen
@@ -171,15 +178,22 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 						</button>
 					</>
 				)}
-				{item.sessionId ? (
-					<button onClick={() => (item.projectId === ASSISTANT_PROJECT_ID ? nav.openAssistant() : nav.openChat(item.sessionId, item.projectName || undefined, item.projectId))} type="button">
+				{item.sessionId && !own ? (
+						<button onClick={() => (item.projectId === ASSISTANT_PROJECT_ID ? nav.openAssistant() : nav.openChat(item.sessionId, item.projectName || undefined, item.projectId))} type="button">
 						<Icon name="chats" small />
 						Naar de chat
 					</button>
 				) : null}
 			</div>
+				{lessIndex >= 0 && shown[lessIndex] ? (
+					<div className="pwa-alt">
+						<button onClick={() => answer({ kind: "option", option: lessIndex }, item.options[lessIndex]!.label)} type="button">
+							{item.options[lessIndex]!.label}
+						</button>
+					</div>
+				) : null}
 
-			{sheet?.kind === "own" ? (
+				{sheet?.kind === "own" ? (
 				<OwnAnswerSheet
 					item={item}
 					onClose={closeSheet}
@@ -336,5 +350,22 @@ export function AutoCard({ auto, now }: { auto: StandAutoItem; now: number }) {
 			</div>
 			{limit ? <LimitSheet item={auto} onClose={() => setLimit(false)} /> : null}
 		</article>
+	);
+}
+
+/** Een regel van een eigen kaart (de ochtendkaart): de titel, het project klein eronder, en een pijl naar die kaart. */
+function ItemRow({ item, option }: { item: StandItem; option: StandItem["options"][number] }) {
+	const nav = useNav();
+	const at = option.label.indexOf(": ");
+	const project = at > 0 ? option.label.slice(0, at) : "";
+	const title = at > 0 ? option.label.slice(at + 2) : option.label;
+	return (
+		<button className="pwa-li" data-plain onClick={() => nav.openItem(`${item.hostId}:${option.openProject}:${option.openItem}`)} type="button">
+			<span className="pwa-li-x">
+				{title}
+				{project ? <small>{project}</small> : null}
+			</span>
+			<Icon name="go" small />
+		</button>
 	);
 }
