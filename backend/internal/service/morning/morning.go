@@ -337,7 +337,8 @@ func (s *Service) morning(ctx context.Context, m *domain.AssistantMorning, now t
 			detail = append(detail, "- "+l)
 		}
 	}
-	title, push := "Goedemorgen", ""
+	const title = "Goedemorgen"
+	var push string
 	switch {
 	case lines == 1:
 		push = "Goedemorgen. Eén ding wacht op je."

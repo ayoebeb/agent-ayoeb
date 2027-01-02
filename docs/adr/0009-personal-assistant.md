@@ -176,6 +176,14 @@ assistant: it works with the assistant switched off, and the model is not involv
 
 Step C2 (filtered mail reaching the assistant through the run gate, in a separate
 short chat) is not part of this step.
+## The morning card (step D)
+
+Plain code builds it; no model is asked and no run is used, so the plan limit never stops it. At the set time (08:00 by default, empty is off) it puts one information card `ochtend` under the app's own project, replacing yesterday's. The card has at most 3 lines, each a button that opens the card it is about (`openProject`/`openItem` on the Stand option), a button that starts the phone's swipe deck (`deck`), and "Minder hiervan". A line whose card is answered disappears when the card is opened. With mail connected it adds up to 3 senders of invoices, orders or deliveries of the last day; never a subject, never a code or bank mail. Nothing to say means no card and no message.
+
+- Once a day: the last day it came is stored before the card is built, so a restart at 08:05 does nothing. A PC that was asleep gives it on waking, until noon (or an hour after a set time past noon), once.
+- Calm: the notice goes through the phone notification engine (quiet hours, bundling, skipped when the phone shows the card), says why, and a stored daily counter (max 3 unrequested notices) stops it. The card itself is always put.
+- "Minder hiervan" steps down: every day, every other day, stopped. Settings shows the state in words and puts it back. The app's own cards are answered in code (`SystemAnswerer`), not by a chat session.
+- Mondays the same window brings "Oude kaarten opruimen?": titles of cards older than 14 days that nobody waits on. Only a yes dismisses, and only the versions shown (revision check); never a card somebody waits on or one set aside for a later day.
 ## Rejected
 
 - **A deny list over a normal chat**, with "ask first" for the rest: anything
