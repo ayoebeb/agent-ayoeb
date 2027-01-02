@@ -676,6 +676,9 @@ const closedToolsetServerAllow = "mcp__ao__*"
 func applyNoTools(options map[string]any) {
 	applyClosedToolset(options)
 	options["allowedTools"] = []string{}
+	// Claude keeps a transcript of every chat under ~/.claude/projects. This chat
+	// holds mail text, so it is not written at all: wiping the mail must remove all.
+	options["persistSession"] = false
 }
 
 func applyClosedToolset(options map[string]any) {

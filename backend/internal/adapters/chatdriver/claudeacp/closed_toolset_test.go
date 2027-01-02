@@ -248,6 +248,9 @@ func TestNoToolsSessionAllowsNothingAndAsksForTheInitMessage(t *testing.T) {
 	if options["strictMcpConfig"] != true {
 		t.Error("strictMcpConfig must be on")
 	}
+	if options["persistSession"] != false {
+		t.Errorf("the chat with mail text must not be written to Claude's disk history: persistSession = %#v", options["persistSession"])
+	}
 	env, _ := options["env"].(map[string]any)
 	if env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" {
 		t.Errorf("account connectors are not switched off: env = %#v", env)
