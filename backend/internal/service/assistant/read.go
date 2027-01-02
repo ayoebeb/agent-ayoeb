@@ -130,8 +130,9 @@ func readFile(roots []string, path string) (ReadResult, error) {
 	if err != nil {
 		return ReadResult{}, apierr.Invalid("ASSISTANT_READ_FAILED", "That file cannot be read", nil)
 	}
-	head = append(head, rest...)
-	data := head
+	data := make([]byte, 0, len(head)+len(rest))
+	data = append(data, head...)
+	data = append(data, rest...)
 	if mime != "" {
 		if len(data) > MaxPhotoBytes {
 			return ReadResult{}, apierr.Invalid("ASSISTANT_READ_TOO_BIG", "That photo is too big to look at", nil)
