@@ -8,6 +8,7 @@ import { hasChat, isUsagePrompt } from "../lib/limit-prompts";
 import { useNav } from "../lib/nav";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useAnswering, type Answer } from "../lib/answering";
+import { useStand } from "../lib/queries";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { showToast } from "../lib/toast";
 import { registerFailureLine, useSendFailure, type SendFailure } from "../lib/undo-send";
@@ -45,7 +46,17 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const link = classifyLink(item.link);
 	const others = item.group === "others";
 	const question = isStandQuestion(item) && item.options.length === 0;
-	const primary = primaryOption(item);
+	// The app's own cards (the morning card) have lines that open another card; a line
+	// whose card is answered or gone disappears once the card is opened.
+	const opensCards = item.options.some((option) => option.openItem);
+	const allItems = useStand().data?.items;
+	const waitingKeys = useMemo(
+		() => new Set((allItems ?? []).filter((entry) => !entry.answeredAt || entry.unconfirmed).map((entry) => standItemKey(entry))),
+		[allItems],
+	);
+	const shown = item.options.map((option) => !option.openItem || !opensCards || !allItems || waitingKeys.has(`${item.hostId}:${option.openProject}:${option.openItem}`));
+	const recommended = item.options.findIndex((option) => option.recommended);
+	const primary = recommended >= 0 ? recommended : Math.max(shown.indexOf(true), 0);
 	const quiet = standItemKey(item);
 	const failure = useSendFailure(quiet);
 	// De foto's blijven bewaard (ook als het blad dichtgaat of de kaart even weg is voor Ongedaan maken) tot het antwoord echt is verstuurd.
@@ -108,11 +119,25 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 
 			{others ? null : (
 				<div className="pwa-ops">
-					{item.options.map((option, index) => (
-						<button className="pwa-bt" data-p={index === primary || undefined} key={`${index}:${option.label}`} onClick={() => answer({ kind: "option", option: index }, option.label)} type="button">
-							{option.label}
-						</button>
-					))}
+					{item.options.map((option, index) =>
+						shown[index] ? (
+							<button
+								className="pwa-bt"
+								data-p={index === primary || undefined}
+								key={`${index}:${option.label}`}
+								onClick={() =>
+									option.deck
+										? nav.openDeck()
+										: option.openItem
+											? nav.openItem(`${item.hostId}:${option.openProject}:${option.openItem}`)
+											: answer({ kind: "option", option: index }, option.label)
+								}
+								type="button"
+							>
+								{option.label}
+							</button>
+						) : null,
+					)}
 					{item.options.length === 0 && question ? (
 						<button className="pwa-bt" data-p onClick={() => setSheet({ kind: "own" })} type="button">
 							Typ je antwoord

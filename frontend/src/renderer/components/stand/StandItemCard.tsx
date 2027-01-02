@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, Ellipsis, ExternalLink, MessageSquare, X } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { compactAge } from "../../lib/crew";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { isSupportedImageAttachment, useFileAttachments } from "../../hooks/useFileAttachments";
+import { useStand } from "../../hooks/useStand";
 import {
 	answerStandItem,
 	dismissStandItem,
@@ -37,6 +38,13 @@ type Draft = { revision: string; text: string; hadImages?: boolean };
 // A half-written reply outlives its card: opening the explanation behind an item
 // can leave the screen the card is on.
 const replyDrafts = new Map<string, Draft>();
+
+/** Bring another card on this screen into view: what a line of the morning card does. */
+function focusStandCard(key: string) {
+	const target = [...document.querySelectorAll<HTMLElement>("[data-stand-key]")].find((element) => element.dataset.standKey === key);
+	target?.scrollIntoView({ block: "center", behavior: "smooth" });
+	target?.querySelector<HTMLElement>("button")?.focus();
+}
 
 type MenuEntry = { key: string; label: string; onSelect: () => void };
 
@@ -153,6 +161,15 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		reportBusy.current?.(true);
 		return () => reportBusy.current?.(false);
 	}, [busy]);
+	// The app's own cards (the morning card) hold lines that open another card and a
+	// button for the phone's swipe deck. A line whose card is answered or gone
+	// disappears; the deck button has no place on a computer.
+	const opensCards = item.options.some((entry) => entry.openItem || entry.deck);
+	const stillWaiting = useStand({ kind: "all" }, opensCards);
+	const waitingKeys = useMemo(
+		() => new Set(stillWaiting.items.filter((entry) => !entry.answeredAt || entry.unconfirmed).map((entry) => standItemKey(entry))),
+		[stillWaiting.items],
+	);
 	const stale = isStandItemStale(item, now);
 	const due = standCategory(item) === "later" ? standDueDate(item) : undefined;
 
@@ -196,10 +213,17 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		label: t("stand.reply"),
 		onSelect: () => setDraft(writing ? undefined : { revision: item.revision, text: "" }),
 	};
-	const option = (entry: { label: string }, index: number): MenuEntry => ({
+	const option = (entry: StandItem["options"][number], index: number): MenuEntry => ({
 		key: `option-${index}`,
 		label: entry.label,
-		onSelect: () => pick({ kind: "option", option: index }, entry.label),
+		onSelect: entry.openItem
+			? () => focusStandCard(`${item.hostId}:${entry.openProject}:${entry.openItem}`)
+			: () => pick({ kind: "option", option: index }, entry.label),
+	});
+	const optionEntries = item.options.flatMap((entry, index) => {
+		if (entry.deck) return [];
+		if (entry.openItem && !waitingKeys.has(`${item.hostId}:${entry.openProject}:${entry.openItem}`)) return [];
+		return [option(entry, index)];
 	});
 	// The question of notify-user is answered in words: "done" would not answer it.
 	const done: MenuEntry[] = isStandQuestion(item) ? [] : [{ key: "done", label: t("stand.done"), onSelect: () => pick({ kind: "done" }, t("stand.done")) }];
@@ -218,10 +242,10 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 		: [];
 	const link: MenuEntry[] = item.link ? [{ key: "link", label: t("stand.openLink"), onSelect: () => openLink(item.link) }] : [];
 	// What runs or waits on someone else is not answered: it can be read, opened and removed.
-	const all = item.group === "others" ? [...link, dismissEntry] : [...item.options.map(option), reply, ...done, ...copy, ...link, dismissEntry];
+	const all = item.group === "others" ? [...link, dismissEntry] : [...optionEntries, reply, ...done, ...copy, ...link, dismissEntry];
 	const recommended = item.options.findIndex((entry) => entry.recommended);
 	const primaryKey = item.group === "others" ? (link.length > 0 ? "link" : "dismiss") : item.options.length > 0
-		? `option-${Math.max(recommended, 0)}`
+		? (recommended >= 0 ? `option-${recommended}` : optionEntries[0]?.key ?? "reply")
 		: isStandQuestion(item) ? "reply"
 		: copy.length > 0 ? "copy"
 		: link.length > 0 ? "link"
@@ -344,6 +368,7 @@ export function StandItemCard({ item, now, copies = 1, nested = false, opened: o
 				nested && "ml-3",
 			)}
 			data-item-id={item.id}
+			data-stand-key={standItemKey(item)}
 			data-stale={stale || undefined}
 			data-testid="stand-item"
 		>
