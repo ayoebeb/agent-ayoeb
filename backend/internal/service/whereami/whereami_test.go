@@ -10,12 +10,14 @@ import (
 )
 
 type fakeStore struct {
-	enabled bool
-	visit   time.Time
-	pending int
-	seen    bool
-	saves   int
-	items   []domain.StandItem
+	enabled   bool
+	visit     time.Time
+	pending   int
+	seen      bool
+	saves     int
+	items     []domain.StandItem
+	hidden    map[string]bool
+	noProject bool
 }
 
 func (f *fakeStore) GetAssistantSettings(context.Context) (domain.AssistantSettings, error) {
@@ -29,7 +31,20 @@ func (f *fakeStore) SaveProjectVisit(_ context.Context, _ domain.ProjectID, at t
 	f.saves++
 	return nil
 }
-func (f *fakeStore) ListStandItems(context.Context) ([]domain.StandItem, error) { return f.items, nil }
+func (f *fakeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
+	return domain.ProjectRecord{}, !f.noProject, nil
+}
+
+// Visible is the Stand list the owner sees, minus the cards whose chat ended.
+func (f *fakeStore) Visible(context.Context) ([]domain.StandItem, error) {
+	var out []domain.StandItem
+	for _, it := range f.items {
+		if !f.hidden[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
 
 type fakeSessions []domain.Session
 
@@ -44,7 +59,7 @@ func rig(away time.Duration) (*fakeStore, fakeSessions) {
 }
 
 func service(f *fakeStore, s fakeSessions) *Service {
-	return New(f, s, func() time.Time { return now })
+	return New(f, f, s, func() time.Time { return now })
 }
 
 func visit(f *fakeStore, s fakeSessions, opened bool) (*Line, error) {
@@ -208,5 +223,29 @@ func TestTheLineGoesAwayWhenNothingIsLeftToSay(t *testing.T) {
 	f.items = nil
 	if line, _ := visit(f, s, true); line != nil || f.pending != 0 {
 		t.Fatalf("line = %v pending = %d", line, f.pending)
+	}
+}
+
+func TestTheLineNeverPointsAtACardTheOwnerCannotSee(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.items = []domain.StandItem{card("gone", "Kies de doos")}
+	f.hidden = map[string]bool{"gone": true}
+	if line, _ := visit(f, s, true); line != nil {
+		t.Fatalf("a hidden card gave a line: %v", line)
+	}
+	f.items = append(f.items, card("seen", "Tweede vraag"))
+	f.visit = now.Add(-8 * 24 * time.Hour)
+	line, _ := visit(f, s, true)
+	if line == nil || line.Target.ID != "seen" {
+		t.Fatalf("line = %+v", line)
+	}
+}
+
+func TestAnUnknownProjectGetsNothingAndIsNotRecorded(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.noProject = true
+	f.items = []domain.StandItem{card("c1", "Kies de doos")}
+	if line, _ := visit(f, s, true); line != nil || f.saves != 0 {
+		t.Fatalf("line = %v saves = %d", line, f.saves)
 	}
 }

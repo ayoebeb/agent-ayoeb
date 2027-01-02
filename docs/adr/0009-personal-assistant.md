@@ -192,6 +192,7 @@ Opening a project records the visit (`project_visits`: one timestamp per project
 
 - **Only an opened project is a visit.** The screen says whether the owner really opened the project (a click, a tap or a key since the page loaded). The app coming back on the last used project, or a list loading in the background, asks without `opened` and records nothing.
 - **The line waits.** It is kept (as the days-away number; text and target are rebuilt from the facts of the moment) until the owner closes it or opens what it points at, also when the project is shown again the same day. If nothing is left to say, it goes away on its own.
+- **Only visible cards, known projects.** Cards are read from the list the Stand shows the owner (`stand.Service.Visible`), so the line never points at a card of an ended chat. An unknown project id gets no line and is not recorded. The line is kept only on the daemon and shown on request: a lost request (the screen closed before the answer arrived) loses nothing, as the next look asks again.
 - **It points at something.** A tap opens the Stand card, else the chat, that the line is about (desktop: the project's Stand with the card selected, or the chat; phone: the card or the chat).
 - The line goes to the screen of the owner only (desktop strip above the project, phone project page); it is never put on the Stand, so no agent can read it. Closing is `POST /assistant/projects/{id}/visit/close`, behind the same user-client gate as the rest.
 

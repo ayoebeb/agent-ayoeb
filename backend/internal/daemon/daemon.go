@@ -1295,7 +1295,7 @@ func Run(buildVersion string) error {
 	})
 	standSvc.SetSystemAnswerer(morningSvc)
 	go morningSvc.Run(ctx)
-	whereWasISvc := whereamisvc.New(store, recentSessions{svc: sessionSvc}, nil)
+	whereWasISvc := whereamisvc.New(store, standSvc, recentSessions{svc: sessionSvc}, nil)
 
 	// One presence tracker instance shared by APIDeps.Presence (the
 	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster

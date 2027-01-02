@@ -32,7 +32,13 @@ type Store interface {
 	// the line that still waits for the owner was made (0: no line waits).
 	GetProjectVisit(ctx context.Context, project domain.ProjectID) (at time.Time, pendingDays int, seen bool, err error)
 	SaveProjectVisit(ctx context.Context, project domain.ProjectID, at time.Time, pendingDays int) error
-	ListStandItems(ctx context.Context) ([]domain.StandItem, error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+}
+
+// Cards gives the cards the Stand shows the owner. The line never points at a card the
+// owner cannot see (one whose chat ended, or whose project is gone).
+type Cards interface {
+	Visible(ctx context.Context) ([]domain.StandItem, error)
 }
 
 // Sessions gives the project's most recent worker sessions, newest first.
@@ -61,16 +67,17 @@ type Line struct {
 // Service builds the line.
 type Service struct {
 	store    Store
+	cards    Cards
 	sessions Sessions
 	now      func() time.Time
 }
 
 // New builds the service. A nil clock means time.Now.
-func New(store Store, sessions Sessions, now func() time.Time) *Service {
+func New(store Store, cards Cards, sessions Sessions, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{store: store, sessions: sessions, now: now}
+	return &Service{store: store, cards: cards, sessions: sessions, now: now}
 }
 
 // Visit answers the owner looking at a project. opened says the owner really opened
@@ -82,6 +89,9 @@ func New(store Store, sessions Sessions, now func() time.Time) *Service {
 func (s *Service) Visit(ctx context.Context, project domain.ProjectID, opened bool) (*Line, error) {
 	settings, err := s.store.GetAssistantSettings(ctx)
 	if err != nil || !settings.Enabled {
+		return nil, err
+	}
+	if _, found, err := s.store.GetProject(ctx, string(project)); err != nil || !found {
 		return nil, err
 	}
 	now := s.now()
@@ -132,7 +142,7 @@ func (s *Service) Close(ctx context.Context, project domain.ProjectID) error {
 }
 
 func (s *Service) build(ctx context.Context, project domain.ProjectID, days int, now time.Time) (*Line, error) {
-	items, err := s.store.ListStandItems(ctx)
+	items, err := s.cards.Visible(ctx)
 	if err != nil {
 		return nil, err
 	}
