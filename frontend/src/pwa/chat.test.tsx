@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { baseRoutes, cleanPhone, signedIn } from "./test-app";
-import { errorReply, fakePc, fileReply, message, renderApp, snapshot } from "./test-pc";
+import { errorReply, fakePc, fileReply, message, renderApp, snapshot, standItem } from "./test-pc";
 
 cleanPhone();
 
@@ -185,16 +185,37 @@ describe("een chat", () => {
 		await waitFor(() => expect(calls.some((call) => call.path.endsWith("/conversation/interrupt"))).toBe(true));
 	});
 
-	it("toont wat op je wacht in deze chat als snelle antwoorden", async () => {
+	it("zet de antwoordknoppen bij het bericht waar de kaart bij hoort, met de titel van de kaart", async () => {
 		signedIn();
-		const calls = fakePc({ ...baseRoutes, "POST /api/v1/stand/projects/kas/items/q1/answer": {} });
+		const turn = (entry: ReturnType<typeof message>, turnId: string) => ({ ...entry, turnId });
+		const calls = fakePc({
+			...baseRoutes,
+			"GET /api/v1/stand": { items: [standItem({ projectId: "kas", projectName: "Kassa", sessionId: "kas-orch", sourceSessionId: "kas-orch", sourceTurnId: "t1", id: "q1", title: "Welke provider?", options: [{ label: "Mollie", recommended: true }, { label: "Stripe", recommended: false }] })], auto: [] },
+			[CHAT]: snapshot([turn(message(1, "user", "Status?"), "t1"), turn(message(2, "assistant", "Twee dingen wachten op review."), "t1")]),
+			"POST /api/v1/stand/projects/kas/items/q1/answer": {},
+		});
 		renderApp();
 		const chat = await openChat();
-		const group = await within(chat).findByRole("group", { name: "Snelle antwoorden" });
+		const card = await within(chat).findByRole("group", { name: "Kaart: Welke provider?" });
+		expect(within(card).getByText("Welke provider?")).toBeInTheDocument();
+		const group = within(card).getByRole("group", { name: "Antwoord op: Welke provider?" });
 		await userEvent.click(within(group).getByRole("button", { name: "Stripe" }));
 		expect(await screen.findByText("Verstuurd: Stripe")).toBeInTheDocument();
 		await waitFor(() => expect(calls.some((call) => call.path.endsWith("/answer"))).toBe(true), { timeout: 6500 });
 		expect(calls.find((call) => call.path.endsWith("/answer"))?.body).toMatchObject({ kind: "option", option: 1 });
+	});
+
+	it("zet geen knoppen onder een bericht als niet zeker is bij welk bericht de kaart hoort; de kaart zelf opent de hele kaart", async () => {
+		signedIn();
+		fakePc({ ...baseRoutes });
+		renderApp();
+		const chat = await openChat();
+		const card = await within(chat).findByRole("group", { name: "Kaart: Welke provider?" });
+		expect(within(chat).queryByRole("group", { name: /Antwoord op/ })).not.toBeInTheDocument();
+		expect(within(chat).queryByRole("button", { name: "Stripe" })).not.toBeInTheDocument();
+		await userEvent.click(within(card).getByRole("button", { name: /Welke provider\?/ }));
+		const page = await screen.findByRole("dialog", { name: "Kiezen" });
+		expect(within(page).getByRole("button", { name: "Stripe" })).toBeInTheDocument();
 	});
 
 	it("zegt dat je pc niet bereikbaar is en verstuurt dan niets", async () => {

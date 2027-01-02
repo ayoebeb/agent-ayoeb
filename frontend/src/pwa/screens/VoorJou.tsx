@@ -9,7 +9,7 @@ import { NotifyInvite } from "../components/NotifyInvite";
 import { Offline } from "../components/Offline";
 import { Skeleton } from "../components/Skeleton";
 import { isOpenRun, runBadge } from "../lib/autopilot";
-import { autoLabel, autoTitle, categoryLabel } from "../lib/labels";
+import { autoLabel, autoTitle, categoryLabel, senderName } from "../lib/labels";
 import { useNav } from "../lib/nav";
 import { useProjects, useWorkers } from "../lib/queries";
 import { useReach } from "../lib/reach";
@@ -68,10 +68,10 @@ export function VoorJou() {
 					<div className="pwa-gr">
 						{model.info.map((item) => (
 							<button className="pwa-li" key={standItemKey(item)} onClick={() => nav.openItem(standItemKey(item))} type="button">
-								<Mark id={item.projectId} name={item.projectName || item.projectId} />
+								<Mark id={item.projectId} name={senderName(item)} />
 								<span className="pwa-li-x">
 									{item.title}
-									<small>{item.projectName || item.projectId}</small>
+									<small>{senderName(item)}</small>
 								</span>
 								<Icon name="go" small />
 							</button>
@@ -116,10 +116,10 @@ export function VoorJou() {
 					<div className="pwa-gr">
 						{model.later.map((item) => (
 							<button className="pwa-li" key={standItemKey(item)} onClick={() => nav.openItem(standItemKey(item))} type="button">
-								<Mark id={item.projectId} name={item.projectName || item.projectId} />
+								<Mark id={item.projectId} name={senderName(item)} />
 								<span className="pwa-li-x">
 									{item.title}
-									<small>{item.projectName || item.projectId}</small>
+									<small>{senderName(item)}</small>
 								</span>
 								{item.due ? <time>{dayText(item.due)}</time> : null}
 							</button>
@@ -182,7 +182,7 @@ function Leaving({ wait, now, onDone }: { wait: Wait; now: number; onDone: () =>
 function WaitRow({ wait, onOpen }: { wait: Wait; onOpen: () => void }) {
 	const item = wait.type === "item" ? wait.item : undefined;
 	const auto = wait.type === "auto" ? wait.auto : undefined;
-	const project = item ? item.projectName || item.projectId : (auto?.projectName ?? "");
+	const project = item ? senderName(item) : auto ? senderName(auto) : "";
 	return (
 		<button className="pwa-li" onClick={onOpen} type="button">
 			<Mark id={item?.projectId ?? auto?.projectId ?? ""} name={project} />

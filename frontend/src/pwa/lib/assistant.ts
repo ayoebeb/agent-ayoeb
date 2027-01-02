@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { useRef } from "react";
+import { ApiError, describeError } from "./api";
 import { useAppSession } from "./session-context";
+import { useLiveInterval } from "./tab-active";
 import { newId } from "./uuid";
 
 export type AssistantState = components["schemas"]["AssistantResponse"];
@@ -11,10 +13,11 @@ export const ASSISTANT_KEY = ["assistant"] as const;
 /** Je assistent: aan of uit, wat hij vandaag deed en wat hij onthoudt. Ververst rustig, de pc blijft de baas. */
 export function useAssistant() {
 	const { api } = useAppSession();
+	const every = useLiveInterval(30_000);
 	return useQuery({
 		queryKey: ASSISTANT_KEY,
 		queryFn: () => api.get<AssistantState>("/api/v1/assistant"),
-		refetchInterval: 30_000,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }
@@ -41,6 +44,17 @@ export function useAssistantActions() {
 }
 
 export type CaptureResult = components["schemas"]["AssistantCaptureResponse"];
+
+/** Zo veel foto's gaan er in één keer naar je assistent, en zo groot mag een foto zijn (de pc weigert meer). */
+export const MAX_CAPTURE_PHOTOS = 4;
+export const MAX_CAPTURE_PHOTO_BYTES = 6 * 1024 * 1024;
+
+/** Wat er misging bij het doorgeven, in gewone woorden. Je tekst en je foto's staan nog in het vak, dus er is niets kwijt. */
+export function captureFailureLine(failure: unknown): string {
+	if (failure instanceof ApiError && (failure.isOffline || failure.isUnauthorized || failure.isLockedOut)) return `${describeError(failure)} Je tekst blijft hier staan.`;
+	if (failure instanceof ApiError && failure.code?.startsWith("ASSISTANT_")) return `${describeError(failure)} Je tekst blijft hier staan.`;
+	return "Doorgeven is niet gelukt. Je tekst blijft hier staan; probeer het zo nog eens.";
+}
 
 /** De naam van het bewaarde concept van wat je wilt vastleggen. */
 export const CAPTURE_DRAFT_KEY = "assistant-capture";
@@ -69,6 +83,7 @@ export function captureKey(text: string, attachments: { mimeType?: string; data:
  */
 export function useAssistantCapture() {
 	const { api } = useAppSession();
+	const queryClient = useQueryClient();
 	const attempt = useRef<{ key: string; id: string } | undefined>(undefined);
 	return useMutation({
 		mutationFn: async ({ text, attachments }: { text: string; attachments: { mimeType?: string; data: string }[] }) => {
@@ -80,6 +95,8 @@ export function useAssistantCapture() {
 			attempt.current = undefined;
 			return result;
 		},
+		// Het bericht staat nu in de chat van je assistent: haal die meteen op, zodat het er staat als het vak leeg is.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["conversation"] }),
 	});
 }
 

@@ -21,6 +21,7 @@ import { useNotifications } from "./lib/use-notifications";
 import { useVoorJou } from "./lib/use-voor-jou";
 import { clearView, readView, writeView } from "./lib/view-state";
 import { Assistent } from "./screens/Assistent";
+import { AssistentSheet } from "./screens/AssistentSheet";
 import { Chats } from "./screens/Chats";
 import { ChatPage } from "./screens/ChatPage";
 import { DeckPage } from "./screens/DeckPage";
@@ -158,6 +159,10 @@ function Shell() {
 				if (below?.kind === "chat" && below.sessionId === sessionId) return closers.current.get(current.at(-1)!.id)?.();
 				push({ kind: "chat", sessionId, title, projectId });
 			},
+			openAssistant: () => {
+				setPages([]);
+				setTab("assistent");
+			},
 			openProject: (projectId) => push({ kind: "project", projectId }),
 			openItem: (key) => push({ kind: "item", key }),
 			openUsage: () => push({ kind: "usage" }),
@@ -249,7 +254,7 @@ function Shell() {
 							</Root>
 						) : null}
 						{visited.has("assistent") ? (
-							<Root active={tab === "assistent"} onNew={newTask} title="Assistent" top={tops.assistent}>
+							<Root action={{ label: "Over je assistent", icon: "more", onClick: () => setSheet({ kind: "assistant" }) }} active={tab === "assistent"} fill onNew={newTask} title="Assistent" top={tops.assistent}>
 								<Assistent />
 							</Root>
 						) : null}
@@ -270,6 +275,7 @@ function Shell() {
 					{sheet?.kind === "new-task" ? <NewTaskSheet onClose={() => setSheet(undefined)} projectId={sheet.projectId} /> : null}
 					{sheet?.kind === "connection" ? <ConnectionSheet onClose={() => setSheet(undefined)} /> : null}
 					{sheet?.kind === "notifications" ? <MeldingenSheet onClose={() => setSheet(undefined)} /> : null}
+					{sheet?.kind === "assistant" ? <AssistentSheet onClose={() => setSheet(undefined)} /> : null}
 					{sheet?.kind === "local-page" ? <LocalPageSheet onClose={() => setSheet(undefined)} url={sheet.url} /> : null}
 					<ToastHost />
 				</div>

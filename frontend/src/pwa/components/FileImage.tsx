@@ -20,14 +20,14 @@ export function FileImage({ file, alt, onOpenFile }: { file: FileRef; alt: strin
 		const big = loaded.error instanceof ApiError && loaded.error.status === 413;
 		return (
 			<button className="pwa-inline-note" onClick={onOpenFile} type="button">
-				{alt || "Picture"}: {big ? "big picture, tap to open" : describeFileError(loaded.error)}
+				{alt || "Foto"}: {big ? "grote foto, tik om te openen" : describeFileError(loaded.error)}
 			</button>
 		);
 	}
 	if (!url) return <span className="pwa-inline-note">{loaded.isPending ? "Foto laden…" : alt || "Foto"}</span>;
 	return (
 		<>
-			<button aria-label={`Open ${alt || "picture"} full screen`} className="pwa-inline-image" onClick={() => setOpen(true)} type="button">
+			<button aria-label={`Open ${alt || "foto"} op het hele scherm`} className="pwa-inline-image" onClick={() => setOpen(true)} type="button">
 				<img alt={alt} decoding="async" loading="lazy" src={url} />
 			</button>
 			{open ? <Lightbox alt={alt} onClose={() => setOpen(false)} src={url} /> : null}
@@ -40,9 +40,9 @@ export function Lightbox({ src, alt, onClose }: { src: string; alt: string; onCl
 	const panel = usePanel({ kind: "fade", onClose });
 	useBackToClose(true, panel.closeFromHistory);
 	return (
-		<div aria-label={alt || "Picture"} aria-modal="true" className="pwa-lightbox" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
+		<div aria-label={alt || "Foto"} aria-modal="true" className="pwa-lightbox" ref={panel.panelRef as RefObject<HTMLDivElement>} role="dialog">
 			<button className="pwa-lightbox-close" onClick={panel.close} type="button">
-				Close
+				Sluiten
 			</button>
 			<ZoomImage alt={alt} src={src} />
 		</div>

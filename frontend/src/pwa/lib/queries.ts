@@ -97,6 +97,8 @@ export function useLastMessage(sessionId: string, enabled = true) {
 /** An open chat. It is read again every few seconds, which is what makes it live on a phone. */
 export function useConversation(sessionId: string) {
 	const { api } = useAppSession();
+	// Het gesprek van je assistent staat in een tabblad dat blijft leven: verborgen vraagt het je pc niets.
+	const every = useLiveInterval(2_500);
 	const queryClient = useQueryClient();
 	return useQuery({
 		queryKey: ["conversation", sessionId],
@@ -113,7 +115,7 @@ export function useConversation(sessionId: string) {
 			const snapshot = await api.get<ConversationSnapshot>(`${sessionPath(sessionId)}/conversation`, { limit: 80 });
 			return { ...snapshot, messages: [...snapshot.messages].sort((a, b) => a.sequence - b.sequence), mark };
 		},
-		refetchInterval: 2_500,
+		refetchInterval: every,
 		networkMode: "always",
 	});
 }

@@ -9,6 +9,7 @@ const PATHS = {
 		</>
 	),
 	projects: <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />,
+	more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" strokeWidth="3.4" />,
 	plus: <path d="M12 5v14M5 12h14" />,
 	close: <path d="M6 6l12 12M18 6 6 18" />,
 	back: <path d="m15 5-7 7 7 7" />,

@@ -15,12 +15,14 @@ export type PageSpec = { id: number } & (
 );
 
 /** Een blad van onder. */
-export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "notifications" } | { kind: "local-page"; url: string };
+export type SheetSpec = { kind: "new-task"; projectId?: string } | { kind: "connection" } | { kind: "notifications" } | { kind: "assistant" } | { kind: "local-page"; url: string };
 
 export type Nav = {
 	tab: Tab;
 	setTab: (tab: Tab) => void;
 	openChat: (sessionId: string, title?: string, projectId?: string) => void;
+	/** De chat van je assistent is het tabblad Assistent: dit sluit wat er bovenop ligt en gaat erheen. */
+	openAssistant: () => void;
 	openProject: (projectId: string) => void;
 	openItem: (key: string) => void;
 	openUsage: () => void;
