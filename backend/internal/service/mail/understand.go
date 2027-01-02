@@ -41,7 +41,7 @@ const (
 	runSpacing         = 3 * time.Hour
 	runTimeout         = 3 * time.Minute
 	pendingKeepHours   = 48
-	understoodKeepDays = 3
+	understoodKeepDays = 5
 	maxLine            = 140
 	maxUnderstoodLines = 5
 )

@@ -41,7 +41,7 @@ func (f *fakeMailSvc) SetNotifySender(_ context.Context, on bool) error {
 }
 func (f *fakeMailSvc) SetUnderstandMail(context.Context, bool) error { return nil }
 func (f *fakeMailSvc) Understood(context.Context) ([]mailsvc.UnderstoodView, error) {
-	return nil, nil
+	return []mailsvc.UnderstoodView{{Sender: "Karin", Category: "ask", Text: "Karin vraagt iets van je", Summary: "Karin wil de offerte."}}, nil
 }
 func (f *fakeMailSvc) BeginSignIn(context.Context) (mailsvc.SignInStart, error) {
 	f.signed++
@@ -70,6 +70,7 @@ func TestMailSettingsNeedTheUserClientGate(t *testing.T) {
 	for name, ctl := range map[string]*MailController{"no gate": {Svc: svc}, "refusing gate": {Svc: svc, UserClientGate: refuse}} {
 		for _, req := range []*http.Request{
 			httptest.NewRequest(http.MethodGet, "/api/v1/mail", nil),
+			httptest.NewRequest(http.MethodGet, "/api/v1/mail/understood", nil),
 			httptest.NewRequest(http.MethodPatch, "/api/v1/mail", strings.NewReader(`{"notifySender":false}`)),
 			httptest.NewRequest(http.MethodDelete, "/api/v1/mail", nil),
 			httptest.NewRequest(http.MethodPost, "/api/v1/mail/client/check", strings.NewReader(`{"clientId":"x"}`)),
@@ -107,6 +108,9 @@ func TestMailSettingsPassTheGateAndNeverShowASecret(t *testing.T) {
 	}
 	if rec = do(http.MethodPost, "/api/v1/mail/client/check", `{"clientId":"ok"}`); !strings.Contains(rec.Body.String(), `"problems":[]`) {
 		t.Fatalf("no problems must be an empty list: %s", rec.Body)
+	}
+	if rec = do(http.MethodGet, "/api/v1/mail/understood", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"summary":"Karin wil de offerte."`) || !strings.Contains(rec.Body.String(), `"text":"Karin vraagt iets van je"`) {
+		t.Fatalf("understood = %d %s", rec.Code, rec.Body)
 	}
 	do(http.MethodPut, "/api/v1/mail/client", `{"clientId":"id","clientSecret":"s"}`)
 	do(http.MethodPatch, "/api/v1/mail", `{"notifySender":false}`)

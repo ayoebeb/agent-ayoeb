@@ -28,13 +28,28 @@ func TestLANAssistantRoutes(t *testing.T) {
 	}
 }
 
+// The phone reads the summary lines on the mail card, and nothing else of the mail.
+func TestLANServesOnlyTheMailSummaryToThePhone(t *testing.T) {
+	if IsLANControlBlockedForTest(http.MethodGet, "/api/v1/mail/understood") {
+		t.Error("GET /api/v1/mail/understood must reach the phone")
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/mail/understood"},
+		{http.MethodDelete, "/api/v1/mail/understood"},
+		{http.MethodGet, "/api/v1/mail/understood/x"},
+	} {
+		if !IsLANControlBlockedForTest(tc.method, tc.path) {
+			t.Errorf("%s %s must stay blocked", tc.method, tc.path)
+		}
+	}
+}
+
 // Signing in to the owner's mail opens a browser on this computer, and the page lists
 // addresses: a paired phone never reaches any of it.
 func TestLANNeverServesTheMailSettings(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/mail"},
 		{http.MethodPatch, "/api/v1/mail"},
-		{http.MethodGet, "/api/v1/mail/understood"},
 		{http.MethodDelete, "/api/v1/mail"},
 		{http.MethodPut, "/api/v1/mail/client"},
 		{http.MethodPost, "/api/v1/mail/client/check"},

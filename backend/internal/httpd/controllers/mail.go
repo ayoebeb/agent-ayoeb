@@ -73,6 +73,7 @@ type MailResponse struct {
 	ClientConfigured bool                  `json:"clientConfigured"`
 	ClientHint       string                `json:"clientHint,omitempty" description:"The start of the client id, enough to recognise it."`
 	NotifySender     bool                  `json:"notifySender" description:"Put the sender's name in the notice about a reply."`
+	UnderstandAvailable bool `json:"understandAvailable" description:"False when this app cannot run the chat without tools, so the understand-mail switch does nothing."`
 	UnderstandMail   bool                  `json:"understandMail" description:"The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default."`
 	Accounts         []MailAccountResponse `json:"accounts"`
 	KeptCount        int                   `json:"keptCount" description:"Updates mails (orders, invoices) kept as sender and subject for the morning card."`
@@ -155,7 +156,7 @@ func (c *MailController) respondState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := MailResponse{
 		SecureStorage: st.SecureStorage, ClientConfigured: st.ClientConfigured, ClientHint: st.ClientHint,
-		NotifySender: st.NotifySender, UnderstandMail: st.UnderstandMail, KeptCount: st.KeptCount, Accounts: []MailAccountResponse{},
+		NotifySender: st.NotifySender, UnderstandMail: st.UnderstandMail, UnderstandAvailable: st.UnderstandAvailable, KeptCount: st.KeptCount, Accounts: []MailAccountResponse{},
 	}
 	for _, a := range st.Accounts {
 		out.Accounts = append(out.Accounts, MailAccountResponse{ID: a.ID, Email: a.Email, Status: string(a.Status), Note: a.Note, CheckedAt: a.CheckedAt})

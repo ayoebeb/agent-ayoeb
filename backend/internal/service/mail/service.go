@@ -195,7 +195,10 @@ type State struct {
 	NotifySender bool
 	// UnderstandMail is the owner's switch for letting the assistant understand mail.
 	UnderstandMail bool
-	Accounts       []AccountView
+	// UnderstandAvailable is false when this app cannot run the chat without tools
+	// (the assistant does not run on Claude here); the switch then does nothing.
+	UnderstandAvailable bool
+	Accounts            []AccountView
 	KeptCount      int
 }
 
@@ -216,7 +219,7 @@ func (s *Service) State(ctx context.Context) (State, error) {
 	_, sealErr := s.vault.Seal([]byte("probe"))
 	st := State{
 		SecureStorage: sealErr == nil, ClientConfigured: settings.ClientID != "" && len(settings.ClientSecretSealed) > 0,
-		NotifySender: settings.NotifySender, UnderstandMail: settings.UnderstandMail, KeptCount: len(kept),
+		NotifySender: settings.NotifySender, UnderstandMail: settings.UnderstandMail, UnderstandAvailable: s.runner != nil && s.gate != nil, KeptCount: len(kept),
 	}
 	if st.ClientConfigured {
 		st.ClientHint = settings.ClientID[:min(len(settings.ClientID), 8)] + "…"

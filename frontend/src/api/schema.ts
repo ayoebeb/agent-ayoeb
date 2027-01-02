@@ -8809,6 +8809,8 @@ export interface components {
             notifySender: boolean;
             /** @description False when this system cannot keep a sign-in safely. Nothing is read then. */
             secureStorage: boolean;
+            /** @description False when this app cannot run the chat without tools, so the understand-mail switch does nothing. */
+            understandAvailable: boolean;
             /** @description The assistant may look at the sender, the subject and the first lines of a mail (they go to Claude). Codes and bank mail never do. Off by default. */
             understandMail: boolean;
         };

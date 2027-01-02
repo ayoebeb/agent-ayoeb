@@ -184,3 +184,29 @@ describe("Voor jou: eigen kaarten van de app", () => {
 		expect(screen.queryByText(/Uitleg/)).toBeNull();
 	});
 });
+
+describe("Voor jou: de mailkaart met samenvattingen", () => {
+	it("toont de samenvatting van Claude gemarkeerd op de mailkaart, niet op andere kaarten", async () => {
+		signedIn();
+		const mail = item({
+			projectId: "assistent", projectName: "Assistent", sessionId: "system", id: "mail-understood",
+			title: "Karin Jansen vraagt iets van je", detail: "Karin Jansen vraagt iets van je\nOpen je mail om te kijken.", options: [],
+		});
+		fakePc({
+			...stand([mail]),
+			"GET /api/v1/mail/understood": { mails: [{ sender: "Karin Jansen", category: "ask", text: "Karin Jansen vraagt iets van je", summary: "Karin wil de offerte voor vrijdag.", receivedAt: "2027-01-05T09:00:00Z" }] },
+		});
+		renderApp();
+		expect(await screen.findByRole("heading", { name: "Karin Jansen vraagt iets van je" })).toBeInTheDocument();
+		expect(await screen.findByText(/Karin wil de offerte voor vrijdag/)).toBeInTheDocument();
+		expect(screen.getByText("Samenvatting van de mail, door Claude gemaakt")).toBeInTheDocument();
+	});
+
+	it("laat een andere kaart zonder samenvatting en vraagt de route dan niet", async () => {
+		signedIn();
+		const calls = fakePc(stand([item({ id: "a" })]));
+		renderApp();
+		await screen.findByText(/Welke provider|Logo|Merge/i).catch(() => undefined);
+		expect(calls.some((call) => call.path === "/api/v1/mail/understood")).toBe(false);
+	});
+});

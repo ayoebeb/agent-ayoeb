@@ -328,7 +328,7 @@ func TestResultsAreDroppedAfterTheDaysTheyAreShown(t *testing.T) {
 	r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Vraag", Snippet: "Hoi", At: r.now})
 	r.poll()
 	r.svc.Prepare(context.Background())
-	r.now = r.now.AddDate(0, 0, 4)
+	r.now = r.now.AddDate(0, 0, 6)
 	r.g.add(fakeMessage{ID: "m2", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Nog", Snippet: "Hoi", At: r.now})
 	r.poll()
 	r.svc.Prepare(context.Background())
@@ -342,6 +342,9 @@ func TestResultsAreDroppedAfterTheDaysTheyAreShown(t *testing.T) {
 func TestSensitive(t *testing.T) {
 	sensitive := []struct{ from, subject, start string }{
 		{"a@example.org", "Uw verificatiecode", "1234"},
+		{"a@example.org", "Verificatie nodig", "Klik om je account te bevestigen"},
+		{"Mijn ING <noreply@mail.ing.example>", "Bericht", "x"},
+		{"a@example.org", "Betaal met iDEAL", "x"},
 		{"a@example.org", "Hallo", "Your one-time password is 55"},
 		{"a@example.org", "Code", "Gebruik code 884211"},
 		{"service@rabobank.nl", "Nieuw", "x"},
@@ -356,6 +359,14 @@ func TestSensitive(t *testing.T) {
 	}
 	for _, c := range []struct{ from, subject, start string }{
 		{karinFrom, "Offerte", "Kun je de offerte sturen?"},
+		// Parts of words and addresses are not banks: these mails the owner needs.
+		{"Catering <info@catering.example>", "Offerte", "Kun je de offerte sturen?"},
+		{"a@example.org", "Levering", "Idealiter leveren jullie maandag"},
+		{"Marktkantoor <markt@gemeente.example>", "Uw kraam op de markt", "De gemeente heeft uw standplaats voor zaterdag bevestigd"},
+		{"Bakker <bakker@example.org>", "Openstaand saldo", "Openstaand saldo op rekening 2027-003, graag betalen voor vrijdag"},
+		{"KVK Helpdesk <helpdesk@kvk.example>", "Uw uittreksel", "Het uittreksel staat klaar"},
+		{"Tan Wei <tan@example.org>", "Offerte", "Zie bijlage"},
+		{"a@example.org", "Planning", "We hebben een goede bankstel-deal voor de winkel"},
 		{"Bakker <bakker@example.org>", "Factuur 2027-003", "Bijgaand de factuur voor de levering van maandag"},
 	} {
 		if Sensitive(c.from, c.subject, c.start) {
@@ -365,4 +376,54 @@ func TestSensitive(t *testing.T) {
 	if got := redactNumbers("Order 1234567890 en 12"); strings.Contains(got, "1234567890") || !strings.Contains(got, "12") {
 		t.Errorf("long numbers are hidden: %q", got)
 	}
+}
+
+// ctxRunner blocks until its context ends, like a chat that hangs.
+type ctxRunner struct{ started chan struct{} }
+
+func (c ctxRunner) Run(ctx context.Context, _, _ string) (string, error) {
+	select {
+	case c.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestAPollWhileTheModelHangsStillReadsMailAndGivesTheNotice(t *testing.T) {
+	r, _, _ := understandRig(t, "")
+	r.svc.spawn = func(f func()) { go f() } // as in the app: its own goroutine
+	run := ctxRunner{started: make(chan struct{}, 1)}
+	r.svc.runner = run
+	r.startedThread("t1")
+	r.switchOn(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.g.add(fakeMessage{ID: "m1", Labels: []string{"INBOX", "CATEGORY_PERSONAL"}, From: karinFrom, Subject: "Offerte", Snippet: "Hoi", At: r.now})
+	done := make(chan struct{})
+	go func() { r.svc.PollAll(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("polling must not wait for the model")
+	}
+	select {
+	case <-run.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run should have started in the background")
+	}
+	// The model still hangs. A reply arrives; the next poll reads it and notices.
+	r.g.add(fakeMessage{ID: "a1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom, Subject: "Re: vraag", At: r.now.Add(time.Minute)})
+	r.now = r.now.Add(2 * time.Minute)
+	next := make(chan struct{})
+	go func() { r.svc.PollAll(ctx); close(next) }()
+	select {
+	case <-next:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the next poll must not wait for the model")
+	}
+	if len(r.n.list) != 1 {
+		t.Fatalf("the reply notice is given while the model hangs: %v", r.n.list)
+	}
+	cancel() // lets the hung run end
 }

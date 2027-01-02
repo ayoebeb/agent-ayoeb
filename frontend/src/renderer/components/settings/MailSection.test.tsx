@@ -21,6 +21,7 @@ function state(over: Record<string, unknown> = {}) {
 		clientConfigured: false,
 		notifySender: true,
 		understandMail: false,
+		understandAvailable: true,
 		accounts: [],
 		keptCount: 0,
 		...over,

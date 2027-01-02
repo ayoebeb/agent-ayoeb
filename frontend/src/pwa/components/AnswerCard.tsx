@@ -16,6 +16,7 @@ import { pasteImages, usePhotos } from "../lib/use-photos";
 import { ago } from "../lib/time";
 import { Icon } from "./Icon";
 import { LimitSheet } from "./LimitSheet";
+import { MailSummaries } from "./MailSummaries";
 import { Mark } from "./Mark";
 import { MessageText } from "./MessageText";
 import { PhotoPicker, Thumbs } from "./Photos";
@@ -96,6 +97,8 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 					</LinkScopeContext.Provider>
 				</div>
 			) : null}
+
+			{own && item.id === "mail-understood" ? <MailSummaries /> : null}
 
 			{item.command ? (
 				<div className="pwa-code-box">

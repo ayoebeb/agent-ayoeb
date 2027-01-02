@@ -282,11 +282,14 @@ export function MailSection() {
 							onCheckedChange={(on) => setNotifySender.mutate(on)}
 						/>
 					</SettingsRow>
-					<SettingsRow label={t("settings.mail.understand.label")} description={t("settings.mail.understand.description")}>
+					<SettingsRow
+						label={t("settings.mail.understand.label")}
+						description={data.understandAvailable ? t("settings.mail.understand.description") : t("settings.mail.understand.unavailable")}
+					>
 						<Switch
 							aria-label={t("settings.mail.understand.label")}
 							checked={data.understandMail}
-							disabled={busy}
+							disabled={busy || (!data.understandAvailable && !data.understandMail)}
 							onCheckedChange={(on) => setUnderstandMail.mutate(on)}
 						/>
 					</SettingsRow>
