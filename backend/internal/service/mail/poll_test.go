@@ -46,7 +46,7 @@ func TestAReplyInAThreadTheOwnerStartedGivesOneCalmNotice(t *testing.T) {
 	r.signedIn(t)
 	r.g.add(fakeMessage{ID: "r1", ThreadID: "t1", Labels: []string{"INBOX"}, From: friendFrom, Subject: "Re: vraag"})
 	r.poll()
-	if len(r.n.list) != 1 || r.n.list[0] != "Anna de Vries heeft gereageerd op je mail" {
+	if len(r.n.list) != 1 || r.n.list[0] != "Antwoord van Anna de Vries op een mail van jou" {
 		t.Fatalf("notices = %v", r.n.list)
 	}
 	// Polling again does not repeat it.
@@ -443,5 +443,35 @@ func TestSignInNeedsTheClientFirst(t *testing.T) {
 	r := newRig(t)
 	if _, err := r.svc.BeginSignIn(context.Background()); err == nil {
 		t.Fatal("sign-in without a client must be refused")
+	}
+}
+
+func TestWithoutALinkedMailboxNothingRunsAndNothingIsAsked(t *testing.T) {
+	r := newRig(t)
+	r.poll()
+	r.poll()
+	if len(r.g.requests) != 0 || len(r.n.list) != 0 || r.c.puts != 0 {
+		t.Fatalf("no mailbox, yet: requests=%d notices=%v cards=%d", len(r.g.requests), r.n.list, r.c.puts)
+	}
+	// Saving the client alone (no sign-in yet) does not start reading either.
+	if err := r.svc.SaveClient(context.Background(), r.g.clientID, r.g.clientSecret); err != nil {
+		t.Fatal(err)
+	}
+	before := len(r.g.requests)
+	r.poll()
+	if len(r.g.requests) != before || r.c.puts != 0 {
+		t.Fatal("a client without a mailbox reads nothing")
+	}
+}
+
+func TestTheNoticeWithoutTheSenderNameStillSaysWhatHappened(t *testing.T) {
+	if got := NoticeText("Anna", true); got != "Antwoord van Anna op een mail van jou" {
+		t.Fatal(got)
+	}
+	if got := NoticeText("Anna", false); got != "Antwoord op een mail van jou" {
+		t.Fatal(got)
+	}
+	if got := NoticeText("", true); got != "Antwoord op een mail van jou" {
+		t.Fatal(got)
 	}
 }

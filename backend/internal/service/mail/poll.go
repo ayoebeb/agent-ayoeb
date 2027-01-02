@@ -32,6 +32,10 @@ func (s *Service) PollAll(ctx context.Context) {
 		s.log.Warn("mail: list mailboxes", "err", err)
 		return
 	}
+	if len(accounts) == 0 {
+		// No mailbox is linked: nothing runs, nothing is asked, no call leaves.
+		return
+	}
 	for _, a := range accounts {
 		if a.Status != domain.MailAccountOK {
 			continue

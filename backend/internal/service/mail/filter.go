@@ -109,7 +109,7 @@ func cleanText(s string, limit int) string {
 // mail are never in it: a bank or an authority gives the sender and nothing else.
 func NoticeText(sender string, showSender bool) string {
 	if showSender && sender != "" {
-		return fmt.Sprintf("%s heeft gereageerd op je mail", sender)
+		return fmt.Sprintf("Antwoord van %s op een mail van jou", sender)
 	}
-	return "Er is gereageerd op een mail van jou"
+	return "Antwoord op een mail van jou"
 }

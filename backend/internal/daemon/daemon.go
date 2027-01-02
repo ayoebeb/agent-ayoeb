@@ -66,7 +66,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	assistantsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/assistant"
-	mailsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/mail"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -79,6 +78,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
+	mailsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/mail"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/permissionmemory"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -1273,7 +1273,7 @@ func Run(buildVersion string) error {
 	// Reading the owner's mail (read-only): plain code looks for an answer to a mail the
 	// owner sent and offers one calm notice. It does not depend on the assistant.
 	mailSvc := mailsvc.New(mailsvc.Deps{
-		Store: store, Vault: mailsvc.SystemVault(), Notifier: mailNotifier{alerts: mailAlerts},
+		Store: store, Vault: mailsvc.SystemVault(), Endpoints: mailsvc.BuildEndpoints(), Notifier: mailNotifier{alerts: mailAlerts},
 		Cards: mailCards{stand: standSvc, log: log}, Log: log,
 	})
 	go mailSvc.Run(ctx)

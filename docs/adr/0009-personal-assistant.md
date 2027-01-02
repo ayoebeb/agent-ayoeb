@@ -147,9 +147,14 @@ assistant: it works with the assistant switched off, and the model is not involv
   morning card and wake nothing. The owner's own mail from another device is never
   news. A first sign-in announces nothing old, an aged-out history id gets a bounded
   resync (at most three notices), and a safety cap limits notices per day.
-- **The notice holds the sender and nothing else**, never the subject or text, and
-  the name is an on/off choice (on by default). It goes through the phone notification
+- **The notice holds the sender and nothing else** ("Antwoord van X op een mail van
+  jou"), never the subject or text, and the name is an on/off choice (on by default). It goes through the phone notification
   engine, so quiet hours and bundling apply.
+- **Google's addresses cannot be changed by a user or an agent.** A shipped build
+  always talks to Google (`BuildEndpoints`). Only a build made with the Go tag
+  `mailfake` reads `AO_MAIL_FAKE_GOOGLE` and points every address at a test server;
+  in other builds that file is not compiled in and the variable means nothing. The
+  read-only transport still applies to the test server.
 - **A dead sign-in gives one card**, not silence (it mentions that a project left in
   Testing ends the sign-in after 7 days). The card is a plain notice on the Stand
   that needs no chat.
