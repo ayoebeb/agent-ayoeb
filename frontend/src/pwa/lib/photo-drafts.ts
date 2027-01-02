@@ -72,6 +72,8 @@ export function usePickedFiles(key: string) {
 	const [picked, setState] = useState<Picked[]>([]);
 	const ready = useRef(false);
 	const parked = useRef(false);
+	const latest = useRef<Picked[]>([]);
+	latest.current = picked;
 
 	useEffect(() => {
 		let live = true;
@@ -111,10 +113,10 @@ export function usePickedFiles(key: string) {
 		parked.current = true;
 		setState([]);
 	}, []);
-	/** Het is aangekomen: ook de bewaarde kopie gaat weg. */
+	/** Het is aangekomen: de bewaarde kopie gaat weg, behalve wat je intussen nieuw koos. */
 	const finish = useCallback(() => {
 		parked.current = false;
-		if (ready.current && store) void store.save(key, []).catch(() => undefined);
+		if (ready.current && store) void store.save(key, latest.current.map(withoutPreview)).catch(() => undefined);
 	}, [key]);
 	/** Het ging niet: ze staan weer in het vak, voor wat je intussen koos. */
 	const restore = useCallback((items: Picked[]) => set((current) => [...items, ...current]), [set]);

@@ -233,3 +233,26 @@ describe("Een foto in het gesprek houdt zijn plek vast", () => {
 	});
 });
 
+
+describe("Een foto die je kiest terwijl het versturen loopt", () => {
+	it("blijft bewaard als het eerste bericht is aangekomen", async () => {
+		signedIn();
+		const data = new Map<string, unknown[]>();
+		setPhotoDraftStore({ load: async (key) => (data.get(key) ?? []) as never, save: async (key, items) => void (items.length ? data.set(key, items) : data.delete(key)) });
+		let release!: () => void;
+		fakePc(routes({ [CAPTURE]: () => new Promise((resolve) => (release = () => resolve({ repeated: false }))) }));
+		renderApp();
+		await toAssistent();
+		const input = () => screen.getByLabelText("Foto maken of kiezen", { selector: "input" });
+		await userEvent.upload(input(), photo("een.jpg"));
+		await screen.findByAltText("Foto 1");
+		await send();
+		await waitFor(() => expect(screen.queryByAltText("Foto 1")).not.toBeInTheDocument());
+		await userEvent.upload(input(), photo("twee.jpg"));
+		await screen.findByAltText("Foto 1");
+		await waitFor(() => expect(release).toBeDefined());
+		release();
+		await waitFor(() => expect(data.size).toBe(1));
+		expect(screen.getByAltText("Foto 1")).toBeInTheDocument();
+	});
+});
