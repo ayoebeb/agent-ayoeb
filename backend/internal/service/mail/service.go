@@ -310,7 +310,13 @@ func (s *Service) accessToken(ctx context.Context, a domain.MailAccount) (string
 	s.mu.Unlock()
 	clientID, secret, err := s.clientCreds(ctx)
 	if err != nil {
-		return "", ErrBadClient
+		// Only a client that is missing or cannot be opened is a client problem.
+		// Anything else (a busy database, say) passes and is tried again later.
+		var ae *apierr.Error
+		if errors.As(err, &ae) {
+			return "", ErrBadClient
+		}
+		return "", fmt.Errorf("%w: %w", ErrTransient, err)
 	}
 	refresh, err := s.vault.Open(a.RefreshSealed)
 	if err != nil {

@@ -45,9 +45,11 @@ type fakeGoogle struct {
 	// added lists, per history id after which it happened, the mails added.
 	history    []fakeChange
 	historyOld bool
-	revoked    []string
-	requests   []string
-	bodyReads  int
+	// historyPage, when above zero, is how many changes one answer holds.
+	historyPage int
+	revoked     []string
+	requests    []string
+	bodyReads   int
 }
 
 type fakeChange struct {
@@ -159,9 +161,20 @@ func (f *fakeGoogle) gmail(w http.ResponseWriter, r *http.Request, path string) 
 		}
 		start, _ := strconv.Atoi(r.URL.Query().Get("startHistoryId"))
 		var records []map[string]any
+		skip, _ := strconv.Atoi(r.URL.Query().Get("pageToken"))
+		next := ""
+		seen := 0
 		for _, c := range f.history {
 			if c.ID <= start {
 				continue
+			}
+			seen++
+			if seen <= skip {
+				continue
+			}
+			if f.historyPage > 0 && len(records) == f.historyPage {
+				next = strconv.Itoa(seen - 1)
+				break
 			}
 			var added []map[string]any
 			for _, id := range c.Ms {
@@ -170,7 +183,11 @@ func (f *fakeGoogle) gmail(w http.ResponseWriter, r *http.Request, path string) 
 			}
 			records = append(records, map[string]any{"id": strconv.Itoa(c.ID), "messagesAdded": added})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"history": records, "historyId": strconv.Itoa(f.historyID)})
+		out := map[string]any{"history": records, "historyId": strconv.Itoa(f.historyID)}
+		if next != "" {
+			out["nextPageToken"] = next
+		}
+		writeJSON(w, http.StatusOK, out)
 	case path == "/messages":
 		q := r.URL.Query()
 		want := q["labelIds"]
@@ -208,11 +225,13 @@ func (f *fakeGoogle) gmail(w http.ResponseWriter, r *http.Request, path string) 
 type memStore struct {
 	mu       sync.Mutex
 	settings domain.MailSettings
-	accounts map[string]domain.MailAccount
-	threads  map[string]bool
-	seen     map[string]bool
-	notified map[string]time.Time
-	kept     map[string]domain.MailKept
+	// settingsErr makes reading the settings fail, like a busy database.
+	settingsErr error
+	accounts    map[string]domain.MailAccount
+	threads     map[string]bool
+	seen        map[string]bool
+	notified    map[string]time.Time
+	kept        map[string]domain.MailKept
 }
 
 func newMemStore() *memStore {
@@ -223,6 +242,9 @@ func newMemStore() *memStore {
 func (m *memStore) GetMailSettings(context.Context) (domain.MailSettings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.settingsErr != nil {
+		return domain.MailSettings{}, m.settingsErr
+	}
 	return m.settings, nil
 }
 func (m *memStore) SaveMailSettings(_ context.Context, s domain.MailSettings) error {

@@ -2,6 +2,8 @@ package mail
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -473,5 +475,46 @@ func TestTheNoticeWithoutTheSenderNameStillSaysWhatHappened(t *testing.T) {
 	}
 	if got := NoticeText("", true); got != "Antwoord op een mail van jou" {
 		t.Fatal(got)
+	}
+}
+
+func TestMoreChangesThanOneReadTakesGetAResyncNotASilentSkip(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < 6; i++ {
+		r.startedThread("t" + string(rune('a'+i)))
+	}
+	r.signedIn(t)
+	r.g.historyPage = 1 // one change per answer: six changes need more pages than one read takes
+	for i := 0; i < 6; i++ {
+		r.g.add(fakeMessage{ID: "r" + string(rune('a'+i)), ThreadID: "t" + string(rune('a'+i)), Labels: []string{"INBOX"}, From: friendFrom})
+	}
+	r.poll()
+	if len(r.n.list) != maxResyncNotices {
+		t.Fatalf("too many changes must give the bounded resync (%d notices), got %d", maxResyncNotices, len(r.n.list))
+	}
+	got, _, _ := r.store.GetMailAccount(context.Background(), accountID("owner@example.org"))
+	if got.Status != domain.MailAccountOK || got.HistoryID != strconv.Itoa(r.g.historyID) {
+		t.Fatalf("after the resync the position is current and the sign-in fine: %+v", got)
+	}
+}
+
+func TestABusyDatabaseDoesNotKillTheSignIn(t *testing.T) {
+	r := newRig(t)
+	a := r.signedIn(t)
+	r.svc.tokens = map[string]cachedToken{} // force a refresh, which needs the client
+	r.store.settingsErr = errors.New("database is locked")
+	r.poll()
+	got, _, _ := r.store.GetMailAccount(context.Background(), a.ID)
+	if got.Status != domain.MailAccountOK {
+		t.Fatalf("a passing database error must not mark the sign-in dead: %q", got.Status)
+	}
+	if len(r.c.put) != 0 {
+		t.Fatalf("and it must not put a card: %v", r.c.put)
+	}
+	r.store.settingsErr = nil
+	r.poll()
+	got, _, _ = r.store.GetMailAccount(context.Background(), a.ID)
+	if got.Status != domain.MailAccountOK {
+		t.Fatalf("it works again afterwards: %q", got.Status)
 	}
 }

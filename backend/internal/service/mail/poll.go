@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -148,9 +149,15 @@ func (s *Service) readChanges(ctx context.Context, a domain.MailAccount, r *Read
 		if page = h.NextPage; page == "" {
 			break
 		}
+		if i == maxHistoryPages-1 {
+			// More changes wait than one read takes. Moving the saved position
+			// to the mailbox's current one would lose them without a word, so
+			// start again from a bounded resync instead.
+			return fmt.Errorf("%w: too many changes at once", ErrHistoryExpired)
+		}
 	}
 	if len(added) > maxMessagesPerPoll {
-		added = added[len(added)-maxMessagesPerPoll:]
+		return fmt.Errorf("%w: too many new mails at once", ErrHistoryExpired)
 	}
 	settings, err := s.store.GetMailSettings(ctx)
 	if err != nil {
