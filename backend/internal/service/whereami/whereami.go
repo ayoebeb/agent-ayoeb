@@ -171,20 +171,11 @@ func (s *Service) build(ctx context.Context, project domain.ProjectID, days int,
 	return &Line{Days: days, Text: strings.Join(parts, " "), Target: target}, nil
 }
 
-// lastWork names where the project stopped: the newest Stand card of the project by
-// its title, or else the newest chat by its name and when it stopped; whichever of the
-// two is the more recent. What the next step already points at is not named twice.
+// lastWork names where the project stopped: the newest chat by its name and when it
+// stopped; only without a chat the newest work card by its title. An information card
+// or one set aside for later is not work ("De back-up is gelukt"). What the next step
+// already points at is not named twice.
 func lastWork(items []domain.StandItem, recent []domain.Session, project domain.ProjectID, now time.Time, skip Target) (string, Target) {
-	var card *domain.StandItem
-	for i := range items {
-		it := &items[i]
-		if it.ProjectID != project || it.SessionID == systemOwner || short(it.Title) == "" || (skip.Kind == "card" && skip.ID == it.ID) {
-			continue
-		}
-		if card == nil || it.UpdatedAt.After(card.UpdatedAt) {
-			card = it
-		}
-	}
 	var chat *domain.Session
 	for i := range recent {
 		if short(recent[i].DisplayName) == "" || (skip.Kind == "session" && skip.ID == string(recent[i].ID)) {
@@ -194,11 +185,24 @@ func lastWork(items []domain.StandItem, recent []domain.Session, project domain.
 			chat = &recent[i]
 		}
 	}
-	if card != nil && (chat == nil || !chat.LastEventAt().After(card.UpdatedAt)) {
-		return short(card.Title), Target{Kind: "card", ProjectID: project, ID: card.ID}
-	}
 	if chat != nil {
 		return short(chat.DisplayName) + ", " + when(chat.LastEventAt(), now), Target{Kind: "session", ProjectID: project, ID: string(chat.ID)}
+	}
+	var card *domain.StandItem
+	for i := range items {
+		it := &items[i]
+		if it.ProjectID != project || it.SessionID == systemOwner || short(it.Title) == "" || (skip.Kind == "card" && skip.ID == it.ID) {
+			continue
+		}
+		if c := it.EffectiveCategory(); c == domain.StandCategoryInfo || c == domain.StandCategoryLater {
+			continue
+		}
+		if card == nil || it.UpdatedAt.After(card.UpdatedAt) {
+			card = it
+		}
+	}
+	if card != nil {
+		return short(card.Title), Target{Kind: "card", ProjectID: project, ID: card.ID}
 	}
 	return "", Target{}
 }

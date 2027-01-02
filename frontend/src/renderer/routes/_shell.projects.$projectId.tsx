@@ -8,12 +8,5 @@ export const Route = createFileRoute("/_shell/projects/$projectId")({
 
 function ProjectBoardRoute() {
 	const { projectId } = Route.useParams();
-	return (
-		<div className="flex h-full min-h-0 flex-col">
-			<WhereWasIStrip projectId={projectId} />
-			<div className="min-h-0 flex-1">
-				<SessionsBoard projectId={projectId} />
-			</div>
-		</div>
-	);
+	return <SessionsBoard notice={<WhereWasIStrip projectId={projectId} />} projectId={projectId} />;
 }

@@ -11,7 +11,7 @@ import { statusTone } from "../lib/status";
 import { running } from "../lib/time";
 import { useVoorJou } from "../lib/use-voor-jou";
 import type { SessionView } from "../lib/api";
-import { userHasActed } from "../../renderer/lib/user-acted";
+import { onFirstUserAction, userHasActed } from "../../renderer/lib/user-acted";
 
 type Entry = { key: string; name: string; sessionId: string; path?: string; page?: string; at: string };
 
@@ -38,13 +38,20 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 	const [returnLine, setReturnLine] = useState<{ line: string; target?: { kind: string; projectId: string; id: string } }>();
 	const asked = useRef<string>(undefined);
 	useEffect(() => {
-		if (asked.current === projectId) return;
-		asked.current = projectId;
-		setReturnLine(undefined);
-		void Promise.resolve()
-			.then(() => api.post<{ line?: string; target?: { kind: string; projectId: string; id: string } }>(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit`, { opened: userHasActed() }))
-			.then((answer) => setReturnLine(answer.line ? { line: answer.line, target: answer.target } : undefined))
-			.catch(() => undefined);
+		const ask = (opened: boolean) =>
+			void Promise.resolve()
+				.then(() => api.post<{ line?: string; target?: { kind: string; projectId: string; id: string } }>(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit`, { opened }))
+				.then((answer) => {
+					if (answer.line) setReturnLine({ line: answer.line, target: answer.target });
+				})
+				.catch(() => undefined);
+		if (asked.current !== projectId) {
+			asked.current = projectId;
+			setReturnLine(undefined);
+			ask(userHasActed());
+		}
+		// De app kwam vanzelf op dit project terug: zodra je iets aanraakt ben je er echt.
+		return onFirstUserAction(() => ask(true));
 	}, [api, projectId]);
 	const closeLine = () => {
 		setReturnLine(undefined);

@@ -27,6 +27,9 @@ describe("WhereWasIStrip", () => {
 		render(<WhereWasIStrip projectId="p1" />);
 		expect(await screen.findByRole("status")).toHaveTextContent("Je was 4 dagen weg.");
 		expect(post).toHaveBeenCalledWith(VISIT, { params: { path: { projectId: "p1" } }, body: { opened: false } });
+		// The first click or key in the project is the owner being there: asked again as an opened project.
+		window.dispatchEvent(new Event("keydown"));
+		await waitFor(() => expect(post).toHaveBeenCalledWith(VISIT, { params: { path: { projectId: "p1" } }, body: { opened: true } }));
 	});
 
 	it("counts a project as opened after a click or a key", async () => {

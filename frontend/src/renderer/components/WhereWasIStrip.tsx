@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronRight, X } from "@/components/app-icons";
 import { apiClient } from "../lib/api-client";
 import { requestStandCard } from "../lib/stand-open";
-import { userHasActed } from "../lib/user-acted";
+import { onFirstUserAction, userHasActed } from "../lib/user-acted";
 import { Button } from "./ui/button";
 
 type Shown = { projectId: string; line: string; target?: { kind: "card" | "session"; projectId: string; id: string } };
@@ -15,7 +15,8 @@ type Shown = { projectId: string; line: string; target?: { kind: "card" | "sessi
  * (card titles, chat names) and keeps it until the owner closes it or opens what it
  * points at, so it is asked again each time the project is shown. Only a project the
  * owner opened counts as a visit: the daemon is told when nothing was touched yet
- * (the app coming back on the last used project).
+ * (the app coming back on the last used project), and asked again, as an opened
+ * project, on the first click or key.
  */
 export function WhereWasIStrip({ projectId }: { projectId: string }) {
 	const { t } = useTranslation();
@@ -24,14 +25,19 @@ export function WhereWasIStrip({ projectId }: { projectId: string }) {
 	const asked = useRef<string | undefined>(undefined);
 
 	useEffect(() => {
-		if (asked.current === projectId) return;
-		asked.current = projectId;
-		void Promise.resolve()
-			.then(() => apiClient.POST("/api/v1/assistant/projects/{projectId}/visit", { params: { path: { projectId } }, body: { opened: userHasActed() } }))
-			.then(({ data }) => {
-				if (data?.line) setShown({ projectId, line: data.line, target: data.target as Shown["target"] });
-			})
-			.catch(() => undefined); // a missing line is never an error worth showing
+		const ask = (opened: boolean) =>
+			void Promise.resolve()
+				.then(() => apiClient.POST("/api/v1/assistant/projects/{projectId}/visit", { params: { path: { projectId } }, body: { opened } }))
+				.then(({ data }) => {
+					if (data?.line) setShown({ projectId, line: data.line, target: data.target as Shown["target"] });
+				})
+				.catch(() => undefined); // a missing line is never an error worth showing
+		if (asked.current !== projectId) {
+			asked.current = projectId;
+			ask(userHasActed());
+		}
+		// The app came back on this project by itself: the owner is here once they touch it.
+		return onFirstUserAction(() => ask(true));
 	}, [projectId]);
 
 	if (!shown || shown.projectId !== projectId) return null;

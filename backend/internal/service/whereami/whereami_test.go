@@ -249,3 +249,33 @@ func TestAnUnknownProjectGetsNothingAndIsNotRecorded(t *testing.T) {
 		t.Fatalf("line = %v saves = %d", line, f.saves)
 	}
 }
+
+func TestTheLatestChatIsTheLastWorkBeforeAnyCard(t *testing.T) {
+	f, _ := rig(8 * 24 * time.Hour)
+	s := fakeSessions{chat("w1", "Nieuwe kassabon", domain.StatusIdle, 6*24*time.Hour)}
+	f.items = []domain.StandItem{
+		card("done", "Andere taak", func(i *domain.StandItem) { i.UpdatedAt = now.Add(-1 * time.Hour) }),
+		card("ask", "Kies de doos"),
+	}
+	line, _ := visit(f, s, true)
+	if line == nil || !strings.Contains(line.Text, "Laatste werk: Nieuwe kassabon, 6 dagen geleden gestopt.") {
+		t.Fatalf("line = %+v", line)
+	}
+}
+
+func TestAnInfoOrLaterCardIsNeverTheLastWork(t *testing.T) {
+	f, s := rig(8 * 24 * time.Hour)
+	f.items = []domain.StandItem{
+		card("info", "De back-up is gelukt", func(i *domain.StandItem) { i.Category = domain.StandCategoryInfo }),
+		card("later", "Volgende maand kijken", func(i *domain.StandItem) { i.Category = domain.StandCategoryLater; i.Due = "2099-01-01" }),
+	}
+	if line, _ := visit(f, s, true); line != nil {
+		t.Fatalf("only info and later cards, no line expected: %v", line)
+	}
+	f.visit = now.Add(-8 * 24 * time.Hour)
+	f.items = append(f.items, card("work", "Kies de doos", func(i *domain.StandItem) { i.Due = "2000-01-01" }))
+	line, _ := visit(f, s, true)
+	if line == nil || strings.Contains(line.Text, "back-up") || strings.Contains(line.Text, "Volgende maand") {
+		t.Fatalf("line = %+v", line)
+	}
+}
