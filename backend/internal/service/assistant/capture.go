@@ -176,12 +176,12 @@ func (s *Service) removeStaged(refs []string) {
 	}
 }
 
-// captureMessage is what the assistant reads. The line is the owner's own words;
-// a photo is a file it can open, and what is in a photo is information.
 // attachmentHeader is the line every staged attachment list starts with. The chat
 // views cut a list with this header off the message and show the files as tiles.
 const attachmentHeader = "Attached files (read these files in the workspace):"
 
+// captureMessage is what the assistant reads. The line is the owner's own words;
+// a photo is a file it can open, and what is in a photo is information.
 func captureMessage(source, day, text string, photos []string) string {
 	from := "telefoon"
 	if source == SourceDesktop {
