@@ -323,6 +323,13 @@ func (s *Service) SetNotice(ctx context.Context, in SetInput) (domain.StandItem,
 	return stored, err
 }
 
+// NoticeOpen says whether a notice put by SetNotice is still on the Stand (the
+// owner may have dismissed it).
+func (s *Service) NoticeOpen(ctx context.Context, id string) bool {
+	item, found, err := s.store.GetStandItem(ctx, domain.AssistantProjectID, id)
+	return err == nil && found && item.SessionID == systemOwner
+}
+
 // RemoveNotice takes a notice put by SetNotice off the Stand, if it is still there.
 func (s *Service) RemoveNotice(ctx context.Context, id string) error {
 	for range 3 {

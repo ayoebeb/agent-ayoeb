@@ -77,6 +77,45 @@ type Candidate struct {
 	// (when it arose). A phone that had everything settled after that time has
 	// heard about it already, so it is not offered to that phone again.
 	Since time.Time
+	// Report, when set, is called once with what became of the offer: true as soon
+	// as a phone got it (or had it open), false when no phone can and none will
+	// (none set up, the phone is gone, or the push service refused it for good).
+	// It runs on its own, never while the engine holds a lock.
+	Report func(delivered bool)
+
+	track *tracker
+}
+
+// tracker counts the phones a candidate is still waiting to reach.
+type tracker struct {
+	mu       sync.Mutex
+	pending  int
+	reported bool
+	report   func(bool)
+}
+
+// resolve says one phone got the candidate or will not get it.
+func (t *tracker) resolve(delivered bool) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.pending--
+	fire := !t.reported && (delivered || t.pending <= 0)
+	if fire {
+		t.reported = true
+	}
+	t.mu.Unlock()
+	if fire {
+		t.report(delivered)
+	}
+}
+
+// resolveAll settles a list of candidates the same way.
+func resolveAll(items []Candidate, delivered bool) {
+	for _, c := range items {
+		c.track.resolve(delivered)
+	}
 }
 
 type queue struct {
@@ -134,6 +173,15 @@ func CardLink(kind string, project domain.ProjectID, id string) string {
 // offered before and is still open, which is how an edit, a repeat and the
 // card-and-notification pair of one question stay silent.
 func (e *Engine) Offer(c Candidate) bool {
+	offered, reached := e.offer(&c)
+	if offered && reached == 0 && c.Report != nil {
+		c.Report(false) // no phone is set up to hear it
+	}
+	return offered
+}
+
+// offer queues c for every phone and says how many it is waiting to reach.
+func (e *Engine) offer(c *Candidate) (bool, int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.cfg.Clock.Now()
@@ -143,10 +191,15 @@ func (e *Engine) Offer(c Candidate) bool {
 		}
 	}
 	if _, dup := e.seen[c.Key]; dup {
-		return false
+		return false, 0
 	}
 	e.seen[c.Key] = now
-	for _, sub := range e.cfg.Deliver.Subscriptions() {
+	subs := e.cfg.Deliver.Subscriptions()
+	if c.Report != nil {
+		c.track = &tracker{report: c.Report}
+	}
+	reached := 0
+	for _, sub := range subs {
 		// The owner opening the app counts as seeing the Stand, like a settled message.
 		if !c.Since.IsZero() && !c.Since.After(heardUntil(sub)) {
 			continue
@@ -156,12 +209,16 @@ func (e *Engine) Offer(c Candidate) bool {
 			q = &queue{}
 			e.queues[sub.ID] = q
 		}
-		q.items = append(q.items, c)
+		q.items = append(q.items, *c)
+		reached++
 		if q.timer == nil {
 			e.scheduleLocked(sub.ID, q, e.cfg.Window)
 		}
 	}
-	return true
+	if c.track != nil {
+		c.track.pending = reached
+	}
+	return true, reached
 }
 
 // heardUntil is the time up to which a phone knows what waits: everything was
@@ -304,9 +361,11 @@ func (e *Engine) flush(subID string) {
 		}
 	}
 	if !found {
+		gone := q.items
 		delete(e.queues, subID)
 		delete(e.viewing, subID)
 		e.mu.Unlock()
+		resolveAll(gone, false) // the phone was removed: nobody is left to tell
 		return
 	}
 	now := e.cfg.Clock.Now()
@@ -328,9 +387,11 @@ func (e *Engine) flush(subID string) {
 	var open []Candidate
 	for _, c := range items {
 		if viewed && c.Target != "" && c.Target == view.target {
+			c.track.resolve(true)
 			continue // the owner is looking at it
 		}
 		if c.StillOpen != nil && !c.StillOpen(ctx) {
+			c.track.resolve(true)
 			continue // answered meanwhile
 		}
 		open = append(open, c)
@@ -345,12 +406,14 @@ func (e *Engine) flush(subID string) {
 	switch outcome {
 	case webpush.Delivered:
 		e.settle(subID, now)
+		resolveAll(open, true)
 	case webpush.Failed:
 		e.cfg.Log.Warn("phone notification not sent", "err", err)
 		e.retry(subID, open, err)
 	default:
 		// Gone: the subscription was removed; there is no one left to tell.
 		e.cfg.Log.Info("phone notification dropped", "outcome", outcome)
+		resolveAll(open, false)
 	}
 }
 
@@ -360,22 +423,29 @@ func (e *Engine) flush(subID string) {
 // again when the timer fires. A failure that cannot pass (the push service
 // refused the message itself) is not repeated.
 func (e *Engine) retry(subID string, open []Candidate, err error) {
+	if !e.requeue(subID, open, err) {
+		resolveAll(open, false)
+	}
+}
+
+// requeue puts the messages back for another try, or says (false) that they are dropped.
+func (e *Engine) requeue(subID string, open []Candidate, err error) bool {
 	after, again := webpush.RetryPlan(err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	q := e.queues[subID]
 	if q == nil {
-		return
+		return false
 	}
 	if !again {
 		q.attempts = 0
 		e.cfg.Log.Warn("phone notification dropped: the push service will not accept it")
-		return
+		return false
 	}
 	if q.attempts >= len(retryBackoff) {
 		q.attempts = 0
 		e.cfg.Log.Warn("phone notification dropped after repeated failures")
-		return
+		return false
 	}
 	delay := max(retryBackoff[q.attempts], min(after, maxRetryAfter))
 	q.attempts++
@@ -384,6 +454,7 @@ func (e *Engine) retry(subID string, open []Candidate, err error) {
 		q.timer.Stop()
 	}
 	e.scheduleLocked(subID, q, delay)
+	return true
 }
 
 // settle records that everything waiting for a phone up to at was dealt with, so

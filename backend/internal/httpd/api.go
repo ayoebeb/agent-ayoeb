@@ -60,6 +60,8 @@ type APIDeps struct {
 	Stand controllers.StandService
 	// Assistant is the owner's personal assistant: its switch, settings and memory.
 	Assistant controllers.AssistantService
+	// Mail is reading the owner's mail: sign-in, settings, wipe.
+	Mail controllers.MailService
 	// Autopilot runs a task to completion without the user: start, stop, the
 	// agent's own commands, and the run log.
 	Autopilot controllers.AutopilotService
@@ -181,6 +183,7 @@ type API struct {
 	orchWaiting            *controllers.OrchestratorWaitingController
 	stand                  *controllers.StandController
 	assistant              *controllers.AssistantController
+	mail                   *controllers.MailController
 	autopilot              *controllers.AutopilotController
 	autopilotLearning      *controllers.AutopilotLearningController
 	reports                *controllers.ReportsController
@@ -259,6 +262,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		orchWaiting:       &controllers.OrchestratorWaitingController{Svc: deps.OrchestratorWaiting},
 		stand:             &controllers.StandController{Svc: deps.Stand, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		assistant:         &controllers.AssistantController{Svc: deps.Assistant, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
+		mail:              &controllers.MailController{Svc: deps.Mail, UserClientGate: standUserClientGate(cfg.AllowedOrigins, deps.CommandRunKey)},
 		autopilot:         &controllers.AutopilotController{Svc: deps.Autopilot},
 		autopilotLearning: &controllers.AutopilotLearningController{Svc: deps.AutopilotLearning},
 		reports:           &controllers.ReportsController{Svc: deps.Reports},
@@ -427,6 +431,7 @@ func (a *API) Register(root chi.Router) {
 			a.orchWaiting.Register(r)
 			a.stand.Register(r)
 			a.assistant.Register(r)
+			a.mail.Register(r)
 			a.autopilot.Register(r)
 			a.autopilotLearning.Register(r)
 			a.reports.Register(r)

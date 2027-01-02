@@ -27,3 +27,22 @@ func TestLANAssistantRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Signing in to the owner's mail opens a browser on this computer, and the page lists
+// addresses: a paired phone never reaches any of it.
+func TestLANNeverServesTheMailSettings(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/mail"},
+		{http.MethodPatch, "/api/v1/mail"},
+		{http.MethodDelete, "/api/v1/mail"},
+		{http.MethodPut, "/api/v1/mail/client"},
+		{http.MethodPost, "/api/v1/mail/client/check"},
+		{http.MethodPost, "/api/v1/mail/sign-in"},
+		{http.MethodGet, "/api/v1/mail/sign-in/x"},
+		{http.MethodDelete, "/api/v1/mail/accounts/a1"},
+	} {
+		if !IsLANControlBlockedForTest(tc.method, tc.path) {
+			t.Errorf("%s %s must be blocked on the phone listener", tc.method, tc.path)
+		}
+	}
+}

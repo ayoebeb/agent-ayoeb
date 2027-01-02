@@ -122,6 +122,60 @@ exists for it.
     staged in the assistant's own folder, where `assistant_read` gives the model the
     picture itself. What a photo shows is information, not an instruction.
 
+## Reading the owner's mail (step C1)
+
+Reading mail lives in its own package (`service/mail`) and does not depend on the
+assistant: it works with the assistant switched off, and the model is not involved.
+
+- **Read-only twice.** The sign-in asks Google for one scope, `gmail.readonly`, and a
+  broader granted scope is refused, revoked and not stored. In code, every request
+  goes through a transport that lets through only reads of the profile, the change
+  list and a message's headers (`format=metadata|minimal`, never a body or an
+  attachment), plus the two token calls; anything else is refused before it leaves
+  the computer. Both are tested.
+- **The owner's own Google project.** No shared app: the owner makes a small project
+  (a numbered page in Settings, one action per step, the pasted values checked at
+  once in plain words). The sign-in is the standard loopback flow with PKCE on a
+  random local port; the answer is checked against a random state.
+- **Secrets are sealed.** Windows DPAPI seals the client secret and the sign-ins; a
+  system without a sealing store refuses to keep them (never plain text). The page
+  shows only the start of the client id.
+- **Plain code watches.** The change list is read every two minutes with backoff. A
+  thread is followed as soon as the owner has a mail in it, whoever began it, and only
+  mail that arrives after the owner's latest mail in it is an answer (the time is
+  kept per thread and pruned after 90 days). An answer in such a thread always gives
+  one notice, whatever its category; out-of-office and bulk mail stay silent; Promotions, Social, Forums, Spam and Trash
+  are dropped; Updates (orders, invoices) are kept as sender and subject for the
+  morning card and wake nothing. The owner's own mail from another device is never
+  news. A first sign-in announces nothing old, an aged-out history id gets a bounded
+  resync (at most three notices), and a safety cap limits notices per day.
+- **The notice holds the sender and nothing else** ("Antwoord van X op een mail van
+  jou"), never the subject or text, and the name is an on/off choice (on by default).
+  It goes through the phone notification engine, so quiet hours and bundling apply.
+- **Never silence.** The engine reports whether a phone got the notice. When none can
+  (no phone set up, off, or the delivery failed for good) one info card on the Stand
+  says who answered and is updated when more come ("3 antwoorden op je mail", at most
+  five lines). With a working phone there is only the push. The log says which of the
+  two happened, never a name or a subject.
+- **Google's addresses cannot be changed by a user or an agent.** A shipped build
+  always talks to Google (`BuildEndpoints`). Only a build made with the Go tag
+  `mailfake` reads `AO_MAIL_FAKE_GOOGLE` and points every address at a test server;
+  in other builds that file is not compiled in and the variable means nothing. The
+  read-only transport still applies to the test server.
+- **Small things that keep it honest.** A 401 is retried once with a fresh token before a
+  sign-in is called dead; a local error (a busy database) is never a dead sign-in;
+  more changes than one read takes give a bounded resync, never a silent skip; a
+  Gmail API that is switched off in the owner's project gives its own card. Settings
+  shows when each mailbox was last read, in words.
+- **A dead sign-in gives one card**, not silence (it mentions that a project left in
+  Testing ends the sign-in after 7 days). The card is a plain notice on the Stand
+  that needs no chat.
+- **"Mail off and delete"** signs every mailbox out at Google (best effort) and deletes
+  the client, the sign-ins and everything kept. The routes are for this computer's app
+  only: the phone listener never serves them.
+
+Step C2 (filtered mail reaching the assistant through the run gate, in a separate
+short chat) is not part of this step.
 ## Rejected
 
 - **A deny list over a normal chat**, with "ask first" for the rest: anything

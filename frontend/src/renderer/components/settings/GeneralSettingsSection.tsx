@@ -16,6 +16,7 @@ import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { AssistantSection } from "./AssistantSection";
+import { MailSection } from "./MailSection";
 import { AutopilotSection } from "./AutopilotSection";
 import { OrchestratorWaitingSection } from "./OrchestratorWaitingSection";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
@@ -539,6 +540,7 @@ export function GeneralSettingsSection({
 			<OrchestratorWaitingSection />
 			<AutopilotSection />
 			<AssistantSection />
+			<MailSection />
 
 			{/* Advanced */}
 			<SettingsSection title={t("settings.advanced")} grouped>
