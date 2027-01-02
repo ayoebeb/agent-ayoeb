@@ -196,6 +196,18 @@ Opening a project records the visit (`project_visits`: one timestamp per project
 - **It points at something.** A tap opens the Stand card, else the chat, that the line is about (desktop: the project's Stand with the card selected, or the chat; phone: the card or the chat).
 - The line goes to the screen of the owner only (desktop strip above the project, phone project page); it is never put on the Stand, so no agent can read it. Closing is `POST /assistant/projects/{id}/visit/close`, behind the same user-client gate as the rest.
 
+## Understanding mail (step C2)
+
+Off by default; its own switch in the Mail settings ("Laat je assistent je mail begrijpen"). The settings say plainly that sender, subject and the first lines then go to Claude, and that codes and bank mail never do.
+
+- **What is read.** Only Gmail's metadata answer, which already carries a `snippet`. No body is read and the read-only guard is unchanged.
+- **Filter before anything is kept.** Plain code drops verification and sign-in codes, bank, payment and authority mail (by sender, words and IBAN-like text) before a mail is even queued; long numbers are hidden. A false hit only means a mail is not looked at.
+- **A chat with no tools.** A fresh ephemeral chat, started by code, with an empty tool list and no tool server (`NoTools`). Its own start check accepts only an empty list on the init message, and it runs a neutral warm-up turn first: **no mail text goes to the chat before that check has passed.** A chat that fails or cannot be checked gets nothing. The assistant's own start check is not changed: a session is one kind or the other, and an unknown closed session is still ended.
+- **A fixed answer.** The model returns JSON with one of five categories (asks you something, wants to be paid, appointment or date, delivery or order, only information) and a short line. Code validates it: anything else becomes "only information". An order hidden in a mail can at most give a wrong category.
+- **What goes on the Stand.** The text is made by code from the category and the sender ("Karin vraagt iets van je"). The model's own line is never on the Stand, because agents can read it. It is kept apart and shown only to the owner, on this computer, when the mail card is opened, marked as a summary of the mail.
+- **Calm and capped.** At most 4 runs a day, counted inside the assistant's daily cap and the plan-limit check; mails are bundled, spaced at least 3 hours, and one run may happen before the morning card. The notice for an answer stays instant and never waits for the model.
+- **Failure.** When the no-tools check fails, only this switch goes off, with one plain card; the reply notices keep working. Switching off or wiping the mail removes queued mail, categories and lines.
+
 ## Rejected
 
 - **A deny list over a normal chat**, with "ask first" for the rest: anything
