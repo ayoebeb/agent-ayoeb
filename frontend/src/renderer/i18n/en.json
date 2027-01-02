@@ -4447,7 +4447,7 @@
 	"settings.mail.noStorage.description": "This system cannot keep the sign-in safely yet, so Ayo reads no mail here.",
 	"settings.mail.step.number": "Step {{number}}: {{title}}",
 	"settings.mail.step.project.title": "Make a Google project",
-	"settings.mail.step.project.description": "Open Google Cloud and press Create project. Name it anything, for example Ayo mail, and press Create. Then open the Gmail API page and press Enable. It costs nothing.",
+	"settings.mail.step.project.description": "Open Google Cloud and press Create project. Name it anything, for example Ayo mail, and press Create. It costs nothing.",
 	"settings.mail.step.project.action": "Open Google",
 	"settings.mail.step.api.title": "Turn on the Gmail API",
 	"settings.mail.step.api.description": "On the page that opens, press Enable.",
