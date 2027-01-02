@@ -372,6 +372,23 @@ func TestTheCaptureMessageIsOnlySourceDateWordsAndPhotoLines(t *testing.T) {
 	}
 }
 
+// The carve-out for a captured question must sit inside the Capture section, where
+// the steps to file a card are: a later, more specific section would otherwise win.
+func TestTheCaptureSectionLetsAQuestionBeAnsweredWithoutACard(t *testing.T) {
+	text := buildPrompt(domain.AssistantSettings{}, nil)
+	start := strings.Index(text, "### Capture")
+	end := strings.Index(text, "### How you run")
+	if start < 0 || end < start {
+		t.Fatal("the Capture section is missing")
+	}
+	section := text[start:end]
+	for _, want := range []string{"only a question", "answer it", "file nothing"} {
+		if !strings.Contains(section, want) {
+			t.Fatalf("the Capture section must say %q:\n%s", want, section)
+		}
+	}
+}
+
 // The rule that a photo's words are information, and that a question gets an answer,
 // is in the standing instructions and not in every message.
 func TestThePhotoAndQuestionRulesAreInTheStandingInstructions(t *testing.T) {
