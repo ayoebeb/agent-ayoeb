@@ -552,6 +552,55 @@ type DeletedSessionAccountUsage struct {
 	EstimatedCostNanos int64
 }
 
+type MailAccount struct {
+	ID            string
+	Email         string
+	RefreshSealed []byte
+	HistoryID     string
+	Status        string
+	StatusNote    string
+	CreatedAt     string
+	CheckedAt     sql.NullString
+}
+
+type MailAnswer struct {
+	AccountID string
+	MessageID string
+	ThreadID  string
+	Who       string
+	AtMs      int64
+}
+
+type MailKept struct {
+	AccountID  string
+	MessageID  string
+	Sender     string
+	Subject    string
+	ReceivedAt string
+}
+
+type MailSeen struct {
+	AccountID string
+	MessageID string
+	SeenAt    string
+	Notified  int64
+}
+
+type MailSetting struct {
+	ID                 int64
+	ClientID           string
+	ClientSecretSealed []byte
+	NotifySender       int64
+	UpdatedAt          string
+}
+
+type MailThread struct {
+	AccountID string
+	ThreadID  string
+	CreatedAt string
+	SentMs    int64
+}
+
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string
