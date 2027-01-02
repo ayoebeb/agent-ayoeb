@@ -110,7 +110,7 @@ func TestLiveInventedMailThroughTheWholePath(t *testing.T) {
 	for _, root := range []string{filepath.Join(home, ".claude")} {
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
-				return nil
+				return nil //nolint:nilerr // best-effort scan
 			}
 			if info, e := d.Info(); e == nil && info.ModTime().After(started) && info.Size() < 64<<20 {
 				if b, e := os.ReadFile(path); e == nil && strings.Contains(string(b), marker) {
