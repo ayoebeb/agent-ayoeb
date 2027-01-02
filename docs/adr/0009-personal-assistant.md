@@ -186,6 +186,9 @@ Plain code builds it; no model is asked and no run is used, so the plan limit ne
 - The card, its total, the notice and the Monday clean-up read the same list the Stand shows the owner (`stand.Service.Visible`), never the raw store: a card whose chat ended is not counted and not pointed at, and with nothing visible there is no card. The count of notices is only changed by the notice itself; every other save of the morning state carries the stored count over, under one lock.
 - "Minder hiervan" steps down: every day, every other day, stopped. Settings shows the state in words and puts it back. The app's own cards are answered in code (`SystemAnswerer`), not by a chat session.
 - Mondays the same window brings "Oude kaarten opruimen?": titles of cards older than 14 days that nobody waits on. Only a yes dismisses, and only the versions shown (revision check); never a card somebody waits on or one set aside for a later day.
+## Where was I (step E)
+
+Opening a project records the visit (`project_visits`, one timestamp per project, nothing else) and, when the last visit was three days ago or more, returns one line built by plain code: no model, no run. It says how long the owner was away, where it stopped (the latest worker report note, cut to one sentence, else the latest session's name) and the next step, in this order: a card that waits on the owner, a pull request that needs a move (CI failing, changes requested, ready to merge: the owner decides), a worker that asked for input. No facts means no line; a first visit, a short absence or the assistant switched off means no line, and while the assistant is off nothing is recorded. The line goes to the screen of the owner only (desktop strip above the project, phone project page); it is never put on the Stand, so no agent can read it, and report notes in it are cut short.
 ## Rejected
 
 - **A deny list over a normal chat**, with "ask first" for the rest: anything

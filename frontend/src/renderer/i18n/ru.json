@@ -4599,6 +4599,7 @@
 	"settings.assistant.morning.level.daily": "Every morning",
 	"settings.assistant.morning.level.every_other_day": "Every other day",
 	"settings.assistant.morning.level.stopped": "Stopped",
+	"whereWasI.dismiss": "Hide this line",
 	"settings.assistant.notes.label": "What it remembers",
 	"settings.assistant.notes.description": "Short lines you can correct or delete.",
 	"settings.assistant.notes.empty": "It remembers nothing yet.",

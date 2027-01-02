@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icon";
 import { Page } from "../components/Page";
 import { isOpenRun, runBadge } from "../lib/autopilot";
 import { autoLabel, autoTitle, categoryLabel } from "../lib/labels";
 import { useNav } from "../lib/nav";
 import { useOpener } from "../lib/open-context";
+import { useAppSession } from "../lib/session-context";
 import { useOrchestrators, useProjects, useWorkers } from "../lib/queries";
 import { statusTone } from "../lib/status";
 import { running } from "../lib/time";
@@ -31,6 +32,19 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 	const orchestrators = useOrchestrators();
 	const workers = useWorkers();
 	const { model, runs, now } = useVoorJou();
+	// "Waar was ik": na drie dagen weg één regel over waar het bleef en de volgende stap. Het openen van het project legt het bezoek vast, dus er wordt één keer per project gevraagd.
+	const { api } = useAppSession();
+	const [returnLine, setReturnLine] = useState<string>();
+	const asked = useRef<string>(undefined);
+	useEffect(() => {
+		if (asked.current === projectId) return;
+		asked.current = projectId;
+		setReturnLine(undefined);
+		void Promise.resolve()
+			.then(() => api.post<{ line?: string }>(`/api/v1/assistant/projects/${encodeURIComponent(projectId)}/visit`))
+			.then((answer) => setReturnLine(answer.line || undefined))
+			.catch(() => undefined);
+	}, [api, projectId]);
 	const project = projects.data?.find((entry) => entry.id === projectId);
 	const name = project?.name ?? "Project";
 	const chat = orchestrators.data?.find((session) => session.projectId === projectId);
@@ -50,6 +64,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 			}
 			title={name}
 		>
+			{returnLine ? <p className="pwa-note" role="status">{returnLine}</p> : null}
 			{chat ? (
 				<div style={{ padding: "0 16px 4px" }}>
 					<button className="pwa-bt" data-p onClick={() => nav.openChat(chat.id, name, projectId)} type="button">
