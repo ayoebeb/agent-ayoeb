@@ -5130,6 +5130,354 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
+  /api/v1/mail:
+    delete:
+      operationId: wipeMail
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Mail off and wipe: sign out every mailbox and delete everything kept'
+      tags:
+      - notifications
+    get:
+      operationId: getMail
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Reading the owner''s mail: settings and connected mailboxes'
+      tags:
+      - notifications
+    patch:
+      operationId: updateMail
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMailRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Change a mail setting (the sender's name in the notice)
+      tags:
+      - notifications
+  /api/v1/mail/accounts/{accountId}:
+    delete:
+      operationId: removeMailAccount
+      parameters:
+      - in: path
+        name: accountId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Sign one mailbox out and delete what was kept for it
+      tags:
+      - notifications
+  /api/v1/mail/client:
+    put:
+      operationId: saveMailClient
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailClientRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save the Google project's client after Google has confirmed it
+      tags:
+      - notifications
+  /api/v1/mail/client/check:
+    post:
+      operationId: checkMailClient
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailClientRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailCheckResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Check what was pasted for the Google project's client, without saving
+      tags:
+      - notifications
+  /api/v1/mail/sign-in:
+    post:
+      operationId: startMailSignIn
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailSignInResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start signing in a mailbox; returns the address to open
+      tags:
+      - notifications
+  /api/v1/mail/sign-in/{signInId}:
+    get:
+      operationId: getMailSignIn
+      parameters:
+      - in: path
+        name: signInId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailSignInStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: How a sign-in is doing
+      tags:
+      - notifications
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -24930,6 +25278,112 @@ components:
       - outputAvailable
       - canRestart
       type: object
+    MailAccountResponse:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        email:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        status:
+          enum:
+          - ok
+          - needs_signin
+          type: string
+      required:
+      - id
+      - email
+      - status
+      - checkedAt
+      type: object
+    MailCheckResponse:
+      properties:
+        problems:
+          items:
+            $ref: '#/components/schemas/MailProblemResponse'
+          type: array
+      required:
+      - problems
+      type: object
+    MailClientRequest:
+      properties:
+        clientId:
+          type: string
+        clientSecret:
+          type: string
+      required:
+      - clientId
+      type: object
+    MailProblemResponse:
+      properties:
+        field:
+          enum:
+          - client_id
+          - client_secret
+          type: string
+        text:
+          type: string
+      required:
+      - text
+      type: object
+    MailResponse:
+      properties:
+        accounts:
+          items:
+            $ref: '#/components/schemas/MailAccountResponse'
+          type: array
+        clientConfigured:
+          type: boolean
+        clientHint:
+          description: The start of the client id, enough to recognise it.
+          type: string
+        keptCount:
+          description: Updates mails (orders, invoices) kept as sender and subject
+            for the morning card.
+          type: integer
+        notifySender:
+          description: Put the sender's name in the notice about a reply.
+          type: boolean
+        secureStorage:
+          description: False when this system cannot keep a sign-in safely. Nothing
+            is read then.
+          type: boolean
+      required:
+      - secureStorage
+      - clientConfigured
+      - notifySender
+      - accounts
+      - keptCount
+      type: object
+    MailSignInResponse:
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+      required:
+      - id
+      - url
+      type: object
+    MailSignInStatusResponse:
+      properties:
+        email:
+          type: string
+        message:
+          type: string
+        state:
+          enum:
+          - waiting
+          - done
+          - failed
+          type: string
+      required:
+      - state
+      type: object
     MarkAllNotificationsReadRequest:
       properties:
         ids:
@@ -29520,6 +29974,13 @@ components:
           - array
       required:
       - disabledModels
+      type: object
+    UpdateMailRequest:
+      properties:
+        notifySender:
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateOrchestratorWaitingRequest:
       properties:

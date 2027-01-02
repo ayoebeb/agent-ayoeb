@@ -102,6 +102,9 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/stand",
 	// The assistant's own chat reads and writes through these; only this computer may.
 	"/api/v1/assistant-sessions",
+	// Signing in to the owner's mail opens a browser on this computer, and the page
+	// lists mail addresses: this computer's app only.
+	"/api/v1/mail",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

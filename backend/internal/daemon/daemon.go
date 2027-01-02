@@ -66,6 +66,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	assistantsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/assistant"
+	mailsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/mail"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -1239,6 +1240,7 @@ func Run(buildVersion string) error {
 	// subscriptions live under the data dir. A failure must not block boot: the
 	// routes then answer "not available" and the phone says so.
 	var webPush controllers.WebPushService
+	var mailAlerts *standalerts.Engine
 	if wp, wpErr := webpush.Open(cfg.DataDir, webpush.Options{Subject: os.Getenv("AO_WEBPUSH_SUBJECT"), Log: log}); wpErr != nil {
 		log.Warn("phone web notifications disabled", "err", wpErr)
 	} else {
@@ -1265,7 +1267,16 @@ func Run(buildVersion string) error {
 		}
 		go alerts.RunNotifications(ctx, notificationHub)
 		webPush = standalerts.NewPhone(wp, alerts)
+		mailAlerts = alerts
 	}
+
+	// Reading the owner's mail (read-only): plain code looks for an answer to a mail the
+	// owner sent and offers one calm notice. It does not depend on the assistant.
+	mailSvc := mailsvc.New(mailsvc.Deps{
+		Store: store, Vault: mailsvc.SystemVault(), Notifier: mailNotifier{alerts: mailAlerts},
+		Cards: mailCards{stand: standSvc, log: log}, Log: log,
+	})
+	go mailSvc.Run(ctx)
 
 	// One presence tracker instance shared by APIDeps.Presence (the
 	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster
@@ -1391,6 +1402,7 @@ func Run(buildVersion string) error {
 		OrchestratorWaiting:    orchestratorWaiting,
 		Stand:                  standSvc,
 		Assistant:              assistantSvc,
+		Mail:                   mailSvc,
 		Autopilot:              autopilotSvc,
 		AutopilotLearning:      autopilotLearningAPI,
 		Reports:                reportSvc,
