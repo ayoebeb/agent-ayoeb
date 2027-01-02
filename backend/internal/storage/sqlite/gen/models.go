@@ -219,6 +219,17 @@ type AssistantHandoff struct {
 	SentAt       sql.NullTime
 }
 
+type AssistantMorning struct {
+	ID           int64
+	AtTime       string
+	Level        int64
+	LastDay      string
+	WeeklyDay    string
+	NoticesDay   string
+	NoticesCount int64
+	Cleanup      string
+}
+
 type AssistantNote struct {
 	ID        string
 	Text      string
