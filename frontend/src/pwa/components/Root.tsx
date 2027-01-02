@@ -48,17 +48,17 @@ export function Root({
 					</div>
 				</>
 			) : (
-			<div
-				className="pwa-sc"
-				onScroll={(event) => {
-					const next = event.currentTarget.scrollTop > 34;
-					if (next !== on) setOn(next);
-				}}
-				ref={scroller}
-			>
-				<h1 className="pwa-big">{title}</h1>
-				<TabActiveContext.Provider value={active}>{children}</TabActiveContext.Provider>
-			</div>
+				<div
+					className="pwa-sc"
+					onScroll={(event) => {
+						const next = event.currentTarget.scrollTop > 34;
+						if (next !== on) setOn(next);
+					}}
+					ref={scroller}
+				>
+					<h1 className="pwa-big">{title}</h1>
+					<TabActiveContext.Provider value={active}>{children}</TabActiveContext.Provider>
+				</div>
 			)}
 		</section>
 	);
