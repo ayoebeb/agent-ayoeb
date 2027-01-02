@@ -185,6 +185,7 @@ func captureMessage(source, day, text string, photos []string) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Vastleggen (bron: %s, datum: %s)\n", from, day)
+	b.WriteString("(Is dit een vraag? Beantwoord dan alleen de vraag, zonder kaart. Een kaart komt pas als ik erom vraag of iets laat bewaren.)\n")
 	if text != "" {
 		b.WriteString(text)
 		b.WriteString("\n")

@@ -349,3 +349,12 @@ func TestADeliveredCaptureThatCannotBeMarkedIsStillSuccessAndIsLogged(t *testing
 		t.Fatalf("the failed mark must be logged: %v", logged)
 	}
 }
+
+// A plain question handed over is answered, not turned into a card: the message
+// itself says so, besides the standing instructions.
+func TestTheCaptureMessageSaysAQuestionGetsAnAnswerOnly(t *testing.T) {
+	msg := captureMessage(SourcePhone, "2027-01-05", "Welk bedrag staat op deze bon?", nil)
+	if !strings.Contains(msg, "Beantwoord dan alleen de vraag, zonder kaart") || !strings.Contains(msg, "Welk bedrag staat op deze bon?") {
+		t.Fatalf("msg = %q", msg)
+	}
+}

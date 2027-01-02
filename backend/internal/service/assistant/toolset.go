@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	standsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/stand"
@@ -158,15 +159,21 @@ func (s *Service) shutDown(ctx context.Context, id domain.SessionID, reason stri
 	if err != nil {
 		slog.Default().Error("assistant: could not switch off after a toolset violation", "error", err)
 	}
-	// The card first: the Stand takes the assistant's session as its owner.
+	// Switching off and ending the chat never wait on the card: it comes after them,
+	// with a time limit, and a card that fails or hangs changes neither.
+	s.endSession(ctx, id)
 	if stand := s.standSvc(); stand != nil {
-		if _, _, cardErr := stand.Set(ctx, id, standsvc.SetInput{
-			ID: "assistant-stopped", Group: domain.StandGroupYou, Category: domain.StandCategoryInfo,
-			Title:  "De assistent is uitgezet",
+		cardCtx, cancel := context.WithTimeout(ctx, stopCardTimeout)
+		defer cancel()
+		// The app's own notice: the chat is gone by now, so no session owns it.
+		if _, cardErr := stand.SetNotice(cardCtx, standsvc.SetInput{
+			ID: "assistant-stopped", Title: "De assistent is uitgezet",
 			Detail: "Zijn chat had meer gereedschap dan hij mag hebben, dus ik heb hem gestopt. Zet hem pas weer aan als dit is uitgezocht. " + reason,
 		}); cardErr != nil {
 			slog.Default().Warn("assistant: could not put the stop card", "error", cardErr)
 		}
 	}
-	s.endSession(ctx, id)
 }
+
+// stopCardTimeout bounds how long the stop card may take.
+var stopCardTimeout = 10 * time.Second

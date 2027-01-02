@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -124,5 +125,17 @@ func TestAssistantReadShowsAPhotoAsAnImageAndNotAsText(t *testing.T) {
 	}
 	if reply.Result.IsError || !image {
 		t.Fatalf("a photo must come back as an image block: %+v", reply.Result)
+	}
+}
+
+func TestAssistantContextLabelsTheIdAndTheName(t *testing.T) {
+	var out assistantContextResponse
+	out.Projects = append(out.Projects, struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}{ID: "repo", Name: "Proefwinkel"})
+	text := formatAssistantContext(out)
+	if !strings.Contains(text, "- id: repo | name: Proefwinkel") || strings.Contains(text, "Proefwinkel (repo)") {
+		t.Fatalf("id and name must be labelled, not a bare pair: %q", text)
 	}
 }
