@@ -8,6 +8,7 @@ import { hasChat, isUsagePrompt } from "../lib/limit-prompts";
 import { useNav } from "../lib/nav";
 import { LinkScopeContext, useOpener } from "../lib/open-context";
 import { useAnswering, type Answer } from "../lib/answering";
+import { useStand } from "../lib/queries";
 import { NOT_REACHABLE, useReach } from "../lib/reach";
 import { showToast } from "../lib/toast";
 import { registerFailureLine, useSendFailure, type SendFailure } from "../lib/undo-send";
@@ -45,7 +46,23 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 	const link = classifyLink(item.link);
 	const others = item.group === "others";
 	const question = isStandQuestion(item) && item.options.length === 0;
-	const primary = primaryOption(item);
+	// The app's own cards (the morning card) have lines that open another card; a line
+	// whose card is answered or gone disappears once the card is opened.
+	const opensCards = item.options.some((option) => option.openItem);
+	const allItems = useStand().data?.items;
+	const waitingKeys = useMemo(
+		() => new Set((allItems ?? []).filter((entry) => !entry.answeredAt || entry.unconfirmed).map((entry) => standItemKey(entry))),
+		[allItems],
+	);
+	const shown = item.options.map((option) => !option.openItem || !opensCards || !allItems || waitingKeys.has(`${item.hostId}:${option.openProject}:${option.openItem}`));
+	// De eigen kaarten van de app (ochtend, opruimen, post, assistent gestopt) hebben geen chat erachter.
+	const own = item.sessionId === "system";
+	const lessIndex = own ? item.options.findIndex((option) => option.label === "Minder hiervan") : -1;
+	const recommended = item.options.findIndex((option) => option.recommended);
+	const deckIndex = item.options.findIndex((option) => option.deck);
+	// Op een eigen kaart is "Loop ze door" de ene blauwe knop; de regels hebben geen hoofdkleur.
+	const plainIndex = item.options.findIndex((option, index) => !option.openItem && !option.deck && index !== lessIndex);
+	const primary = own ? (deckIndex >= 0 ? deckIndex : plainIndex) : recommended >= 0 ? recommended : Math.max(shown.indexOf(true), 0);
 	const quiet = standItemKey(item);
 	const failure = useSendFailure(quiet);
 	// De foto's blijven bewaard (ook als het blad dichtgaat of de kaart even weg is voor Ongedaan maken) tot het antwoord echt is verstuurd.
@@ -108,17 +125,32 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 
 			{others ? null : (
 				<div className="pwa-ops">
-					{item.options.map((option, index) => (
-						<button className="pwa-bt" data-p={index === primary || undefined} key={`${index}:${option.label}`} onClick={() => answer({ kind: "option", option: index }, option.label)} type="button">
-							{option.label}
-						</button>
-					))}
-					{item.options.length === 0 && question ? (
+					{own ? item.options.map((option, index) => (shown[index] && option.openItem ? <ItemRow item={item} key={`row:${index}`} option={option} /> : null)) : null}
+					{item.options.map((option, index) =>
+						shown[index] && !(own && (option.openItem || index === lessIndex)) ? (
+							<button
+								className="pwa-bt"
+								data-p={index === primary || undefined}
+								key={`${index}:${option.label}`}
+								onClick={() =>
+									option.deck
+										? nav.openDeck()
+										: option.openItem
+											? nav.openItem(`${item.hostId}:${option.openProject}:${option.openItem}`)
+											: answer({ kind: "option", option: index }, option.label)
+								}
+								type="button"
+							>
+								{option.label}
+							</button>
+						) : null,
+					)}
+					{!own && item.options.length === 0 && question ? (
 						<button className="pwa-bt" data-p onClick={() => setSheet({ kind: "own" })} type="button">
 							Typ je antwoord
 						</button>
 					) : null}
-					{item.options.length === 0 && !question ? (
+					{!own && item.options.length === 0 && !question ? (
 						<button className="pwa-bt" data-p onClick={() => answer({ kind: "done" }, "Gedaan")} type="button">
 							{standCategory(item) === "info" ? "Gelezen" : "Gedaan"}
 						</button>
@@ -134,7 +166,7 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 					</button>
 				) : (
 					<>
-						{question ? null : (
+						{question || own ? null : (
 							<button onClick={() => setSheet({ kind: "own" })} type="button">
 								<Icon name="pencil" small />
 								Zelf typen
@@ -146,15 +178,22 @@ export function ItemCard({ item, now }: { item: StandItem; now: number }) {
 						</button>
 					</>
 				)}
-				{item.sessionId ? (
-					<button onClick={() => (item.projectId === ASSISTANT_PROJECT_ID ? nav.openAssistant() : nav.openChat(item.sessionId, item.projectName || undefined, item.projectId))} type="button">
+				{item.sessionId && !own ? (
+						<button onClick={() => (item.projectId === ASSISTANT_PROJECT_ID ? nav.openAssistant() : nav.openChat(item.sessionId, item.projectName || undefined, item.projectId))} type="button">
 						<Icon name="chats" small />
 						Naar de chat
 					</button>
 				) : null}
 			</div>
+				{lessIndex >= 0 && shown[lessIndex] ? (
+					<div className="pwa-alt">
+						<button onClick={() => answer({ kind: "option", option: lessIndex }, item.options[lessIndex]!.label)} type="button">
+							{item.options[lessIndex]!.label}
+						</button>
+					</div>
+				) : null}
 
-			{sheet?.kind === "own" ? (
+				{sheet?.kind === "own" ? (
 				<OwnAnswerSheet
 					item={item}
 					onClose={closeSheet}
@@ -311,5 +350,22 @@ export function AutoCard({ auto, now }: { auto: StandAutoItem; now: number }) {
 			</div>
 			{limit ? <LimitSheet item={auto} onClose={() => setLimit(false)} /> : null}
 		</article>
+	);
+}
+
+/** Een regel van een eigen kaart (de ochtendkaart): de titel, het project klein eronder, en een pijl naar die kaart. */
+function ItemRow({ item, option }: { item: StandItem; option: StandItem["options"][number] }) {
+	const nav = useNav();
+	const at = option.label.indexOf(": ");
+	const project = at > 0 ? option.label.slice(0, at) : "";
+	const title = at > 0 ? option.label.slice(at + 2) : option.label;
+	return (
+		<button className="pwa-li" data-plain onClick={() => nav.openItem(`${item.hostId}:${option.openProject}:${option.openItem}`)} type="button">
+			<span className="pwa-li-x">
+				{title}
+				{project ? <small>{project}</small> : null}
+			</span>
+			<Icon name="go" small />
+		</button>
 	);
 }

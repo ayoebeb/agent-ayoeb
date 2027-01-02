@@ -1,5 +1,5 @@
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -50,6 +50,7 @@ import { ProjectTerminationFeedback } from "./SessionTopbarActions";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { StandTab } from "./stand/StandKanban";
 import { BoardViewToggle } from "./BoardViewToggle";
+import { usePendingStandCard } from "../lib/stand-open";
 import { readBoardView, writeBoardView, type BoardView } from "../lib/board-view";
 import { useStand } from "../hooks/useStand";
 import { standProjectKey } from "../lib/stand-board";
@@ -66,12 +67,14 @@ type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
 	projectId?: string;
 	hostId?: string;
+	/** A line under the header row (Board, Stand), for example "where was I". */
+	notice?: ReactNode;
 };
 
 /** How long Cmd+K's "Open archive" waits for the board it navigated to. */
 const ARCHIVE_REQUEST_TTL_MS = 5000;
 
-export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
+export function SessionsBoard({ projectId, hostId, notice }: SessionsBoardProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -172,6 +175,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// Stand or agents: remembered per project, so the board opens where it was left.
 	const [boardView, setBoardView] = useState<BoardView>(() => readBoardView(scopeKey));
 	useEffect(() => setBoardView(readBoardView(scopeKey)), [scopeKey]);
+	// A line of the morning card that points at a card of this project shows the Stand first.
+	const wantedCard = usePendingStandCard();
+	const wantsStand = Boolean(wantedCard && projectId && wantedCard.projectId === projectId && wantedCard.hostId === (hostId ?? LOCAL_HOST));
+	useEffect(() => {
+		if (wantsStand && boardView !== "stand") setBoardView("stand");
+	}, [wantsStand, boardView]);
 	const chooseBoardView = (view: BoardView) => {
 		setBoardView(view);
 		writeBoardView(scopeKey, view);
@@ -258,6 +267,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				)}
 				actions={showWelcome ? undefined : actions}
 			/>
+			{showWelcome ? null : notice}
 			{hostId && !connected ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("remote.hostOffline")}</p> : null}
 			{hostId && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}

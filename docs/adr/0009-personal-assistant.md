@@ -176,6 +176,26 @@ assistant: it works with the assistant switched off, and the model is not involv
 
 Step C2 (filtered mail reaching the assistant through the run gate, in a separate
 short chat) is not part of this step.
+## The morning card (step D)
+
+Plain code builds it; no model is asked and no run is used, so the plan limit never stops it. At the set time (08:00 by default, empty is off) it puts one information card `ochtend` under the app's own project, replacing yesterday's. The card has at most 3 lines, each a button that opens the card it is about (`openProject`/`openItem` on the Stand option), a button that starts the phone's swipe deck (`deck`), and "Minder hiervan". A line whose card is answered disappears when the card is opened. With mail connected it adds up to 3 senders of invoices, orders or deliveries of the last day; never a subject, never a code or bank mail. Nothing to say means no card and no message.
+
+- Once a day: the last day it came is stored before the card is built, so a restart at 08:05 does nothing. A PC that was asleep gives it on waking, until noon (or an hour after a set time past noon), once.
+- The mail part of the card shows the sender's name, never the subject. The Stand can be read by agents, so this is a choice made on purpose: a sender is needed to recognise an invoice or a delivery, and the subject is text from outside that could carry instructions.
+- Calm: the notice goes through the phone notification engine (quiet hours, bundling, skipped when the phone shows the card), says why, and a stored daily counter (max 3 unrequested notices, counted only when a phone was told) stops it. The notice and the card say the real number of waiting things, not only the three lines. The card itself is always put.
+- The card, its total, the notice and the Monday clean-up read the same list the Stand shows the owner (`stand.Service.Visible`), never the raw store: a card whose chat ended is not counted and not pointed at, and with nothing visible there is no card. The count of notices is only changed by the notice itself; every other save of the morning state carries the stored count over, under one lock.
+- "Minder hiervan" steps down: every day, every other day, stopped. Settings shows the state in words and puts it back. The app's own cards are answered in code (`SystemAnswerer`), not by a chat session.
+- Mondays the same window brings "Oude kaarten opruimen?": titles of cards older than 14 days that nobody waits on. Only a yes dismisses, and only the versions shown (revision check); never a card somebody waits on or one set aside for a later day.
+## Where was I (step E)
+
+Opening a project records the visit (`project_visits`: one timestamp per project and the number of days away of a line that still waits, nothing else) and, when the last visit was three days ago or more, returns one line built by plain code: no model, no run. Example: "Je was 12 dagen weg. Laatste werk: Nieuwe kassabon. Nu: beantwoord “Kies de doos”." The line is made only from names the owner knows: the title of a Stand card or the name of a chat (with when it stopped), never the text of a worker report, never a pull request number. The next step is, in this order: a card that waits on the owner, a chat whose pull request needs a move ("de tests van “…” geven een fout", "… is klaar om samen te voegen; jij beslist", changes requested), a chat that waits for input. "Laatste werk" is the newest chat (its name and when it stopped); only without a chat the newest work card. An information card or one set aside for later is never the last work, and it never names what "Nu" already points at. No facts means no line; a first visit, a short absence or the assistant switched off means no line, and while the assistant is off nothing is recorded.
+
+- **Only an opened project is a visit.** The screen says whether the owner really opened the project (a click, a tap or a key since the page loaded). The app coming back on the last used project, or a list loading in the background, asks without `opened` and records nothing; the first click or key in that project asks again as an opened project.
+- **The line waits.** It is kept (as the days-away number; text and target are rebuilt from the facts of the moment) until the owner closes it or opens what it points at, also when the project is shown again the same day. If nothing is left to say, it goes away on its own.
+- **Only visible cards, known projects.** Cards are read from the list the Stand shows the owner (`stand.Service.Visible`), so the line never points at a card of an ended chat. An unknown project id gets no line and is not recorded. The line is kept only on the daemon and shown on request: a lost request (the screen closed before the answer arrived) loses nothing, as the next look asks again.
+- **It points at something.** A tap opens the Stand card, else the chat, that the line is about (desktop: the project's Stand with the card selected, or the chat; phone: the card or the chat).
+- The line goes to the screen of the owner only (desktop strip above the project, phone project page); it is never put on the Stand, so no agent can read it. Closing is `POST /assistant/projects/{id}/visit/close`, behind the same user-client gate as the rest.
+
 ## Rejected
 
 - **A deny list over a normal chat**, with "ask first" for the rest: anything

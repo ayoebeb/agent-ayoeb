@@ -228,7 +228,8 @@ func standItemResponse(item domain.StandItem, projectName string, remote bool) S
 		Category: string(item.Category), Due: item.Due,
 	}
 	for _, option := range item.Options {
-		out.Options = append(out.Options, StandOptionResponse{Label: standText(option.Label, remote), Recommended: option.Recommended})
+		out.Options = append(out.Options, StandOptionResponse{Label: standText(option.Label, remote), Recommended: option.Recommended,
+			OpenProject: string(option.OpenProject), OpenItem: option.OpenItem, Deck: option.Deck})
 	}
 	if item.Answered() {
 		at := item.AnsweredAt
@@ -265,6 +266,11 @@ func standAutoItemResponse(item standsvc.AutoItem, remote bool) StandAutoItemRes
 type StandOptionResponse struct {
 	Label       string `json:"label"`
 	Recommended bool   `json:"recommended"`
+	// OpenProject and OpenItem, when set, say the button opens that card instead of answering.
+	OpenProject string `json:"openProject,omitempty"`
+	OpenItem    string `json:"openItem,omitempty"`
+	// Deck says the button starts the swipe deck instead of answering.
+	Deck bool `json:"deck,omitempty"`
 }
 
 // StandItemResponse is one item an orchestrator put on the Stand.

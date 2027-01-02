@@ -2284,6 +2284,79 @@ paths:
       summary: Hand the assistant a line or a photo to file
       tags:
       - notifications
+  /api/v1/assistant/morning:
+    get:
+      operationId: getMorning
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MorningResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The morning card: when it comes and how often'
+      tags:
+      - notifications
+    patch:
+      operationId: updateMorning
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMorningRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MorningResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Change the morning card's time (empty is off) or how often it comes
+      tags:
+      - notifications
   /api/v1/assistant/notes:
     delete:
       operationId: forgetAssistantNotes
@@ -2410,6 +2483,95 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Correct one line the assistant remembers
+      tags:
+      - notifications
+  /api/v1/assistant/projects/{projectId}/visit:
+    post:
+      operationId: visitProject
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The owner looks at a project: an opened one counts as a visit and,
+        after three days away, gets one line on the last work and the next step; a
+        line not closed yet is returned again'
+      tags:
+      - notifications
+  /api/v1/assistant/projects/{projectId}/visit/close:
+    post:
+      operationId: closeVisitLine
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'The owner closed the where-was-I line or opened what it points at:
+        it does not come back'
       tags:
       - notifications
   /api/v1/automations:
@@ -25609,6 +25771,24 @@ components:
       - location
       - lastError
       type: object
+    MorningResponse:
+      properties:
+        level:
+          description: How often it comes. The card's 'Minder hiervan' button moves
+            this one step down; here the owner sets it back.
+          enum:
+          - daily
+          - every_other_day
+          - stopped
+          type: string
+        time:
+          description: Local time of day as HH:MM. Empty means the morning card is
+            off.
+          type: string
+      required:
+      - time
+      - level
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -29112,7 +29292,13 @@ components:
       type: object
     StandOptionResponse:
       properties:
+        deck:
+          type: boolean
         label:
+          type: string
+        openItem:
+          type: string
+        openProject:
           type: string
         recommended:
           type: boolean
@@ -29982,6 +30168,22 @@ components:
           - "null"
           - boolean
       type: object
+    UpdateMorningRequest:
+      properties:
+        level:
+          enum:
+          - daily
+          - every_other_day
+          - stopped
+          type:
+          - "null"
+          - string
+        time:
+          description: HH:MM, or empty to turn the morning card off.
+          type:
+          - "null"
+          - string
+      type: object
     UpdateOrchestratorWaitingRequest:
       properties:
         enabled:
@@ -30577,6 +30779,44 @@ components:
           type: string
       required:
       - status
+      type: object
+    VisitRequest:
+      properties:
+        opened:
+          description: True when the owner opened the project (a click or a key);
+            false when the app came back on its own. Only an opened project counts
+            as a visit.
+          type: boolean
+      required:
+      - opened
+      type: object
+    VisitResponse:
+      properties:
+        days:
+          type: integer
+        line:
+          description: 'One short line in Dutch: how long away, the last work, the
+            next step. Shown on screen only.'
+          type: string
+        target:
+          $ref: '#/components/schemas/VisitTarget'
+          description: What a tap on the line opens.
+      type: object
+    VisitTarget:
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+          - card
+          - session
+          type: string
+        projectId:
+          type: string
+      required:
+      - kind
+      - projectId
+      - id
       type: object
     WaitUsageLimitPromptResponse:
       properties:

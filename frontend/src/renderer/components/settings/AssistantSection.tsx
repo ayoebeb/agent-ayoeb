@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { AssistantCaptureRow } from "./AssistantCaptureRow";
+import { AssistantMorningRows } from "./AssistantMorningRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -135,6 +136,7 @@ export function AssistantSection() {
 				/>
 			</SettingsRow>
 			{data.enabled ? <AssistantCaptureRow /> : null}
+				{data.enabled ? <AssistantMorningRows /> : null}
 			<SettingsRow
 				label={t("settings.assistant.use.label")}
 				description={

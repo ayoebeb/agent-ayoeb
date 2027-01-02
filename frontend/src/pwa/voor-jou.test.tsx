@@ -160,3 +160,27 @@ describe("Voor jou", () => {
 		expect(await screen.findByText(/Niets wacht op jou/i)).toBeInTheDocument();
 	});
 });
+
+describe("Voor jou: eigen kaarten van de app", () => {
+	it("toont de regels als lijst, 'Loop ze door' als enige hoofdknop en laat chat en uitleg weg", async () => {
+		signedIn();
+		const line = (id: string, label: string) => ({ label, recommended: false, openProject: "kas", openItem: id });
+		const morning = item({
+			projectId: "assistent",
+			projectName: "Assistent",
+			sessionId: "system",
+			id: "morning",
+			title: "Goedemorgen. 2 dingen wachten op je.",
+			options: [line("a", "Kassa: Welke provider?"), line("b", "Kassa: Logo vervangen?"), { label: "Loop ze door", recommended: false, deck: true }, { label: "Minder hiervan", recommended: false }],
+		});
+		fakePc(stand([morning, item({ id: "a" }), item({ id: "b", title: "Logo vervangen?" })]));
+		renderApp();
+
+		expect(await screen.findByRole("heading", { name: "Goedemorgen. 2 dingen wachten op je." })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Loop ze door" })).toHaveAttribute("data-p");
+		expect(screen.getByText("Minder hiervan")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Zelf typen" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Naar de chat" })).toBeNull();
+		expect(screen.queryByText(/Uitleg/)).toBeNull();
+	});
+});

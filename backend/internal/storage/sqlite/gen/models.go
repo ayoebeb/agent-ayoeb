@@ -219,6 +219,17 @@ type AssistantHandoff struct {
 	SentAt       sql.NullTime
 }
 
+type AssistantMorning struct {
+	ID           int64
+	AtTime       string
+	Level        int64
+	LastDay      string
+	WeeklyDay    string
+	NoticesDay   string
+	NoticesCount int64
+	Cleanup      string
+}
+
 type AssistantNote struct {
 	ID        string
 	Text      string
@@ -772,6 +783,12 @@ type ProjectPermissionRule struct {
 	Label           string
 	SourceSessionID string
 	CreatedAt       time.Time
+}
+
+type ProjectVisit struct {
+	ProjectID   string
+	VisitedMs   int64
+	PendingDays int64
 }
 
 type Report struct {

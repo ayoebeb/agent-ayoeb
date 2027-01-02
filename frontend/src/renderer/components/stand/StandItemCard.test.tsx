@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
 	key: vi.fn(),
 	conversation: vi.fn(),
 	loadOlder: vi.fn(),
+	requestCard: vi.fn(),
+	waiting: vi.fn(() => [] as unknown[]),
 }));
 
 vi.mock("../../hooks/useConversation", async (importOriginal) => ({
@@ -50,6 +52,11 @@ vi.mock("../../lib/bridge", async (importOriginal) => {
 		aoBridge: { ...original.aoBridge, clipboard: { writeText: mocks.writeText }, app: { ...original.aoBridge.app, openExternal: mocks.openExternal }, commandRuns: { key: mocks.key } },
 	};
 });
+vi.mock("../../hooks/useStand", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useStand")>()),
+	useStand: () => ({ items: mocks.waiting() }),
+}));
+vi.mock("../../lib/stand-open", () => ({ requestStandCard: mocks.requestCard }));
 vi.mock("../../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => mocks.openSessionLink }));
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
@@ -117,7 +124,7 @@ async function choose(label: string) {
 /** Opens the card, which shows its explanation text, command and link. */
 const expand = () => userEvent.click(screen.getByRole("button", { name: /^Merge the invoice export\?/, expanded: false }));
 
-function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number } = {}) {
+function renderCard(value: StandItem, props: { showProject?: boolean; copies?: number; panel?: boolean } = {}) {
 	const client = new QueryClient();
 	const view = (next: StandItem) => (
 		<QueryClientProvider client={client}>
@@ -140,6 +147,7 @@ const answerRequest = (body: object, revision = "rev-1", headers: object = { "X-
 describe("StandItemCard", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.waiting.mockReturnValue([]);
 		mocks.post.mockResolvedValue({ error: undefined });
 		mocks.hostPost.mockResolvedValue({ error: undefined });
 		mocks.writeText.mockResolvedValue(undefined);
@@ -195,6 +203,42 @@ describe("StandItemCard", () => {
 		expect(screen.getAllByRole("button", { name: "Merge now" })).toHaveLength(1);
 		expect(within(screen.getByTestId("stand-command")).queryByRole("button")).toBeNull();
 		expect(screen.queryByText("example.com/pr/42")).toBeNull();
+	});
+
+	it("shows an app card's lines first, has no reply or explanation, and a line opens that project's Stand at the card", async () => {
+		const own = item({
+			id: "morning",
+			sessionId: "system",
+			projectId: "assistant",
+			title: "Good morning",
+			detail: "Two things wait.",
+			options: [
+				{ label: "Mercury: Merge the invoice export?", recommended: false, openProject: "mer", openItem: "merge-42" },
+				{ label: "Walk me through", recommended: false, deck: true },
+				{ label: "Minder hiervan", recommended: false },
+			],
+		});
+		mocks.waiting.mockReturnValue([item()].map((entry) => ({ ...entry, id: "merge-42", projectId: "mer" })));
+		renderCard(own);
+		await userEvent.click(screen.getByRole("button", { name: /^Good morning/, expanded: false }));
+		const buttons = within(screen.getByTestId("stand-actions")).getAllByRole("button");
+		const labels = buttons.map((button) => button.textContent);
+		expect(labels[0]).toBe("Mercury: Merge the invoice export?");
+		expect(labels[labels.length - 1]).toBe("Minder hiervan");
+		expect(labels).not.toContain("Reply");
+		expect(labels).not.toContain("Done");
+		expect(screen.queryByRole("button", { name: "Show explanation" })).toBeNull();
+
+		await userEvent.click(buttons[0]);
+		expect(mocks.requestCard).toHaveBeenCalledWith({ hostId: "local", projectId: "mer", id: "merge-42" });
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "mer" } });
+	});
+
+	it("shows no explanation and no way to the chat on an app card, also in the panel", () => {
+		renderCard(item({ id: "morning", sessionId: "system", projectId: "assistant", title: "Good morning", options: [{ label: "Walk me through", recommended: false, deck: true }] }), { panel: true });
+		expect(screen.queryByTestId("stand-explanation")).toBeNull();
+		expect(screen.queryByText(/explanation was not found/i)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Open in chat" })).toBeNull();
 	});
 
 	it("puts the recommended option first, wherever the orchestrator listed it", async () => {

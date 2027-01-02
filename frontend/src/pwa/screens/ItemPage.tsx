@@ -28,7 +28,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
 	return (
 		<Page label={title || "Kaart"} title={title}>
 			{wait ? <CardOf now={now} wait={wait} /> : null}
-			{wait?.type === "item" ? <Uitleg item={wait.item} /> : null}
+			{wait?.type === "item" && wait.item.sessionId !== "system" ? <Uitleg item={wait.item} /> : null}
 		</Page>
 	);
 }

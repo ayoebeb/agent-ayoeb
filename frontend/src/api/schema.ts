@@ -910,6 +910,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/morning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The morning card: when it comes and how often */
+        get: operations["getMorning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the morning card's time (empty is off) or how often it comes */
+        patch: operations["updateMorning"];
+        trace?: never;
+    };
     "/api/v1/assistant/notes": {
         parameters: {
             query?: never;
@@ -943,6 +961,40 @@ export interface paths {
         head?: never;
         /** Correct one line the assistant remembers */
         patch: operations["correctAssistantNote"];
+        trace?: never;
+    };
+    "/api/v1/assistant/projects/{projectId}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The owner looks at a project: an opened one counts as a visit and, after three days away, gets one line on the last work and the next step; a line not closed yet is returned again */
+        post: operations["visitProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/projects/{projectId}/visit/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The owner closed the where-was-I line or opened what it points at: it does not come back */
+        post: operations["closeVisitLine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/automations": {
@@ -8828,6 +8880,15 @@ export interface components {
             running: boolean;
             supported: boolean;
         };
+        MorningResponse: {
+            /**
+             * @description How often it comes. The card's 'Minder hiervan' button moves this one step down; here the owner sets it back.
+             * @enum {string}
+             */
+            level: "daily" | "every_other_day" | "stopped";
+            /** @description Local time of day as HH:MM. Empty means the morning card is off. */
+            time: string;
+        };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];
         };
@@ -10234,7 +10295,10 @@ export interface components {
             who: string;
         };
         StandOptionResponse: {
+            deck?: boolean;
             label: string;
+            openItem?: string;
+            openProject?: string;
             recommended: boolean;
         };
         StandPRResponse: {
@@ -10568,6 +10632,12 @@ export interface components {
         UpdateMailRequest: {
             notifySender?: null | boolean;
         };
+        UpdateMorningRequest: {
+            /** @enum {null|string} */
+            level?: "daily" | "every_other_day" | "stopped" | null;
+            /** @description HH:MM, or empty to turn the morning card off. */
+            time?: null | string;
+        };
         UpdateOrchestratorWaitingRequest: {
             enabled: null | boolean;
             /** @description Minutes before a still-unanswered question is announced a second time; 0 turns the reminder off. */
@@ -10806,6 +10876,23 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch";
+        };
+        VisitRequest: {
+            /** @description True when the owner opened the project (a click or a key); false when the app came back on its own. Only an opened project counts as a visit. */
+            opened: boolean;
+        };
+        VisitResponse: {
+            days?: number;
+            /** @description One short line in Dutch: how long away, the last work, the next step. Shown on screen only. */
+            line?: string;
+            /** @description What a tap on the line opens. */
+            target?: components["schemas"]["VisitTarget"];
+        };
+        VisitTarget: {
+            id: string;
+            /** @enum {string} */
+            kind: "card" | "session";
+            projectId: string;
         };
         WaitUsageLimitPromptResponse: {
             ok: boolean;
@@ -14052,6 +14139,113 @@ export interface operations {
             };
         };
     };
+    getMorning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MorningResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMorning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMorningRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MorningResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     forgetAssistantNotes: {
         parameters: {
             query?: never;
@@ -14201,6 +14395,117 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    visitProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    closeVisitLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
